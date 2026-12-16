@@ -2,12 +2,31 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import wraps
 
 import scripts.pin_verify as pv
 from tests.workflows._model import Job, PermissionScope, Workflow
 from tests.workflows._policy import Finding, RuleId
 from tests.workflows._triggers import schedule_crons, trigger_branches
+
+
+def _is_analyze(workflow: Workflow, job: Job) -> bool:
+    return workflow.stem == "codeql" and job.key == "analyze"
+
+
+Rule = Callable[[Workflow, Job], Iterator[Finding]]
+
+
+def _only_analyze(rule: Rule) -> Rule:
+    """Run a job rule only for the codeql analyze job."""
+
+    @wraps(rule)
+    def wrapped(workflow: Workflow, job: Job) -> Iterator[Finding]:
+        if _is_analyze(workflow, job):
+            yield from rule(workflow, job)
+
+    return wrapped
 
 
 def _codeql_pin() -> str:
@@ -44,9 +63,8 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
         )
 
 
+@_only_analyze
 def codeql_security_events_write(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "codeql" or job.key != "analyze":
-        return
     if job.permissions.get(PermissionScope.SECURITY_EVENTS) != "write":
         yield Finding(
             RuleId.CODEQL_SECURITY_EVENTS_WRITE.value,
@@ -57,9 +75,8 @@ def codeql_security_events_write(workflow: Workflow, job: Job) -> Iterator[Findi
         )
 
 
+@_only_analyze
 def codeql_registry_pin(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "codeql" or job.key != "analyze":
-        return
     pin = _codeql_pin()
     found: dict[str, str] = {}
     for step in job.steps:
@@ -88,9 +105,8 @@ def codeql_registry_pin(workflow: Workflow, job: Job) -> Iterator[Finding]:
             )
 
 
+@_only_analyze
 def codeql_security_extended(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "codeql" or job.key != "analyze":
-        return
     for step in job.steps:
         uses = step.uses or ""
         if "codeql-action/init" in uses:
@@ -113,9 +129,8 @@ def codeql_security_extended(workflow: Workflow, job: Job) -> Iterator[Finding]:
     )
 
 
+@_only_analyze
 def codeql_no_build_step(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "codeql" or job.key != "analyze":
-        return
     for step in job.steps:
         run = step.run or ""
         uses = step.uses or ""
@@ -129,9 +144,8 @@ def codeql_no_build_step(workflow: Workflow, job: Job) -> Iterator[Finding]:
             )
 
 
+@_only_analyze
 def codeql_single_sarif_upload(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "codeql" or job.key != "analyze":
-        return
     upload_steps = [step for step in job.steps if "codeql-action/upload-sarif" in (step.uses or "")]
     if upload_steps:
         yield Finding(

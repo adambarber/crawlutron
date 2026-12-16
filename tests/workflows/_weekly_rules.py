@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from tests.workflows._model import Job, Workflow
-from tests.workflows._policy import Finding, RuleId
+from tests.workflows._policy import Finding, RuleId, workflow_finding
 from tests.workflows._triggers import schedule_crons
 
 
@@ -84,10 +84,6 @@ def weekly_artifacts(workflow: Workflow) -> Iterator[Finding]:
                 if "resolution" in name or "lowest" in name or "probe" in name:
                     has_resolution = True
     if not has_resolution:
-        yield Finding(
-            RuleId.WEEKLY_ARTIFACTS.value,
-            workflow.stem,
-            "",
-            1,
-            f"{workflow.path}: weekly must upload a resolution probe artifact",
+        yield workflow_finding(
+            RuleId.WEEKLY_ARTIFACTS, workflow, "weekly must upload a resolution probe artifact"
         )

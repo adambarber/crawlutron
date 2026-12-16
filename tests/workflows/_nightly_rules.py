@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from tests.workflows._model import Job, Workflow
-from tests.workflows._policy import Finding, RuleId
+from tests.workflows._policy import Finding, RuleId, workflow_finding
 from tests.workflows._triggers import schedule_crons
 
 #: The failure dump the egress topology fixture writes before it asserts (#2285).
@@ -141,27 +141,12 @@ def nightly_artifacts(workflow: Workflow) -> Iterator[Finding]:
                 if EGRESS_DIAGNOSTICS_PATH in path and "always()" in str(step.if_ or ""):
                     has_egress = True
     if not has_coverage:
-        yield Finding(
-            RuleId.NIGHTLY_ARTIFACTS.value,
-            workflow.stem,
-            "",
-            1,
-            f"{workflow.path}: nightly must upload a coverage artifact",
-        )
+        yield workflow_finding(RuleId.NIGHTLY_ARTIFACTS, workflow, "nightly must upload a coverage artifact")
     if not has_junit:
-        yield Finding(
-            RuleId.NIGHTLY_ARTIFACTS.value,
-            workflow.stem,
-            "",
-            1,
-            f"{workflow.path}: nightly must upload a junit artifact",
-        )
+        yield workflow_finding(RuleId.NIGHTLY_ARTIFACTS, workflow, "nightly must upload a junit artifact")
     if not has_egress:
-        yield Finding(
-            RuleId.NIGHTLY_ARTIFACTS.value,
-            workflow.stem,
-            "",
-            1,
-            f"{workflow.path}: nightly must upload the egress diagnostics artifact on always() "
-            f"({EGRESS_DIAGNOSTICS_PATH})",
+        yield workflow_finding(
+            RuleId.NIGHTLY_ARTIFACTS,
+            workflow,
+            f"nightly must upload the egress diagnostics artifact on always() ({EGRESS_DIAGNOSTICS_PATH})",
         )

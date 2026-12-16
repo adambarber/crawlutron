@@ -2,13 +2,45 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from functools import wraps
 from pathlib import Path
 
 from scripts.coverage_census import COVERAGE_ARTIFACT_PREFIX
 from tests._ci_contract import REPORTING_JOBS
 from tests.workflows._model import WORKFLOW_DIR, Job, Step, Workflow, parse_document
 from tests.workflows._policy import Finding, RuleId
+
+
+def _is_ci(workflow: Workflow) -> bool:
+    return workflow.stem == "ci"
+
+
+def _is_ci_job(workflow: Workflow, job: Job, key: str) -> bool:
+    return workflow.stem == "ci" and job.key == key
+
+
+Rule = Callable[[Workflow, Job], Iterator[Finding]]
+
+
+def _only_ci_job(key: str) -> Callable[[Rule], Rule]:
+    """Run a job rule only for one ci job key."""
+
+    def decorate(rule: Rule) -> Rule:
+        @wraps(rule)
+        def wrapped(workflow: Workflow, job: Job) -> Iterator[Finding]:
+            if _is_ci_job(workflow, job, key):
+                yield from rule(workflow, job)
+
+        return wrapped
+
+    return decorate
+
+
+def _run_tests_doors(job: Job) -> list[Step]:
+    """The run-tests door steps a job declares."""
+    return [step for step in job.steps if step.uses and "run-tests" in str(step.uses)]
+
 
 _DOOR_PREFIX = "$/"
 _FPGEN_INSTALL = "ensure_fpgen_model()"
@@ -85,7 +117,7 @@ def ci_secret_scan_fetch_depth(workflow: Workflow, job: Job) -> Iterator[Finding
 
 
 def ci_dependency_review_checkout(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "dependency-review":
+    if not _is_ci_job(workflow, job, "dependency-review"):
         return
     checkouts = _checkout_steps(job)
     if len(checkouts) != 1:
@@ -99,7 +131,7 @@ def ci_dependency_review_checkout(workflow: Workflow, job: Job) -> Iterator[Find
 
 
 def ci_dependency_review_refs(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "dependency-review":
+    if not _is_ci_job(workflow, job, "dependency-review"):
         return
     for step in job.steps:
         uses = step.uses or ""
@@ -250,7 +282,7 @@ def _coverage_data_consumers(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 def ci_real_pbkdf2_door(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci":
+    if not _is_ci(workflow):
         return
     if job.key in _PRODUCER_MARKERS:
         yield from _test_producer(workflow, job)
@@ -273,11 +305,10 @@ def ci_actionlint_hook(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
 
 
+@_only_ci_job("test-browser")
 def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """The run-tests door installs the pinned fpgen model before a browser run."""
-    if workflow.stem != "ci" or job.key != "test-browser":
-        return
-    doors = [step for step in job.steps if step.uses and "run-tests" in str(step.uses)]
+    doors = _run_tests_doors(job)
     if len(doors) != 1:
         return
     door = doors[0]
@@ -301,11 +332,10 @@ def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
 
 
+@_only_ci_job("test-browser")
 def ci_browser_marker_selection(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """The browser job selects ONLY `browser`, on every trigger."""
-    if workflow.stem != "ci" or job.key != "test-browser":
-        return
-    doors = [step for step in job.steps if step.uses and "run-tests" in step.uses]
+    doors = _run_tests_doors(job)
     if len(doors) != 1:
         yield Finding(
             RuleId.CI_BROWSER_MARKER_SELECTION.value,
@@ -395,7 +425,7 @@ def ci_packaging_read_only(workflow: Workflow) -> Iterator[Finding]:
 
 
 def ci_gate_jobs_start_from_prepare(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci":
+    if not _is_ci(workflow):
         return
     if job.key in {"audit", "secret-scan", "dependency-review"}:
         return
@@ -415,7 +445,7 @@ def ci_gate_jobs_start_from_prepare(workflow: Workflow, job: Job) -> Iterator[Fi
 
 
 def ci_security_permissions(workflow: Workflow) -> Iterator[Finding]:
-    if workflow.stem != "ci":
+    if not _is_ci(workflow):
         return
     if dict(workflow.permissions) != {"contents": "read", "pull-requests": "read"}:
         yield Finding(

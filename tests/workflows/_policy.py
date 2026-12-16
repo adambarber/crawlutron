@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
 from types import MappingProxyType
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
@@ -51,6 +51,15 @@ class Finding:
     job: str
     line: int
     message: str
+
+
+if TYPE_CHECKING:
+    from tests.workflows._model import Workflow
+
+
+def workflow_finding(rule: RuleId, workflow: Workflow, message: str, *, line: int = 1) -> Finding:
+    """A workflow-level finding whose message carries the workflow path."""
+    return Finding(rule.value, workflow.stem, "", line, f"{workflow.path}: {message}")
 
 
 class Scope(Enum):

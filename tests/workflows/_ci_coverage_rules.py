@@ -11,8 +11,16 @@ from tests.workflows._model import Job, Workflow
 from tests.workflows._policy import Finding, RuleId
 
 
+def _is_coverage(workflow: Workflow, job: Job) -> bool:
+    return workflow.stem == "ci" and job.key == "coverage"
+
+
+def _is_coverage_uploader(workflow: Workflow, job: Job) -> bool:
+    return workflow.stem == "ci" and job.key in {"battery", "real-pbkdf2", "test-browser"}
+
+
 def ci_coverage_needs(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     needs = job.needs
     if set(needs) != {"changes", "battery", "real-pbkdf2", "test-browser"}:
@@ -26,7 +34,7 @@ def ci_coverage_needs(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 def ci_coverage_if_always(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     if str(job.if_ or "") != "${{ always() }}":
         yield Finding(
@@ -39,7 +47,7 @@ def ci_coverage_if_always(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 def ci_coverage_download_artifacts(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     declared = [
         str(step.with_.get("name") or step.with_.get("pattern") or "")
@@ -63,7 +71,7 @@ def ci_coverage_download_artifacts(workflow: Workflow, job: Job) -> Iterator[Fin
 
 
 def ci_coverage_upload_hidden(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key not in {"battery", "real-pbkdf2", "test-browser"}:
+    if not _is_coverage_uploader(workflow, job):
         return
     uploads = [step for step in job.steps if step.uses and "upload-artifact" in step.uses]
     hidden = [s for s in uploads if str(s.with_.get("path", "")) == ".coverage*"]
@@ -78,7 +86,7 @@ def ci_coverage_upload_hidden(workflow: Workflow, job: Job) -> Iterator[Finding]
 
 
 def ci_coverage_junit_upload(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key not in {"battery", "real-pbkdf2", "test-browser"}:
+    if not _is_coverage_uploader(workflow, job):
         return
     junit = [
         step
@@ -96,7 +104,7 @@ def ci_coverage_junit_upload(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 def ci_coverage_distinct_junit_paths(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     downloads = [step for step in job.steps if step.uses and "download-artifact" in step.uses]
     junit_downloads = [s for s in downloads if "junit" in str(s.with_.get("name", "")).lower()]
@@ -112,7 +120,7 @@ def ci_coverage_distinct_junit_paths(workflow: Workflow, job: Job) -> Iterator[F
 
 
 def ci_coverage_uploads_coverage_xml(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     uploads = [
         step
@@ -130,7 +138,7 @@ def ci_coverage_uploads_coverage_xml(workflow: Workflow, job: Job) -> Iterator[F
 
 
 def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     artifacts = [step for step in job.steps if step.uses and "upload-artifact" in step.uses]
     if len(artifacts) != 1:
@@ -287,7 +295,7 @@ def _report_keeps_running(workflow: Workflow, job: Job, argvs: list[list[str]]) 
 
 def ci_coverage_floors_enforced(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """The coverage job runs both doors after combining and before reporting."""
-    if workflow.stem != "ci" or job.key != "coverage":
+    if not _is_coverage(workflow, job):
         return
     argvs = [_argv(str(step.run or "")) for step in job.steps]
     yield from _undeclared_doors(workflow, job, argvs)
