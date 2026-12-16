@@ -36,6 +36,7 @@ from tests.ci._egress_health import (
     derive_setup_deadline,
     healthcheck_timing,
     merge_compose_layers,
+    prepare_bind_mounts,
     require_verdict,
     serving_wait,
     with_probe_output,
@@ -283,6 +284,9 @@ def egress_stack():
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "state.txt").write_text("the egress stack: setup started\n", encoding="utf-8")
         source = _diagnostics_source(project_name)
+        # The compose bind mounts shadow the image's dirs; Docker would create them
+        # root-owned on a fresh checkout, so prepare them writable first (#2347).
+        prepare_bind_mounts(REPO_ROOT)
 
         # Build images (uses cached base images by default)
         print("Building egress test images...")

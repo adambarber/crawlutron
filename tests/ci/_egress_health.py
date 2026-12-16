@@ -438,3 +438,19 @@ def require_verdict(
     summary = dump_diagnostics(out_dir, services, source)
     (out_dir / "state.txt").write_text(f"{subject}: {verdict.report()}\n", encoding="utf-8")
     raise AssertionError(f"{subject} did not become ready: {verdict.report()}\n{summary}")
+
+
+#: The host directories docker-compose.yml bind-mounts over the image's own.
+BIND_MOUNTS = ("cache", "logs")
+
+
+def prepare_bind_mounts(root: Path) -> None:
+    """Create the stack's bind-mount dirs, writable for the container's non-root user.
+
+    A fresh checkout has neither, and Docker creates them root-owned, so the
+    service cannot open its database inside and crash-loops (#2347).
+    """
+    for name in BIND_MOUNTS:
+        mount = root / name
+        mount.mkdir(exist_ok=True)
+        mount.chmod(0o777)
