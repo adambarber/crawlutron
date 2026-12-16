@@ -9,6 +9,7 @@ import datetime
 import io
 import json
 import math
+from typing import cast
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron_extract.json_door import MAX_JSON_DEPTH as _MAX_STORED_JSON_DEPTH
@@ -46,6 +47,24 @@ def _finite_number(token: str) -> JsonValue:
     return value
 
 
+def _refuse_unpaired_surrogates(value: object) -> None:
+    """Refuse any decoded string UTF-8 cannot encode: an unpaired surrogate escape."""
+    stack: list[object] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ParseRefused("JSON payload carries an unpaired surrogate") from error
+        elif isinstance(item, dict):
+            for key, nested in cast(dict[object, object], item).items():
+                stack.append(key)
+                stack.append(nested)
+        elif isinstance(item, list):
+            stack.extend(cast(list[object], item))
+
+
 def _json_depth(text: str) -> int:
     """Maximum container-nesting depth, ignoring brackets inside strings."""
     depth = 0
@@ -78,7 +97,10 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
     """Admit-or-refuse JSON door: cap bytes, bound depth, enforce type, refuse."""
     if not isinstance(text, str):
         raise ParseRefused("JSON input must be str, not bytes")
-    encoded = text.encode("utf-8")
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ParseRefused("JSON payload carries an unpaired surrogate") from error
     if len(encoded) > MAX_JSON_INPUT_BYTES:
         raise ParseRefused("JSON payload exceeds byte cap")
     if _json_depth(text) > max_depth:
@@ -92,6 +114,7 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
         # CPython's int/str digit cap raises plain ValueError, not JSONDecodeError.
         # ParseRefused is not a ValueError, so a legitimate refusal never lands here.
         raise ParseRefused("JSON payload is not valid JSON") from error
+    _refuse_unpaired_surrogates(payload)
     if not isinstance(payload, expected):
         raise ParseRefused(f"JSON payload is not a {_expected_name(expected)}")
     return payload
@@ -108,9 +131,11 @@ def parse_stored_json(text: object) -> JsonValue:
     if _json_depth(text) > _MAX_STORED_JSON_DEPTH:
         raise DepthRefused(f"stored JSON depth exceeds {_MAX_STORED_JSON_DEPTH}")
     try:
-        return json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
+        payload: JsonValue = json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
     except RecursionError as error:
         raise DepthRefused("JSON depth exceeds the parser's stack") from error
+    _refuse_unpaired_surrogates(payload)
+    return payload
 
 
 def _qualified_type_name(obj: object) -> str:
