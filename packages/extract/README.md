@@ -194,6 +194,11 @@ input before any decode; every output list is capped and sets `truncated`, and s
 PDF page ceiling, refused frames, and refused containers. A limit that does not apply to
 a given path is inert on that path.
 
+`deadline` (default `None`) is the one time-shaped field, not a size cap: a monotonic
+instant past which the PDF sweep and both tier-2 walks stop, flagged
+`pdf_deadline_exceeded`. The offloop document door fills it from the slot's budget; the
+table below lists the size caps.
+
 | Limit | Default | Meaning |
 |---|---|---|
 | `max_text_chars` | 100,000 | cap on extracted `text` |
@@ -271,6 +276,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `links_refused` | one or more links were refused by the URL policy |
 | `markdown_capped` | `markdown` hit `max_markdown_chars` |
 | `nested_table_flattened` | a nested table was flattened into the enclosing cell |
+| `pdf_deadline_exceeded` | the document deadline stopped the PDF sweep; output is truncated |
 | `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
 | `pdf_inflated_exceeds_cumulative_cap` | a PDF stream would pass `max_pdf_inflated_bytes` |
 | `pdf_page_chars_capped` | a tier-2 page hit `max_pdf_page_chars`; the walk stopped there |

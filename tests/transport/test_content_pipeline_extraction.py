@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 
 import crawlutron_extract
 from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
@@ -68,6 +69,9 @@ def test_extract_sync_hands_the_engine_caps_to_the_document_pool(monkeypatch):
 
     assert len(seen) == 1, "the pipeline parse did not run once"
     assert seen[0][0].startswith("doc-parse"), "the pipeline bypassed the document pool"
-    assert seen[0][1] == ExtractLimits(
+    limits = seen[0][1]
+    assert isinstance(limits, ExtractLimits)
+    # The door stamps its own deadline on top; the caps are what this row reads.
+    assert replace(limits, deadline=None) == ExtractLimits(
         max_markdown_chars=_CAPPED_MARKDOWN, max_pdf_page_chars=_CAPPED_PDF_CHARS
     ), "the pipeline did not read the extraction caps"

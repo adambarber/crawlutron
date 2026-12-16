@@ -7,9 +7,11 @@ import zlib
 
 import pytest
 
+import crawlutron_extract.pdf_pass as pdf_pass
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.limits import RICH_TEXT_FLOOR
 from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
+from tests._clocks import advance_clock, arrange_clock
 
 
 def _stream(body: str) -> bytes:
@@ -274,3 +276,94 @@ def test_pdf_capped_document_cannot_claim_high_quality():
     result = extract(_make_pdf(f"({rich}) Tj", f"({rich}) Tj"), "application/pdf", limits=limits)
     assert _page_capped(result)
     assert result.quality == Quality.MEDIUM
+
+
+_STEP = 100.0
+
+
+def _spend_after(monkeypatch, target: str, state, real):
+    """Wrap one seam so its first real call advances the pinned clock past the deadline."""
+    calls: list[object] = []
+
+    def wrapper(*args, **kwargs):
+        out = real(*args, **kwargs)
+        calls.append(out)
+        advance_clock(state, _STEP)
+        return out
+
+    monkeypatch.setattr(pdf_pass, target, wrapper)
+    return calls
+
+
+def test_the_deadline_stops_the_stream_sweep_between_streams(monkeypatch):
+    """Kills the mutant dropping the per-stream check: the second stream would be swept."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    swapped = _spend_after(monkeypatch, "_text_from_stream", state, pdf_pass._text_from_stream)
+    result = extract(
+        _make_pdf("(first) Tj", "(second) Tj"),
+        "application/pdf",
+        limits=ExtractLimits(deadline=state["now"] + _STEP / 2),
+    )
+    assert len(swapped) == 1, "the sweep read a stream past the deadline"
+    assert "first" in result.text
+    assert "second" not in result.text
+    assert "pdf_deadline_exceeded" in result.flags
+    assert result.truncated is True
+
+
+def test_the_deadline_stops_one_stream_mid_sweep_keeping_collected_text(monkeypatch):
+    """Kills the mutant checking only between streams: one stream can hold the whole budget."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    swapped = _spend_after(monkeypatch, "_extract_strings", state, pdf_pass._extract_strings)
+    result = extract(
+        _make_pdf("(kept) Tj (dropped) Tj"),
+        "application/pdf",
+        limits=ExtractLimits(deadline=state["now"] + _STEP / 2),
+    )
+    assert swapped == [["kept"]], "the stream was not cut at the deadline"
+    assert "kept" in result.text
+    assert "dropped" not in result.text
+    assert "pdf_deadline_exceeded" in result.flags
+    assert result.truncated is True
+
+
+def test_a_deadline_spent_before_the_sweep_reads_no_stream(monkeypatch):
+    """Kills the mutant checking only after the stream list: entry must stop first."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    reads: list[bytes] = []
+
+    def reading(body: bytes, limits: object, budget: dict[str, int]) -> bytes:
+        reads.append(body)
+        return b""
+
+    monkeypatch.setattr(pdf_pass, "inflate_bounded", reading)
+    result = extract(
+        _make_pdf("(never) Tj"), "application/pdf", limits=ExtractLimits(deadline=state["now"] - 1.0)
+    )
+    assert reads == []
+    assert result.flags.count("pdf_deadline_exceeded") == 1, "the stop was recorded twice"
+    assert result.truncated is True
+
+
+def test_without_a_deadline_every_stream_is_swept_and_nothing_is_flagged():
+    """Quiet direction: no deadline set, no deadline flag, nothing truncated."""
+    result = extract(_make_pdf("(one) Tj", "(two) Tj"), "application/pdf")
+    assert "pdf_deadline_exceeded" not in result.flags
+    assert result.truncated is False
+    assert "one" in result.text and "two" in result.text
+
+
+def test_a_deadline_still_ahead_does_not_stop_the_sweep(monkeypatch):
+    """Quiet boundary: a deadline in the future changes nothing about the sweep."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    result = extract(
+        _make_pdf("(one) Tj", "(two) Tj"),
+        "application/pdf",
+        limits=ExtractLimits(deadline=state["now"] + _STEP),
+    )
+    assert "pdf_deadline_exceeded" not in result.flags
+    assert "one" in result.text and "two" in result.text

@@ -6,7 +6,7 @@ Never returns garbled text as good; below the floor returns empty + low.
 from __future__ import annotations
 
 import io
-import math
+import time
 from itertools import islice
 
 from pdfminer.high_level import extract_pages
@@ -14,6 +14,7 @@ from pdfminer.layout import LAParams, LTChar
 
 from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
+from crawlutron_extract.pdf_tables import reconstruct_tables, tables_to_markdown
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
@@ -50,23 +51,33 @@ _PAGE_CAP_FLAG = "pdf_pages_capped"
 #: Flag emitted when one page's tier-2 character walk hits max_pdf_page_chars.
 _PAGE_CHARS_CAP_FLAG = "pdf_page_chars_capped"
 
+#: Flag emitted when the document deadline stopped the sweep before its bounds did.
+_DEADLINE_FLAG = "pdf_deadline_exceeded"
 
-#: Vertical proximity tolerance (in points) for grouping chars into one row.
-_ROW_Y_TOLERANCE = 3.0
+#: Monotonic clock seam: tests pin it, production reads the real clock.
+_now = time.monotonic
 
-#: Horizontal gap (in points) that starts a new cell within a row.
-#: Must exceed intra-word char spacing (~8-10pt) but stay below column gaps.
-_CELL_X_GAP = 20.0
 
-#: A row needs at least this many cells to be treated as a table row.
-_MIN_TABLE_CELLS = 2
+def _deadline_spent(limits) -> bool:
+    """True once the document's deadline has passed; no deadline never spends."""
+    return limits.deadline is not None and _now() >= limits.deadline
 
-#: Vertical bin (in points) the row index keys on: one tolerance window plus the tolerance.
-_ROW_BIN = _ROW_Y_TOLERANCE * 2
+
+def _note_deadline(flags: list[str]) -> None:
+    """Record the deadline stop once, whichever tier or loop observed it."""
+    if _DEADLINE_FLAG not in flags:
+        flags.append(_DEADLINE_FLAG)
 
 
 def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
-    """Sweep PDF streams for text; returns (pages, truncated)."""
+    """Sweep PDF streams for text; returns (pages, truncated).
+
+    The deadline is checked before the stream list is read and between streams,
+    so a hostile document cannot spend its whole budget inside one sweep.
+    """
+    if _deadline_spent(limits):
+        _note_deadline(flags)
+        return [], True
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
     # Read one past the cap: it distinguishes "exactly at the ceiling" from "over it".
@@ -75,11 +86,17 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
     if truncated:
         flags.append(_PAGE_CAP_FLAG)
     for m in streams[: limits.max_pdf_pages]:
-        body = m.group(1)
-        decompressed = inflate_bounded(body, limits, budget)
+        if _deadline_spent(limits):
+            _note_deadline(flags)
+            return pages, True
+        decompressed = inflate_bounded(m.group(1), limits, budget)
         if decompressed is None:
             continue
-        pages.append(_text_from_stream(decompressed))
+        text, spent = _text_from_stream(decompressed, limits)
+        pages.append(text)
+        if spent:
+            _note_deadline(flags)
+            return pages, True
     return pages, truncated
 
 
@@ -106,12 +123,14 @@ def _try_tier2(
         if tier_degraded:
             flags.append(_TABLE_DEGRADED_FLAG)
         if tier_tables:
-            text = text.rstrip("\n") + "\n\n" + _tables_to_markdown(tier_tables)
+            text = text.rstrip("\n") + "\n\n" + tables_to_markdown(tier_tables)
         tier2_used = True
     elif tier_truncated:
         truncated = True
-        if _PAGE_CAP_FLAG not in flags:
-            flags.append(_PAGE_CAP_FLAG)
+        # The rescue kept no text, but its caps still cut work short: disclose each.
+        for flag in (_PAGE_CAP_FLAG, _DEADLINE_FLAG):
+            if flag in tier_flags and flag not in flags:
+                flags.append(flag)
     return text, quality, flags, truncated, tier2_used
 
 
@@ -136,9 +155,13 @@ def extract_pdf(content: bytes, limits) -> dict:
     # Tier 2: pdfminer.six when tier 1 is below the floor (empty or partial).
     tier2_used = False
     if quality == "low" and not text:
-        text, quality, flags, truncated, tier2_used = _try_tier2(
-            content, limits, text, quality, flags, truncated
-        )
+        if _deadline_spent(limits):
+            _note_deadline(flags)
+            truncated = True
+        else:
+            text, quality, flags, truncated, tier2_used = _try_tier2(
+                content, limits, text, quality, flags, truncated
+            )
 
     if tier2_used:
         flags.append(_TIER2_FLAG)
@@ -264,10 +287,16 @@ def _hex_to_text(raw: bytes) -> str:
         return ""
 
 
-def _text_from_stream(decompressed: str) -> str:
-    """Gather the strings operated on by Tj/TJ/'/" in one stream, with spacing."""
+def _text_from_stream(decompressed: str, limits) -> tuple[str, bool]:
+    """Gather the strings operated on by Tj/TJ/'/" in one stream, with spacing.
+
+    Returns (text, spent): past the deadline the text gathered so far is kept and
+    the sweep stops, so one stream cannot spend the whole document budget.
+    """
     parts: list[str] = []
     for m in match_bounded(_TEXT_OP_RE, decompressed.encode("utf-8", errors="replace"), op="finditer"):
+        if _deadline_spent(limits):
+            return "".join(parts), True
         operand, op = m.group(1), m.group(2)
         strings = _extract_strings(operand)
         if op in (b"'", b'"'):
@@ -275,19 +304,24 @@ def _text_from_stream(decompressed: str) -> str:
         parts.extend(strings)
         if op == b"TJ":
             parts.append(" ")
-    return "".join(parts)
+    return "".join(parts), False
 
 
 def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, bool, bool]:
     """pdfminer.six tier 2: layout-aware text + table reconstruction. Never raises.
 
-    Both dimensions are bounded: max_pdf_pages bounds how many pages are walked
-    and max_pdf_page_chars bounds how far into any one page the walk goes.
+    Both dimensions are bounded (max_pdf_pages, max_pdf_page_chars) and the
+    deadline stops both page walks between pages.
     """
+    deadline_hit = False
+    walked: list[object] = []
     try:
-        walked = list(
-            islice(extract_pages(io.BytesIO(content), laparams=LAParams()), limits.max_pdf_pages + 1)
-        )
+        page_walk = extract_pages(io.BytesIO(content), laparams=LAParams())
+        for candidate in islice(page_walk, limits.max_pdf_pages + 1):
+            if _deadline_spent(limits):
+                deadline_hit = True
+                break
+            walked.append(candidate)
     except Exception:
         return "", "low", [], [], False, False
     pages_truncated = len(walked) > limits.max_pdf_pages
@@ -297,12 +331,15 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
     degraded = False
     chars_capped = False
     for page in pages:
+        if _deadline_spent(limits):
+            deadline_hit = True
+            break
         text, page_tables, page_degraded, page_capped = _tier2_page(page, limits.max_pdf_page_chars)
         page_texts.append(text)
         tables.extend(page_tables)
         degraded = degraded or page_degraded
         chars_capped = chars_capped or page_capped
-    truncated = pages_truncated or chars_capped
+    truncated = pages_truncated or chars_capped or deadline_hit
     assembled: list[str] = []
     text, quality, capped = _assemble(page_texts, limits, assembled, truncated=truncated)
     truncated = truncated or capped
@@ -310,7 +347,11 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
         quality = "low"
     flags = assembled + [
         flag
-        for flag, fired in ((_PAGE_CAP_FLAG, pages_truncated), (_PAGE_CHARS_CAP_FLAG, chars_capped))
+        for flag, fired in (
+            (_PAGE_CAP_FLAG, pages_truncated),
+            (_PAGE_CHARS_CAP_FLAG, chars_capped),
+            (_DEADLINE_FLAG, deadline_hit),
+        )
         if fired
     ]
     return text, quality, flags, tables, degraded, truncated
@@ -323,7 +364,7 @@ def _tier2_page(page, cap: int) -> tuple[str, list, bool, bool]:
     capped = len(chars) > cap
     del chars[cap:]
     text = _chars_to_text(chars)
-    grids, degraded = _reconstruct_tables(chars)
+    grids, degraded = reconstruct_tables(chars)
     return text, grids, degraded, capped
 
 
@@ -355,110 +396,3 @@ def _chars_to_text(chars: list) -> str:
         if any(c.isprintable() or c == "\n" for c in row):
             out.append(row)
     return "\n".join(out)
-
-
-def _row_bin(key: float) -> int:
-    """The y-bin a row key indexes (one tolerance window plus the tolerance)."""
-    return math.floor(key / _ROW_BIN)
-
-
-def _row_matches(y: float, key: float) -> bool:
-    """True when ``y`` falls inside ``key``'s vertical tolerance window."""
-    return abs(key - y) <= _ROW_Y_TOLERANCE
-
-
-def _group_chars_into_rows(chars: list) -> dict[float, list]:
-    """Group (x, y, ch) into rows, first match over the rows that can match.
-
-    Only the char's y-bin and its neighbours hold rows within tolerance, so per
-    char the scan is a handful of rows, never every row: quadratic work dies here.
-    """
-    rows: dict[float, list] = {}
-    index: dict[int, list[float]] = {}
-    first_seen: dict[float, int] = {}
-    for x, y, ch in chars:
-        bin_of = _row_bin(y)
-        candidates: list[float] = []
-        for offset in (-1, 0, 1):
-            for key in index.get(bin_of + offset, ()):
-                if key not in candidates:
-                    candidates.append(key)
-        hits = [key for key in candidates if _row_matches(y, key)]
-        if hits:
-            rows[min(hits, key=lambda hit: first_seen[hit])].append((x, ch))
-            continue
-        rows[y] = [(x, ch)]
-        index.setdefault(bin_of, []).append(y)
-        first_seen[y] = len(first_seen)
-    return rows
-
-
-def _reconstruct_tables(chars: list) -> tuple[list, bool]:
-    """Group chars into rows/cells by y/x proximity; return (grids, degraded).
-
-    degraded is True only when a column-aligned table region cannot form a
-    rectangular grid; ordinary prose never trips it.
-    """
-    rows = _group_chars_into_rows(chars)
-    cell_rows: list[tuple[list[float], list[str]]] = []
-    for y in sorted(rows, reverse=True):
-        row_chars = sorted(rows[y], key=lambda t: t[0])
-        start_xs: list[float] = []
-        texts: list[str] = []
-        cur_x: list[float] = []
-        cur_ch: list[str] = []
-        prev_x: float | None = None
-        for x, ch in row_chars:
-            if prev_x is not None and x - prev_x > _CELL_X_GAP:
-                start_xs.append(cur_x[0])
-                texts.append("".join(cur_ch))
-                cur_x = []
-                cur_ch = []
-            cur_x.append(x)
-            cur_ch.append(ch)
-            prev_x = x
-        if cur_x:
-            start_xs.append(cur_x[0])
-            texts.append("".join(cur_ch))
-        if len(texts) >= _MIN_TABLE_CELLS:
-            cell_rows.append((start_xs, texts))
-    if len(cell_rows) < 2:
-        return [], False
-    # Column count = the width shared by at least two rows (a real table).
-    counts: dict[int, int] = {}
-    for _, texts in cell_rows:
-        counts[len(texts)] = counts.get(len(texts), 0) + 1
-    col_count = max(counts, key=lambda w: (counts[w], -w)) if counts else 0
-    if col_count < 2:
-        return [], False
-    regular = [r for r in cell_rows if len(r[1]) == col_count]
-    if len(regular) < 2:
-        return [], False
-    # Column-aligned when each column's start-x is consistent across rows.
-    aligned = True
-    for j in range(col_count):
-        xs = [r[0][j] for r in regular]
-        if max(xs) - min(xs) > 12.0:
-            aligned = False
-            break
-    if not aligned:
-        return [], True
-    grid = [texts for _, texts in regular]
-    return [grid], False
-
-
-def _tables_to_markdown(tables: list) -> str:
-    """Emit rectangular grids as GFM tables; header row + separator + data rows."""
-    blocks: list[str] = []
-    for grid in tables:
-        if not grid:
-            continue
-        width = len(grid[0])
-        lines = [
-            "| " + " | ".join(grid[0]) + " |",
-            "| " + " | ".join("---" for _ in range(width)) + " |",
-        ]
-        for row in grid[1:]:
-            lines.append("| " + " | ".join(row) + " |")
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)

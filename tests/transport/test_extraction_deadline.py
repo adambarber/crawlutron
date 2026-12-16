@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,9 +18,10 @@ from crawlutron.transport.extraction_offload import (
     EXTRACTION_DEADLINE_FLAG,
     extract_off_loop,
     extract_off_loop_sync,
+    reserve_document_slot,
 )
-from crawlutron_extract import Extraction, Quality
-from tests._clocks import HANG_GUARD_SECONDS
+from crawlutron_extract import Extraction, ExtractLimits, Quality
+from tests._clocks import HANG_GUARD_SECONDS, arrange_clock
 from tests._extract_stubs import fast_parse, stalled_parse
 
 #: A deadline short enough to be crossed by a parse the test is still holding open.
@@ -45,6 +47,18 @@ def _raising_parse(error: BaseException) -> Callable[..., Extraction]:
         raise error
 
     return parse
+
+
+def _recording_parse(monkeypatch) -> dict[str, object]:
+    """Patch extract with a parse that records the kwargs of its one call."""
+    seen: dict[str, object] = {}
+
+    def parse(*args: object, **kwargs: object) -> Extraction:
+        seen.update(kwargs)
+        return Extraction(text="captured", quality=Quality.HIGH)
+
+    monkeypatch.setattr(crawlutron_extract, "extract", parse)
+    return seen
 
 
 async def test_a_parse_past_the_deadline_is_a_flagged_refusal(monkeypatch, release):
@@ -215,3 +229,30 @@ def test_the_slot_is_owned_before_the_parse_body_runs(monkeypatch):
 
     assert seen == [1], "the parse body ran before its worker recorded the slot it owns"
     assert result.flags == []
+
+
+async def test_the_parse_receives_the_slots_deadline(monkeypatch):
+    """Kills the mutant dropping the replace: the parse would then see deadline None."""
+    seen = _recording_parse(monkeypatch)
+    slot = await reserve_document_slot(deadline_seconds=HANG_GUARD_SECONDS)
+    assert slot is not None, "a free gate slot is expected in this test"
+    try:
+        await extract_off_loop(b"%PDF-1.4 x", "application/pdf", slot=slot)
+    finally:
+        slot.release()
+    limits = seen["limits"]
+    assert isinstance(limits, ExtractLimits)
+    assert limits.deadline == slot.deadline, "the parse ran on a different deadline than its slot"
+
+
+def test_the_sync_door_hands_the_reserved_slots_deadline_to_the_parse(monkeypatch):
+    """Kills the same mutant on the sync door: one door is not the whole family."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(offload_mod, "time", SimpleNamespace(monotonic=clock))
+    seen = _recording_parse(monkeypatch)
+    extract_off_loop_sync(b"%PDF-1.4 x", "application/pdf", deadline_seconds=HANG_GUARD_SECONDS)
+    limits = seen["limits"]
+    assert isinstance(limits, ExtractLimits)
+    assert limits.deadline == state["now"] + HANG_GUARD_SECONDS, (
+        "the sync door did not stamp the slot's deadline on the parse"
+    )

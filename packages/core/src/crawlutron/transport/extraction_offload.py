@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Protocol
 
 import crawlutron_extract
@@ -158,6 +159,11 @@ class DocumentSlot:
         """What is left of the budget this slot was admitted under, in seconds."""
         return self._expires - time.monotonic()
 
+    @property
+    def deadline(self) -> float:
+        """The monotonic instant this slot's budget ends: the parse's own deadline."""
+        return self._expires
+
 
 async def reserve_document_slot(
     deadline_seconds: float | None = None, admission_ceiling_seconds: float | None = None
@@ -246,6 +252,18 @@ def _budget_spent() -> Extraction:
     return _admission_refusal()
 
 
+def _parse_inputs(limits: ExtractLimits, slot: DocumentSlot) -> tuple[ExtractLimits, threading.Event] | None:
+    """The parse's inputs: limits stamped with the slot's deadline, and its started event.
+
+    ``None`` when nothing is left of the slot's budget; the slot is released here so
+    the caller only returns the refusal.
+    """
+    if slot.remaining() <= 0:
+        slot.release()
+        return None
+    return replace(limits, deadline=slot.deadline), threading.Event()
+
+
 def _parse_owned(
     payload: bytes,
     content_type: str,
@@ -329,20 +347,18 @@ async def extract_off_loop(
     Without a slot this door reserves its own under ``deadline_seconds``, bounded by
     the caller's ``admission_ceiling_seconds`` when one is held.
     """
-    if slot is not None:
-        remaining = slot.remaining()
-    else:
+    if slot is None:
         timeout, refusal = _bounded_timeout(deadline_seconds)
         if refusal is not None:
             return refusal
         slot = await _reserve_slot_until(time.monotonic() + timeout, admission_ceiling_seconds)
         if slot is None:
             return _admission_refusal()
-        remaining = slot.remaining()
-    if remaining <= 0:
-        slot.release()
+    inputs = _parse_inputs(limits, slot)
+    if inputs is None:
         return _budget_spent()
-    started = threading.Event()
+    limits, started = inputs
+    remaining = slot.remaining()
     loop = asyncio.get_running_loop()
     try:
         submitted = loop.run_in_executor(
@@ -437,10 +453,10 @@ def extract_off_loop_sync(
     if slot is None:
         return _admission_refusal()
     remaining = _remaining(expires)
-    if remaining <= 0:
-        slot.release()
+    inputs = _parse_inputs(limits, slot)
+    if inputs is None:
         return _budget_spent()
-    started = threading.Event()
+    limits, started = inputs
     return _submit_bounded(
         _EXECUTOR,
         lambda: _parse_owned(payload, content_type, url, limits, slot, started, selectors),

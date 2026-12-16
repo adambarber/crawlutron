@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import crawlutron_extract.pdf_pass as pdf_pass
+import crawlutron_extract.pdf_tables as pdf_tables
 from crawlutron_extract import ExtractLimits, Quality, extract
+from tests._clocks import advance_clock, arrange_clock
 
 LIMITS = ExtractLimits()
 
@@ -184,7 +186,7 @@ def _reference_rows(chars: list) -> dict[float, list]:
     rows: dict[float, list] = {}
     for x, y, ch in chars:
         for key in rows:
-            if abs(key - y) <= pdf_pass._ROW_Y_TOLERANCE:
+            if abs(key - y) <= pdf_tables._ROW_Y_TOLERANCE:
                 rows[key].append((x, ch))
                 break
         else:
@@ -206,7 +208,7 @@ def test_row_grouping_matches_first_match_row_semantics():
         (8.0, -10.0, "i"),
         (9.0, -10.0, "j"),  # repeats a key exactly
     ]
-    assert pdf_pass._group_chars_into_rows(chars) == _reference_rows(chars)
+    assert pdf_tables._group_chars_into_rows(chars) == _reference_rows(chars)
 
 
 def test_row_grouping_reads_a_bounded_number_of_rows_per_char(monkeypatch):
@@ -215,18 +217,82 @@ def test_row_grouping_reads_a_bounded_number_of_rows_per_char(monkeypatch):
     The fixture crowds every bin, so the linear door is what bounds the count.
     """
     probes = 0
-    real = pdf_pass._row_matches
+    real = pdf_tables._row_matches
 
     def counting(y: float, key: float) -> bool:
         nonlocal probes
         probes += 1
         return real(y, key)
 
-    monkeypatch.setattr(pdf_pass, "_row_matches", counting)
+    monkeypatch.setattr(pdf_tables, "_row_matches", counting)
     # 37 distinct y values 3.5pt apart: two keys per 6pt bin, every bin crowded.
     chars = [(float(index % 8), round(3.5 * (index % 37), 1), "x") for index in range(400)]
-    rows = pdf_pass._group_chars_into_rows(chars)
-    keys_per_bin = int(pdf_pass._ROW_BIN // pdf_pass._ROW_Y_TOLERANCE)
+    rows = pdf_tables._group_chars_into_rows(chars)
+    keys_per_bin = int(pdf_tables._ROW_BIN // pdf_tables._ROW_Y_TOLERANCE)
     assert len(rows) == 37
     assert probes <= 3 * keys_per_bin * len(chars)
     assert probes > 3 * len(chars)
+
+
+def test_pdf_tier2_is_not_launched_past_the_deadline(monkeypatch):
+    """A spent deadline before the rescue: tier 2 never starts, and the stop is flagged."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    launched: list[tuple[object, ...]] = []
+    pages = iter([object()])
+
+    def launching(*args: object, **kwargs: object) -> object:
+        launched.append(args)
+        return pages
+
+    monkeypatch.setattr(pdf_pass, "extract_pages", launching)
+    result = extract(b"no streams here", "application/pdf", limits=ExtractLimits(deadline=state["now"] - 1.0))
+    assert launched == [], "tier 2 was launched past the deadline"
+    assert "pdf_deadline_exceeded" in result.flags
+    assert result.truncated is True
+
+
+def test_pdf_tier2_page_walk_stops_past_the_deadline(monkeypatch):
+    """The walk stops between pulls: the page after the deadline is never walked."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    pulled: list[int] = []
+
+    def pages_advancing():
+        for index in range(3):
+            pulled.append(index)
+            yield object()
+            advance_clock(state, 100.0)
+
+    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: pages_advancing())
+    result = extract(_blank_pdf(3), "application/pdf", limits=ExtractLimits(deadline=state["now"] + 50.0))
+    assert pulled == [0, 1], "the walk kept pulling pages past the deadline"
+    assert "pdf_deadline_exceeded" in result.flags
+
+
+def test_pdf_tier2_stops_analysing_pages_past_the_deadline(monkeypatch):
+    """The layout pass stops between pages: only the page before the deadline is analysed."""
+    state, clock = arrange_clock()
+    monkeypatch.setattr(pdf_pass, "_now", clock)
+    analysed: list[object] = []
+    real = pdf_pass._tier2_page
+
+    def analysing(page, cap):
+        analysed.append(page)
+        out = real(page, cap)
+        advance_clock(state, 100.0)
+        return out
+
+    monkeypatch.setattr(pdf_pass, "_tier2_page", analysing)
+    monkeypatch.setattr(pdf_pass, "extract_pages", lambda *a, **k: iter([object(), object(), object()]))
+    result = extract(_blank_pdf(3), "application/pdf", limits=ExtractLimits(deadline=state["now"] + 50.0))
+    assert len(analysed) == 1, "a page past the deadline was still analysed"
+    assert "pdf_deadline_exceeded" in result.flags
+    assert result.truncated is True
+
+
+def test_pdf_tier2_without_a_deadline_is_unaffected():
+    """Quiet: no deadline set, no deadline flag on a normal tier-2 rescue."""
+    result = extract(_pdf("jo.pdf"), "application/pdf", limits=LIMITS)
+    assert "pdf_deadline_exceeded" not in result.flags
+    assert "pdf_tier2" in result.flags

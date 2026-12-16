@@ -1538,6 +1538,7 @@ graph LR
     pdf_inflate --> limits
     pdf_pass --> limits
     pdf_pass --> pdf_inflate
+    pdf_pass --> pdf_tables
     pdf_pass --> pdfminer
     pdf_pass --> safe_regex
     schema --> _html_common

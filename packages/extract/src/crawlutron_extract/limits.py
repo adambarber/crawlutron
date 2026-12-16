@@ -72,6 +72,8 @@ class ExtractLimits:
     max_pdf_pages: int = 1000
     max_pdf_page_chars: int = 50_000
     max_pdf_inflated_bytes: int = 10_000_000
+    #: Monotonic instant past which the PDF sweep stops; None means unbounded (a time bound, not a size).
+    deadline: float | None = None
 
 
 def depth_exceeded(open_frames: int, ceiling: int) -> bool:

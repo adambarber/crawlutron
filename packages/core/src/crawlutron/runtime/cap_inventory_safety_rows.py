@@ -404,7 +404,7 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "a page below this printable ratio is treated as scanned, not text",
     ),
     CapRow(
-        "packages/extract/src/crawlutron_extract/pdf_pass.py",
+        "packages/extract/src/crawlutron_extract/pdf_tables.py",
         "_MIN_TABLE_CELLS",
         SAFETY,
         "a table needs at least this many cells to be reported",

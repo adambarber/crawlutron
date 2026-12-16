@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import ast
 import re
-from dataclasses import fields
+from dataclasses import Field, fields
 from pathlib import Path
 
 import crawlutron_extract
@@ -52,13 +52,27 @@ def _table_rows(text: str, heading: str) -> list[tuple[str, ...]] | None:
     return body[1:] if body else body
 
 
+def _size_default(field: Field[object]) -> int | None:
+    """One limit's default: its int when it is a size cap, ``None`` for deadline.
+
+    ``deadline`` holds a monotonic instant, not a size, so it carries no numeric
+    table row; every other field must stay an int.
+    """
+    default = field.default
+    if default is None:
+        assert field.name == "deadline", f"{field.name}: a non-int limit must be the deadline"
+        return None
+    assert isinstance(default, int), f"{field.name}: limit default is not an int"
+    return default
+
+
 def _declared_limits() -> dict[str, int]:
-    """The live ``ExtractLimits`` defaults, keyed by field name."""
+    """The live ``ExtractLimits`` size caps, keyed by field name."""
     declared: dict[str, int] = {}
     for field in fields(ExtractLimits):
-        default = field.default
-        assert isinstance(default, int), f"{field.name}: limit default is not an int"
-        declared[field.name] = default
+        size = _size_default(field)
+        if size is not None:
+            declared[field.name] = size
     return declared
 
 
