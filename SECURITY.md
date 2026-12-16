@@ -85,10 +85,14 @@ It is a powerful SSRF-enabled service that:
   ValueError → 422 at the create door), and the column stores the target only
   encrypted, bound to its watch id by the shared at-rest cipher
   (`packages/core/src/crawlutron/storage/at_rest.py`); a store with no encryption key refuses a webhook
-  registration by name instead of writing it verbatim. A one-time boot pass
-  re-seals pre-encryption rows and seals the plaintext era: a plaintext row
-  injected afterwards is refused as `sealed`, never read. The same cipher
-  binds coordination-cookie rows to their (namespace, host) slot and seals
+  registration by name instead of writing it verbatim, while pre-existing plaintext
+  targets stay readable so an unkeyed deployment keeps delivering until a key is
+  configured and the boot pass seals them. The one-time boot pass re-seals
+  pre-encryption rows and records a seal; any store that finds the seal refuses a
+  plaintext row as `sealed` at its first read, so the refusal does not depend on the
+  process that ran the pass. Deleting the seal marker under encrypted rows does not
+  re-open the era: the pass refuses to re-seal and closes it instead. The same
+  cipher binds coordination-cookie rows to their (namespace, host) slot and seals
   their plaintext era the same way. Secrets reach the webhook receiver in the
   HMAC-signed POST body, never URL params.
 - **S6 — browser-initiated requests are proxy-mediated, route checks are

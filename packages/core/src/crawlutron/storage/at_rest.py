@@ -9,13 +9,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from crawlutron.storage.safe_db import in_txn, txn_read
+from crawlutron.storage.safe_db import in_txn, read_txn_depth, txn_read, txn_write
+
+_logger = logging.getLogger(__name__)
 
 __all__ = [
     "CORRUPT",
@@ -94,11 +98,18 @@ class EraSeal:
         self.active = False
 
     def adopt(self) -> bool:
-        """Whether the seal row already exists; the one read door for the marker."""
+        """Whether the seal row exists; read once, through the door the context allows."""
         if self.active:
             return True
-        with self._lock, txn_read(self._conn, owner="era_seal.adopt"):
-            self.active = self._conn.execute(self._read_sql).fetchone() is not None
+        with self._lock:
+            if self._conn.in_transaction and read_txn_depth() == 0:
+                # A write transaction is already open: its snapshot is the read.
+                with in_txn(self._conn):
+                    row = self._conn.execute(self._read_sql).fetchone()
+            else:
+                with txn_read(self._conn, owner="era_seal.adopt"):
+                    row = self._conn.execute(self._read_sql).fetchone()
+        self.active = row is not None
         return self.active
 
     def record(self) -> bool:
@@ -113,6 +124,49 @@ class EraSeal:
                 return False
             self._conn.execute(self._write_sql, (time.time(),))
             return True
+
+    def refuse_missing_marker(self) -> None:
+        """Close the era when encrypted rows exist with no seal: the marker was removed."""
+        self.active = True
+        _logger.warning("era_seal_missing_under_encrypted_rows: refusing to re-seal the plaintext era")
+
+    def migrate[Row, Candidate](
+        self,
+        *,
+        scan_sql: str,
+        scan_owner: str,
+        classify: Callable[[Row], tuple[Candidate | None, bool]],
+        rewrite: Callable[[sqlite3.Connection, Candidate], None],
+    ) -> int:
+        """The one seal pass: scan, refuse on encrypted evidence, re-seal, record.
+
+        ``classify`` maps one row to (what to re-seal, whether it is already an
+        authenticated frame); a removed marker closes the era instead of re-sealing.
+        """
+        if self.adopt():
+            return 0
+        with self._lock:
+            with txn_read(self._conn, owner=scan_owner):
+                rows = self._conn.execute(scan_sql).fetchall()
+            candidates: list[Candidate] = []
+            encrypted = False
+            for row in rows:
+                candidate, sealed = classify(row)
+                if candidate is not None:
+                    candidates.append(candidate)
+                encrypted = encrypted or sealed
+            if encrypted:
+                self.refuse_missing_marker()
+                return 0
+            migrated = 0
+            with txn_write(self._conn, owner="era_seal.migrate"):
+                if not self.record():
+                    return 0
+                for candidate in candidates:
+                    rewrite(self._conn, candidate)
+                    migrated += 1
+            self.active = True
+        return migrated
 
 
 class SecretBox:

@@ -7,7 +7,8 @@ projection stays redacted; the one-time seal retires the plaintext era.
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Generator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -118,12 +119,9 @@ def test_a_plaintext_row_from_the_old_code_reads_then_is_sealed(tmp_path: Path) 
 def test_the_seal_persists_across_store_instances(tmp_path: Path) -> None:
     """The stored seal keeps the pass one-shot: a fresh process migrates nothing and refuses plaintext."""
     path = tmp_path / "watches.db"
-    with closing(WatchStore(path, encryption_key=KEY)) as store:
-        watch_id = _poll_watch(store)
-        assert store.migrate_plaintext_webhooks() == 0
-    _plant(path, watch_id, TARGET)
+    watch_id = _sealed_with_planted_target(path)
 
-    with closing(WatchStore(path, encryption_key=KEY)) as reopened:
+    with _reopened(path) as reopened:
         assert reopened.migrate_plaintext_webhooks() == 0, "a sealed store must not re-run the pass"
         assert _state(reopened, watch_id).webhook_url is None
         assert reopened.last_read_rejection == "sealed"
@@ -150,3 +148,55 @@ def test_a_transplanted_target_is_refused_on_its_new_row(tmp_path: Path) -> None
         assert _state(store, second.watch_id).webhook_url is None
         assert store.last_read_rejection == "tampered"
         assert _state(store, first.watch_id).webhook_url == TARGET
+
+
+def _sealed_watch_store(path: Path) -> str:
+    """A store that has run its seal, plus one poll-only row to plant on."""
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        watch_id = _poll_watch(store)
+        assert store.migrate_plaintext_webhooks() == 0
+    return watch_id
+
+
+def _sealed_with_planted_target(path: Path) -> str:
+    """The sealed store on disk, plus one plaintext target injected behind its back."""
+    watch_id = _sealed_watch_store(path)
+    _plant(path, watch_id, TARGET)
+    return watch_id
+
+
+@contextmanager
+def _reopened(path: Path) -> Generator[WatchStore, None, None]:
+    """A second store over the same database, as a fresh process would build it."""
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        yield store
+
+
+def test_a_fresh_store_refuses_an_injected_target_once_a_seal_exists(tmp_path: Path) -> None:
+    """F1: the seal is adopted from the store, not only remembered by the process that wrote it."""
+    path = tmp_path / "watches.db"
+    _sealed_with_planted_target(path)
+
+    with _reopened(path) as fresh:
+        assert fresh.list_watches()[0].webhook_url is None
+        assert fresh.last_read_rejection == "sealed"
+
+
+def test_a_deleted_seal_never_re_admits_a_planted_target(tmp_path: Path) -> None:
+    """F2: the marker's absence under encrypted rows closes the era, never re-opens it."""
+    path = tmp_path / "watches.db"
+    with closing(WatchStore(path, encryption_key=KEY)) as store:
+        _create(store, url="https://example.com/live")
+        planted = _create(store, url="https://example.com/planted")
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DELETE FROM watch_seal")
+        conn.execute("UPDATE watches SET webhook_url = ? WHERE watch_id = ?", (TARGET, planted.watch_id))
+        conn.commit()
+
+    with closing(WatchStore(path, encryption_key=KEY)) as reopened:
+        assert reopened.migrate_plaintext_webhooks() == 0, (
+            "a missing seal under encrypted rows must not re-seal"
+        )
+
+        assert _state(reopened, planted.watch_id).webhook_url is None
+        assert reopened.last_read_rejection == "sealed"

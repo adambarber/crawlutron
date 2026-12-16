@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+from functools import partial
 
 from crawlutron.storage.at_rest import (
     CORRUPT,
@@ -20,7 +21,7 @@ from crawlutron.storage.at_rest import (
     SecretBox,
     context_aad,
 )
-from crawlutron.storage.safe_db import txn_read, txn_write
+from crawlutron.storage.safe_db import in_txn
 
 __all__ = ["WebhookTargetRefused", "WebhookTargetVault"]
 
@@ -61,6 +62,13 @@ class WebhookTargetVault:
         """The row's own identity, authenticated: a target moved to another watch fails the MAC."""
         return context_aad("watches.webhook_url", watch_id)
 
+    def _withheld_by_seal(self, watch_id: str) -> bool:
+        """Whether the seal withholds one target; the reason is noted when it does."""
+        if not (self._seal.active or self._seal.adopt()):
+            return False
+        self._note(watch_id, SEALED)
+        return True
+
     def _note(self, watch_id: str, reason: str, *, withheld: bool = True) -> None:
         """Name one target's read outcome; a withheld value also warns once per store."""
         self.last_read_rejection = reason
@@ -93,8 +101,7 @@ class WebhookTargetVault:
         if text.lstrip().startswith(("http://", "https://")):
             # A pre-encryption row holds the admitted URL itself: usable only while
             # the plaintext era is still open.
-            if self._seal.active:
-                self._note(watch_id, SEALED)
+            if self._withheld_by_seal(watch_id):
                 return None
             self._note(watch_id, LEGACY, withheld=False)
             return text
@@ -108,8 +115,7 @@ class WebhookTargetVault:
             return None
         if opened.reason is not None:
             # A frame from before the context binding: one more pre-seal shape.
-            if self._seal.active:
-                self._note(watch_id, SEALED)
+            if self._withheld_by_seal(watch_id):
                 return None
             self._note(watch_id, opened.reason, withheld=False)
         return opened.value
@@ -117,29 +123,33 @@ class WebhookTargetVault:
     def migrate(self) -> int:
         """Encrypt every plaintext target once, then record the seal; returns how many were rewritten.
 
-        Run at boot, never on a read: the read path must not write. A store that already
-        carries the seal adopts it and rewrites nothing, so an injected target stays refused.
+        A boot-only pass: the read path never writes.
         """
         box = self._box
-        if box is None or self._seal.adopt():
+        if box is None:
             return 0
-        with self._lock:
-            with txn_read(self._conn, owner="watch_webhook_vault.scan"):
-                rows = self._conn.execute(
-                    "SELECT watch_id, webhook_url FROM watches WHERE webhook_url IS NOT NULL"
-                ).fetchall()
-            migrated = 0
-            with txn_write(self._conn, owner="watch_webhook_vault.migrate"):
-                if not self._seal.record():
-                    return 0
-                for watch_id, webhook_url in rows:
-                    stored = str(webhook_url)
-                    if not stored.lstrip().startswith(("http://", "https://")):
-                        continue
-                    sealed = box.seal(stored, aad=self._webhook_aad(str(watch_id)))
-                    self._conn.execute(
-                        "UPDATE watches SET webhook_url = ? WHERE watch_id = ?", (sealed, str(watch_id))
-                    )
-                    migrated += 1
-            self._seal.active = True
-        return migrated
+        return self._seal.migrate(
+            scan_sql="SELECT watch_id, webhook_url FROM watches WHERE webhook_url IS NOT NULL",
+            scan_owner="watch_webhook_vault.scan",
+            classify=partial(self._pre_seal_target, box),
+            rewrite=partial(self._rewrite_pre_seal_target, box),
+        )
+
+    def _pre_seal_target(
+        self, box: SecretBox, row: tuple[object, ...]
+    ) -> tuple[tuple[str, str] | None, bool]:
+        """One scanned target: what the pass must re-seal, and whether it is already sealed."""
+        watch_id, webhook_url = str(row[0]), str(row[1])
+        if webhook_url.lstrip().startswith(("http://", "https://")):
+            return (watch_id, webhook_url), False
+        opened = box.unseal(webhook_url, aad=self._webhook_aad(watch_id))
+        return None, opened.value is not None and opened.reason is None
+
+    def _rewrite_pre_seal_target(
+        self, box: SecretBox, conn: sqlite3.Connection, candidate: tuple[str, str]
+    ) -> None:
+        """Re-seal one target inside the pass's write transaction."""
+        watch_id, stored = candidate
+        sealed = box.seal(stored, aad=self._webhook_aad(watch_id))
+        with in_txn(conn):
+            conn.execute("UPDATE watches SET webhook_url = ? WHERE watch_id = ?", (sealed, watch_id))

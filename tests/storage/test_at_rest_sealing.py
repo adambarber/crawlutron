@@ -132,3 +132,66 @@ def test_a_pre_binding_frame_reads_once_and_is_then_sealed(tmp_path: Path) -> No
         assert reader.migrate_legacy_slots() == 0, "a sealed store must not re-run the pass"
         assert reader.load("", "example.com") == {}
         assert reader.last_read_rejection == "sealed"
+
+
+def _sealed_database(path: Path) -> None:
+    """A store that has run its seal, so the marker exists on disk."""
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as store:
+        assert store.migrate_legacy_slots() == 0
+
+
+def _sealed_with_planted_row(path: Path) -> None:
+    """The sealed store on disk, plus one plaintext row injected behind its back."""
+    _sealed_database(path)
+    _plant(path, "", "example.com", '{"session": "INJECTED"}')
+
+
+def test_a_fresh_store_refuses_an_injected_row_once_a_seal_exists(tmp_path: Path) -> None:
+    """F1: the seal is adopted from the store, not only remembered by the process that wrote it."""
+    path = tmp_path / "cookies.db"
+    _sealed_with_planted_row(path)
+
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as fresh:
+        assert fresh.load("", "example.com") == {}
+        assert fresh.last_read_rejection == "sealed"
+
+
+def test_a_fresh_store_does_not_merge_an_injected_row(tmp_path: Path) -> None:
+    """F1: the write path adopts the seal inside its own transaction."""
+    path = tmp_path / "cookies.db"
+    _sealed_with_planted_row(path)
+
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as fresh:
+        fresh.merge("", "example.com", {"theme": "dark"})
+
+        assert fresh.load("", "example.com") == {"theme": "dark"}
+
+
+def test_a_fresh_store_keeps_has_cookies_quiet_for_an_injected_row(tmp_path: Path) -> None:
+    """F1: the read-transaction context adopts the seal inside its snapshot."""
+    path = tmp_path / "cookies.db"
+    _sealed_with_planted_row(path)
+
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as fresh:
+        assert fresh.has_cookies() is False
+
+
+def test_a_deleted_seal_never_re_admits_a_planted_row(tmp_path: Path) -> None:
+    """F2: the marker's absence under encrypted rows closes the era, never re-opens it."""
+    path = tmp_path / "cookies.db"
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as store:
+        store.merge("tenant-live", "example.com", {"session": "LIVE"})
+        store.merge("tenant-planted", "example.com", {"session": "LIVE"})
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("DELETE FROM cookie_seal")
+        conn.execute(
+            "UPDATE coordination_cookies SET payload = ? WHERE namespace = ?",
+            ('{"session": "INJECTED"}', "tenant-planted"),
+        )
+        conn.commit()
+
+    with closing(SharedCookieStore(path, encryption_key=KEY)) as reopened:
+        assert reopened.migrate_legacy_slots() == 0, "a missing seal under encrypted rows must not re-seal"
+
+        assert reopened.load("tenant-planted", "example.com") == {}
+        assert reopened.last_read_rejection == "sealed"

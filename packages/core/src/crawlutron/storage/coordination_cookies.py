@@ -7,8 +7,10 @@ Payloads encrypt at rest with a configured key; without one, writes refuse to pe
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
@@ -129,6 +131,14 @@ class SharedCookieStore(CoordinationStore):
                 _logger.warning("cookie persistence refused: %s", refusal)
             return None
 
+    def _sealed_out(self, note: bool) -> bool:
+        """Whether the seal withholds this row; the reason is noted when it does."""
+        if not (self._seal.active or self._seal.adopt()):
+            return False
+        if note:
+            self._note_rejection(SEALED)
+        return True
+
     def _note_rejection(self, reason: str) -> None:
         """Count one refused read and name it; a silent ``{}`` is what hid a rotation."""
         self.rejected_reads[reason] += 1
@@ -141,9 +151,7 @@ class SharedCookieStore(CoordinationStore):
             if note:
                 self._note_rejection(CORRUPT)
             return {}
-        if self._seal.active:
-            if note:
-                self._note_rejection(SEALED)
+        if self._sealed_out(note):
             return {}
         if note:
             self._note_rejection(LEGACY)
@@ -168,14 +176,11 @@ class SharedCookieStore(CoordinationStore):
             if note:
                 self._note_rejection(opened.reason or CORRUPT)
             return {}
-        if opened.reason is not None:
+        if opened.reason is not None and self._sealed_out(note):
             # A frame from before the context binding: one more pre-seal shape.
-            if self._seal.active:
-                if note:
-                    self._note_rejection(SEALED)
-                return {}
-            if note:
-                self._note_rejection(opened.reason)
+            return {}
+        if opened.reason is not None and note:
+            self._note_rejection(opened.reason)
         parsed = _parse_cookie_map(opened.value)
         if parsed is None:
             if note:
@@ -198,32 +203,40 @@ class SharedCookieStore(CoordinationStore):
     def migrate_legacy_slots(self) -> int:
         """Re-seal every pre-seal slot once, then record the seal; returns how many were rewritten.
 
-        Run at boot, never on a read: the read path must not write. A store that already
-        carries the seal adopts it and rewrites nothing, so an injected row stays refused.
+        Run at boot, never on a read: the read path must not write.
         """
-        if self._box is None or self._seal.adopt():
+        box = self._box
+        if box is None:
             return 0
-        with self._lock:
-            with txn_read(self._conn, owner="coordination_cookies.legacy_scan"):
-                rows = self._conn.execute(
-                    "SELECT namespace, host, payload FROM coordination_cookies"
-                ).fetchall()
-            migrated = 0
-            with txn_write(self._conn, owner="coordination_cookies.legacy_migrate"):
-                if not self._seal.record():
-                    return 0
-                for namespace, host, payload in rows:
-                    slot, slot_host = str(namespace), str(host)
-                    contents = self._pre_seal_contents(slot, slot_host, str(payload))
-                    if contents is None:
-                        continue
-                    frame = self._encrypt_slot(contents, aad=self._slot_aad(slot, slot_host))
-                    if frame is None:
-                        continue
-                    self._upsert_slot(slot, slot_host, frame, time.time())
-                    migrated += 1
-            self._seal.active = True
-        return migrated
+        return self._seal.migrate(
+            scan_sql="SELECT namespace, host, payload FROM coordination_cookies",
+            scan_owner="coordination_cookies.legacy_scan",
+            classify=partial(self._pre_seal_row, box),
+            rewrite=self._rewrite_pre_seal_slot,
+        )
+
+    def _pre_seal_row(
+        self, box: SecretBox, row: tuple[object, ...]
+    ) -> tuple[tuple[str, str, dict[str, str]] | None, bool]:
+        """One scanned slot: what the pass must re-seal, and whether it is already sealed."""
+        namespace, host, payload = row
+        slot, slot_host = str(namespace), str(host)
+        contents = self._pre_seal_contents(slot, slot_host, str(payload))
+        if contents is not None:
+            return (slot, slot_host, contents), False
+        if str(payload).lstrip().startswith("{"):
+            return None, False
+        opened = box.unseal(str(payload), aad=self._slot_aad(slot, slot_host))
+        return None, opened.value is not None and opened.reason is None
+
+    def _rewrite_pre_seal_slot(
+        self, _conn: sqlite3.Connection, candidate: tuple[str, str, dict[str, str]]
+    ) -> None:
+        """Re-seal one slot inside the pass's write transaction; a refused key re-seals nothing."""
+        slot, slot_host, contents = candidate
+        frame = self._encrypt_slot(contents, aad=self._slot_aad(slot, slot_host))
+        if frame is not None:
+            self._upsert_slot(slot, slot_host, frame, time.time())
 
     def load(self, namespace: str, host: str) -> dict[str, str]:
         """Return the cookies for one slot under self._lock.
