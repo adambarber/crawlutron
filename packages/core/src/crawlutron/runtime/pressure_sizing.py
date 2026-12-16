@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable
@@ -264,52 +265,42 @@ def _seam_signal() -> Signal:
     """A fresh Signal for one kernel gate: edge-triggered, cross-thread safe."""
 
     class _FutureSignal:
-        """Each ``wait`` allocates a fresh future, so no waiter inherits another's
-        wake; a ``set`` with no parked waiter is remembered, because the park loop
-        re-decides only after waking and PARK re-checks under the stale bound.
+        """Each ``wait`` owns a thread-safe future, so every waiter wakes on its
+        own loop; a ``set`` with no parked waiter is remembered, because the park
+        loop re-decides only after waking and PARK re-checks under the stale bound.
         """
 
         def __init__(self) -> None:
-            self._waiters: list[asyncio.Future[bool]] = []
+            self._waiters: list[concurrent.futures.Future[bool]] = []
             self._lock = threading.Lock()
-            self._loop: asyncio.AbstractEventLoop | None = None
-            self._pending = False
+            self._latched = False
 
         async def wait(self, timeout: float | None = None) -> bool:
-            loop = asyncio.get_running_loop()
+            waiter: concurrent.futures.Future[bool] = concurrent.futures.Future()
             with self._lock:
-                if self._pending:
-                    self._pending = False
+                if self._latched:
+                    self._latched = False
                     return True
-                fut: asyncio.Future[bool] = loop.create_future()
-                self._loop = loop
-                self._waiters.append(fut)
+                self._waiters.append(waiter)
             try:
-                return await asyncio.wait_for(fut, timeout)
+                return await asyncio.wait_for(asyncio.wrap_future(waiter), timeout)
             except TimeoutError:
                 return False
             finally:
                 with self._lock:
-                    if fut in self._waiters:
-                        self._waiters.remove(fut)
+                    if waiter in self._waiters:
+                        self._waiters.remove(waiter)
 
         def set(self) -> None:
             with self._lock:
-                loop = self._loop
                 waiters = self._waiters[:]
                 self._waiters.clear()
                 if not waiters:
-                    self._pending = True
+                    self._latched = True
                     return
-            if loop is None:
-                return  # no waiter has ever waited: nothing to wake
             for fut in waiters:
-                loop.call_soon_threadsafe(self._wake, fut)
-
-        def _wake(self, fut: asyncio.Future[bool]) -> None:
-            """Resolve one parked waiter; tolerant of a concurrent timeout/cancel."""
-            if not fut.done():
-                fut.set_result(True)
+                if fut.set_running_or_notify_cancel():
+                    fut.set_result(True)
 
         def clear(self) -> None:
             """No-op: an edge-triggered signal has no level latch to clear."""
