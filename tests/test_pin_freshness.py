@@ -127,11 +127,33 @@ def _fake_peel(**shas: str) -> Callable[[str, str], str | None]:
     return lambda name, version: shas.get(name)
 
 
-def test_bump_rewrites_registry_and_every_site(bump_tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    errors = pv.bump(
-        _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0"}),
-        _fake_peel(**{"owner/stale": _NEW_SHA}),
+_STALE_LATEST = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+
+
+def _bump(*, peel=None, latest=None, **kwargs):
+    peel_map = {"owner/stale": _NEW_SHA} if peel is None else peel
+    latest_map = _STALE_LATEST if latest is None else latest
+    return pv.bump(_fake_latest(**latest_map), _fake_peel(**peel_map), **kwargs)
+
+
+def _add_waiver(tree: Path, waiver: str) -> None:
+    registry = tree / ".github" / "versions.toml"
+    registry.write_text(
+        registry.read_text(encoding="utf-8").replace(
+            "[outdated_waivers]\n", f"[outdated_waivers]\n{waiver}\n"
+        ),
+        encoding="utf-8",
     )
+
+
+def _snapshot(tree: Path) -> tuple[Path, Path, str, str]:
+    registry = tree / ".github" / "versions.toml"
+    ci = tree / ".github" / "workflows" / "ci.yml"
+    return registry, ci, registry.read_text(encoding="utf-8"), ci.read_text(encoding="utf-8")
+
+
+def test_bump_rewrites_registry_and_every_site(bump_tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    errors = _bump()
     assert errors == []
     assert pv.load_registry()["owner/stale"] == ("1.1.0", _NEW_SHA)
     assert pv.load_registry()["owner/current"] == ("2.0.0", _SHA_B)
@@ -144,20 +166,14 @@ def test_bump_rewrites_registry_and_every_site(bump_tree: Path, capsys: pytest.C
 
 
 def test_bump_self_verifies_after_writing(bump_tree: Path) -> None:
-    latest = _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0"})
-    assert pv.bump(latest, _fake_peel(**{"owner/stale": _NEW_SHA})) == []
+    latest = _fake_latest(**_STALE_LATEST)
+    assert _bump() == []
     assert pv.verify_pins() == []
     assert pv.outdated_pins(latest) == []
 
 
 def test_bump_leaves_waived_dependency_untouched(bump_tree: Path) -> None:
-    registry = bump_tree / ".github" / "versions.toml"
-    registry.write_text(
-        registry.read_text(encoding="utf-8").replace(
-            "[outdated_waivers]\n", '[outdated_waivers]\n"owner/stale" = "hold"\n'
-        ),
-        encoding="utf-8",
-    )
+    _add_waiver(bump_tree, '"owner/stale" = "hold"')
     latest = _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.1.0"})
     assert pv.bump(latest, _fake_peel(**{"owner/current": _NEW_SHA_C})) == []
     assert pv.load_registry()["owner/stale"] == ("1.0.0", _SHA_A)
@@ -167,46 +183,25 @@ def test_bump_leaves_waived_dependency_untouched(bump_tree: Path) -> None:
 
 
 def test_failed_peel_aborts_without_any_write(bump_tree: Path) -> None:
-    registry = bump_tree / ".github" / "versions.toml"
-    ci = bump_tree / ".github" / "workflows" / "ci.yml"
-    before_registry = registry.read_text(encoding="utf-8")
-    before_ci = ci.read_text(encoding="utf-8")
-    errors = pv.bump(_fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0"}), _fake_peel())
+    registry, ci, before_registry, before_ci = _snapshot(bump_tree)
+    errors = _bump(peel={})
     assert any("cannot peel" in error for error in errors)
     assert registry.read_text(encoding="utf-8") == before_registry
     assert ci.read_text(encoding="utf-8") == before_ci
 
 
 def test_unregistered_waiver_errors_without_writes(bump_tree: Path) -> None:
+    _add_waiver(bump_tree, '"owner/ghost" = "why"')
     registry = bump_tree / ".github" / "versions.toml"
-    registry.write_text(
-        registry.read_text(encoding="utf-8").replace(
-            "[outdated_waivers]\n", '[outdated_waivers]\n"owner/ghost" = "why"\n'
-        ),
-        encoding="utf-8",
-    )
     before = registry.read_text(encoding="utf-8")
-    errors = pv.bump(
-        _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0"}),
-        _fake_peel(**{"owner/stale": _NEW_SHA}),
-    )
+    errors = _bump()
     assert any("unregistered waiver" in error for error in errors)
     assert registry.read_text(encoding="utf-8") == before
 
 
 def test_dry_run_mutates_nothing(bump_tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    registry = bump_tree / ".github" / "versions.toml"
-    ci = bump_tree / ".github" / "workflows" / "ci.yml"
-    before_registry = registry.read_text(encoding="utf-8")
-    before_ci = ci.read_text(encoding="utf-8")
-    assert (
-        pv.bump(
-            _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0"}),
-            _fake_peel(**{"owner/stale": _NEW_SHA}),
-            dry_run=True,
-        )
-        == []
-    )
+    registry, ci, before_registry, before_ci = _snapshot(bump_tree)
+    assert _bump(dry_run=True) == []
     assert registry.read_text(encoding="utf-8") == before_registry
     assert ci.read_text(encoding="utf-8") == before_ci
     assert "1.1.0" in capsys.readouterr().out

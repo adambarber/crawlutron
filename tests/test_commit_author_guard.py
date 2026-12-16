@@ -151,10 +151,8 @@ def test_an_owner_authored_breaking_feat_still_reaches_the_schema_law(
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", OWNER_EMAIL)
     monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
     monkeypatch.setattr(git_files, "REPO_ROOT", root)
-    message = tmp_path / "COMMIT_EDITMSG"
-    message.write_text("feat(policy)!: drop the wire version\n\nCloses #1898\n", encoding="utf-8")
-    assert gate.main([str(message)]) == expected
-    err = capsys.readouterr().err
+    code, err = _judge(tmp_path, capsys, "feat(policy)!: drop the wire version\n\nCloses #1898\n")
+    assert code == expected
     if marker:
         assert marker in err
     else:
@@ -240,12 +238,17 @@ def test_an_unparseable_message_is_refused_not_assumed_clean(
 ) -> None:
     """A git that cannot parse trailers leaves the law unknown, which is a refusal."""
     monkeypatch.setattr(gate, "run_git", lambda *args, **kwargs: None)
-    message = tmp_path / "COMMIT_EDITMSG"
-    message.write_text(CITED + "\nCo-authored-by: Gate Probe <gate@example.invalid>\n", encoding="utf-8")
-    assert gate.main([str(message)]) == 1
-    err = capsys.readouterr().err
+    code, err = _judge(tmp_path, capsys, CITED + "\nCo-authored-by: Gate Probe <gate@example.invalid>\n")
+    assert code == 1
     assert "cannot be judged" in err
     assert "CO-AUTHOR TRAILER LAW" not in err
+
+
+def _judge(tmp_path: Path, capsys, text: str) -> tuple[int, str]:
+    message = tmp_path / "COMMIT_EDITMSG"
+    message.write_text(text, encoding="utf-8")
+    code = gate.main([str(message)])
+    return code, capsys.readouterr().err
 
 
 def _probe_cases() -> list[tuple[str, int]]:
@@ -274,10 +277,8 @@ def test_the_author_law_matches_the_probe_domains_exactly(
     root = _repository(tmp_path, email)
     monkeypatch.delenv("GIT_AUTHOR_EMAIL", raising=False)
     monkeypatch.setattr(git_files, "REPO_ROOT", root)
-    message = tmp_path / "COMMIT_EDITMSG"
-    message.write_text(CITED, encoding="utf-8")
-    assert gate.main([str(message)]) == expected
-    err = capsys.readouterr().err
+    code, err = _judge(tmp_path, capsys, CITED)
+    assert code == expected
     if expected:
         assert "PROBE-AUTHOR LAW" in err
     else:
@@ -298,10 +299,8 @@ def test_an_unreadable_identity_is_refused_not_assumed(
 ) -> None:
     monkeypatch.delenv("GIT_AUTHOR_EMAIL", raising=False)
     monkeypatch.setattr(gate, "run_git", lambda *args, **kwargs: answer)
-    message = tmp_path / "COMMIT_EDITMSG"
-    message.write_text(CITED, encoding="utf-8")
-    assert gate.main([str(message)]) == 1
-    err = capsys.readouterr().err
+    code, err = _judge(tmp_path, capsys, CITED)
+    assert code == 1
     assert "cannot be judged" in err
     assert "PROBE-AUTHOR LAW" not in err
 
@@ -323,7 +322,6 @@ def test_a_whitespace_padded_probe_author_is_refused(
     drop the ``.strip()`` in ``_probe_domain`` and these rows admit the probe.
     """
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", email)
-    message = tmp_path / "COMMIT_EDITMSG"
-    message.write_text(CITED, encoding="utf-8")
-    assert gate.main([str(message)]) == 1
-    assert "PROBE-AUTHOR LAW" in capsys.readouterr().err
+    code, err = _judge(tmp_path, capsys, CITED)
+    assert code == 1
+    assert "PROBE-AUTHOR LAW" in err
