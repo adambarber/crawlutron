@@ -88,6 +88,21 @@ def _with_door_marker(job: Job, marker: str) -> Job:
     )
 
 
+def _with_coverage_step_change(predicate, changes) -> Job:
+    coverage = workflow("ci").jobs["coverage"]
+    return coverage.model_copy(
+        update={
+            "steps": tuple(
+                step.model_copy(update=changes) if predicate(step) else step for step in coverage.steps
+            )
+        }
+    )
+
+
+def _rule_messages(broken: Job) -> list[str]:
+    return [finding.message for finding in ci_real_pbkdf2_door(workflow("ci"), broken)]
+
+
 @pytest.mark.parametrize("key", _PRODUCER_KEYS)
 def test_a_job_level_if_on_either_test_producer_is_named(key: str) -> None:
     """Both producers run on every event; a job-level if is refused by the job's own name."""
@@ -122,54 +137,33 @@ def test_a_wrong_door_marker_on_either_producer_is_named(key: str) -> None:
 
 def test_an_unnamed_coverage_step_gated_on_changes_is_named_by_the_changes_clause() -> None:
     """The changes-filter clause must bite on its own: no exact-guard entry, only a changes guard."""
-    coverage = workflow("ci").jobs["coverage"]
-    broken = coverage.model_copy(
-        update={
-            "steps": tuple(
-                step.model_copy(update={"if_": "${{ always() && needs.changes.outputs.image == 'true' }}"})
-                if step.name == "Combine coverage data"
-                else step
-                for step in coverage.steps
-            )
-        }
+    broken = _with_coverage_step_change(
+        lambda step: step.name == "Combine coverage data",
+        {"if_": "${{ always() && needs.changes.outputs.image == 'true' }}"},
     )
-    messages = [finding.message for finding in ci_real_pbkdf2_door(workflow("ci"), broken)]
+    messages = _rule_messages(broken)
     assert any("gates measured data on a changes filter" in message for message in messages), messages
     assert not any("must carry exactly if:" in message for message in messages), messages
 
 
 def test_a_changes_free_wrong_guard_is_named_by_the_exact_guard_clause() -> None:
     """The exact-guard clause must bite on its own, not only behind the changes clause."""
-    coverage = workflow("ci").jobs["coverage"]
-    broken = coverage.model_copy(
-        update={
-            "steps": tuple(
-                step.model_copy(update={"if_": "${{ always() }}"})
-                if step.name and str(step.name).startswith("Download real-pbkdf2")
-                else step
-                for step in coverage.steps
-            )
-        }
+    broken = _with_coverage_step_change(
+        lambda step: step.name and str(step.name).startswith("Download real-pbkdf2"),
+        {"if_": "${{ always() }}"},
     )
-    messages = [finding.message for finding in ci_real_pbkdf2_door(workflow("ci"), broken)]
+    messages = _rule_messages(broken)
     assert any("must carry exactly if:" in message for message in messages), messages
     assert not any("changes filter" in message for message in messages), messages
 
 
 def test_the_test_browser_codecov_upload_keeps_its_skip_guard() -> None:
     """The test-browser upload is a producer consumer too: !cancelled() alone is refused."""
-    coverage = workflow("ci").jobs["coverage"]
-    broken = coverage.model_copy(
-        update={
-            "steps": tuple(
-                step.model_copy(update={"if_": "${{ !cancelled() }}"})
-                if step.name and str(step.name).startswith("Upload test-browser")
-                else step
-                for step in coverage.steps
-            )
-        }
+    broken = _with_coverage_step_change(
+        lambda step: step.name and str(step.name).startswith("Upload test-browser"),
+        {"if_": "${{ !cancelled() }}"},
     )
-    messages = [finding.message for finding in ci_real_pbkdf2_door(workflow("ci"), broken)]
+    messages = _rule_messages(broken)
     assert any(
         "Upload test-browser" in message and "must carry exactly if:" in message for message in messages
     ), messages

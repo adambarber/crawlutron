@@ -227,83 +227,34 @@ jobs:
       - uses: $/.github/actions/run-tests
 """
 
-RAW_PYTEST_WORKFLOW = """
+
+def _probe_workflow(job_name: str, run: str) -> str:
+    """A one-job probe workflow that checks out shallowly and runs ``run``."""
+    return f"""
 name: probe
 on: push
 jobs:
-  raw-pytest:
+  {job_name}:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - run: .venv/bin/python -m pytest -q
+      - run: {run}
 """
 
-SHALLOW_NON_TEST_WORKFLOW = """
-name: probe
-on: push
-jobs:
-  shallow-lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - run: .venv/bin/ruff check .
-"""
 
-HOOK_ALIAS_WORKFLOW = """
-name: probe
-on: push
-jobs:
-  hook-alias:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - run: .venv/bin/pre-commit run battery --all-files
-"""
+RAW_PYTEST_WORKFLOW = _probe_workflow("raw-pytest", ".venv/bin/python -m pytest -q")
 
-MAKE_TARGET_WORKFLOW = """
-name: probe
-on: push
-jobs:
-  make-target:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - run: make test
-"""
+SHALLOW_NON_TEST_WORKFLOW = _probe_workflow("shallow-lint", ".venv/bin/ruff check .")
 
-BARE_PRECOMMIT_WORKFLOW = """
-name: probe
-on: push
-jobs:
-  bare-precommit:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - run: .venv/bin/pre-commit run --all-files
-"""
+HOOK_ALIAS_WORKFLOW = _probe_workflow("hook-alias", ".venv/bin/pre-commit run battery --all-files")
 
-MAKE_LINT_WORKFLOW = """
-name: probe
-on: push
-jobs:
-  make-lint:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - run: make lint
-"""
+MAKE_TARGET_WORKFLOW = _probe_workflow("make-target", "make test")
+
+BARE_PRECOMMIT_WORKFLOW = _probe_workflow("bare-precommit", ".venv/bin/pre-commit run --all-files")
+
+MAKE_LINT_WORKFLOW = _probe_workflow("make-lint", "make lint")
 
 
 def _written_workflow(root: Path, body: str) -> Path:

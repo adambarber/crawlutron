@@ -57,30 +57,25 @@ def _add_trigger(bundle: Bundle, stem: str, trigger: str) -> Bundle:
     return _replace_workflow(bundle, stem, item.model_copy(update={"on_": {**item.on_, trigger: {}}}))
 
 
-def _set_fail_fast(bundle: Bundle) -> Bundle:
+def _with_release_fail_fast(bundle: Bundle, value: bool | None) -> Bundle:
     release = _workflow(bundle, "release")
     jobs = {
         key: (
-            job.model_copy(update={"strategy": job.strategy.model_copy(update={"fail_fast": True})})
+            job.model_copy(update={"strategy": job.strategy.model_copy(update={"fail_fast": value})})
             if job.strategy and job.strategy.matrix
             else job
         )
         for key, job in release.jobs.items()
     }
     return _replace_workflow(bundle, "release", release.model_copy(update={"jobs": jobs}))
+
+
+def _set_fail_fast(bundle: Bundle) -> Bundle:
+    return _with_release_fail_fast(bundle, True)
 
 
 def _clear_fail_fast(bundle: Bundle) -> Bundle:
-    release = _workflow(bundle, "release")
-    jobs = {
-        key: (
-            job.model_copy(update={"strategy": job.strategy.model_copy(update={"fail_fast": None})})
-            if job.strategy and job.strategy.matrix
-            else job
-        )
-        for key, job in release.jobs.items()
-    }
-    return _replace_workflow(bundle, "release", release.model_copy(update={"jobs": jobs}))
+    return _with_release_fail_fast(bundle, None)
 
 
 def _drop_validation_gate(bundle: Bundle) -> Bundle:
@@ -101,24 +96,27 @@ def _drop_validation_gate(bundle: Bundle) -> Bundle:
     return _replace_workflow(bundle, "release", release.model_copy(update={"jobs": jobs}))
 
 
+def _replace_job(bundle: Bundle, stem: str, key: str, job) -> Bundle:
+    item = _workflow(bundle, stem)
+    jobs = dict(item.jobs)
+    jobs[key] = job
+    return _replace_workflow(bundle, stem, item.model_copy(update={"jobs": jobs}))
+
+
 def _mutate_job_step(bundle: Bundle, stem: str, key: str, needle: str, **changes) -> Bundle:
     item = _workflow(bundle, stem)
     job = item.jobs[key]
     steps = tuple(
         step.model_copy(update=changes) if needle in str(step.name or "") else step for step in job.steps
     )
-    jobs = dict(item.jobs)
-    jobs[key] = job.model_copy(update={"steps": steps})
-    return _replace_workflow(bundle, stem, item.model_copy(update={"jobs": jobs}))
+    return _replace_job(bundle, stem, key, job.model_copy(update={"steps": steps}))
 
 
 def _drop_run_step(bundle: Bundle, stem: str, key: str, needle: str) -> Bundle:
     item = _workflow(bundle, stem)
     job = item.jobs[key]
     steps = tuple(step for step in job.steps if needle not in str(step.run or ""))
-    jobs = dict(item.jobs)
-    jobs[key] = job.model_copy(update={"steps": steps})
-    return _replace_workflow(bundle, stem, item.model_copy(update={"jobs": jobs}))
+    return _replace_job(bundle, stem, key, job.model_copy(update={"steps": steps}))
 
 
 def _add_direct_codecov(bundle: Bundle) -> Bundle:
@@ -130,22 +128,22 @@ def _add_direct_codecov(bundle: Bundle) -> Bundle:
     return _replace_workflow(bundle, "ci", item.model_copy(update={"jobs": jobs}))
 
 
-def _drop_string(bundle: Bundle, value: str, field: str) -> Bundle:
+def _drop_fact(bundle: Bundle, field: str, matches) -> Bundle:
     facts = getattr(bundle, field)
-    kept = tuple(fact for fact in facts.facts if not (fact.kind == "string" and fact.value == value))
+    kept = tuple(fact for fact in facts.facts if not matches(fact))
     return bundle.model_copy(update={field: facts.model_copy(update={"facts": kept})})
+
+
+def _drop_string(bundle: Bundle, value: str, field: str) -> Bundle:
+    return _drop_fact(bundle, field, lambda fact: fact.kind == "string" and fact.value == value)
 
 
 def _drop_function(bundle: Bundle, name: str, field: str) -> Bundle:
-    facts = getattr(bundle, field)
-    kept = tuple(fact for fact in facts.facts if not (fact.kind == "function" and fact.name == name))
-    return bundle.model_copy(update={field: facts.model_copy(update={"facts": kept})})
+    return _drop_fact(bundle, field, lambda fact: fact.kind == "function" and fact.name == name)
 
 
 def _drop_call(bundle: Bundle, name: str, field: str) -> Bundle:
-    facts = getattr(bundle, field)
-    kept = tuple(fact for fact in facts.facts if not (fact.kind == "call" and fact.name == name))
-    return bundle.model_copy(update={field: facts.model_copy(update={"facts": kept})})
+    return _drop_fact(bundle, field, lambda fact: fact.kind == "call" and fact.name == name)
 
 
 def _with_run(bundle: Bundle, **changes) -> Bundle:

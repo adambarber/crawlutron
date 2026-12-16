@@ -1,5 +1,5 @@
 {
-  "count": 690,
+  "count": 674,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -207,13 +207,6 @@
     "tests/config/_bundle.py | tests/makefile/_rules.py | d96b9f3df02f00a6": 1,
     "tests/config/_script_model.py | tests/invariants/test_contracts.py | f1b07ebd259d9ebe": 1,
     "tests/config/_script_model.py | tests/invariants/test_env_documentation.py | 42590ea98a0fdc98": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | 0beaae56da029307": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | 1d170a92c345db28": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | 5abc7e106bc8d897": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | 6d8782483f1e8679": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | 7605d9bb8bd9f27c": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | 991f5216870a99b9": 1,
-    "tests/config/bites/test_rule_bites.py | tests/config/bites/test_rule_bites.py | abbee1df2e85fdad": 1,
     "tests/delta/test_delta_classification.py | tests/delta/test_delta_classification.py | 707906475569044e": 1,
     "tests/delta/test_delta_classification.py | tests/delta/test_delta_classification.py | 9653963499e52aa4": 1,
     "tests/delta/test_delta_door.py | tests/delta/test_delta_door.py | 43105bac063d304d": 1,
@@ -619,9 +612,6 @@
     "tests/workflows/_nightly_rules.py | tests/workflows/_weekly_rules.py | 5224399d4e33498b": 1,
     "tests/workflows/_nightly_rules.py | tests/workflows/_weekly_rules.py | b170f43d5972c00b": 1,
     "tests/workflows/bites/_assertions.py | tests/workflows/bites/test_rule_bites.py | 279261c78679a5a6": 1,
-    "tests/workflows/bites/test_ci_guard_bites.py | tests/workflows/bites/test_ci_guard_bites.py | 56fa233dc566afa6": 2,
-    "tests/workflows/bites/test_ci_guard_bites.py | tests/workflows/bites/test_ci_guard_bites.py | 950e5e9df371d514": 1,
-    "tests/workflows/bites/test_ci_guard_bites.py | tests/workflows/bites/test_ci_guard_bites.py | cddfdfbc3ad5aa10": 1,
     "tests/workflows/bites/test_ci_rule_bites.py | tests/workflows/bites/test_ci_rule_bites.py | 0164ac166760654c": 1,
     "tests/workflows/bites/test_ci_rule_bites.py | tests/workflows/bites/test_ci_rule_bites.py | 1691195de99b9135": 1,
     "tests/workflows/bites/test_ci_rule_bites.py | tests/workflows/bites/test_ci_rule_bites.py | 1cf80ca7bc54326f": 1,
@@ -642,9 +632,6 @@
     "tests/workflows/test_app_token_contract.py | tests/workflows/test_app_token_contract.py | 18158e3795712077": 1,
     "tests/workflows/test_app_token_contract.py | tests/workflows/test_app_token_contract.py | da612765aea76fd0": 1,
     "tests/workflows/test_battery_shards.py | tests/workflows/test_battery_shards.py | 398deef2edda5809": 1,
-    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | 2359b0a33318d9f8": 1,
-    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1,
-    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | db7a414dc02a9e1d": 3,
-    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | e2cba089b0e61f6f": 1
+    "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1
   }
 }
