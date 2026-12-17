@@ -138,14 +138,14 @@ Values increment after crawl/render calls.
 
 Request shape: `{ "url" | "urls": [...], "policy": {...}, "webhook_url"?: "..." }`.
 `policy` fields: `schema_version`, `strategies[]`, `extraction`, `limits{}`, `headers{}`,
-`request_profile{}`, `browser_profile{}`, `discovery{}`, `scope`, `css_selector`, `xpath`.
+`request_profile{}`, `browser_profile{}`, `discovery{}`, `chunking{}`, `scope`, `css_selector`, `xpath`.
 
 Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 `normalized_url`, `final_url`, `status`, `classification`, `selected_strategy`,
 `attempted_strategies[]`, `markdown`, `metadata`, `html`, `text`, `quality_score`,
 `classification_evidence[]`, `http_status`, `headers`, `content_type`, `extraction_method`,
 `diagnostics{}`, `discovered_link_count`, `discovered_links_truncated`, `discovered_links[]`,
-`next_page_url`.
+`next_page_url`, `chunks[]` (when `policy.chunking` requested and markdown exists).
 
 ### 6.1 Strategy coverage
 | TC | Strategy(s) | Expectation |

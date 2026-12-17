@@ -191,6 +191,7 @@ async def _crawled(
         logger=_logger,
         caller_id=caller_id,
         delta_context=delta_context,
+        chunking=payload.policy.chunking,
         result_store=result_store,
         owner=caller_id,
     )

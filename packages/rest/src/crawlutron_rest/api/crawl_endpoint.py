@@ -310,6 +310,7 @@ async def _run_sync_crawl(
         logger=_logger,
         caller_id=owner,
         delta_context=delta_context,
+        chunking=payload.policy.chunking,
         result_store=result_store,
         owner=owner,
     )

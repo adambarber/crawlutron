@@ -70,6 +70,7 @@ class TestCapabilitiesPayload:
             "policy_suggestions",
             "watches",
             "delta_crawl",
+            "chunking",
             "recursive_frontier",
             "warmup",
             "request_profiles",
@@ -206,6 +207,7 @@ class TestAgentHintsPayload:
         payload = agent_hints_payload()
         assert len(payload["example_policies"]) > 0
         assert "browser_fallback" in payload["example_policies"]
+        assert "rag_chunked" in payload["example_policies"]
 
     def test_agent_hints_advertises_async_and_page_identity(self):
         payload = agent_hints_payload()

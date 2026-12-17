@@ -6,8 +6,11 @@ from collections.abc import Mapping, Sequence
 from typing import cast, get_type_hints
 
 from crawlutron.delta import DeltaContext, classify_result
+from crawlutron.extraction.chunking import chunk_markdown
 from crawlutron.models.classification_evidence import ClassificationEvidence, ClassificationEvidenceRecord
+from crawlutron.models.content_chunk_response import ContentChunkResponse
 from crawlutron.models.content_validators import ContentValidators
+from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
 from crawlutron.models.crawl_result import CrawlResult, EngineCrawlResult
 from crawlutron.models.crawl_status import CrawlStatus
 from crawlutron.models.crawl_strategy import CrawlStrategy
@@ -143,10 +146,13 @@ async def aformat_crawl_item(item: EngineCrawlResult) -> tuple[str | None, PageM
 
 
 async def abuild_unified_result(
-    item: EngineCrawlResult, *, delta_context: DeltaContext | None = None
+    item: EngineCrawlResult,
+    *,
+    delta_context: DeltaContext | None = None,
+    chunking: CrawlChunkingConfig | None = None,
 ) -> UnifiedCrawlResult:
     """Async :func:`build_unified_result` (whole mapping off the event loop)."""
-    return await asyncio.to_thread(build_unified_result, item, delta_context=delta_context)
+    return await asyncio.to_thread(build_unified_result, item, delta_context=delta_context, chunking=chunking)
 
 
 def _coerce_strategy(value: CrawlStrategyName | None) -> CrawlStrategy | None:
@@ -198,8 +204,24 @@ def _metadata_response(extracted: PageMetadata) -> PageMetadataResponse:
     return PageMetadataResponse(**extracted)
 
 
+def _chunk_models(
+    markdown: str | None,
+    item: EngineCrawlResult,
+    chunking: CrawlChunkingConfig | None,
+) -> list[ContentChunkResponse] | None:
+    """The wire chunk models when chunking was requested and markdown exists, else None."""
+    if chunking is None or markdown is None:
+        return None
+    url = str(item.normalized_url or item.original_url)
+    result = chunk_markdown(markdown, url=url)
+    return [ContentChunkResponse.model_validate(chunk) for chunk in result.chunks]
+
+
 def build_unified_result(
-    item: EngineCrawlResult, *, delta_context: DeltaContext | None = None
+    item: EngineCrawlResult,
+    *,
+    delta_context: DeltaContext | None = None,
+    chunking: CrawlChunkingConfig | None = None,
 ) -> UnifiedCrawlResult:
     """Map an internal engine result into the unified API response model.
     Carries LLM-friendly ``markdown`` plus full ``diagnostics``; with
@@ -211,6 +233,7 @@ def build_unified_result(
     if metadata.source_url is None:
         metadata.source_url = url.raw if url is not None else item.original_url
     delta_classification, delta_evidence = classify_result(item, context=delta_context)
+    chunks = _chunk_models(markdown, item, chunking)
     return UnifiedCrawlResult(
         original_url=item.original_url,
         normalized_url=item.normalized_url,
@@ -242,6 +265,7 @@ def build_unified_result(
         validators=_validator_model(item.validators),
         delta_classification=delta_classification,
         delta_evidence=delta_evidence,
+        chunks=chunks,
     )
 
 
@@ -273,11 +297,15 @@ def _render_diagnostics(metadata: Mapping[str, JsonValue]) -> dict[str, JsonValu
 
 
 def render_result_to_unified(
-    item: CrawlResult, *, delta_context: DeltaContext | None = None
+    item: CrawlResult,
+    *,
+    delta_context: DeltaContext | None = None,
+    chunking: CrawlChunkingConfig | None = None,
 ) -> UnifiedCrawlResult:
     """Adapt a browser ``CrawlResult`` into the unified result model.
     Returns the model, not a dict (the constructor names the field set). Not
-    delta-classified: no validators, no integer status; symmetry parameter."""
+    delta-classified: no validators, no integer status; symmetry parameter.
+    """
     metadata = item.metadata
     status = CrawlStatus(item.status)
     classification = CrawlClassification(item.classification)
@@ -312,6 +340,8 @@ def render_result_to_unified(
         # The browser worker surfaces no origin validators: the field is typed
         # ``ContentValidators | None``, so the adapter constructs the model.
         validators=None,
+        # Render results carry no extracted markdown, so chunking has nothing to split.
+        chunks=None,
     )
 
 

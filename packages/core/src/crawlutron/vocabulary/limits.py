@@ -205,3 +205,5 @@ DEFAULT_EXTRACTION_PDF_PAGE_CHARS: int = 50_000
 
 # Persistent browsers per worker fallback lives in derive_browser_pool_size
 # (pressure_sizing.py): sizing is RAM-derived, not a fixed constant.
+MAX_CHUNK_CHARS: Final[int] = 4000  # RAG: oversized section split budget
+MAX_CHUNKS_PER_PAGE: Final[int] = 256  # RAG: cap per result; core resumes at next_offset

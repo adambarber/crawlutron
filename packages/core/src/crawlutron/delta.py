@@ -79,6 +79,14 @@ def content_fingerprint(item: EngineCrawlResult) -> str | None:
     return _content_fingerprint(item.markdown, item.html, item.text)
 
 
+def text_content_hash(text: str) -> str:
+    """The delta content fingerprint of one non-empty text field."""
+    value = _content_fingerprint(text, None, None)
+    if value is None:
+        raise ValueError("text_content_hash requires non-empty text")
+    return value
+
+
 def _content_fingerprint(markdown: str | None, html: str | None, text: str | None) -> str | None:
     return _fingerprint_over_fields((("markdown", markdown), ("html", html), ("text", text)))
 
@@ -368,4 +376,5 @@ __all__ = [
     "extract_baseline_entries",
     "removed_entry_keys",
     "removed_urls_for",
+    "text_content_hash",
 ]

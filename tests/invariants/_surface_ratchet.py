@@ -35,9 +35,11 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # surface is two public symbols, both entry points.
     "packages/core/src/crawlutron/service/render.py": (3, 3),
     "packages/core/src/crawlutron/service/render_endpoint.py": (2, 2),
-    # Delta crawl classification (#714); RAISED to (14, 7) for BaselineEntry and
-    # extract_baseline_entries/removed_entry_keys, the per-entry removal substrate.
-    "packages/core/src/crawlutron/delta.py": (14, 7),
+    # Delta crawl (#714); RAISED to (15, 8) by #783: text_content_hash is the public
+    # chunk content door beside the baseline/removal rows already at (14, 7).
+    "packages/core/src/crawlutron/delta.py": (15, 8),
+    # #783: the pure ATX chunker (chunk_id_for, chunk_markdown, ChunkingResult).
+    "packages/core/src/crawlutron/extraction/chunking.py": (3, 2),
     # #1542: core owns the Docker lifecycle helper so the CLI never depends on the
     # MCP package; #2080 splits it: errors, docker half and the up door are three modules.
     "packages/core/src/crawlutron/deployment.py": (8, 1),

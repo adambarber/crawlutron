@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 from crawlutron.delta import DeltaContext
+from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
 from crawlutron.models.job_status_response import JobStatusResponse
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
@@ -57,6 +58,7 @@ async def crawl_tail(
     logger: logging.Logger,
     caller_id: str = "",
     delta_context: DeltaContext | None = None,
+    chunking: CrawlChunkingConfig | None = None,
     result_store: CrawlResultStore | None = None,
     owner: str = "",
 ) -> UnifiedCrawlResponse:
@@ -69,7 +71,9 @@ async def crawl_tail(
         logger=logger,
         caller_id=caller_id,
     )
-    response_model = await aunified_response_from_result(result, delta_context=delta_context)
+    response_model = await aunified_response_from_result(
+        result, delta_context=delta_context, chunking=chunking
+    )
     if result_store is not None:
         try:
             await result_store.aput(result["request_id"], response_model.model_dump(), owner=owner)

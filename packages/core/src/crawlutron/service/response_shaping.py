@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import TypedDict
 
 from crawlutron.delta import DeltaContext, delta_summary_for, removed_entry_keys
+from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_status import CrawlStatus
 from crawlutron.models.discovered_link import DiscoveredLink
@@ -66,6 +67,7 @@ class EnvelopeOptions:
     success: bool = True
     submitted_count: int | None = None
     delta_context: DeltaContext | None = None
+    chunking: CrawlChunkingConfig | None = None
 
 
 def _removed_urls(shaped: list[UnifiedCrawlResult], delta_context: DeltaContext | None) -> tuple[str, ...]:
@@ -109,14 +111,16 @@ def _response_envelope(
 
 
 def _adapt_with_delta(
-    adapt: Callable[..., UnifiedCrawlResult], delta_context: DeltaContext | None
+    adapt: Callable[..., UnifiedCrawlResult],
+    delta_context: DeltaContext | None,
+    chunking: CrawlChunkingConfig | None = None,
 ) -> Callable[[object], UnifiedCrawlResult]:
-    """Wrap ``adapt`` so every per-item shape threads ``delta_context`` into the
-    result. When no delta knob is set, ``delta_context`` is ``None`` and the
-    shaper behaves exactly as before (no classification, no wire change)."""
+    """Wrap ``adapt`` so every per-item shape threads ``delta_context`` and
+    ``chunking`` into the result. When both are ``None`` the shaper behaves as
+    before (no classification, no chunks, no wire change)."""
 
     def _adapted(item: object) -> UnifiedCrawlResult:
-        return adapt(item, delta_context=delta_context)
+        return adapt(item, delta_context=delta_context, chunking=chunking)
 
     return _adapted
 
@@ -136,7 +140,9 @@ def build_unified_crawl_response(
     if delta_context is not None:
         options = replace(options, delta_context=delta_context)
     return _response_envelope(
-        _shape_all(results, adapt=_adapt_with_delta(adapt, delta_context)), len(results), options
+        _shape_all(results, adapt=_adapt_with_delta(adapt, delta_context, options.chunking)),
+        len(results),
+        options,
     )
 
 
@@ -240,7 +246,9 @@ async def abuild_unified_crawl_response[ResultT: AnyResult](
     if delta_context is not None:
         options = replace(options, delta_context=delta_context)
     shaped = (
-        await asyncio.to_thread(_shape_all, results, adapt=_adapt_with_delta(adapt, delta_context))
+        await asyncio.to_thread(
+            _shape_all, results, adapt=_adapt_with_delta(adapt, delta_context, options.chunking)
+        )
         if results
         else []
     )
@@ -263,6 +271,7 @@ async def aunified_response_from_result(
     result: ProducerEnvelope,
     *,
     delta_context: DeltaContext | None = None,
+    chunking: CrawlChunkingConfig | None = None,
 ) -> UnifiedCrawlResponse:
     """The one adapter from a crawl producer's envelope to the unified response.
     Both wire endpoints read the envelope here, so an envelope field is passed once
@@ -270,7 +279,7 @@ async def aunified_response_from_result(
     """
     return await abuild_unified_crawl_response(
         result["results"],
-        options=_envelope_options(result),
+        options=replace(_envelope_options(result), chunking=chunking),
         adapt=build_unified_result,
         delta_context=delta_context,
     )
@@ -280,6 +289,7 @@ async def arender_response_from_result(
     result: RenderEnvelope,
     *,
     delta_context: DeltaContext | None = None,
+    chunking: CrawlChunkingConfig | None = None,
 ) -> UnifiedCrawlResponse:
     """:func:`aunified_response_from_result` for the render producer's envelope.
     Same one-adapter-per-shape decision and shared options builder; the per-item
@@ -287,7 +297,7 @@ async def arender_response_from_result(
     """
     return await abuild_unified_crawl_response(
         result["results"],
-        options=_envelope_options(result),
+        options=replace(_envelope_options(result), chunking=chunking),
         adapt=render_result_to_unified,
         delta_context=delta_context,
     )

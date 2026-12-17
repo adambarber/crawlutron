@@ -104,6 +104,9 @@ graph LR
     deployment_audit --> host_policy
     deployment_audit --> url_redaction
     deployment_docker --> deployment_errors
+    extraction_chunking --> delta
+    extraction_chunking --> models_content_chunk
+    extraction_chunking --> vocabulary_limits
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
     extraction_classify --> safety_bounded_io
@@ -154,10 +157,12 @@ graph LR
     models_capabilities_response --> vocabulary_taxonomy
     models_capabilities_response --> pydantic
     models_classification_evidence --> pydantic
+    models_content_chunk_response --> pydantic
     models_content_validators --> pydantic
     models_crawl_accepted --> pydantic
     models_crawl_and_extract_response --> models_extracted_page
     models_crawl_and_extract_response --> pydantic
+    models_crawl_chunking_config --> pydantic
     models_crawl_diagnostics --> models_browser_profile_record
     models_crawl_diagnostics --> models_content_metrics
     models_crawl_diagnostics --> models_cooldown_diagnostics
@@ -175,6 +180,7 @@ graph LR
     models_crawl_job --> normalized_url
     models_crawl_policy --> admission_credentials
     models_crawl_policy --> models_browser_profile_record
+    models_crawl_policy --> models_crawl_chunking_config
     models_crawl_policy --> models_crawl_extraction_method
     models_crawl_policy --> models_crawl_policy_limits
     models_crawl_policy --> models_crawl_policy_vocabulary
@@ -229,6 +235,7 @@ graph LR
     models_discovery_response --> pydantic
     models_error_response --> models_json_value
     models_error_response --> pydantic
+    models_example_policy --> models_json_value
     models_extracted_page --> models_crawl_status
     models_extracted_page --> vocabulary_taxonomy
     models_extracted_page --> pydantic
@@ -334,6 +341,7 @@ graph LR
     models_unified_crawl_response --> models_unified_crawl_result
     models_unified_crawl_response --> pydantic
     models_unified_crawl_result --> models_classification_evidence
+    models_unified_crawl_result --> models_content_chunk_response
     models_unified_crawl_result --> models_content_validators
     models_unified_crawl_result --> models_crawl_status
     models_unified_crawl_result --> models_crawl_strategy
@@ -711,6 +719,7 @@ graph LR
     service_job_runner_state --> service_job_liveness
     service_job_runner_state --> storage_job_store
     service_main_helpers --> delta
+    service_main_helpers --> models_crawl_chunking_config
     service_main_helpers --> models_job_status_response
     service_main_helpers --> models_result_record
     service_main_helpers --> models_unified_crawl_response
@@ -782,6 +791,7 @@ graph LR
     service_request_identity --> storage_ids
     service_request_identity --> pydantic
     service_response_shaping --> delta
+    service_response_shaping --> models_crawl_chunking_config
     service_response_shaping --> models_crawl_result
     service_response_shaping --> models_crawl_status
     service_response_shaping --> models_discovered_link
@@ -823,8 +833,11 @@ graph LR
     service_store_bootstrap --> host_policy
     service_sweep_loop --> runtime_logging_config
     service_unified_shaping --> delta
+    service_unified_shaping --> extraction_chunking
     service_unified_shaping --> models_classification_evidence
+    service_unified_shaping --> models_content_chunk_response
     service_unified_shaping --> models_content_validators
+    service_unified_shaping --> models_crawl_chunking_config
     service_unified_shaping --> models_crawl_result
     service_unified_shaping --> models_crawl_status
     service_unified_shaping --> models_crawl_strategy

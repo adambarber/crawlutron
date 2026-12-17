@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from pydantic.json_schema import JsonDict
 
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
+from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.crawl_policy_vocabulary import (
@@ -116,6 +117,14 @@ class CrawlPolicy(BaseModel):
         Field(
             description="Optional discovery toggles. Set robots, sitemaps, or feeds true to enable that "
             "source; omitted or null leaves the stored discovery map empty.",
+        ),
+    ] = None
+    chunking: Annotated[
+        CrawlChunkingConfig | None,
+        Field(
+            description="Optional RAG chunking request. Omit or null for no chunks; set "
+            "{strategy: heading_path} to return per-result chunks with stable chunk_id values, "
+            "heading_path, char_offsets into markdown, and an approximate token_count.",
         ),
     ] = None
     scope: Annotated[

@@ -118,6 +118,8 @@ Policy fields agents may send:
 - `request_profile`
 - `browser_profile`
 - `discovery`
+- `chunking` (optional `{strategy: heading_path}`; returns `chunks` with stable `chunk_id`,
+  `heading_path`, exact `char_offsets` into `markdown`, and an approximate `token_count`)
 
 ## Recommended Browser Fallback Policy
 
@@ -169,6 +171,7 @@ Persist these fields downstream for auditability and policy review:
 - `discovered_links`
 - `discovered_link_count`
 - `discovered_links_truncated`
+- `chunks` (when requested via `policy.chunking`; capped at 256 chunks per result)
 - `error`
 - `validators` (origin `etag` / `last_modified`; feed back via
   `CrawlRequest.validators` keyed by URL with `if_none_match` / `if_modified_since`

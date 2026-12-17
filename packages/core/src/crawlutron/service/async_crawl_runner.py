@@ -308,6 +308,7 @@ async def _crawl_and_build_response(
             request_id=request_id,
             submitted_count=result.get("submitted_count"),
             policy_schema_version=result.get("policy_schema_version", ""),
+            chunking=payload.policy.chunking,
         ),
         delta_context=delta_context,
     )

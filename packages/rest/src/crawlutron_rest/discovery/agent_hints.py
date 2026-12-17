@@ -152,7 +152,11 @@ GUIDANCE = [
     "must not click, solve, outsource, or evade challenges.",
     "Cookie-consent auto-accept is disabled by default: pass browser_profile.auto_accept_cookie_consent=true "
     "to allow consent-banner clicks on your behalf.",
-    "Keep Chonkie downstream of extracted text rather than part of retrieval strategy selection.",
+    "RAG chunking: set policy.chunking={strategy: 'heading_path'} (with markdown included) to return "
+    "per-result chunks carrying a stable chunk_id, heading_path, exact char_offsets into markdown, and "
+    "an approximate token_count (whitespace+punctuation heuristic, no tokenizer dependency); capped at "
+    "256 chunks per result. Keep Chonkie and other splitters downstream of extracted text rather than "
+    "part of retrieval strategy selection.",
 ]
 
 EXAMPLE_POLICIES: dict[str, ExamplePolicy] = {
@@ -165,6 +169,11 @@ EXAMPLE_POLICIES: dict[str, ExamplePolicy] = {
             "max_retries": 2,
             "max_discovered_links": 250,
         },
+    },
+    "rag_chunked": {
+        "strategies": [HTTP_DECLARED_CRAWLER],
+        "browser_profile": {"include_markdown": True},
+        "chunking": {"strategy": "heading_path"},
     },
 }
 

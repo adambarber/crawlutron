@@ -43,6 +43,7 @@ OUTPUT_FIELDS = [
     "discovered_links",
     "delta_classification",
     "delta_evidence",
+    "chunks",
     "diagnostics",
     "error",
 ]
@@ -105,6 +106,8 @@ def _feature_flag_fields() -> dict[str, bool]:
         # Delta crawl: changed_since / baseline_request_id classification with
         # caller-scoped baselines; expired baselines degrade to all-new.
         "delta_crawl": True,
+        # RAG chunking: policy.chunking returns heading-path chunks with stable ids.
+        "chunking": True,
         "recursive_frontier": True,
         "warmup": True,
         "request_profiles": True,

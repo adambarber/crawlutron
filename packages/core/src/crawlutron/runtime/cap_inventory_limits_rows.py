@@ -37,4 +37,16 @@ PROMOTED_SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         SAFETY,
         "results returned when a caller omits a search limit",
     ),
+    CapRow(
+        "packages/core/src/crawlutron/vocabulary/limits.py",
+        "MAX_CHUNK_CHARS",
+        SAFETY,
+        "splits one oversized markdown section so a hostile page cannot return one unbounded chunk",
+    ),
+    CapRow(
+        "packages/core/src/crawlutron/vocabulary/limits.py",
+        "MAX_CHUNKS_PER_PAGE",
+        SAFETY,
+        "caps chunks per result so one hostile page cannot fan out unbounded chunk output",
+    ),
 )
