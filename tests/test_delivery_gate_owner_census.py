@@ -43,6 +43,33 @@ def _dominance_census(root: Path, identity: list[str]) -> subprocess.CompletedPr
     return delivery_gate(repo, [pr(40, head=branch)])
 
 
+def _branch_gate(
+    tmp_path: Path,
+    *,
+    seed: list[str] = OWNER,
+    ahead: list[str] | None = None,
+    history: list[list[str]] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run the gate on one branch with optional history before it."""
+    repo = pushed_repo(tmp_path, ["work/branch"], seed=seed, ahead=ahead)
+    if history is not None:
+        seed_history(repo, history, "work/branch")
+    return delivery_gate(repo, [pr(31, head="work/branch")])
+
+
+def _assert_quiet_owner(completed: subprocess.CompletedProcess[str]) -> None:
+    """Assert the sweep found no foreign-authored commit."""
+    assert completed.returncode == 0, _HISTORY_MUTANT + f": {completed.stdout}"
+    assert "0 foreign-authored" in completed.stdout, completed.stdout
+
+
+def _dominance_clean(tmp_path: Path, identity: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run the dominance census and assert automation stayed excluded."""
+    completed = _dominance_census(tmp_path, identity)
+    _assert_quiet_owner(completed)
+    return completed
+
+
 def test_delivery_gate_censuses_branch_authors_probe(tmp_path: Path) -> None:
     """A branch commit outside main's identity is named (the mutant: a census that never reads authors)."""
     repo = pushed_repo(tmp_path, ["work/branch"], seed=OWNER, ahead=PROBE)
@@ -53,10 +80,8 @@ def test_delivery_gate_censuses_branch_authors_probe(tmp_path: Path) -> None:
 
 def test_delivery_gate_censuses_branch_authors_owner(tmp_path: Path) -> None:
     """The owner's own branch commit stays quiet (the mutant: a census that names everyone)."""
-    repo = pushed_repo(tmp_path, ["work/branch"], seed=OWNER, ahead=OWNER)
-    completed = delivery_gate(repo, [pr(31, head="work/branch")])
-    assert completed.returncode == 0, _HISTORY_MUTANT + f": {completed.stdout}"
-    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    completed = _branch_gate(tmp_path, ahead=OWNER)
+    _assert_quiet_owner(completed)
     assert "gate@example.invalid" not in completed.stdout, completed.stdout
 
 
@@ -84,9 +109,7 @@ def test_delivery_gate_prefers_the_owner_on_a_clear_majority(tmp_path: Path) -> 
 
 def test_delivery_gate_does_not_adopt_a_scanless_automation_identity(tmp_path: Path) -> None:
     """Renovate carries no [bot] suffix; dominating main must not make it the owner."""
-    completed = _dominance_census(tmp_path, RENOVATE)
-    assert completed.returncode == 0, _HISTORY_MUTANT + f": {completed.stdout}"
-    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    completed = _dominance_clean(tmp_path, RENOVATE)
     assert not host_in_text(completed.stdout, "whitesourcesoftware.com"), completed.stdout
 
 
@@ -100,11 +123,8 @@ def test_delivery_gate_never_takes_a_service_address_as_owner(tmp_path: Path) ->
 
 def test_delivery_gate_keeps_the_owner_identity_when_bots_dominate(tmp_path: Path) -> None:
     """A bot-majority window must not flip the owner; the owner's branch commit stays quiet."""
-    repo = pushed_repo(tmp_path, ["work/branch"], seed=OWNER, ahead=OWNER)
-    seed_history(repo, [BOT, BOT, BOT, CI_BOT, BOT], "work/branch")
-    completed = delivery_gate(repo, [pr(31, head="work/branch")])
-    assert completed.returncode == 0, _HISTORY_MUTANT + f": {completed.stdout}"
-    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    completed = _branch_gate(tmp_path, ahead=OWNER, history=[BOT, BOT, BOT, CI_BOT, BOT])
+    _assert_quiet_owner(completed)
     assert not host_in_text(completed.stdout, "crawlutron.dev"), completed.stdout
 
 
@@ -138,9 +158,7 @@ def test_delivery_gate_excludes_a_bot_named_author(tmp_path: Path, name: str) ->
     Mutant: delete the name clause of ``is_bot`` and this row adopts the address.
     """
     identity = ["-c", f"user.name={name}", "-c", "user.email=support@github.com"]
-    completed = _dominance_census(tmp_path, identity)
-    assert completed.returncode == 0, _HISTORY_MUTANT + f" ({name!r}): {completed.stdout}"
-    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    completed = _dominance_clean(tmp_path, identity)
     assert not host_in_text(completed.stdout, "github.com"), completed.stdout
 
 
@@ -150,9 +168,7 @@ def test_delivery_gate_keeps_a_human_named_owner_over_a_bot_local_part(tmp_path:
     Mutant: delete the local-part clause of ``is_bot`` and this row reds with the
     dependabot address adopted as owner.
     """
-    completed = _dominance_census(tmp_path, BOT_LOCAL)
-    assert completed.returncode == 0, _HISTORY_MUTANT + f": {completed.stdout}"
-    assert "0 foreign-authored" in completed.stdout, completed.stdout
+    completed = _dominance_clean(tmp_path, BOT_LOCAL)
     assert not host_in_text(completed.stdout, "github.com"), completed.stdout
 
 

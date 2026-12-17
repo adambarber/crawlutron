@@ -70,11 +70,24 @@ def _reattach(state: CrawlJobState) -> CrawlJobState:
     return replace(state, results=list(state.results), visited=state.visited, visited_mark=state.visited_mark)
 
 
-def _tick(store: JobStore, job_id: str, statements: list[str]) -> tuple[CrawlJobState, list[FrontierEntry]]:
-    """One runner tick: windowed reload, reattach, pop, save, counting the save only."""
+def _windowed_state(store: JobStore, job_id: str) -> CrawlJobState:
+    """Reload one job's windowed head and reattach it for a tick."""
     reloaded = store.reload_state(job_id, frontier_limit=BATCH_SIZE)
     assert reloaded is not None
-    state = _reattach(reloaded)
+    return _reattach(reloaded)
+
+
+@contextmanager
+def _traced_queue(tmp_path, *, count: int = 300, max_pages: int = 5):
+    """A traced store with one queued job, its statements, and the job."""
+    statements: list[str] = []
+    with _traced_store(tmp_path, statements) as store:
+        yield store, _queued_job(store, count, max_pages=max_pages), statements
+
+
+def _tick(store: JobStore, job_id: str, statements: list[str]) -> tuple[CrawlJobState, list[FrontierEntry]]:
+    """One runner tick: windowed reload, reattach, pop, save, counting the save only."""
+    state = _windowed_state(store, job_id)
     batch = pop_frontier(state)
     statements.clear()
     store.save(state)
@@ -243,9 +256,7 @@ def test_an_append_beyond_the_window_lands_at_the_tail(tmp_path):
     with _traced_store(tmp_path, statements) as store:
         job = _queued_job(store, 50)
 
-        reloaded = store.reload_state(job.job_id, frontier_limit=BATCH_SIZE)
-        assert reloaded is not None
-        state = _reattach(reloaded)
+        state = _windowed_state(store, job.job_id)
         batch = pop_frontier(state)
         fresh = [FrontierEntry(url=canonical(f"https://example.com/new{i}"), depth=2) for i in range(3)]
         state.frontier.extend(fresh)
@@ -262,10 +273,7 @@ def test_an_append_beyond_the_window_lands_at_the_tail(tmp_path):
 
 def test_a_truncating_tick_clears_the_whole_queue_in_one_delete(tmp_path):
     """The page cap drops every queued row: one DELETE-all, not a per-row delete."""
-    statements: list[str] = []
-    with _traced_store(tmp_path, statements) as store:
-        job = _queued_job(store, 300, max_pages=5)
-
+    with _traced_queue(tmp_path) as (store, job, statements):
         state, _batch = _tick(store, job.job_id, statements)
 
         assert stored_frontier(store, job.job_id) == []
@@ -295,10 +303,7 @@ def test_a_priority_truncating_tick_clears_the_queue_past_the_batch(tmp_path):
     That path resets the mark to zero, so only the whole-queue DELETE clears the
     292 rows the batch never selected; the killer mutant drops it and they survive.
     """
-    statements: list[str] = []
-    with _traced_store(tmp_path, statements) as store:
-        job = _queued_job(store, 300, max_pages=5)
-
+    with _traced_queue(tmp_path) as (store, job, statements):
         state = _truncating_ranked_tick(store, job.job_id, statements)
 
         assert state.stats["cap_truncated"] == 1
@@ -312,9 +317,7 @@ def test_a_spent_cap_on_a_windowed_load_clears_the_whole_queue(tmp_path):
     A real second tick: the first batch is marked visited, so the next windowed
     pop finds no room and must drop every remaining row, seen or not.
     """
-    statements: list[str] = []
-    with _traced_store(tmp_path, statements) as store:
-        job = _queued_job(store, 300, max_pages=BATCH_SIZE)
+    with _traced_queue(tmp_path, max_pages=BATCH_SIZE) as (store, job, statements):
         first = store.reload_state(job.job_id, frontier_limit=BATCH_SIZE)
         assert first is not None
         state = _reattach(first)
@@ -344,9 +347,7 @@ def test_pause_and_restart_keep_the_in_flight_rows_and_the_queue(tmp_path):
     """
     with _traced_store(tmp_path, []) as store:
         job = _queued_job(store, 100)
-        reloaded = store.reload_state(job.job_id, frontier_limit=BATCH_SIZE)
-        assert reloaded is not None
-        state = _reattach(reloaded)
+        state = _windowed_state(store, job.job_id)
         batch = pop_frontier(state)
         state.in_flight = list(batch)
         store.save(state)

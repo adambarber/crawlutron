@@ -44,6 +44,21 @@ def _ok_fetcher(url, *_):
     return make_fetch(url=url)
 
 
+def _forms_from_html(html):
+    """Walk one HTML page and return its extracted forms."""
+    walked = walkable(html, canonical("http://x/"), None)
+    assert walked is not None
+    return forms_from(walked)
+
+
+def _declared_headers(settings=None):
+    """Build declared-crawler headers for the fixed test URL."""
+    policy = read_policy({"request_profile": {}, "headers": {}})
+    if settings is None:
+        return headers_for_strategy("HTTP_DECLARED_CRAWLER", policy, canonical("http://x/"))
+    return headers_for_strategy("HTTP_DECLARED_CRAWLER", policy, canonical("http://x/"), settings=settings)
+
+
 class TestCrawlRequest:
     async def test_batch_size_exceeded(self) -> None:
         settings = CrawlerSettings.from_mapping()
@@ -160,9 +175,7 @@ class TestFetchHelperUtilities:
     def test_forms_capped_at_max_forms(self) -> None:
         """Over-cap form count is bounded at ExtractLimits.max_forms, not 150."""
         html = "".join(f'<form action="/submit{i}"></form>' for i in range(150))
-        walked = walkable(html, canonical("http://x/"), None)
-        assert walked is not None
-        forms = forms_from(walked)
+        forms = _forms_from_html(html)
         assert len(forms) == ExtractLimits.max_forms
 
     def test_form_attrs_truncated_to_max_attr_chars(self) -> None:
@@ -173,9 +186,7 @@ class TestFetchHelperUtilities:
             f'<input type="text" name="{long}" id="{long}" value="{long}">'
             f"</form>"
         )
-        walked = walkable(html, canonical("http://x/"), None)
-        assert walked is not None
-        forms = forms_from(walked)
+        forms = _forms_from_html(html)
         assert len(forms) == 1
         f = forms[0]
         assert len(f["target"]) == ExtractLimits.max_attr_chars
@@ -189,9 +200,7 @@ class TestFetchHelperUtilities:
     def test_at_cap_forms_classify_identically(self) -> None:
         """At-cap form count keeps every form with untruncated short attrs."""
         html = "".join(f'<form action="/submit{i}"></form>' for i in range(ExtractLimits.max_forms))
-        walked = walkable(html, canonical("http://x/"), None)
-        assert walked is not None
-        forms = forms_from(walked)
+        forms = _forms_from_html(html)
         assert len(forms) == ExtractLimits.max_forms
         assert all(f["action"] == f"http://x/submit{i}" for i, f in enumerate(forms))
 
@@ -263,11 +272,7 @@ class TestFingerprintInjectionRotation:
         assert again == langs["a.com"]
 
     def test_default_request_has_no_fingerprint_rotation(self):
-        headers = headers_for_strategy(
-            "HTTP_DECLARED_CRAWLER",
-            read_policy({"request_profile": {}, "headers": {}}),
-            canonical("http://x/"),
-        )
+        headers = _declared_headers()
         assert headers["Accept-Language"] == "en-US,en;q=0.9"
         assert "Mozilla" not in headers["User-Agent"]
 
@@ -293,23 +298,14 @@ class TestFingerprintInjectionRotation:
         """The crawl's own settings decide its UA; the process cache is only the fallback."""
         monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
         held = CrawlerSettings.from_mapping({"CRAWLUTRON_USER_AGENT": "caller-agent"})
-        headers = headers_for_strategy(
-            "HTTP_DECLARED_CRAWLER",
-            read_policy({"request_profile": {}, "headers": {}}),
-            canonical("http://x/"),
-            settings=held,
-        )
+        headers = _declared_headers(held)
         assert headers["User-Agent"] == "caller-agent"
 
     def test_without_held_settings_the_cached_user_agent_still_applies(self, monkeypatch):
         """The fallback is the settings home, not an empty string: a caller with no
         settings object keeps the operator's configured identity."""
         monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
-        headers = headers_for_strategy(
-            "HTTP_DECLARED_CRAWLER",
-            read_policy({"request_profile": {}, "headers": {}}),
-            canonical("http://x/"),
-        )
+        headers = _declared_headers()
         assert headers["User-Agent"] == "global-agent"
 
     async def test_the_http_strategy_frame_builds_headers_from_its_held_settings(self, monkeypatch):

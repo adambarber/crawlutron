@@ -59,6 +59,44 @@ def _console_scripts(distribution: str) -> dict[str, str]:
     }
 
 
+def _runtime_without_image_config(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
+    """Import runtime/settings and point the log config at an absent file."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service import runtime as service_runtime
+
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
+    return CrawlerSettings, service_runtime
+
+
+def _write_image_log_config(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    """Import runtime/settings and install a present image log config file."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_service import runtime as service_runtime
+
+    config = tmp_path / "uvicorn-log-config.json"
+    config.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(config))
+    return CrawlerSettings, service_runtime, config
+
+
+def _recorded_main(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> dict[str, object]:
+    """Run the CLI entry with uvicorn's run stubbed; return captured kwargs."""
+    import uvicorn
+
+    from crawlutron_service import __main__ as service_main
+
+    recorded: dict[str, object] = {}
+
+    def capture(app: str, **kwargs: object) -> None:
+        recorded["app"] = app
+        recorded.update(kwargs)
+
+    monkeypatch.setattr(uvicorn, "run", capture)
+    exit_code = service_main.main(argv)
+    assert exit_code == 0
+    return recorded
+
+
 def _wheel_table() -> Mapping[str, object]:
     """The service app's declared wheel build table."""
     directory = _service_app_dir()
@@ -111,10 +149,7 @@ def test_the_service_app_serves_the_rest_library_app() -> None:
 
 def test_the_runtime_contract_keeps_every_documented_default(monkeypatch, tmp_path) -> None:
     """Host/port/workers/log-config/log-level are unchanged from the shell command."""
-    from crawlutron.config.settings import CrawlerSettings
-    from crawlutron_service import runtime as service_runtime
-
-    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
+    CrawlerSettings, service_runtime = _runtime_without_image_config(monkeypatch, tmp_path)
     runtime = service_runtime.runtime_from(CrawlerSettings.from_mapping({}), workers=1)
     assert runtime.host == "127.0.0.1"
     assert runtime.port == 8765
@@ -126,33 +161,20 @@ def test_the_runtime_contract_keeps_every_documented_default(monkeypatch, tmp_pa
 
 def test_a_missing_log_config_falls_back_to_uvicorn_defaults(tmp_path, monkeypatch) -> None:
     """Outside the image the container path is absent: uvicorn's own logging applies."""
-    from crawlutron.config.settings import CrawlerSettings
-    from crawlutron_service import runtime as service_runtime
-
-    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
+    CrawlerSettings, service_runtime = _runtime_without_image_config(monkeypatch, tmp_path)
     assert service_runtime.runtime_from(CrawlerSettings.from_mapping({})).log_config is None
 
 
 def test_the_image_log_config_is_used_when_present(tmp_path, monkeypatch) -> None:
     """Inside the image the file exists: uvicorn gets that path unchanged."""
-    from crawlutron.config.settings import CrawlerSettings
-    from crawlutron_service import runtime as service_runtime
-
-    config = tmp_path / "uvicorn-log-config.json"
-    config.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(config))
+    CrawlerSettings, service_runtime, config = _write_image_log_config(tmp_path, monkeypatch)
     resolved = service_runtime.runtime_from(CrawlerSettings.from_mapping({})).log_config
     assert resolved == str(config)
 
 
 def test_an_explicit_log_config_flag_wins_over_the_image_default(tmp_path, monkeypatch) -> None:
     """The caller's --log-config is authoritative even when the image file exists."""
-    from crawlutron.config.settings import CrawlerSettings
-    from crawlutron_service import runtime as service_runtime
-
-    config = tmp_path / "uvicorn-log-config.json"
-    config.write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(config))
+    CrawlerSettings, service_runtime, _config = _write_image_log_config(tmp_path, monkeypatch)
     resolved = service_runtime.runtime_from(CrawlerSettings.from_mapping({}), log_config="mine.json")
     assert resolved.log_config == "mine.json"
 
@@ -271,21 +293,8 @@ def test_the_entry_point_starts_uvicorn_with_the_runtime_contract(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
     """`main` hands uvicorn exactly the resolved runtime, and returns its exit code."""
-    import uvicorn
-
-    from crawlutron_service import __main__ as service_main
-    from crawlutron_service import runtime as service_runtime
-
-    monkeypatch.setattr(service_runtime, "LOG_CONFIG_PATH", str(tmp_path / "absent.json"))
-
-    recorded: dict[str, object] = {}
-
-    def record(app: str, **kwargs: object) -> None:
-        recorded["app"] = app
-        recorded.update(kwargs)
-
-    monkeypatch.setattr(uvicorn, "run", record)
-    assert service_main.main([]) == 0
+    _CrawlerSettings, service_runtime = _runtime_without_image_config(monkeypatch, tmp_path)
+    recorded = _recorded_main(monkeypatch, [])
     assert recorded["app"] == "crawlutron_rest.main:app"
     assert recorded["host"] == "127.0.0.1"
     assert recorded["port"] == 8765
@@ -296,13 +305,7 @@ def test_the_entry_point_starts_uvicorn_with_the_runtime_contract(
 
 def test_the_entry_point_keeps_the_development_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     """`--reload --log-level debug` on the console script is the dev stage's command."""
-    import uvicorn
-
-    from crawlutron_service import __main__ as service_main
-
-    recorded: dict[str, object] = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
-    assert service_main.main(["--reload", "--log-level", "debug"]) == 0
+    recorded = _recorded_main(monkeypatch, ["--reload", "--log-level", "debug"])
     assert recorded["reload"] is True
     assert recorded["log_level"] == "debug"
     assert recorded["workers"] == 1
@@ -310,17 +313,12 @@ def test_the_entry_point_keeps_the_development_flags(monkeypatch: pytest.MonkeyP
 
 def test_an_explicit_host_flag_overrides_the_settings_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """`--host` is the command line's own override of the settings bind."""
-    import uvicorn
-
-    from crawlutron_service import __main__ as service_main
     from safe_url.host_policy import default_egress_context, reset_private_target_memo
 
     # The suite enables the hatch for loopback crawling; this test binds a public IP.
     monkeypatch.setenv(default_egress_context().private_target_env, "0")
     reset_private_target_memo()
-    recorded: dict[str, object] = {}
-    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: recorded.update(kwargs, app=app))
-    assert service_main.main(["--host", "0.0.0.0", "--port", "9999"]) == 0
+    recorded = _recorded_main(monkeypatch, ["--host", "0.0.0.0", "--port", "9999"])
     assert recorded["host"] == "0.0.0.0"
     assert recorded["port"] == 9999
 

@@ -6,7 +6,8 @@ lost", so a POST is answered once and the caller decides whether to repeat it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -43,49 +44,50 @@ def _job() -> JobCreateRequest:
     return JobCreateRequest(root_url="https://example.com/")
 
 
+async def _post_once(statuses: list[int], error) -> list[httpx.Request]:
+    """Send one create_job expected to fail; assert it was a single POST."""
+    seen: list[httpx.Request] = []
+    async with _async_client(statuses, seen) as client:
+        with pytest.raises(error):
+            await client.create_job(_job())
+    assert [request.method for request in seen] == ["POST"]
+    return seen
+
+
+@asynccontextmanager
+async def _async_client(
+    statuses: list[int], seen: list[httpx.Request]
+) -> AsyncGenerator[CrawlutronClient, None]:
+    """A live async client over the scripted transport that closes on exit."""
+    client = CrawlutronClient(
+        transport=httpx.MockTransport(_scripted_handler(statuses, seen, {})),
+        base_url="http://test",
+    )
+    try:
+        yield client
+    finally:
+        await client.aclose()
+
+
 @pytest.mark.asyncio
 async def test_a_post_answered_429_is_sent_once():
     """A rate-limited job creation is never re-sent: it may already have landed."""
-    seen: list[httpx.Request] = []
-    client = CrawlutronClient(
-        transport=httpx.MockTransport(_scripted_handler([429], seen, {})), base_url="http://test"
-    )
-    try:
-        with pytest.raises(CrawlutronTooManyRequestsError):
-            await client.create_job(_job())
-    finally:
-        await client.aclose()
-    assert [request.method for request in seen] == ["POST"]
+    seen = await _post_once([429], CrawlutronTooManyRequestsError)
     assert seen[0].url.path == "/v1/jobs"
 
 
 @pytest.mark.asyncio
 async def test_a_post_answered_503_is_sent_once():
     """An unavailable service answers a write once even across several attempts' worth."""
-    seen: list[httpx.Request] = []
-    client = CrawlutronClient(
-        transport=httpx.MockTransport(_scripted_handler([503, 503, 503, 503], seen, {})),
-        base_url="http://test",
-    )
-    try:
-        with pytest.raises(CrawlutronServiceUnavailableError):
-            await client.create_job(_job())
-    finally:
-        await client.aclose()
-    assert [request.method for request in seen] == ["POST"]
+    await _post_once([503, 503, 503, 503], CrawlutronServiceUnavailableError)
 
 
 @pytest.mark.asyncio
 async def test_a_delete_is_retried_like_a_read():
     """A DELETE is repeatable, so a rate-limited answer is re-sent."""
     seen: list[httpx.Request] = []
-    client = CrawlutronClient(
-        transport=httpx.MockTransport(_scripted_handler([429], seen, {})), base_url="http://test"
-    )
-    try:
+    async with _async_client([429], seen) as client:
         await client.delete_watch("w1")
-    finally:
-        await client.aclose()
     assert [request.method for request in seen] == ["DELETE", "DELETE"]
 
 

@@ -102,6 +102,21 @@ def test_a_field_kind_and_a_title_kind_are_one_conflict(tmp_path: Path) -> None:
     assert any("kind conflict" in token for token in unknown)
 
 
+def _ssrf_prose_manifest(tmp_path: Path):
+    """A manifest whose only prose rule is the SSRF kind."""
+    return manifest(tmp_path, prose={"kind": {"security": [r"\bSSRF\b"]}})
+
+
+def _frontier_prose_manifest(tmp_path: Path):
+    """A manifest whose only prose rule is the frontier area."""
+    return manifest(tmp_path, prose={"area": {"orchestration": [r"\bfrontier\b"]}})
+
+
+def _pbkdf2_prose_manifest(tmp_path: Path):
+    """A manifest whose only prose rule is the PBKDF2 auth-keys area."""
+    return manifest(tmp_path, prose={"area": {"auth-keys": [r"\bPBKDF2\b"]}})
+
+
 CARRIED_733 = ("kind:enhancement", "area:release", "severity:medium")
 # #733's own sentence, which names SSRF inside a policy discussion.
 SSRF_SENTENCE = "Every admission/SSRF invariant keeps biting untouched."
@@ -109,7 +124,7 @@ SSRF_SENTENCE = "Every admission/SSRF invariant keeps biting untouched."
 
 def test_a_carried_kind_suppresses_the_derived_one_and_reports_it(tmp_path: Path) -> None:
     """Kills a mutant planning a second kind beside the one the issue already carries (#733)."""
-    config = manifest(tmp_path, prose={"kind": {"security": [r"\bSSRF\b"]}})
+    config = _ssrf_prose_manifest(tmp_path)
     _number, add, _remove, unknown = plan(config, body=SSRF_SENTENCE, carried=CARRIED_733)
     assert not any(label.startswith("kind:") for label in add)
     assert any("kind conflict" in token for token in unknown)
@@ -118,7 +133,7 @@ def test_a_carried_kind_suppresses_the_derived_one_and_reports_it(tmp_path: Path
 
 def test_a_carried_kind_equal_to_the_derived_one_is_no_conflict(tmp_path: Path) -> None:
     """Kills a mutant that reports a conflict when the issue already carries the derived kind."""
-    config = manifest(tmp_path, prose={"kind": {"security": [r"\bSSRF\b"]}})
+    config = _ssrf_prose_manifest(tmp_path)
     _number, add, _remove, unknown = plan(config, body=SSRF_SENTENCE, carried=("kind:security",))
     assert not any(label.startswith("kind:") for label in add), "already carried, so nothing to add"
     assert not unknown
@@ -137,21 +152,21 @@ OUT_OF_SCOPE_PBKDF2 = "The PBKDF2-raise half is OUT OF SCOPE (owner policy)."
 
 def test_a_prose_word_inside_a_negated_sentence_is_quiet(tmp_path: Path) -> None:
     """Kills a mutant matching prose in `not caller frontier` (#1362)."""
-    config = manifest(tmp_path, prose={"area": {"orchestration": [r"\bfrontier\b"]}})
+    config = _frontier_prose_manifest(tmp_path)
     found, _unknown = derive(config, body=NEGATED_FRONTIER)
     assert "area:orchestration" not in found
 
 
 def test_a_prose_word_before_an_out_of_scope_clause_is_quiet(tmp_path: Path) -> None:
     """Kills a mutant matching prose before `OUT OF SCOPE` on the same line (#2217)."""
-    config = manifest(tmp_path, prose={"area": {"auth-keys": [r"\bPBKDF2\b"]}})
+    config = _pbkdf2_prose_manifest(tmp_path)
     found, _unknown = derive(config, body=OUT_OF_SCOPE_PBKDF2)
     assert "area:auth-keys" not in found
 
 
 def test_an_affirmed_prose_word_still_tags(tmp_path: Path) -> None:
     """Control for both quiet rows: the same word without a negation must tag."""
-    config = manifest(tmp_path, prose={"area": {"auth-keys": [r"\bPBKDF2\b"]}})
+    config = _pbkdf2_prose_manifest(tmp_path)
     found, _unknown = derive(config, body="The PBKDF2 iterations are 210k.")
     assert found == {"area:auth-keys"}
 
@@ -185,6 +200,6 @@ def test_a_carried_alias_is_read_as_its_canonical_label(tmp_path: Path) -> None:
 )
 def test_a_contraction_or_nothing_is_a_negation(tmp_path: Path, body: str, label: str) -> None:
     """Kills a mutant whose negation list misses `nothing` or a typographic apostrophe."""
-    config = manifest(tmp_path, prose={"area": {"orchestration": [r"\bfrontier\b"]}})
+    config = _frontier_prose_manifest(tmp_path)
     found, _unknown = derive(config, body=body)
     assert label not in found

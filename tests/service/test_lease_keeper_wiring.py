@@ -96,12 +96,12 @@ def _ledger(tmp_path, *, busy_calls: int = 0, busy_before: int = 0) -> tuple[Job
     return store, _RenewalLedger(store, busy_calls=busy_calls, busy_before=busy_before), job.job_id
 
 
-async def test_a_whole_site_batch_is_renewed_while_it_is_in_flight(tmp_path):
-    """Kills renewal only at batch boundaries: a batch past its lease is reaped mid-work."""
-    store, ledger, job_id = _ledger(tmp_path)
+async def _whole_site_run(tmp_path, *, busy_calls: int = 0, busy_before: int = 0, renewals: int):
+    """Run one whole-site job with its ledger held open; return ledger and reloaded row."""
+    store, ledger, job_id = _ledger(tmp_path, busy_calls=busy_calls, busy_before=busy_before)
     scripted = ScriptedExecute(results=[engine_result(ROOT, "rendered")])
     try:
-        with _installed(_holding(scripted, ledger, renewals=2)):
+        with _installed(_holding(scripted, ledger, renewals=renewals)):
             await job_runner.run_job(
                 job_id,
                 ledger,
@@ -109,35 +109,28 @@ async def test_a_whole_site_batch_is_renewed_while_it_is_in_flight(tmp_path):
                 asyncio.Event(),
                 claim_seconds=LEASE_SECONDS,
             )
-        assert ledger.in_flight_renewals >= 2, "the batch was renewed only at its boundaries"
         reloaded = await ledger.aload(job_id)
-        assert reloaded is not None and reloaded.status is JobStatus.COMPLETED
+        return ledger, reloaded
     finally:
         store.close()
+
+
+async def test_a_whole_site_batch_is_renewed_while_it_is_in_flight(tmp_path):
+    """Kills renewal only at batch boundaries: a batch past its lease is reaped mid-work."""
+    ledger, reloaded = await _whole_site_run(tmp_path, renewals=2)
+    assert ledger.in_flight_renewals >= 2, "the batch was renewed only at its boundaries"
+    assert reloaded is not None and reloaded.status is JobStatus.COMPLETED
 
 
 async def test_a_busy_store_never_fails_a_whole_site_job(tmp_path):
     """Kills an escaping busy heartbeat failing a whole-site job: the claim keeps renewing."""
-    store, ledger, job_id = _ledger(tmp_path, busy_calls=BUSY_CALLS)
-    scripted = ScriptedExecute(results=[engine_result(ROOT, "rendered")])
-    try:
-        with _installed(_holding(scripted, ledger, renewals=1)):
-            await job_runner.run_job(
-                job_id,
-                ledger,
-                CrawlerSettings.from_mapping({}),
-                asyncio.Event(),
-                claim_seconds=LEASE_SECONDS,
-            )
-        reloaded = await ledger.aload(job_id)
-        assert reloaded is not None and reloaded.status is JobStatus.COMPLETED, (
-            "a busy heartbeat failed a job whose crawl was still succeeding"
-        )
-        assert ledger.in_flight_attempts > ledger.in_flight_renewals, (
-            "the busy heartbeat was never retried: the claim lapsed unobserved"
-        )
-    finally:
-        store.close()
+    ledger, reloaded = await _whole_site_run(tmp_path, busy_calls=BUSY_CALLS, renewals=1)
+    assert reloaded is not None and reloaded.status is JobStatus.COMPLETED, (
+        "a busy heartbeat failed a job whose crawl was still succeeding"
+    )
+    assert ledger.in_flight_attempts > ledger.in_flight_renewals, (
+        "the busy heartbeat was never retried: the claim lapsed unobserved"
+    )
 
 
 async def test_a_busy_store_never_fails_an_async_crawl(tmp_path, monkeypatch):
@@ -184,20 +177,7 @@ async def test_a_busy_store_never_fails_an_async_crawl(tmp_path, monkeypatch):
 
 async def test_a_whole_site_job_survives_a_busy_loop_renewal(tmp_path):
     """Kills reading pressure at the loop's own renewal as a dead job: it pauses instead."""
-    store, ledger, job_id = _ledger(tmp_path, busy_before=BUSY_CALLS)
-    scripted = ScriptedExecute(results=[engine_result(ROOT, "rendered")])
-    try:
-        with _installed(_holding(scripted, ledger, renewals=1)):
-            await job_runner.run_job(
-                job_id,
-                ledger,
-                CrawlerSettings.from_mapping({}),
-                asyncio.Event(),
-                claim_seconds=LEASE_SECONDS,
-            )
-        reloaded = await ledger.aload(job_id)
-        assert reloaded is not None and reloaded.status is JobStatus.COMPLETED, (
-            "a busy store at the loop's own liveness renewal paused a healthy job"
-        )
-    finally:
-        store.close()
+    _ledger, reloaded = await _whole_site_run(tmp_path, busy_before=BUSY_CALLS, renewals=1)
+    assert reloaded is not None and reloaded.status is JobStatus.COMPLETED, (
+        "a busy store at the loop's own liveness renewal paused a healthy job"
+    )

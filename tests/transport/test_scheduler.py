@@ -36,6 +36,35 @@ def _adaptive_scheduler() -> DomainScheduler:
     )
 
 
+def _result_sink(spilled: list[tuple[int, EngineCrawlResult]]):
+    """A sink that records the full result for each delivered index."""
+
+    async def on_result(index: int, result: EngineCrawlResult) -> None:
+        spilled.append((index, result))
+
+    return on_result
+
+
+def _status_sink(spilled: list[tuple[int, str]]):
+    """A sink that records each delivered result's status."""
+
+    async def on_result(index: int, result: EngineCrawlResult) -> None:
+        spilled.append((index, result.status))
+
+    return on_result
+
+
+def _two_jobs() -> list[CrawlJob]:
+    """Two jobs on example.com for batch delivery tests."""
+    return [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+
+
+def _sink_rig():
+    """An empty result spill list and its recording sink."""
+    spilled: list[tuple[int, EngineCrawlResult]] = []
+    return spilled, _result_sink(spilled)
+
+
 class TestScheduler:
     @staticmethod
     def _cooled_rig(monkeypatch, *, window: float):
@@ -282,10 +311,7 @@ class TestCircuitBreakerSpillsOnResult:
         trip_circuit(scheduler, "example.com")
         assert scheduler.is_circuit_open("example.com")
 
-        spilled: list[tuple[int, EngineCrawlResult]] = []
-
-        async def on_result(index: int, result: EngineCrawlResult) -> None:
-            spilled.append((index, result))
+        spilled, on_result = _sink_rig()
 
         async def worker(job: CrawlTask) -> EngineCrawlResult:
             raise AssertionError("worker must not run while the circuit is open")
@@ -318,10 +344,7 @@ class TestAnInterruptBelongsToTheCaller:
 
     async def test_a_cancelled_worker_propagates_instead_of_becoming_a_result(self):
         scheduler = make_scheduler()
-        spilled: list[tuple[int, EngineCrawlResult]] = []
-
-        async def on_result(index: int, result: EngineCrawlResult) -> None:
-            spilled.append((index, result))
+        spilled, on_result = _sink_rig()
 
         async def cancelled(job: CrawlJob) -> EngineCrawlResult:
             raise asyncio.CancelledError
@@ -349,16 +372,14 @@ class TestAnEscapeNeverStarvesASiblingVerdict:
         starve a sibling ``Exception`` of its envelope."""
         scheduler = make_scheduler()
         spilled: list[tuple[int, str]] = []
-
-        async def on_result(index: int, result: EngineCrawlResult) -> None:
-            spilled.append((index, result.status))
+        on_result = _status_sink(spilled)
 
         async def escaping(job: CrawlJob) -> EngineCrawlResult:
             if job.index == 0:
                 raise _Interrupt("worker escape")
             raise _LaunchFault("browser launch failed")
 
-        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        jobs = _two_jobs()
         with pytest.raises(_Interrupt):
             await scheduler.run(jobs, escaping, on_result=on_result, failed_result=engine_envelope)
 
@@ -375,9 +396,7 @@ class TestAnEscapeNeverStarvesASiblingVerdict:
         outcomes: list[object] = [_LaunchFault("first"), _Interrupt("escape"), _LaunchFault("last")]
         spilled: list[tuple[int, str]] = []
         escaped: list[BaseException] = []
-
-        async def deliver(index: int, result: EngineCrawlResult) -> None:
-            spilled.append((index, result.status))
+        deliver = _status_sink(spilled)
 
         with pytest.raises(_Interrupt):
             await deliver_verdicts(jobs, outcomes, deliver, set(), engine_envelope, escaped)
@@ -396,7 +415,7 @@ class TestAnEscapeNeverStarvesASiblingVerdict:
             if index == 0:
                 raise _Interrupt("sink escape")
 
-        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        jobs = _two_jobs()
         with pytest.raises(_Interrupt):
             await scheduler.run(jobs, ok_worker, on_result=interrupting_sink, failed_result=engine_envelope)
 
@@ -410,10 +429,7 @@ class TestADeadJobStillReachesTheSink:
 
     async def test_a_launch_fault_is_a_delivered_failure(self):
         scheduler = make_scheduler()
-        spilled: list[tuple[int, EngineCrawlResult]] = []
-
-        async def on_result(index: int, result: EngineCrawlResult) -> None:
-            spilled.append((index, result))
+        spilled, on_result = _sink_rig()
 
         async def dead_launcher(job: CrawlJob) -> EngineCrawlResult:
             raise _LaunchFault("browser launch failed")
@@ -435,17 +451,14 @@ class TestADeadJobStillReachesTheSink:
     async def test_a_dead_seed_and_a_live_seed_both_reach_the_sink(self):
         """A partial batch keeps the failure visible beside the success."""
         scheduler = make_scheduler()
-        spilled: list[tuple[int, EngineCrawlResult]] = []
-
-        async def on_result(index: int, result: EngineCrawlResult) -> None:
-            spilled.append((index, result))
+        spilled, on_result = _sink_rig()
 
         async def half_dead(job: CrawlJob) -> EngineCrawlResult:
             if job.index == 0:
                 raise _LaunchFault("browser launch failed")
             return await ok_worker(job)
 
-        jobs = [make_job(0, "http://example.com/a"), make_job(1, "http://example.com/b")]
+        jobs = _two_jobs()
         await scheduler.run(jobs, half_dead, on_result=on_result, failed_result=engine_envelope)
 
         verdicts = dict(spilled)

@@ -46,6 +46,29 @@ async def _issue_key_as_admin(client: AsyncClient) -> Response:
     return issued
 
 
+async def _issued_key(client: AsyncClient) -> tuple[str, str]:
+    """Issue key material as the operator; return its id and secret."""
+    issued = await _issue_key_as_admin(client)
+    data = issued.json()
+    return data["key_id"], data["secret"]
+
+
+async def _rotate_key_through_http(client: AsyncClient, key_id: str) -> Response:
+    """Rotate a key through the operator door; return the accepted response."""
+    rotated = await client.post(
+        f"/v1/keys/{key_id}/rotate",
+        json={},
+        headers={"X-API-Key": "test-admin-token"},
+    )
+    assert rotated.status_code == 200, rotated.text
+    return rotated
+
+
+async def _rotate_key_secret(client: AsyncClient, key_id: str) -> str:
+    """Rotate a key through the operator door and return its new secret."""
+    return (await _rotate_key_through_http(client, key_id)).json()["secret"]
+
+
 async def _post_crawl(client: AsyncClient, secret: str) -> Response:
     """POST a crawl as the given caller secret."""
     return await client.post(
@@ -74,11 +97,10 @@ async def test_wrong_key_on_keys_door_is_401(tmp_path):
 async def test_revoked_key_is_401(tmp_path):
     """#199: a key revoked after issuance can no longer crawl as itself."""
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
-        issued = await _issue_key_as_admin(client)
-        key_id = issued.json()["key_id"]
+        key_id, secret = await _issued_key(client)
         revoked = await client.delete(f"/v1/keys/{key_id}", headers={"X-API-Key": "test-admin-token"})
         assert revoked.status_code == 200, revoked.text
-        crawl = await _post_crawl(client, issued.json()["secret"])
+        crawl = await _post_crawl(client, secret)
         _assert_401(crawl)
 
 
@@ -297,40 +319,31 @@ def test_the_settings_home_is_read_not_rederived(monkeypatch):
 async def test_rotated_previous_key_crawls_within_grace_window(tmp_path):
     """A key rotated away still crawls within the grace window (verify path only)."""
     async with quota_client(tmp_path) as (client, _store, _results, keys):
-        issued = await _issue_key_as_admin(client)
-        key_id = issued.json()["key_id"]
+        key_id, secret = await _issued_key(client)
         new_secret = await keys.arotate_key(key_id)
         assert new_secret is not None
 
-        crawl = await _post_crawl(client, issued.json()["secret"])
+        crawl = await _post_crawl(client, secret)
         assert crawl.status_code == 202, crawl.text  # previous still valid within grace
 
 
 async def test_operator_rotates_key_through_http_door(tmp_path):
     """The POST rotate door swaps the secret: the new one crawls, the old one is in grace."""
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
-        issued = await _issue_key_as_admin(client)
-        key_id = issued.json()["key_id"]
-
-        rotated = await client.post(
-            f"/v1/keys/{key_id}/rotate",
-            json={},
-            headers={"X-API-Key": "test-admin-token"},
-        )
-        assert rotated.status_code == 200, rotated.text
-        new_secret = rotated.json()["secret"]
+        key_id, secret = await _issued_key(client)
+        rotated = await _rotate_key_through_http(client, key_id)
         assert rotated.json()["status"] == "rotated"
         assert rotated.json()["key_id"] == key_id
+        new_secret = rotated.json()["secret"]
 
         assert (await _post_crawl(client, new_secret)).status_code == 202
-        assert (await _post_crawl(client, issued.json()["secret"])).status_code == 202
+        assert (await _post_crawl(client, secret)).status_code == 202
 
 
 async def test_rotate_refuses_a_caller_supplied_secret(tmp_path):
     """The wire door refuses key material; the store generates the replacement."""
     async with isolation_client(tmp_path) as (client, _store, _results, keys):
-        issued = await _issue_key_as_admin(client)
-        key_id = issued.json()["key_id"]
+        key_id, secret = await _issued_key(client)
         chosen = f"ck_{key_id[4:]}.{secrets.token_urlsafe(32)}"
 
         refused = await client.post(
@@ -339,7 +352,7 @@ async def test_rotate_refuses_a_caller_supplied_secret(tmp_path):
             headers={"X-API-Key": "test-admin-token"},
         )
         assert refused.status_code == 422, refused.text
-        assert await keys.averify_key(issued.json()["secret"]) is not None
+        assert await keys.averify_key(secret) is not None
         assert await keys.averify_key(chosen) is None
 
 
@@ -380,15 +393,8 @@ async def test_previous_secret_is_refused_after_the_grace_window(tmp_path, monke
     import crawlutron.storage.caller_key_store as key_store_module
 
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
-        issued = await _issue_key_as_admin(client)
-        key_id = issued.json()["key_id"]
-        rotated = await client.post(
-            f"/v1/keys/{key_id}/rotate",
-            json={},
-            headers={"X-API-Key": "test-admin-token"},
-        )
-        assert rotated.status_code == 200, rotated.text
-        new_secret = rotated.json()["secret"]
+        key_id, secret = await _issued_key(client)
+        new_secret = await _rotate_key_secret(client, key_id)
 
         real_time = key_store_module.time
         offset = key_store_module.GRACE_WINDOW_SECONDS + 1.0
@@ -399,5 +405,5 @@ async def test_previous_secret_is_refused_after_the_grace_window(tmp_path, monke
                 return real_time.time() + offset
 
         monkeypatch.setattr(key_store_module, "time", _FutureClock)
-        _assert_401(await _post_crawl(client, issued.json()["secret"]))
+        _assert_401(await _post_crawl(client, secret))
         assert (await _post_crawl(client, new_secret)).status_code == 202

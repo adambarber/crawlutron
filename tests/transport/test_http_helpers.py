@@ -238,6 +238,13 @@ class TestFetchRetries:
         assert sleeps == pytest.approx([0.25, 0.5])
 
 
+def _frames_from_html(html: str):
+    """Walk one HTML page and return its extracted frames."""
+    walked = walkable(html, canonical("http://same.example/"), None)
+    assert walked is not None
+    return frames_from(walked, canonical("http://same.example/"))
+
+
 class TestPureParsing:
     def test_looks_like_binary_body_branches(self) -> None:
         assert (
@@ -269,18 +276,14 @@ class TestPureParsing:
         html = "".join(
             f'<iframe src="http://same.example/f{i}" name="n{i}" title="t{i}"></iframe>' for i in range(150)
         )
-        walked = walkable(html, canonical("http://same.example/"), None)
-        assert walked is not None
-        frames = frames_from(walked, canonical("http://same.example/"))
+        frames = _frames_from_html(html)
         assert len(frames) == ExtractLimits.max_frames
 
     def test_frame_attrs_truncated_to_max_attr_chars(self) -> None:
         """Over-long frame name/title are truncated to max_attr_chars."""
         long = "x" * (ExtractLimits.max_attr_chars + 500)
         html = f'<iframe src="http://same.example/f" name="{long}" title="{long}"></iframe>'
-        walked = walkable(html, canonical("http://same.example/"), None)
-        assert walked is not None
-        frames = frames_from(walked, canonical("http://same.example/"))
+        frames = _frames_from_html(html)
         assert len(frames) == 1
         assert len(frames[0]["name"]) == ExtractLimits.max_attr_chars
         assert len(frames[0]["title"]) == ExtractLimits.max_attr_chars
@@ -291,9 +294,7 @@ class TestPureParsing:
             f'<iframe src="http://same.example/f{i}" name="n{i}" title="t{i}"></iframe>'
             for i in range(ExtractLimits.max_frames)
         )
-        walked = walkable(html, canonical("http://same.example/"), None)
-        assert walked is not None
-        frames = frames_from(walked, canonical("http://same.example/"))
+        frames = _frames_from_html(html)
         assert len(frames) == ExtractLimits.max_frames
         assert all(f["name"] == f"n{i}" and f["title"] == f"t{i}" for i, f in enumerate(frames))
 

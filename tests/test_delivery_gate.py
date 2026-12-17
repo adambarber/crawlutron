@@ -71,6 +71,31 @@ def _held(repo: Path, name: str) -> None:
     _git(repo, "checkout", "-q", name)
 
 
+def _assert_door_error(completed, *absent: str) -> None:
+    """Assert a gh-unavailable door error and the absence of verdict markers."""
+    assert completed.returncode == 2, completed.stdout
+    assert "gh-unavailable" in completed.stdout, completed.stdout
+    for marker in absent or ("TRUE-ORPHAN",):
+        assert marker not in completed.stdout, completed.stdout
+
+
+def _local_only_sweep(repo: Path, anchor, *, prefix: str, start: int, count: int = 3):
+    """Land ``count`` local-only branches and run a green delivery sweep."""
+    landed = [_landed_local(repo, f"work/{prefix}{index}", start + index) for index in range(count)]
+    completed = delivery_gate(repo, [anchor, *landed])
+    assert completed.returncode == 0, completed.stdout
+    return completed
+
+
+def _assert_cap_value_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    """Set a malformed cap value and assert the setting's refusal names it."""
+    monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", value)
+    repo, anchor = _anchored(tmp_path)
+    completed = delivery_gate(repo, [anchor])
+    assert completed.returncode == 1, completed.stdout
+    assert "DELIVERY_GATE_LOCAL_ONLY_ALLOWED" in completed.stdout, completed.stdout
+
+
 def test_the_delivery_door_is_an_executable_script() -> None:
     """Mutant: invoking the door through /bin/sh hides the dash/bash split behind its shebang."""
     assert DELIVERY_GATE.name == "delivery_gate.sh"
@@ -254,10 +279,7 @@ def test_a_merge_commit_object_missing_locally_is_a_door_error(tmp_path: Path) -
     _local_branch(repo, "work/unknown")
     merged = _merged(62, "work/unknown", "0" * 40)
     completed = delivery_gate(repo, [anchor, merged])
-    assert completed.returncode == 2, completed.stdout
-    assert "gh-unavailable" in completed.stdout, completed.stdout
-    assert "SQUASH-UNVERIFIED" not in completed.stdout, completed.stdout
-    assert "not on origin/main" not in completed.stdout, completed.stdout
+    _assert_door_error(completed, "SQUASH-UNVERIFIED", "not on origin/main")
 
 
 def test_a_merge_tree_object_error_is_a_door_error_not_a_verdict(tmp_path: Path) -> None:
@@ -267,9 +289,7 @@ def test_a_merge_tree_object_error_is_a_door_error_not_a_verdict(tmp_path: Path)
     tree = _git(repo, "rev-parse", "work/corrupt^{tree}")
     (repo / ".git" / "objects" / tree[:2] / tree[2:]).unlink()
     completed = delivery_gate(repo, [anchor])
-    assert completed.returncode == 2, completed.stdout
-    assert "gh-unavailable" in completed.stdout, completed.stdout
-    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+    _assert_door_error(completed)
 
 
 def test_a_git_disagreement_with_a_diagnostic_is_a_door_error(tmp_path: Path) -> None:
@@ -278,9 +298,7 @@ def test_a_git_disagreement_with_a_diagnostic_is_a_door_error(tmp_path: Path) ->
     _local_branch(repo, "work/unreadable")
     shim = _diagnostic_git_shim(tmp_path, [anchor])
     completed = run_gate(DELIVERY_GATE, cwd=repo, PATH=shim)
-    assert completed.returncode == 2, completed.stdout
-    assert "gh-unavailable" in completed.stdout, completed.stdout
-    assert "TRUE-ORPHAN" not in completed.stdout, completed.stdout
+    _assert_door_error(completed)
 
 
 def test_a_local_branch_with_only_a_closed_pr_is_abandoned(tmp_path: Path) -> None:
@@ -344,18 +362,14 @@ def test_a_rebasing_worktree_branch_is_in_flight_not_orphaned(tmp_path: Path, st
 def test_local_only_branches_at_the_cap_stay_quiet(tmp_path: Path) -> None:
     """Mutant: a cap compared with >= reds the allowed steady state of two branches."""
     repo, anchor = _anchored(tmp_path)
-    landed = [_landed_local(repo, f"work/kept{index}", 10 + index) for index in range(2)]
-    completed = delivery_gate(repo, [anchor, *landed])
-    assert completed.returncode == 0, completed.stdout
+    completed = _local_only_sweep(repo, anchor, prefix="kept", start=10, count=2)
     assert "local-only 2/2" in completed.stdout, completed.stdout
 
 
 def test_local_only_branches_over_the_cap_warn_and_name_the_branches(tmp_path: Path) -> None:
     """Mutant: a cap default of 999, a dropped warning line, or a lost prefix hides the pile-up."""
     repo, anchor = _anchored(tmp_path)
-    landed = [_landed_local(repo, f"work/pile{index}", 20 + index) for index in range(3)]
-    completed = delivery_gate(repo, [anchor, *landed])
-    assert completed.returncode == 0, completed.stdout
+    completed = _local_only_sweep(repo, anchor, prefix="pile", start=20)
     assert "delivery-gate: WARNING LOCAL-ONLY 3 local work branches exceed the cap 2:" in completed.stdout
     for name in ("work/pile0", "work/pile1", "work/pile2"):
         assert name in completed.stdout, completed.stdout
@@ -376,9 +390,7 @@ def test_the_local_only_cap_override_admits_three(tmp_path: Path, monkeypatch: p
     """Mutant: ignoring the env override reds the configured allowance."""
     monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", "3")
     repo, anchor = _anchored(tmp_path)
-    landed = [_landed_local(repo, f"work/three{index}", 30 + index) for index in range(3)]
-    completed = delivery_gate(repo, [anchor, *landed])
-    assert completed.returncode == 0, completed.stdout
+    completed = _local_only_sweep(repo, anchor, prefix="three", start=30)
     assert "local-only 3/3" in completed.stdout, completed.stdout
 
 
@@ -399,11 +411,7 @@ def test_an_unreadable_cap_override_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     """A cap that cannot be read must not silently fall back to the default."""
-    monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", value)
-    repo, anchor = _anchored(tmp_path)
-    completed = delivery_gate(repo, [anchor])
-    assert completed.returncode == 1, completed.stdout
-    assert "DELIVERY_GATE_LOCAL_ONLY_ALLOWED" in completed.stdout, completed.stdout
+    _assert_cap_value_refused(tmp_path, monkeypatch, value)
 
 
 @pytest.mark.parametrize("value", ["3_0", "+3", "３"], ids=["underscore", "plus", "fullwidth"])
@@ -411,11 +419,7 @@ def test_a_lenient_cap_spelling_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     """Mutant: int() accepts underscore, sign and non-ASCII digit spellings as a cap."""
-    monkeypatch.setenv("DELIVERY_GATE_LOCAL_ONLY_ALLOWED", value)
-    repo, anchor = _anchored(tmp_path)
-    completed = delivery_gate(repo, [anchor])
-    assert completed.returncode == 1, completed.stdout
-    assert "DELIVERY_GATE_LOCAL_ONLY_ALLOWED" in completed.stdout, completed.stdout
+    _assert_cap_value_refused(tmp_path, monkeypatch, value)
 
 
 def test_a_pile_up_and_a_lost_branch_are_independent_signals(tmp_path: Path) -> None:

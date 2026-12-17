@@ -7,6 +7,7 @@ import itertools
 import json
 import logging
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -150,39 +151,55 @@ def test_write_then_read_different_key_fails_closed(tmp_path: Path) -> None:
         assert other.rejected_reads["tampered"] == 0, "a rotation is not tampering"
 
 
+def _expect_rejected(path: Path, reason: str) -> None:
+    """Open the keyed store and assert the named counted rejection."""
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        assert store.load("", "example.com") == {}
+        assert store.last_read_rejection == reason
+        assert store.rejected_reads[reason] == 1
+
+
+def _seeded_keyed_store(path: Path) -> None:
+    """Write one session cookie into a fresh keyed store at ``path``."""
+    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
+        store.merge("", "example.com", {"session": "SECRET123"})
+
+
+def _rewrite_sealed_frame(path: Path, mutate: Callable[[bytearray], None]) -> None:
+    """Mutate the stored frame behind the store's back, then commit it."""
+    conn = sqlite3.connect(path)
+    try:
+        row = conn.execute(
+            "SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)
+        ).fetchone()
+        frame = bytearray(base64.b64decode(row[0]))
+        mutate(frame)
+        conn.execute(
+            "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
+            (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_a_corrupt_row_is_named_and_counted_without_raising(tmp_path: Path) -> None:
     """Garbage in the column is a counted rejection, not a crash in a request."""
     path = tmp_path / "cookies.db"
     _plant_raw_row(path, "not base64 at all!")
 
-    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
-        assert store.load("", "example.com") == {}
-        assert store.last_read_rejection == "corrupt"
-        assert store.rejected_reads["corrupt"] == 1
+    _expect_rejected(path, "corrupt")
 
 
 def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
     """A flipped ciphertext byte fails closed: emptied jar, no crash escaping as a 500."""
     path = tmp_path / "cookies.db"
-    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
-        store.merge("", "example.com", {"session": "SECRET123"})
+    _seeded_keyed_store(path)
 
-    conn = sqlite3.connect(path)
-    row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
-    frame = bytearray(base64.b64decode(row[0]))
     # The header is version 1 + key id 4 + nonce 16 + tag 32 = 53 bytes.
-    frame[53] ^= 0xFF
-    conn.execute(
-        "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
-        (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
-    )
-    conn.commit()
-    conn.close()
+    _rewrite_sealed_frame(path, lambda frame: frame.__setitem__(53, 0xFF))
 
-    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as reader:
-        assert reader.load("", "example.com") == {}
-        assert reader.last_read_rejection == "tampered"
-        assert reader.rejected_reads["tampered"] == 1
+    _expect_rejected(path, "tampered")
 
 
 def test_a_frame_from_another_layout_is_named_corrupt(tmp_path: Path) -> None:
@@ -192,24 +209,11 @@ def test_a_frame_from_another_layout_is_named_corrupt(tmp_path: Path) -> None:
     the MAC disagree, which is named ``corrupt`` (a foreign layout).
     """
     path = tmp_path / "cookies.db"
-    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
-        store.merge("", "example.com", {"session": "SECRET123"})
+    _seeded_keyed_store(path)
 
-    conn = sqlite3.connect(path)
-    row = conn.execute("SELECT payload FROM coordination_cookies WHERE host = ?", ("example.com",)).fetchone()
-    frame = bytearray(base64.b64decode(row[0]))
-    frame[0] = 0x7F
-    conn.execute(
-        "UPDATE coordination_cookies SET payload = ? WHERE host = ?",
-        (base64.b64encode(bytes(frame)).decode("ascii"), "example.com"),
-    )
-    conn.commit()
-    conn.close()
+    _rewrite_sealed_frame(path, lambda frame: frame.__setitem__(0, 0x7F))
 
-    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as reader:
-        assert reader.load("", "example.com") == {}
-        assert reader.last_read_rejection == "corrupt"
-        assert reader.rejected_reads["corrupt"] == 1
+    _expect_rejected(path, "corrupt")
 
 
 def test_the_stored_frame_carries_no_unused_bytes(tmp_path: Path) -> None:
@@ -352,10 +356,7 @@ def test_a_nonfinite_legacy_slot_is_counted_corrupt(tmp_path: Path) -> None:
     path = tmp_path / "cookies.db"
     _plant_raw_row(path, '{"session": Infinity}')
 
-    with closing(SharedCookieStore(path, encryption_key="test-cookie-key")) as store:
-        assert store.load("", "example.com") == {}
-        assert store.last_read_rejection == "corrupt"
-        assert store.rejected_reads["corrupt"] == 1
+    _expect_rejected(path, "corrupt")
 
 
 @pytest.mark.parametrize("payload", [42, b"\x00\xff"], ids=["number-text", "blob"])
