@@ -83,6 +83,55 @@ def test_duplicate_headings_get_numbered_ids() -> None:
     assert 'id="repeat-2"' in rendered
 
 
+def test_page_has_exactly_one_h1_and_body_headings_shift_down(tmp_path: pathlib.Path) -> None:
+    """The template page-head is the sole H1; body headings shift down and keep ids at every level."""
+    write_page(
+        tmp_path,
+        "index.md",
+        slug="index",
+        order=0,
+        title="Home",
+        body="# Home\n\n## Notes\n\n### Deep detail\n",
+    )
+    registry = model.load_registry(tmp_path)
+    html = render.render_page(registry, registry.by_slug["index"])
+    assert html.count("<h1") == 1
+    assert "<h1>Home</h1>" in html
+    assert '<h2 id="home">Home</h2>' in html
+    assert '<h3 id="notes">Notes</h3>' in html
+    assert '<h4 id="deep-detail">Deep detail</h4>' in html
+
+
+def test_bound_page_renders_its_provenance_binding(tmp_path: pathlib.Path) -> None:
+    """A bound page names its source in the provenance footer; an empty binding adds nothing."""
+    write_page(
+        tmp_path,
+        "index.md",
+        slug="index",
+        order=0,
+        title="Home",
+        extra='binding = { source = "scripts.site.model:load_registry" }',
+    )
+    write_page(tmp_path, "plain.md", slug="plain", order=1, title="Plain", extra="binding = {}")
+    registry = model.load_registry(tmp_path)
+    bound = render.render_page(registry, registry.by_slug["index"])
+    plain = render.render_page(registry, registry.by_slug["plain"])
+    assert "binding <span>scripts.site.model:load_registry</span>" in bound
+    assert "binding <span>" not in plain
+
+
+def test_theme_bootstrap_syncs_toggle_with_persisted_light_state(tmp_path: pathlib.Path) -> None:
+    """On reload the bootstrap syncs aria-pressed and the text label before the first click."""
+    write_page(tmp_path, "index.md", slug="index", order=0, title="Home")
+    registry = model.load_registry(tmp_path)
+    html = render.render_page(registry, registry.by_slug["index"])
+    script = html[html.index("<script>") + len("<script>") : html.index("</script>")]
+    assert "function sync(b){var l=h.dataset.theme==='light';" in script
+    assert "b.setAttribute('aria-pressed',l?'true':'false');" in script
+    assert "b.textContent=l?'Dark mode':'Light mode'" in script
+    assert script.index("sync(b);") < script.index("b.onclick")
+
+
 def test_navigation_follows_registry_order_and_groups(tmp_path: pathlib.Path) -> None:
     """The nav groups pages by quadrant and follows the registry's (quadrant, order) order."""
     write_page(tmp_path, "index.md", slug="index", order=0, title="Home")
