@@ -83,3 +83,12 @@ def test_the_task_domain_can_no_longer_disagree_with_its_url():
     task = CrawlTask(index=0, original_url=url.raw, normalized_url=url)
     assert task.domain == url.site
     assert "domain" not in {f.name for f in fields(CrawlTask)}
+
+
+def test_the_task_score_dead_field_is_gone():
+    """#2139: CrawlTask.score was never read in production."""
+    from dataclasses import fields
+
+    from crawlutron.models.crawl_task import CrawlTask
+
+    assert "score" not in {f.name for f in fields(CrawlTask)}
