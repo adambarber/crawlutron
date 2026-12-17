@@ -31,6 +31,38 @@ def _blocked_engine(started: asyncio.Event):
     return never_finishes
 
 
+def _runner_task(job_store, tmp_path, monkeypatch, started):
+    """Start the cancel scenario's runner against a blocked engine."""
+    monkeypatch.setattr(async_crawl_runner, "execute_crawl", _blocked_engine(started))
+    return asyncio.create_task(
+        run_async_crawl(
+            _REQUEST_ID,
+            CrawlRequest.model_validate({"url": "http://example.com/"}),
+            None,
+            CrawlerSettings.from_mapping(),
+            job_store,
+            CrawlResultStore(tmp_path / "results.db"),
+            asyncio.Event(),
+        )
+    )
+
+
+async def _cancel_after_engine(runner, started, writing, release, write_done=None):
+    """Cancel once at the engine and again at the terminal write."""
+    try:
+        await await_signalled(started, "the crawl reached the engine seam, so the row is claimed RUNNING")
+        runner.cancel()
+        await await_signalled(writing, "the cancel path reached its terminal write")
+        runner.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(runner, timeout=HANG_GUARD_SECONDS)
+        if write_done is not None:
+            await await_signalled(write_done, "the shielded terminal write landed after the second cancel")
+    finally:
+        release.set()
+
+
 async def test_a_second_cancellation_still_lands_the_failed_write(job_store, tmp_path, monkeypatch):
     """Two cancellations: the first starts the write, the second must not kill it."""
     job_store.create_single_shot(_REQUEST_ID, "http://example.com/", {"url": "http://example.com/"})
@@ -48,31 +80,9 @@ async def test_a_second_cancellation_still_lands_the_failed_write(job_store, tmp
         finally:
             write_done.set()
 
-    monkeypatch.setattr(async_crawl_runner, "execute_crawl", _blocked_engine(started))
     monkeypatch.setattr(async_crawl_runner, "arecord_terminal_failure", slow_terminal_write)
-
-    runner = asyncio.create_task(
-        run_async_crawl(
-            _REQUEST_ID,
-            CrawlRequest.model_validate({"url": "http://example.com/"}),
-            None,
-            CrawlerSettings.from_mapping(),
-            job_store,
-            CrawlResultStore(tmp_path / "results.db"),
-            asyncio.Event(),
-        )
-    )
-    try:
-        await await_signalled(started, "the crawl reached the engine seam, so the row is claimed RUNNING")
-        runner.cancel()
-        await await_signalled(writing, "the cancel path reached its terminal write")
-        runner.cancel()
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(runner, timeout=HANG_GUARD_SECONDS)
-        await await_signalled(write_done, "the shielded terminal write landed after the second cancel")
-    finally:
-        release.set()
+    runner = _runner_task(job_store, tmp_path, monkeypatch, started)
+    await _cancel_after_engine(runner, started, writing, release, write_done)
 
     row = await job_store.aload(_REQUEST_ID)
     assert row is not None and row.status is JobStatus.FAILED, (
@@ -94,31 +104,11 @@ async def test_a_shielded_write_that_fails_later_is_named(job_store, tmp_path, m
         await release.wait()
         raise RuntimeError("storage went away after the shield was armed")
 
-    monkeypatch.setattr(async_crawl_runner, "execute_crawl", _blocked_engine(started))
     monkeypatch.setattr(async_crawl_runner, "arecord_terminal_failure", write_then_fail)
-    runner = asyncio.create_task(
-        run_async_crawl(
-            _REQUEST_ID,
-            CrawlRequest.model_validate({"url": "http://example.com/"}),
-            None,
-            CrawlerSettings.from_mapping(),
-            job_store,
-            CrawlResultStore(tmp_path / "results.db"),
-            asyncio.Event(),
-        )
-    )
-    try:
-        await await_signalled(started, "the crawl reached the engine seam")
-        runner.cancel()
-        await await_signalled(writing, "the cancel path reached its terminal write")
-        runner.cancel()
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(runner, timeout=HANG_GUARD_SECONDS)
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-    finally:
-        release.set()
+    runner = _runner_task(job_store, tmp_path, monkeypatch, started)
+    await _cancel_after_engine(runner, started, writing, release)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
     assert any("async_crawl_terminal_write_lost" in record.message for record in caplog.records), (
         "a shielded write that failed after the shield armed was never named"
     )

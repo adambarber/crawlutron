@@ -226,35 +226,41 @@ async def test_http_cache_validators_isolated_across_cookie_namespaces():
     assert result.classification != "not_modified"
 
 
+def _fresh_cache_rig(tmp_path, extra_headers: dict[str, str]):
+    """A content cache, request log and fresh HTML fetcher with extra headers."""
+    content_cache = ContentCache(tmp_path)
+    seen: list[dict[str, str]] = []
+    headers = {"content-type": "text/html; charset=utf-8", **extra_headers}
+    fetcher = FetcherDouble(
+        lambda url, sent, *_: {"status": 200, "headers": headers, "body": b"<html>fresh</html>"},
+        record_headers=seen,
+    )
+    return content_cache, seen, fetcher
+
+
+async def _run_revalidation(url: str, fetcher, content_cache, *, caller_validators=None):
+    """Run one no-store strategy request for revalidation tests."""
+    return await run_http_strategy(
+        url=url,
+        policy={"limits": {}},
+        http_fetcher=fetcher,
+        cache=None,
+        content_cache=content_cache,
+        caller_validators=caller_validators,
+    )
+
+
+async def _revalidate_twice(url: str, fetcher, content_cache) -> None:
+    """Run the same revalidation request twice through the shared door."""
+    await _run_revalidation(url, fetcher, content_cache)
+    await _run_revalidation(url, fetcher, content_cache)
+
+
 async def test_a_must_revalidate_body_without_a_validator_store_still_revalidates(tmp_path):
     """A no-cache body is stored but may never be replayed stale: with no validator
     store to consult, the validator comes from the stored body's own headers."""
-    content_cache = ContentCache(tmp_path)
-    seen: list[dict[str, str]] = []
-    fetcher = FetcherDouble(
-        lambda url, sent, *_: {
-            "status": 200,
-            "headers": {
-                "content-type": "text/html; charset=utf-8",
-                "etag": '"v1"',
-                "cache-control": "no-cache",
-            },
-            "body": b"<html>fresh</html>",
-        },
-        record_headers=seen,
-    )
-
-    async def crawl():
-        return await run_http_strategy(
-            url="http://example.com/revalidate",
-            policy={"limits": {}},
-            http_fetcher=fetcher,
-            cache=None,
-            content_cache=content_cache,
-        )
-
-    await crawl()
-    await crawl()
+    content_cache, seen, fetcher = _fresh_cache_rig(tmp_path, {"etag": '"v1"', "cache-control": "no-cache"})
+    await _revalidate_twice("http://example.com/revalidate", fetcher, content_cache)
     assert seen[1].get("If-None-Match") == '"v1"', (
         "a must-revalidate body was replayed instead of revalidated from its own validator"
     )
@@ -263,29 +269,14 @@ async def test_a_must_revalidate_body_without_a_validator_store_still_revalidate
 async def test_a_caller_supplied_validator_is_used_when_the_store_has_none(tmp_path):
     """A caller's own If-None-Match is the validator when the store holds none: the
     replay is still requested conditionally instead of dropping the caller's header."""
-    content_cache = ContentCache(tmp_path)
-    seen: list[dict[str, str]] = []
-    fetcher = FetcherDouble(
-        lambda url, sent, *_: {
-            "status": 200,
-            "headers": {"content-type": "text/html; charset=utf-8", "etag": '"store-v1"'},
-            "body": b"<html>fresh</html>",
-        },
-        record_headers=seen,
+    content_cache, seen, fetcher = _fresh_cache_rig(tmp_path, {"etag": '"store-v1"'})
+    await _run_revalidation("http://example.com/caller-conditional", fetcher, content_cache)
+    await _run_revalidation(
+        "http://example.com/caller-conditional",
+        fetcher,
+        content_cache,
+        caller_validators={"if_none_match": '"caller-v1"'},
     )
-
-    async def crawl(caller_validators: dict[str, str] | None = None):
-        return await run_http_strategy(
-            url="http://example.com/caller-conditional",
-            policy={"limits": {}},
-            http_fetcher=fetcher,
-            cache=None,
-            content_cache=content_cache,
-            caller_validators=caller_validators,
-        )
-
-    await crawl()
-    await crawl({"if_none_match": '"caller-v1"'})
     assert seen[1].get("If-None-Match") == '"caller-v1"', (
         "a caller's own validator was dropped instead of being revalidation's validator"
     )
@@ -294,32 +285,11 @@ async def test_a_caller_supplied_validator_is_used_when_the_store_has_none(tmp_p
 async def test_a_must_revalidate_body_with_only_last_modified_revalidates_from_it(tmp_path):
     """A no-cache body whose validator is a Last-Modified date revalidates on that date:
     the stored header is the fallback when no validator store answers for the identity."""
-    content_cache = ContentCache(tmp_path)
-    seen: list[dict[str, str]] = []
-    fetcher = FetcherDouble(
-        lambda url, sent, *_: {
-            "status": 200,
-            "headers": {
-                "content-type": "text/html; charset=utf-8",
-                "last-modified": "Wed, 01 Jan 2020 00:00:00 GMT",
-                "cache-control": "must-revalidate",
-            },
-            "body": b"<html>fresh</html>",
-        },
-        record_headers=seen,
+    content_cache, seen, fetcher = _fresh_cache_rig(
+        tmp_path,
+        {"last-modified": "Wed, 01 Jan 2020 00:00:00 GMT", "cache-control": "must-revalidate"},
     )
-
-    async def crawl():
-        return await run_http_strategy(
-            url="http://example.com/revalidate-by-date",
-            policy={"limits": {}},
-            http_fetcher=fetcher,
-            cache=None,
-            content_cache=content_cache,
-        )
-
-    await crawl()
-    await crawl()
+    await _revalidate_twice("http://example.com/revalidate-by-date", fetcher, content_cache)
     assert seen[1].get("If-Modified-Since") == "Wed, 01 Jan 2020 00:00:00 GMT", (
         "a must-revalidate body was replayed instead of revalidated from its Last-Modified date"
     )

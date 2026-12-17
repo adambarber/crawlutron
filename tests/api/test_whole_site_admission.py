@@ -400,6 +400,20 @@ class TestWholeSiteAdmissionContract:
         assert len(job.results) == 4
 
 
+async def _run_frontier_case(client, job_store, policy, links):
+    """Seed one scripted whole-site job with links and fetch its stats response."""
+    root = "https://example.test/root"
+    job = await run_seeded_scripted_job(
+        job_store,
+        root,
+        policy,
+        ScriptedExecute(results=[engine_result(root, "rendered", links=links)]),
+    )
+    response = await client.get(f"/v1/jobs/{job.job_id}")
+    assert response.status_code == 200
+    return response
+
+
 class TestFrontierCeiling:
     """The frontier ceiling binds only when max_pages is unbounded (0 stated).
     A caller tells "we stopped discovering" (cap_frontier) from "the site ended"
@@ -411,29 +425,15 @@ class TestFrontierCeiling:
         """max_pages=0 stated (kept unbounded by read_policy) with more discovered links
         than MAX_FRONTIER_ENTRIES: the frontier ceiling stops discovery and reports
         cap_frontier to the caller via the job stats."""
-        root = "https://example.test/root"
         links = [f"https://example.test/link-{index}" for index in range(MAX_FRONTIER_ENTRIES + 5)]
-        job = await run_seeded_scripted_job(
-            job_store,
-            root,
-            self._policy(1, 0),
-            ScriptedExecute(results=[engine_result(root, "rendered", links=links)]),
-        )
-        response = await client.get(f"/v1/jobs/{job.job_id}")
-        assert response.status_code == 200
+        response = await _run_frontier_case(client, job_store, self._policy(1, 0), links)
         assert response.json()["stats"]["cap_frontier"] == 1
 
     async def test_frontier_ceiling_small_site_absent(self, client, job_store):
         """A small site under the ceiling reports no frontier-ceiling indicator."""
-        root = "https://example.test/root"
-        job = await run_seeded_scripted_job(
-            job_store,
-            root,
-            self._policy(1, 0),
-            ScriptedExecute(results=[engine_result(root, "rendered", links=["https://example.test/child"])]),
+        response = await _run_frontier_case(
+            client, job_store, self._policy(1, 0), ["https://example.test/child"]
         )
-        response = await client.get(f"/v1/jobs/{job.job_id}")
-        assert response.status_code == 200
         assert response.json()["stats"].get("cap_frontier", 0) == 0
 
 

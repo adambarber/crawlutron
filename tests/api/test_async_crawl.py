@@ -27,6 +27,18 @@ def recorded_webhook_posts(monkeypatch):
     return shared(monkeypatch)
 
 
+async def _webhook_caller(crawl_api, monkeypatch, *, update_client: bool = True):
+    """Record webhook posts and issue caller headers through the shared app."""
+    from tests._api_harnesses import issue_agent_key
+    from tests._app_factory import service_app
+
+    recorded = recorded_webhook_posts(monkeypatch)
+    _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
+    if update_client:
+        crawl_api.client.headers.update(headers)
+    return recorded, headers
+
+
 # The client + origin + cleared webhook sink come from the shared fixture, so this module does not re-declare
 # the arrangement in a `setup` method. The alias-then-rebind is not ceremony.
 crawl_api = _crawl_api
@@ -127,13 +139,7 @@ class TestAsyncCrawlApi:
 
     async def test_v1_crawl_async_mode_with_webhook_delivers(self, crawl_api, monkeypatch):
         """Async_mode with webhook_url delivers result to webhook on completion."""
-
-        from tests._api_harnesses import issue_agent_key
-        from tests._app_factory import service_app
-
-        recorded = recorded_webhook_posts(monkeypatch)
-        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
-        crawl_api.client.headers.update(headers)
+        recorded, _headers = await _webhook_caller(crawl_api, monkeypatch)
         resp = await crawl_api.client.post(
             "/v1/crawl",
             json=crawl_api.payload(async_mode=True, webhook_url="https://webhook.example.com/sink"),
@@ -229,12 +235,7 @@ class TestAsyncCrawlApi:
 
     async def test_v1_crawl_webhook_backward_compat(self, crawl_api, monkeypatch):
         """Webhook_url without async_mode still works (backward compat)."""
-
-        from tests._api_harnesses import issue_agent_key
-        from tests._app_factory import service_app
-
-        recorded = recorded_webhook_posts(monkeypatch)
-        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
+        recorded, headers = await _webhook_caller(crawl_api, monkeypatch, update_client=False)
         payload = crawl_api.payload(webhook_url="https://webhook.example.com/sink")
         body = await accepted_crawl(crawl_api.client, payload, headers=headers)
         assert "request_id" in body
@@ -258,12 +259,8 @@ class TestAsyncCrawlApi:
         """
         from crawlutron.models.webhook_target import WebhookTarget
         from safe_url.normalized_url import NormalizedUrl
-        from tests._api_harnesses import issue_agent_key
-        from tests._app_factory import service_app
 
-        recorded = recorded_webhook_posts(monkeypatch)
-        _secret, _owner, headers = await issue_agent_key(service_app().state.caller_key_store)
-        crawl_api.client.headers.update(headers)
+        recorded, _headers = await _webhook_caller(crawl_api, monkeypatch)
         monkeypatch.setattr(
             WebhookTarget,
             "admit",

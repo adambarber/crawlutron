@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
+from typing import Self
 
 import yaml
 from pydantic import (
@@ -69,7 +70,19 @@ def _reject_construction(cls, *args: object, **kwargs: object) -> Step:
     raise TypeError("Step is admitted by validation, not construction")
 
 
-class Step(BaseModel):
+class _AdmittedModel(BaseModel):
+    """Shared raw-to-model admission for the workflow projection classes."""
+
+    @classmethod
+    def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Self:
+        return cls.model_validate(raw, context=context)
+
+    @classmethod
+    def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Self | None:
+        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
+
+
+class Step(_AdmittedModel):
     model_config = STRICT
     name: StepName | None = None
     id: StepId | None = None
@@ -96,14 +109,6 @@ class Step(BaseModel):
         object.__setattr__(self, "event_spliced", ExpressionFacts.create(run).references_event)
         object.__setattr__(self, "command_facts", CommandFacts.create(run, context={"env": dict(self.env)}))
         return self
-
-    @classmethod
-    def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Step:
-        return cls.model_validate(raw, context=context)
-
-    @classmethod
-    def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Step | None:
-        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
 
     @model_validator(mode="after")
     def codecov_inputs(self) -> Step:
@@ -141,7 +146,7 @@ class Strategy(BaseModel):
     matrix: Mapping[str, InputValue] = Field(default_factory=dict)
 
 
-class Job(BaseModel):
+class Job(_AdmittedModel):
     model_config = STRICT
     key: JobId
     workflow: WorkflowStem
@@ -159,14 +164,6 @@ class Job(BaseModel):
     outputs: Mapping[str, Expression] = Field(default_factory=dict)
     strategy: Strategy | None = None
     steps: tuple[Step, ...] = ()
-
-    @classmethod
-    def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Job:
-        return cls.model_validate(raw, context=context)
-
-    @classmethod
-    def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Job | None:
-        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
 
     @model_validator(mode="after")
     def call_or_run(self) -> Job:
@@ -197,7 +194,7 @@ KNOWN_TRIGGERS = frozenset(
 )
 
 
-class Workflow(BaseModel):
+class Workflow(_AdmittedModel):
     model_config = STRICT
     stem: WorkflowStem
     path: Path
@@ -209,14 +206,6 @@ class Workflow(BaseModel):
     defaults: InputValue | None = None
     run_name: ExpressionText | None = Field(default=None, alias="run-name")
     jobs: Mapping[JobId, Job] = Field(min_length=1)
-
-    @classmethod
-    def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Workflow:
-        return cls.model_validate(raw, context=context)
-
-    @classmethod
-    def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Workflow | None:
-        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
 
     @field_validator("on_")
     def known_triggers(cls, value: Mapping[str, object]) -> Mapping[str, object]:

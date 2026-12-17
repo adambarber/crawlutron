@@ -38,6 +38,12 @@ def _boot(mono_start: float, wall_clock: Callable[[], float], db: Path) -> Throt
     return Throttle(clock=clock, wall_clock=wall_clock, shared_db_path=db)
 
 
+def _wall_boot(db: Path):
+    """Open the wall-domain writer boot with its mutable clock state."""
+    wall_state, wall_clock = arrange_clock(start=_WALL)
+    return wall_state, wall_clock, _boot(_BOOT_A_MONO, wall_clock, db)
+
+
 def _arm_cooldown(throttle: Throttle) -> None:
     """Trip the key-verify ladder so its bucket carries a cooldown."""
     for _ in range(Throttle.MAX_FAILURES):
@@ -72,8 +78,7 @@ def _spend_an_anonymous_window(throttle: Throttle) -> None:
 def test_the_persisted_cooldown_is_stamped_in_the_wall_domain(tmp_path: Path) -> None:
     """The stored expiry is wall-epoch, never the writer's monotonic reading."""
     db = tmp_path / "stamped.db"
-    _wall_state, wall_clock = arrange_clock(start=_WALL)
-    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    _wall_state, wall_clock, writer = _wall_boot(db)
     try:
         _arm_cooldown(writer)
         stamped = _persisted_cooldown(writer, _SECRET)
@@ -106,8 +111,7 @@ def test_the_default_wall_clock_persists_a_wall_stamp(tmp_path: Path) -> None:
 def test_a_restart_still_refuses_inside_the_wall_cooldown(tmp_path: Path) -> None:
     """Quiet direction: a cooldown one wall second old is still honoured by a fresh boot."""
     db = tmp_path / "live.db"
-    wall_state, wall_clock = arrange_clock(start=_WALL)
-    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    wall_state, wall_clock, writer = _wall_boot(db)
     try:
         _arm_cooldown(writer)
         wall_state["now"] += 1.0
@@ -127,8 +131,7 @@ def test_a_restart_expires_the_cooldown_on_wall_time(tmp_path: Path) -> None:
     Paired with the refusal test, this distinguishes "honoured" from "stuck forever".
     """
     db = tmp_path / "expired.db"
-    wall_state, wall_clock = arrange_clock(start=_WALL)
-    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    wall_state, wall_clock, writer = _wall_boot(db)
     try:
         _arm_cooldown(writer)
         wall_state["now"] += _KV_COOLDOWN + 1.0
@@ -144,8 +147,7 @@ def test_a_restart_expires_the_cooldown_on_wall_time(tmp_path: Path) -> None:
 def test_a_live_anonymous_window_survives_a_restart_with_a_later_origin(tmp_path: Path) -> None:
     """A reader whose origin is a window AHEAD must still read a 1s-old window as live."""
     db = tmp_path / "anon-live.db"
-    wall_state, wall_clock = arrange_clock(start=_WALL)
-    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    wall_state, wall_clock, writer = _wall_boot(db)
     try:
         _spend_an_anonymous_window(writer)
         wall_state["now"] += 1.0
@@ -162,8 +164,7 @@ def test_a_live_anonymous_window_survives_a_restart_with_a_later_origin(tmp_path
 def test_a_restart_reclaims_an_anonymous_window_after_wall_expiry(tmp_path: Path) -> None:
     """Quiet direction: a window 61 wall seconds old is fresh, even for a near-zero origin."""
     db = tmp_path / "anon-expired.db"
-    wall_state, wall_clock = arrange_clock(start=_WALL)
-    writer = _boot(_BOOT_A_MONO, wall_clock, db)
+    wall_state, wall_clock, writer = _wall_boot(db)
     try:
         _spend_an_anonymous_window(writer)
         wall_state["now"] += _WINDOW + 1.0

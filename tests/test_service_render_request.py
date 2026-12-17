@@ -7,6 +7,24 @@ from tests._browser_doubles import _fake_browser
 from tests._render_producer import render_stub_request
 
 
+def _assert_pool_then_success(out) -> None:
+    """Assert the first slot failed for pool exhaustion and the second succeeded."""
+    assert out["results"][0].classification == "browser_pool_exhausted"
+    assert out["results"][0].status == "failed"
+    assert out["results"][1].status == "success"
+
+
+async def _two_url_render(worker):
+    """Render the fixed two-URL payload through ``worker``."""
+    return await render_stub_request(
+        {
+            "urls": ["http://127.0.0.1:1/x", "http://127.0.0.1:1/y"],
+            "options": {"respect_robots": False},
+        },
+        worker=worker,
+    )
+
+
 class TestServiceRenderRequest:
     # Uses the shared _fake_browser worker factory.
 
@@ -67,18 +85,10 @@ class TestRenderPoolExhaustionCensus:
         def worker(job):
             return exhausted(job) if job.index == 0 else success(job)
 
-        out = await render_stub_request(
-            {
-                "urls": ["http://127.0.0.1:1/x", "http://127.0.0.1:1/y"],
-                "options": {"respect_robots": False},
-            },
-            worker=worker,
-        )
+        out = await _two_url_render(worker)
 
         assert out["submitted_count"] == 2
-        assert out["results"][0].classification == "browser_pool_exhausted"
-        assert out["results"][0].status == "failed"
-        assert out["results"][1].status == "success"
+        _assert_pool_then_success(out)
 
     async def test_a_worker_raising_pool_exhaustion_is_a_per_item_failure(self):
         success = _fake_browser()
@@ -88,29 +98,15 @@ class TestRenderPoolExhaustionCensus:
                 raise BrowserPoolExhaustedError("pool exhausted in test")
             return success(job)
 
-        out = await render_stub_request(
-            {
-                "urls": ["http://127.0.0.1:1/x", "http://127.0.0.1:1/y"],
-                "options": {"respect_robots": False},
-            },
-            worker=worker,
-        )
+        out = await _two_url_render(worker)
 
-        assert out["results"][0].classification == "browser_pool_exhausted"
-        assert out["results"][0].status == "failed"
-        assert out["results"][1].status == "success"
+        _assert_pool_then_success(out)
 
     async def test_every_slot_exhausted_raises_the_pool_error(self):
         exhausted = _fake_browser(status="failed", classification="browser_pool_exhausted")
 
         with pytest.raises(BrowserPoolExhaustedError):
-            await render_stub_request(
-                {
-                    "urls": ["http://127.0.0.1:1/x", "http://127.0.0.1:1/y"],
-                    "options": {"respect_robots": False},
-                },
-                worker=exhausted,
-            )
+            await _two_url_render(exhausted)
 
     async def test_mixed_exhaustion_and_failure_are_both_per_item(self):
         exhausted = _fake_browser(status="failed", classification="browser_pool_exhausted")
@@ -120,13 +116,7 @@ class TestRenderPoolExhaustionCensus:
                 return exhausted(job)
             raise RuntimeError("boom")
 
-        out = await render_stub_request(
-            {
-                "urls": ["http://127.0.0.1:1/x", "http://127.0.0.1:1/y"],
-                "options": {"respect_robots": False},
-            },
-            worker=worker,
-        )
+        out = await _two_url_render(worker)
 
         assert [result.classification for result in out["results"]] == [
             "browser_pool_exhausted",

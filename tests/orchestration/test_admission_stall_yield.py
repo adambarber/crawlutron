@@ -26,6 +26,7 @@ from crawlutron.runtime.metrics import get_metrics
 from crawlutron.runtime.pressure_sizing import build_admission_gate
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from tests._admission_runs import minimum_admission_run
+from tests._clocks import stall_clock
 from tests._recursive_harnesses import _allowed_url as _allows
 from tests._recursive_harnesses import drive_recursive_crawl, make_crawl_task
 from tests._result_builders import Spill, engine_result
@@ -65,6 +66,25 @@ async def _unreachable_crawl(_run, _allowed):
 
 async def _unreachable_commit(_run, _state, _allowed, _results):
     raise AssertionError("commit_batch must not run on an empty OVERSIZE pass")
+
+
+def _default_stages() -> BatchStages:
+    """The three recursive batch stages every stall test drives."""
+    return BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
+
+
+async def _drive(run, state, guard, stages=None) -> None:
+    """Run one fifty-pass crawl batch under the given stages."""
+    await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages or _default_stages())
+
+
+def _spillable_run(jobs, **overrides):
+    """Build a one-quota admission run with a spill sink and optional overrides."""
+    http_quota = overrides.pop("http_quota", 1)
+    browser_quota = overrides.pop("browser_quota", 0)
+    base_run, state, _ = minimum_admission_run(jobs, http_quota=http_quota, browser_quota=browser_quota)
+    spill = Spill()
+    return replace(base_run, spill=spill, **overrides), state, spill
 
 
 async def test_sustained_oversize_admission_backs_off_not_hot_spins(monkeypatch):
@@ -122,8 +142,7 @@ async def test_zero_admission_pass_yields_instead_of_hot_spinning(monkeypatch):
         admission=build_admission_gate(_ZeroGate()),
     )
     guard = AdmissionStallGuard(clock=lambda: 0.0, no_progress_seconds=60.0)
-    stages = BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
-    await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages)
+    await _drive(run, state, guard)
     assert delays, f"the empty pass never yielded to the loop: {delays}"
 
 
@@ -133,31 +152,13 @@ async def test_robots_filtered_passes_reset_the_stall_clock(monkeypatch):
     Robots refusals spill terminal rows and never touch ``page_count``, so a
     page-count-only clock trips the stall bound and mislabels the rest stalled.
     """
-    simulated = {"now": 0.0}
-
-    def clock() -> float:
-        return simulated["now"]
-
-    real_sleep = asyncio.sleep
-
-    async def clocked_sleep(delay=None):
-        simulated["now"] += 0.0 if delay is None else delay
-        await real_sleep(0)
-
-    monkeypatch.setattr("crawlutron.orchestration.admission_stall.asyncio.sleep", clocked_sleep)
+    clock = stall_clock(monkeypatch)
     jobs = [make_crawl_task(index, "a") for index in range(5)]
-    base_run, state, _ = minimum_admission_run(jobs, http_quota=1, browser_quota=0)
-    spill = Spill()
-    run = replace(
-        base_run,
-        respect_robots=True,
-        robots_allows=_refuse_all,
-        robots_disallowed=_refused_result,
-        spill=spill,
+    run, state, spill = _spillable_run(
+        jobs, respect_robots=True, robots_allows=_refuse_all, robots_disallowed=_refused_result
     )
     guard = AdmissionStallGuard(clock=clock, no_progress_seconds=0.1)
-    stages = BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results)
-    await crawl_batches(run, state, guard, asyncio.Event(), get_metrics(), 50, stages)
+    await _drive(run, state, guard)
 
     # Mutant: dropping the frontier-shrink capture turns the last URLs into
     # admission_stalled; 0.1 < one backoff, so the record/check swap reds too.
@@ -171,22 +172,9 @@ async def test_zero_take_pass_without_frontier_shrink_still_stalls(monkeypatch):
     With the clock advancing on the empty-pass backoff, an untouched frontier
     reaches the bound and every remaining URL fails as admission_stalled.
     """
-    simulated = {"now": 0.0}
-
-    def clock() -> float:
-        return simulated["now"]
-
-    real_sleep = asyncio.sleep
-
-    async def clocked_sleep(delay=None):
-        simulated["now"] += 0.0 if delay is None else delay
-        await real_sleep(0)
-
-    monkeypatch.setattr("crawlutron.orchestration.admission_stall.asyncio.sleep", clocked_sleep)
+    clock = stall_clock(monkeypatch)
     jobs = [make_crawl_task(index, "a") for index in range(2)]
-    base_run, state, _ = minimum_admission_run(jobs, http_quota=1, browser_quota=0)
-    spill = Spill()
-    run = replace(base_run, spill=spill)
+    run, state, spill = _spillable_run(jobs)
     guard = AdmissionStallGuard(clock=clock, no_progress_seconds=0.3)
 
     async def zero_take(_run, _state, _metrics):

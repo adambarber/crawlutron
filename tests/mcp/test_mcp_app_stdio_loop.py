@@ -56,6 +56,20 @@ async def _serve_script(monkeypatch, script: str) -> list[str]:
     return out.getvalue().splitlines()
 
 
+async def _refusal_message(app, *, health: bool = False) -> str:
+    """Drive one transport call expected to refuse; return the refusal text."""
+    transport = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            if health:
+                await transport.health()
+            else:
+                await transport.call_tool("list_jobs", {})
+    finally:
+        await transport.aclose()
+    return str(refusal.value)
+
+
 async def test_the_loop_answers_every_non_empty_line_and_skips_blanks(monkeypatch) -> None:
     """One response per non-empty line: a valid call, a broken body, and EOF."""
     script = (
@@ -227,28 +241,14 @@ def test_the_knobs_treat_an_empty_env_as_unset(monkeypatch) -> None:
 
 async def test_a_service_error_status_is_a_typed_refusal() -> None:
     """A 500 is unreachable-by-contract: the refusal names the address."""
-    transport = HttpServiceTransport(
-        Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp()))
-    )
-    try:
-        with pytest.raises(ServiceRefusal) as refusal:
-            await transport.call_tool("list_jobs", {})
-    finally:
-        await transport.aclose()
-    assert "http://service" in str(refusal.value)
+    message = await _refusal_message(_BrokenApp())
+    assert "http://service" in message
 
 
 async def test_an_answer_without_a_result_is_a_typed_refusal() -> None:
     """A body that is not a JSON-RPC result cannot be relayed: it is refused, not reshaped."""
-    transport = HttpServiceTransport(
-        Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp(body=True)))
-    )
-    try:
-        with pytest.raises(ServiceRefusal) as refusal:
-            await transport.call_tool("list_jobs", {})
-    finally:
-        await transport.aclose()
-    assert "no result" in str(refusal.value)
+    message = await _refusal_message(_BrokenApp(body=True))
+    assert "no result" in message
 
 
 async def test_health_passes_on_200_and_refuses_anything_else() -> None:
@@ -260,13 +260,8 @@ async def test_health_passes_on_200_and_refuses_anything_else() -> None:
         await healthy.health()
     finally:
         await healthy.aclose()
-    broken = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=_BrokenApp())))
-    try:
-        with pytest.raises(ServiceRefusal) as refusal:
-            await broken.health()
-    finally:
-        await broken.aclose()
-    assert "GET /health answered 500" in str(refusal.value)
+    message = await _refusal_message(_BrokenApp(), health=True)
+    assert "GET /health answered 500" in message
 
 
 class _ReachableTransport:
@@ -308,16 +303,18 @@ class _BrokenApp:
 
     async def __call__(self, scope, receive, send) -> None:
         """Answer by path and mode; the payloads are the two refusal shapes."""
+
+        async def answer(status: int, body: bytes) -> None:
+            await send({"type": "http.response.start", "status": status, "headers": []})
+            await send({"type": "http.response.body", "body": body})
+
         if scope["path"] == "/health" and self._health:
-            await send({"type": "http.response.start", "status": 200, "headers": []})
-            await send({"type": "http.response.body", "body": b"{}"})
+            await answer(200, b"{}")
             return
         if self._body:
-            await send({"type": "http.response.start", "status": 200, "headers": []})
-            await send({"type": "http.response.body", "body": b'{"jsonrpc": "2.0", "id": 1}'})
+            await answer(200, b'{"jsonrpc": "2.0", "id": 1}')
             return
-        await send({"type": "http.response.start", "status": 500, "headers": []})
-        await send({"type": "http.response.body", "body": b"{}"})
+        await answer(500, b"{}")
 
 
 def _tool_call_body(request_id: int) -> dict[str, JsonValue]:

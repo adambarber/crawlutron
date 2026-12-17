@@ -25,6 +25,11 @@ def _static_headers(response: Response) -> dict[str, str | None]:
     return {name: response.headers.get(name) for name in _STATIC}
 
 
+async def _issue_key(client, label: str) -> Response:
+    """Mint one key as the operator; return the 201 response."""
+    return await client.post("/v1/keys", json={"label": label}, headers=_ADMIN)
+
+
 async def test_a_normal_response_carries_the_static_headers(tmp_path):
     """The key listing answers with all three hardening headers.
 
@@ -64,7 +69,7 @@ async def test_a_minted_secret_is_never_stored(tmp_path):
     Killer mutant: ``_declares_secret`` returning False -- Cache-Control reads None.
     """
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
-        issued = await client.post("/v1/keys", json={"label": "agent-a"}, headers=_ADMIN)
+        issued = await _issue_key(client, "agent-a")
     assert issued.status_code == 201, issued.text
     assert issued.json()["secret"]
     assert issued.headers.get("cache-control") == "no-store"
@@ -76,7 +81,7 @@ async def test_a_rotated_secret_is_never_stored(tmp_path):
     Killer mutant: keying the rule on the mint status code -- rotation reads no-store's absence.
     """
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
-        issued = await client.post("/v1/keys", json={"label": "agent-b"}, headers=_ADMIN)
+        issued = await _issue_key(client, "agent-b")
         rotated = await client.post(
             f"/v1/keys/{issued.json()['key_id']}/rotate",
             json={},
@@ -93,7 +98,7 @@ async def test_a_secretless_response_stays_storable(tmp_path):
     Killer mutant: ``_declares_secret`` always True -- the acknowledgement reads no-store.
     """
     async with isolation_client(tmp_path) as (client, _store, _results, _keys):
-        issued = await client.post("/v1/keys", json={"label": "agent-c"}, headers=_ADMIN)
+        issued = await _issue_key(client, "agent-c")
         revoked = await client.delete(f"/v1/keys/{issued.json()['key_id']}", headers=_ADMIN)
     assert revoked.status_code == 200, revoked.text
     assert "cache-control" not in revoked.headers

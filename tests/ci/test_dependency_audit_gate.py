@@ -189,23 +189,24 @@ def test_a_marker_never_excuses_a_package_the_report_did_see() -> None:
 
 def test_advisories_are_named_with_their_published_fix() -> None:
     """Every advisory names the distribution, its version, the id and the fix."""
-    marker, lines = verdict(
-        {"filelock": "1.0.0"},
-        [("filelock", "1.0.0", "")],
-        _report({"filelock": [{"id": "CVE-0000-1", "fix_versions": ["9.9.9"]}]}),
-    )
+    marker, lines = _filelock_verdict("CVE-0000-1", ["9.9.9"])
     assert marker == ADVISORIES
     assert lines[0] == "1 advisories inside the audited closure"
     assert lines[1] == "filelock==1.0.0: CVE-0000-1 (fixed in 9.9.9)"
 
 
-def test_an_unpublished_fix_is_stated_rather_than_left_blank() -> None:
-    """An advisory with no fix version says so instead of printing an empty pair."""
-    _marker, lines = verdict(
+def _filelock_verdict(cve_id: str, fix_versions: list[str]):
+    """Run the audit verdict for one filelock advisory with its fixes."""
+    return verdict(
         {"filelock": "1.0.0"},
         [("filelock", "1.0.0", "")],
-        _report({"filelock": [{"id": "CVE-0000-2", "fix_versions": []}]}),
+        _report({"filelock": [{"id": cve_id, "fix_versions": fix_versions}]}),
     )
+
+
+def test_an_unpublished_fix_is_stated_rather_than_left_blank() -> None:
+    """An advisory with no fix version says so instead of printing an empty pair."""
+    _marker, lines = _filelock_verdict("CVE-0000-2", [])
     assert "(fixed in no published fix)" in lines[1]
 
 
@@ -215,13 +216,19 @@ def _write_export(path: pathlib.Path, *lines: str) -> pathlib.Path:
     return path
 
 
-def test_the_clean_verdict_exits_zero_and_a_hole_exits_non_zero(tmp_path: pathlib.Path) -> None:
-    """The gate's exit status follows its content marker, both ways."""
+def _audit_inputs(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    """Write the clean lock, hashed export and empty audit report fixtures."""
     lock = tmp_path / "uv.lock"
     lock.write_text(LOCK_TEXT, encoding="utf-8")
     export = _write_export(tmp_path / "export.txt", "runtime-dep==1.0.0", "dev-only-dep==2.0.0")
     report = tmp_path / "audit.json"
     report.write_text(_report({"runtime-dep": [], "dev-only-dep": []}), encoding="utf-8")
+    return lock, export, report
+
+
+def test_the_clean_verdict_exits_zero_and_a_hole_exits_non_zero(tmp_path: pathlib.Path) -> None:
+    """The gate's exit status follows its content marker, both ways."""
+    lock, export, report = _audit_inputs(tmp_path)
     assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 0
     _write_export(export, "runtime-dep==1.0.0")
     assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 1
@@ -234,12 +241,8 @@ def test_a_hashless_export_is_refused_as_input_not_blamed_on_the_feed(
 
     Mutant: dropping the hash check reads a hand-written closure as a real audit.
     """
-    lock = tmp_path / "uv.lock"
-    lock.write_text(LOCK_TEXT, encoding="utf-8")
-    export = tmp_path / "export.txt"
+    lock, export, report = _audit_inputs(tmp_path)
     export.write_text("runtime-dep==1.0.0\ndev-only-dep==2.0.0\n", encoding="utf-8")
-    report = tmp_path / "audit.json"
-    report.write_text(_report({"runtime-dep": [], "dev-only-dep": []}), encoding="utf-8")
     assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 1
     printed = capsys.readouterr().out
     assert INPUT_REFUSED in printed

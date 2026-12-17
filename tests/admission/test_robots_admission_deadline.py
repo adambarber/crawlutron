@@ -26,6 +26,38 @@ from tests._result_builders import Spill
 from tests._timing_harnesses import HANG_GUARD_SECONDS
 
 
+async def _deadline_admit(links, allows, **robots_options):
+    """Run one bounded admission with short robots deadlines."""
+    return await asyncio.wait_for(
+        admit(
+            links,
+            frontier=[],
+            max_pages=10,
+            robots_allows=allows,
+            robots_timeout_seconds=0.05,
+            robots_deadline_slack_seconds=0.05,
+            **robots_options,
+        ),
+        timeout=HANG_GUARD_SECONDS,
+    )
+
+
+def _robots_run(task, allows, **overrides):
+    """Build a one-task admission run with short robots deadlines."""
+    run, state, _ = minimum_admission_run([task], http_quota=8, browser_quota=0)
+    return (
+        replace(
+            run,
+            respect_robots=True,
+            robots_allows=allows,
+            robots_timeout_seconds=0.05,
+            robots_deadline_slack_seconds=0.05,
+            **overrides,
+        ),
+        state,
+    )
+
+
 async def test_one_slow_origin_keeps_the_completed_decisions():
     """49 fast origins plus one wedged one: the wedged URL alone is degraded.
 
@@ -64,17 +96,7 @@ async def test_link_admission_hung_robots_is_a_deadline_artifact_not_a_block(cap
         await asyncio.Event().wait()
         return True
 
-    outcome = await asyncio.wait_for(
-        admit(
-            links,
-            frontier=[],
-            max_pages=10,
-            robots_allows=allows,
-            robots_timeout_seconds=0.05,
-            robots_deadline_slack_seconds=0.05,
-        ),
-        timeout=HANG_GUARD_SECONDS,
-    )
+    outcome = await _deadline_admit(links, allows)
 
     assert (outcome.accepted, outcome.robots_blocked, outcome.robots_timed_out) == (0, 0, 2)
     # The count's one production reader: reported, never a silent drop.
@@ -96,18 +118,7 @@ async def test_a_hung_crawl_delay_read_is_bounded_by_the_chunk_deadline():
         await asyncio.Event().wait()
         return 1.0
 
-    outcome = await asyncio.wait_for(
-        admit(
-            links,
-            frontier=[],
-            max_pages=10,
-            robots_allows=allows,
-            robots_crawl_delay=delayed,
-            robots_timeout_seconds=0.05,
-            robots_deadline_slack_seconds=0.05,
-        ),
-        timeout=HANG_GUARD_SECONDS,
-    )
+    outcome = await _deadline_admit(links, allows, robots_crawl_delay=delayed)
 
     assert (outcome.accepted, outcome.robots_blocked, outcome.robots_timed_out) == (0, 0, 1)
 
@@ -157,15 +168,7 @@ async def test_a_degraded_robots_decision_is_requeued_not_marked_visited():
         raise AssertionError("a deadline artifact was reported as a robots denial")
 
     task = make_crawl_task(0, "degraded")
-    run, state, _ = minimum_admission_run([task], http_quota=8, browser_quota=0)
-    run = replace(
-        run,
-        respect_robots=True,
-        robots_allows=allows,
-        robots_disallowed=refused,
-        robots_timeout_seconds=0.05,
-        robots_deadline_slack_seconds=0.05,
-    )
+    run, state = _robots_run(task, allows, robots_disallowed=refused)
     # The wrapper hang is a defect this row must name, not spend 120s on.
     first = await asyncio.wait_for(
         admit_recursive_batch(run, state, get_metrics()),
@@ -190,15 +193,7 @@ async def test_an_exhausted_degraded_retry_is_reported_as_a_stall_not_a_denial()
 
     task = make_crawl_task(0, "wedged")
     spill = Spill()
-    run, state, _ = minimum_admission_run([task], http_quota=8, browser_quota=0)
-    run = replace(
-        run,
-        respect_robots=True,
-        robots_allows=allows,
-        spill=spill,
-        robots_timeout_seconds=0.05,
-        robots_deadline_slack_seconds=0.05,
-    )
+    run, state = _robots_run(task, allows, spill=spill)
     state.transient_requeues[task.normalized_url] = MAX_TRANSIENT_REQUEUES
 
     batch = await asyncio.wait_for(

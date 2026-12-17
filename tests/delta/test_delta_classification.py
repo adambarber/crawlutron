@@ -187,20 +187,21 @@ def test_no_baseline_freshness_paths(headers, why, expected):
     assert (classification, evidence["why"]) == (expected, why)
 
 
+def _assert_last_modified(last_modified_header: str, changed_since: float, expected: str, why: str) -> None:
+    """Classify one last-modified header and assert its outcome and reason."""
+    result = engine_result(URL, "rendered", headers={"last-modified": last_modified_header})
+    classification, evidence = _classified(result, changed_since=changed_since)
+    assert classification == expected
+    assert evidence["why"] == why
+
+
 @pytest.mark.usefixtures("non_utc_tz")
 def test_http_date_epoch_minus_zero_zero_zero_zero_under_non_utc_tz():
     """Regression for #1197: HTTP date with -0000 offset must normalize to UTC."""
     # changed_since between naive EDT (1445426880) and UTC (1445412480) epochs
     changed_since = 1_445_420_000.0
     last_modified_header = "Wed, 21 Oct 2015 07:28:00 -0000"
-
-    result = engine_result(URL, "rendered", headers={"last-modified": last_modified_header})
-    classification, evidence = _classified(result, changed_since=changed_since)
-
-    # The correct UTC-normalized behavior is UNCHANGED (last_modified <= changed_since)
-    # The buggy naive-local-time behavior would be CHANGED
-    assert classification == UNCHANGED, f"Expected UNCHANGED, got {classification}: {evidence}"
-    assert evidence["why"] == "last_modified_not_newer"
+    _assert_last_modified(last_modified_header, changed_since, UNCHANGED, "last_modified_not_newer")
 
 
 @pytest.mark.usefixtures("non_utc_tz")
@@ -208,12 +209,7 @@ def test_http_date_epoch_plus_zero_zero_zero_zero_under_non_utc_tz():
     """HTTP date with +0000 offset must also normalize to UTC."""
     changed_since = 1_445_420_000.0
     last_modified_header = "Wed, 21 Oct 2015 07:28:00 +0000"
-
-    result = engine_result(URL, "rendered", headers={"last-modified": last_modified_header})
-    classification, evidence = _classified(result, changed_since=changed_since)
-
-    assert classification == UNCHANGED
-    assert evidence["why"] == "last_modified_not_newer"
+    _assert_last_modified(last_modified_header, changed_since, UNCHANGED, "last_modified_not_newer")
 
 
 @pytest.mark.usefixtures("non_utc_tz")
@@ -222,12 +218,7 @@ def test_http_date_epoch_naive_utc_under_non_utc_tz():
     # RFC-822 date without timezone offset - parsed as naive, must be UTC
     changed_since = 1_445_420_000.0
     last_modified_header = "Wed, 21 Oct 2015 07:28:00"
-
-    result = engine_result(URL, "rendered", headers={"last-modified": last_modified_header})
-    classification, evidence = _classified(result, changed_since=changed_since)
-
-    assert classification == UNCHANGED
-    assert evidence["why"] == "last_modified_not_newer"
+    _assert_last_modified(last_modified_header, changed_since, UNCHANGED, "last_modified_not_newer")
 
 
 @pytest.mark.usefixtures("non_utc_tz")
@@ -237,11 +228,7 @@ def test_http_date_epoch_non_utc_offset_under_non_utc_tz():
     changed_since = 1_445_425_000.0
     last_modified_header = "Wed, 21 Oct 2015 07:28:00 -0500"
 
-    result = engine_result(URL, "rendered", headers={"last-modified": last_modified_header})
-    classification, evidence = _classified(result, changed_since=changed_since)
-
-    assert classification == CHANGED
-    assert evidence["why"] == "last_modified_newer"
+    _assert_last_modified(last_modified_header, changed_since, CHANGED, "last_modified_newer")
 
 
 def test_http_date_epoch_garbage_returns_none():

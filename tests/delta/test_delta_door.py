@@ -207,9 +207,7 @@ async def test_304_against_baseline_is_unchanged(monkeypatch, tmp_path):
 
 
 async def test_changed_fingerprint_is_changed(monkeypatch, tmp_path):
-    tmpdir = str(tmp_path)
-    payload = _seeded_request(tmpdir)
-    response = await _run(monkeypatch, payload, tmpdir, results=[_result(markdown="two")])
+    response = await _seeded_run(monkeypatch, tmp_path, markdown="two")
     assert response.results[0].delta_classification == CHANGED
     evidence = response.results[0].delta_evidence
     assert evidence is not None and evidence["why"] == "fingerprint_diff"
@@ -243,6 +241,13 @@ def _seeded_request(tmpdir: str) -> CrawlRequest:
         results=[baseline_row((URL, URL), markdown="one")],
     )
     return CrawlRequest(url=URL, baseline_request_id="baseline-1")
+
+
+async def _seeded_run(monkeypatch, tmp_path, *, markdown: str):
+    """Run one seeded baseline request against a scripted result."""
+    tmpdir = str(tmp_path)
+    payload = _seeded_request(tmpdir)
+    return await _run(monkeypatch, payload, tmpdir, results=[_result(markdown=markdown)])
 
 
 def _seeded_single_row(tmp_path, url: str, resolved: str) -> tuple[CrawlResultStore, str]:
@@ -290,9 +295,7 @@ async def test_expired_baseline_freshness_survives_on_wire(monkeypatch, tmp_path
 
 async def test_degraded_marker_absent_on_healthy_baseline(monkeypatch, tmp_path):
     """A fresh baseline never marks the summary degraded: the field is additive."""
-    tmpdir = str(tmp_path)
-    payload = _seeded_request(tmpdir)
-    response = await _run(monkeypatch, payload, tmpdir, results=[_result(markdown="one")])
+    response = await _seeded_run(monkeypatch, tmp_path, markdown="one")
     summary = response.delta_summary
     assert summary is not None and "degraded_baseline" not in summary
 

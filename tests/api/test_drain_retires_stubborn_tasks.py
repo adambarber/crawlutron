@@ -61,13 +61,29 @@ async def _plant_task(job_id: str) -> asyncio.Event:
     return started
 
 
+async def _await_drain() -> None:
+    """Await the fixture's drain under the hang guard."""
+    from tests._async_harnesses import _drain_running_crawls
+
+    await asyncio.wait_for(_drain_running_crawls(), timeout=HANG_GUARD_SECONDS)
+
+
+def _pressure_refusal():
+    """A resource-pressure stop refusal with a 0.25s retry budget."""
+    from crawlutron_admit import task_scope
+
+    return task_scope.ScopeRefused(
+        reason=task_scope.RefusalReason.RESOURCE_PRESSURE,
+        limit=task_scope.Count(1),
+        retry_after=task_scope.Duration(0.25),
+    )
+
+
 async def _drain_bounded() -> None:
     """Run the fixture's drain with a hang guard: a drain that never returns is a
     FAILURE naming what it left running, never a test that sits until the global timeout."""
-    from tests._async_harnesses import _drain_running_crawls
-
     try:
-        await asyncio.wait_for(_drain_running_crawls(), timeout=HANG_GUARD_SECONDS)
+        await _await_drain()
     except TimeoutError as exc:
         raise AssertionError(
             f"the drain never returned within {HANG_GUARD_SECONDS}s: it is not cancelling"
@@ -135,11 +151,7 @@ def _refusing_door(monkeypatch) -> None:
     from crawlutron_admit import task_scope
 
     def refuse(_self, _handle, _grace):
-        raise task_scope.ScopeRefused(
-            reason=task_scope.RefusalReason.RESOURCE_PRESSURE,
-            limit=task_scope.Count(1),
-            retry_after=task_scope.Duration(0.25),
-        )
+        raise _pressure_refusal()
 
     monkeypatch.setattr(task_scope.TaskScope, "stop", refuse)
 
@@ -222,10 +234,8 @@ async def _drain_reports_outlived() -> AssertionError:
     A hang-guard timeout is a DIFFERENT outcome and is never accepted here: accepting
     it would collapse the two failure modes into one unreadable message.
     """
-    from tests._async_harnesses import _drain_running_crawls
-
     try:
-        await asyncio.wait_for(_drain_running_crawls(), timeout=HANG_GUARD_SECONDS)
+        await _await_drain()
     except TimeoutError as exc:
         raise AssertionError("the drain hit the hang guard, so the outlived report is unreachable") from exc
     except AssertionError as exc:
@@ -324,11 +334,7 @@ async def test_a_refused_stop_yields_to_the_loop(monkeypatch):
         refusals += 1
         ticks_at_refusal.append(ticks)
         if refusals <= _REFUSALS_BEFORE_SETTLE:
-            raise task_scope.ScopeRefused(
-                reason=task_scope.RefusalReason.RESOURCE_PRESSURE,
-                limit=task_scope.Count(1),
-                retry_after=task_scope.Duration(0.25),
-            )
+            raise _pressure_refusal()
         await real_stop(self, handle, grace)
 
     def tick() -> None:

@@ -53,6 +53,18 @@ def _bodies(rng: random.Random) -> bytes:
     return text_samples(rng, max_len=120).encode("utf-8", "surrogatepass")
 
 
+def _client() -> AsyncClient:
+    """A test client bound to a fresh service app over ASGI."""
+    return AsyncClient(transport=httpx.ASGITransport(app=service_app()), base_url="http://test")
+
+
+async def _assert_bodies_clean(bodies: list[bytes]) -> None:
+    """Post every body to every door and assert no verdict fired."""
+    async with _client() as client:
+        verdicts = await _post_all(client, bodies, _paths())
+    assert [verdict for verdict in verdicts if verdict is not None] == []
+
+
 def _paths() -> tuple[str, ...]:
     """The live roster of body-taking REST doors, derived from the served spec."""
     spec = service_app().openapi()
@@ -96,27 +108,19 @@ async def _post_all(client: AsyncClient, bodies: list[bytes], doors: tuple[str, 
 async def test_no_seeded_or_edge_body_reaches_the_handler_as_a_crash() -> None:
     """Every live body door refuses the whole corpus with an envelope, never a 5xx."""
     bodies = [*SEED_BODIES, *(raw.encode("utf-8", "surrogatepass") for raw in edges("rest"))]
-    transport = httpx.ASGITransport(app=service_app())
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        verdicts = await _post_all(client, bodies, _paths())
-    assert [verdict for verdict in verdicts if verdict is not None] == []
+    await _assert_bodies_clean(bodies)
 
 
 async def test_the_seeded_generator_never_reaches_a_5xx() -> None:
     """Thirty generated bodies against every door: the same contract holds."""
-    bodies = corpus(SEED, 30, _bodies)
-    transport = httpx.ASGITransport(app=service_app())
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        verdicts = await _post_all(client, bodies, _paths())
-    assert [verdict for verdict in verdicts if verdict is not None] == []
+    await _assert_bodies_clean(corpus(SEED, 30, _bodies))
 
 
 @pytest.mark.slow
 async def test_an_oversized_declared_body_is_a_413_envelope() -> None:
     """The byte cap is a typed refusal with the same envelope, at exactly cap plus one."""
     oversize = b"{" + b"x" * MAX_REQUEST_BODY_BYTES
-    transport = httpx.ASGITransport(app=service_app())
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _client() as client:
         response = await client.post(
             "/v1/crawl", content=oversize, headers={"content-type": "application/json"}
         )
@@ -128,8 +132,7 @@ async def test_an_oversized_declared_body_is_a_413_envelope() -> None:
 
 async def test_a_well_formed_body_is_still_admitted() -> None:
     """The two-sided control: the admission door does not refuse a valid request shape."""
-    transport = httpx.ASGITransport(app=service_app())
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _client() as client:
         response = await client.post(
             "/v1/admit", content=VALID_ADMIT.encode(), headers={"content-type": "application/json"}
         )

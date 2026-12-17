@@ -137,6 +137,17 @@ async def advance_on_sleep(timeline: Timeline, requested: list[float], delay: fl
     await _REAL_ASYNCIO_SLEEP(0)
 
 
+def stall_clock(monkeypatch) -> Timeline:
+    """Patch a stall loop's sleep to advance one owned timeline: zero wall clock."""
+    timeline = Timeline()
+
+    async def advance_sleep(delay=None):
+        await advance_on_sleep(timeline, timeline.requested, delay)
+
+    monkeypatch.setattr("crawlutron.orchestration.admission_stall.asyncio.sleep", advance_sleep)
+    return timeline
+
+
 def parking_clock(monkeypatch, timeline: Timeline | None = None) -> tuple[Timeline, list[float]]:
     """Patch the scheduler's sleep to advance ``timeline`` by every request:
     parks elapse deterministically, zero wall clock."""

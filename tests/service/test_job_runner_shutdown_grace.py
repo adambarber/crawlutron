@@ -30,6 +30,28 @@ POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "resp
 SETTINGS = CrawlerSettings.from_mapping({})
 
 
+def _task_callback(started: list[str]):
+    """A recovery starter that records each id and returns a finished task."""
+
+    def _start(job_id, *args, **kwargs):
+        started.append(job_id)
+        return asyncio.create_task(asyncio.sleep(0))
+
+    return _start
+
+
+def _widen_listing(store: JobStore, monkeypatch) -> None:
+    """Widen the listing page and seed two pending rows for backlog tests."""
+    real_list = store.alist_jobs
+
+    async def _wider_page(statuses=(), *, limit=None, offset=0):
+        return await real_list(statuses, limit=None, offset=offset)
+
+    monkeypatch.setattr(store, "alist_jobs", _wider_page)
+    _seed_job(store, ROOT, POLICY, frontier=[ROOT])
+    _seed_job(store, ROOT, POLICY, frontier=[ROOT])
+
+
 async def test_a_registered_runner_observes_shutdown_before_teardown_cancels_it(monkeypatch, tmp_path):
     """Teardown sets the event first, so a runner reaches its pause point, not a cancel.
 
@@ -198,12 +220,11 @@ async def test_a_cancelled_claim_is_rewound_and_restarted_by_the_recovery_door(t
 
         started: list[str] = []
 
-        def _start(job_id, *args, **kwargs):
-            started.append(job_id)
-            return asyncio.create_task(asyncio.sleep(0))
-
         assert (
-            await job_recovery.recover_and_start_pending_jobs(store, SETTINGS, asyncio.Event(), _start) == 1
+            await job_recovery.recover_and_start_pending_jobs(
+                store, SETTINGS, asyncio.Event(), _task_callback(started)
+            )
+            == 1
         )
         assert started == [claimed.job_id]
     finally:
@@ -305,10 +326,6 @@ async def _drive_backlog(
     """
     settings = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "1"})
     started: list[str] = []
-    real_list = store.alist_jobs
-
-    async def _wider_page(statuses=(), *, limit=None, offset=0):
-        return await real_list(statuses, limit=None, offset=offset)
 
     def _recording_runner(job_id, job_store, settings, shutdown_event):
         started.append(job_id)
@@ -316,9 +333,7 @@ async def _drive_backlog(
             shutdown_event.set()
         return asyncio.create_task(asyncio.sleep(0))
 
-    monkeypatch.setattr(store, "alist_jobs", _wider_page)
-    _seed_job(store, ROOT, POLICY, frontier=[ROOT])
-    _seed_job(store, ROOT, POLICY, frontier=[ROOT])
+    _widen_listing(store, monkeypatch)
     count = await job_recovery.recover_and_start_pending_jobs(store, settings, shutdown, _recording_runner)
     await await_until(
         lambda: tracked_task("_recovery_backlog_drain") is None,
@@ -412,10 +427,6 @@ async def test_a_backlog_drainer_stops_when_shutdown_lands_during_its_wait(tmp_p
     shutdown = asyncio.Event()
     release = asyncio.Event()
     started: list[str] = []
-    real_list = store.alist_jobs
-
-    async def _wider_page(statuses=(), *, limit=None, offset=0):
-        return await real_list(statuses, limit=None, offset=offset)
 
     def _held_runner(job_id, job_store, settings, shutdown_event):
         started.append(job_id)
@@ -426,9 +437,7 @@ async def test_a_backlog_drainer_stops_when_shutdown_lands_during_its_wait(tmp_p
 
         return asyncio.create_task(_finish())
 
-    monkeypatch.setattr(store, "alist_jobs", _wider_page)
-    _seed_job(store, ROOT, POLICY, frontier=[ROOT])
-    _seed_job(store, ROOT, POLICY, frontier=[ROOT])
+    _widen_listing(store, monkeypatch)
     try:
         pass_task = asyncio.create_task(
             job_recovery.recover_and_start_pending_jobs(store, settings, shutdown, _held_runner)
@@ -462,12 +471,10 @@ async def test_a_rewind_still_runs_when_shutdown_is_set(tmp_path):
     shutdown.set()
     started: list[str] = []
 
-    def _start(job_id, *args, **kwargs):
-        started.append(job_id)
-        return asyncio.create_task(asyncio.sleep(0))
-
     try:
-        count = await job_recovery.recover_and_start_pending_jobs(store, SETTINGS, shutdown, _start)
+        count = await job_recovery.recover_and_start_pending_jobs(
+            store, SETTINGS, shutdown, _task_callback(started)
+        )
         row = await store.aload(job.job_id)
         assert row is not None and row.status is JobStatus.PENDING and row.claimed_by is None
         assert count == 0 and started == []

@@ -154,20 +154,39 @@ def _off_the_loop(idents: list[int]) -> bool:
     return bool(idents) and all(ident != threading.get_ident() for ident in idents)
 
 
+async def _finish(raw, headers):
+    """Finish one fixed-URL fetch over the given raw body and headers."""
+    return await finish_fetch(
+        url=_URL,
+        final_url=_URL,
+        headers=headers,
+        started=0.0,
+        raw_headers=None,
+        raw=raw,
+        status_code=200,
+        max_bytes=1024,
+    )
+
+
+async def _robots_diag(fetcher):
+    """Run discovery diagnostics on the fixed robots policy over ``fetcher``."""
+    return await discovery_diagnostics(
+        normalized_url=_URL,
+        html="<html></html>",
+        policy=read_policy({"discovery": {"robots": True}, "limits": {"timeout_seconds": 10}}),
+        host_policy=UNRESTRICTED_HOST_POLICY,
+        headers={},
+        http_fetcher=fetcher,
+        engine_robots_sitemaps=None,
+        robots_evaluated=True,
+    )
+
+
 async def test_terminal_fetch_decompresses_off_the_loop(monkeypatch) -> None:
     """Mutant: the finish_fetch site back to a direct decompress_body call."""
     idents = _decompress_workers(monkeypatch)
 
-    result = await finish_fetch(
-        url=_URL,
-        final_url=_URL,
-        headers={"content-encoding": "gzip"},
-        started=0.0,
-        raw_headers=None,
-        raw=gzip.compress(b"payload"),
-        status_code=200,
-        max_bytes=1024,
-    )
+    result = await _finish(gzip.compress(b"payload"), {"content-encoding": "gzip"})
 
     assert result.body == b"payload"
     assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
@@ -216,16 +235,7 @@ async def test_robots_decompression_leaves_the_loop(monkeypatch) -> None:
         )
     )
 
-    diag = await discovery_diagnostics(
-        normalized_url=_URL,
-        html="<html></html>",
-        policy=read_policy({"discovery": {"robots": True}, "limits": {"timeout_seconds": 10}}),
-        host_policy=UNRESTRICTED_HOST_POLICY,
-        headers={},
-        http_fetcher=fetcher,
-        engine_robots_sitemaps=None,
-        robots_evaluated=True,
-    )
+    diag = await _robots_diag(fetcher)
 
     assert diag["robots"]["evaluation"] == "evaluated"
     assert _off_the_loop(idents), f"decompress ran on the event loop thread: {idents}"
@@ -253,16 +263,7 @@ async def test_a_body_with_nothing_to_decode_takes_no_hop(monkeypatch, raw, head
     """Mutant: an unconditional to_thread in the door, wrapping work that is not there."""
     seen = install_to_thread_spy(monkeypatch)
 
-    result = await finish_fetch(
-        url=_URL,
-        final_url=_URL,
-        headers=headers,
-        started=0.0,
-        raw_headers=None,
-        raw=raw,
-        status_code=200,
-        max_bytes=1024,
-    )
+    result = await _finish(raw, headers)
 
     assert result.body == raw
     assert "decompress_body" not in seen, f"a no-op body took a worker hop: {seen}"
@@ -302,16 +303,7 @@ async def test_robots_refuses_an_undecodable_encoding() -> None:
         )
     )
 
-    diag = await discovery_diagnostics(
-        normalized_url=_URL,
-        html="<html></html>",
-        policy=read_policy({"discovery": {"robots": True}, "limits": {"timeout_seconds": 10}}),
-        host_policy=UNRESTRICTED_HOST_POLICY,
-        headers={},
-        http_fetcher=fetcher,
-        engine_robots_sitemaps=None,
-        robots_evaluated=True,
-    )
+    diag = await _robots_diag(fetcher)
 
     assert diag["robots"]["error"] == "http_error", diag["robots"]
     assert diag["robots"]["allowed"] is True
@@ -321,16 +313,7 @@ async def test_terminal_fetch_keeps_an_undecodable_encoding_header() -> None:
     """#1024 mutant: the unconditional content-encoding pop."""
     raw = b"\x28\xb5\x2f\xfdopaque zstd bytes"
 
-    result = await finish_fetch(
-        url=_URL,
-        final_url=_URL,
-        headers={"content-encoding": "zstd"},
-        started=0.0,
-        raw_headers=None,
-        raw=raw,
-        status_code=200,
-        max_bytes=1024,
-    )
+    result = await _finish(raw, {"content-encoding": "zstd"})
 
     assert result.body == raw
     assert result.headers.get("content-encoding") == "zstd", (
@@ -340,16 +323,7 @@ async def test_terminal_fetch_keeps_an_undecodable_encoding_header() -> None:
 
 async def test_terminal_fetch_drops_a_decoded_encoding_header() -> None:
     """The other half of #1024: a decoded body's header is consumed and gone."""
-    result = await finish_fetch(
-        url=_URL,
-        final_url=_URL,
-        headers={"content-encoding": "gzip"},
-        started=0.0,
-        raw_headers=None,
-        raw=gzip.compress(b"payload"),
-        status_code=200,
-        max_bytes=1024,
-    )
+    result = await _finish(gzip.compress(b"payload"), {"content-encoding": "gzip"})
 
     assert result.body == b"payload"
     assert "content-encoding" not in result.headers
