@@ -72,15 +72,32 @@ async def test_a_refused_exit_advances_no_gate_progress_either_way():
     assert scope.registry.active.value == 0, "the outliving task's completion returns its slot"
 
 
+async def _spawn_finished(scope, factory):
+    """Spawn one task through ``factory`` and wait for it to finish."""
+    handle = await scope.spawn(factory)
+    await asyncio.wait({handle.task}, timeout=HANG_GUARD_SECONDS)
+    return handle
+
+
+async def _await_exit(scope) -> None:
+    """Run the scope's exit door under the hang guard."""
+    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+
+
+async def _start_and_stop(scope, handle, started) -> None:
+    """Wait for ``started`` then stop the handle under the hang guard."""
+    await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
+    await asyncio.wait_for(scope.stop(handle, Grace(0.5)), HANG_GUARD_SECONDS)
+
+
 async def test_a_finished_task_failure_reaches_the_scope_observer():
     """Kills mutant: reading the finished task's exception and dropping it."""
     recorded: list[BaseException] = []
     scope = observed_process_scope(recorded.append, name="process:fail", grace=Grace(0.1))
-    handle = await scope.spawn(fails_at_once)
-    await asyncio.wait({handle.task}, timeout=HANG_GUARD_SECONDS)
+    handle = await _spawn_finished(scope, fails_at_once)
     assert handle.task.done(), "the failing task never finished"
-    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
-    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+    await _await_exit(scope)
+    await _await_exit(scope)
     assert len(recorded) == 1, "a failed task is recorded exactly once"
     assert type(recorded[0]) is ValueError, recorded[0]
     assert scope.registry.active.value == 0
@@ -89,9 +106,8 @@ async def test_a_finished_task_failure_reaches_the_scope_observer():
 async def test_without_an_observer_a_failed_task_is_left_to_asyncio():
     """Kills mutant: raising a finished task's failure out of the exit door when no observer is set."""
     scope = _process()
-    handle = await scope.spawn(fails_at_once)
-    await asyncio.wait({handle.task}, timeout=HANG_GUARD_SECONDS)
-    await asyncio.wait_for(scope.__aexit__(None, None, None), HANG_GUARD_SECONDS)
+    handle = await _spawn_finished(scope, fails_at_once)
+    await _await_exit(scope)
     assert scope.registry.active.value == 0
     assert handle.task.exception() is not None, "the failure itself is still readable"
 
@@ -156,8 +172,7 @@ async def test_a_task_cancelled_by_stop_reports_no_failure_to_the_observer():
     started = asyncio.Event()
     handle = await scope.spawn(lambda: blocks_until_cancelled(started))
     try:
-        await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
-        await asyncio.wait_for(scope.stop(handle, Grace(0.5)), HANG_GUARD_SECONDS)
+        await _start_and_stop(scope, handle, started)
     finally:
         loop.set_exception_handler(previous)
     assert scope.registry.active.value == 0
@@ -171,8 +186,7 @@ async def test_a_failure_raised_on_cancel_is_reported_by_the_stop_door():
     scope = observed_process_scope(recorded.append, name="process:stop-fail", grace=Grace(0.5))
     started = asyncio.Event()
     handle = await scope.spawn(lambda: fails_on_cancel(started))
-    await asyncio.wait_for(started.wait(), HANG_GUARD_SECONDS)
-    await asyncio.wait_for(scope.stop(handle, Grace(0.5)), HANG_GUARD_SECONDS)
+    await _start_and_stop(scope, handle, started)
     assert len(recorded) == 1, recorded
     assert type(recorded[0]) is ValueError, recorded[0]
     assert scope.registry.active.value == 0

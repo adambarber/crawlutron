@@ -45,6 +45,13 @@ class _TempFdWatch:
         monkeypatch.setattr(fcntl, "flock", _flock_or_refuse)
 
 
+def _assert_temp_fd_closed(watch: _TempFdWatch) -> None:
+    """Assert the one recorded temp fd was closed."""
+    assert len(watch.fds) == 1
+    with pytest.raises(OSError):
+        os.fstat(watch.fds[0])
+
+
 def _counting_fsync(real_fsync, calls: list[int]):
     """The fsync double: record, delegate, return the delegate's answer."""
 
@@ -119,9 +126,7 @@ def test_a_contended_temp_lock_refuses_typed_and_closes_the_fd(
     watch = _TempFdWatch(monkeypatch, contend=True)
     with pytest.raises(AtomicWriteContended) as raised:
         atomic_write_text(tmp_path / "a.json", "x")
-    assert len(watch.fds) == 1
-    with pytest.raises(OSError):
-        os.fstat(watch.fds[0])
+    _assert_temp_fd_closed(watch)
     assert not os.path.exists(watch.paths[0]), "the contended write left its temp file"
     assert str(tmp_path / "a.json") in str(raised.value)
 
@@ -146,9 +151,7 @@ def test_a_failed_file_object_handover_still_closes_the_temp_fd(
     monkeypatch.setattr(os, "fdopen", _raising_fdopen)
     with pytest.raises(OSError):
         atomic_write_text(tmp_path / "a.json", "x")
-    assert len(watch.fds) == 1
-    with pytest.raises(OSError):
-        os.fstat(watch.fds[0])
+    _assert_temp_fd_closed(watch)
     assert not os.path.exists(watch.paths[0])
 
 
@@ -165,9 +168,7 @@ def test_a_failed_fdopen_that_closed_the_fd_surfaces_the_original_error(
     monkeypatch.setattr(os, "fdopen", _closing_fdopen)
     with pytest.raises(LookupError):
         atomic_write_text(tmp_path / "a.json", "x")
-    assert len(watch.fds) == 1
-    with pytest.raises(OSError):
-        os.fstat(watch.fds[0])
+    _assert_temp_fd_closed(watch)
 
 
 def test_an_unknown_encoding_is_refused_before_the_temp_file_exists(

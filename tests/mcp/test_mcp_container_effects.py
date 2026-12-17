@@ -76,6 +76,28 @@ def _stub_effects(monkeypatch, probe, render_stub) -> None:
 
 
 @asynccontextmanager
+async def _metered_client(tmp_path, monkeypatch, probe, *, max_concurrency: int):
+    """A stub-installed MCP client with one issued keyed caller."""
+    _stub_effects(monkeypatch, probe, probe.render_stub)
+    async with _mcp_client(tmp_path, fetch_width=2, render_width=1) as client:
+        yield client, await issue_key(client, max_pages=0, max_concurrency=max_concurrency)
+
+
+def _assert_quota_refusal(result) -> None:
+    """Assert a tool result carries the quota refusal and no structured content."""
+    assert result["isError"] is True, result
+    assert result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, result
+    assert "structuredContent" not in result, result
+
+
+async def _awaited_quota_refusal(task) -> dict[str, object]:
+    """Await one tool task under a guard and assert the quota refusal."""
+    result = await asyncio.wait_for(task, timeout=5)
+    _assert_quota_refusal(result)
+    return result
+
+
+@asynccontextmanager
 async def _mcp_client(tmp_path, *, fetch_width: int, render_width: int) -> AsyncGenerator[AsyncClient]:
     """An MCP client whose app carries an EffectContainer of the given widths."""
     async with service_client(tmp_path, routers=mcp_crawl_keys_routers(), with_results=True) as (
@@ -96,11 +118,8 @@ async def test_concurrent_mcp_effects_bounded_by_container_width(tmp_path, monke
     semaphore width, and the crawl pair really overlaps: the quota slot is released
     after admission, so it never bounds effect concurrency."""
     probe = _EffectProbe()
-    _stub_effects(monkeypatch, probe, probe.render_stub)
 
-    async with _mcp_client(tmp_path, fetch_width=2, render_width=1) as client:
-        secret = await issue_key(client, max_pages=0, max_concurrency=0)
-
+    async with _metered_client(tmp_path, monkeypatch, probe, max_concurrency=0) as (client, secret):
         results = await asyncio.gather(
             tool_call(client, "crawl", {"url": "http://example.com/a"}, key=secret),
             tool_call(client, "map", {"url": "http://example.com/b"}, key=secret),
@@ -173,20 +192,14 @@ async def test_same_key_concurrent_crawls_do_not_both_run(tmp_path, monkeypatch)
         return crawl_result
 
     probe = _EffectProbe()
-    _stub_effects(monkeypatch, probe, probe.render_stub)
-    monkeypatch.setattr("crawlutron_mcp.handlers.execute_crawl", slow_crawl)
-
-    async with _mcp_client(tmp_path, fetch_width=2, render_width=1) as client:
-        secret = await issue_key(client, max_pages=0, max_concurrency=1)
+    async with _metered_client(tmp_path, monkeypatch, probe, max_concurrency=1) as (client, secret):
+        monkeypatch.setattr("crawlutron_mcp.handlers.execute_crawl", slow_crawl)
 
         first = asyncio.create_task(tool_call(client, "crawl", {"url": "http://example.com/a"}, key=secret))
         await asyncio.wait_for(entered.wait(), timeout=5)
 
         second = asyncio.create_task(tool_call(client, "crawl", {"url": "http://example.com/b"}, key=secret))
-        second_result = await asyncio.wait_for(second, timeout=5)
-        assert second_result["isError"] is True, second_result
-        assert second_result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, second_result
-        assert "structuredContent" not in second_result, second_result
+        await _awaited_quota_refusal(second)
 
         released.set()
         first_result = await asyncio.wait_for(first, timeout=5)
@@ -227,7 +240,5 @@ async def test_same_key_concurrent_mcp_searches_do_not_both_run(tmp_path, monkey
             return second
 
         first_result, second_result = await asyncio.gather(_first(), _second())
-        assert second_result["isError"] is True, second_result
-        assert second_result["content"][0]["text"] == QUOTA_EXCEEDED_MESSAGE, second_result
-        assert "structuredContent" not in second_result, second_result
+        _assert_quota_refusal(second_result)
         assert first_result["isError"] is False, first_result

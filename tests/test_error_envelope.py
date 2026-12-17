@@ -26,6 +26,31 @@ def _bare_request() -> Request:
     return request_for("/", "GET")
 
 
+def _boom_app(message: str):
+    """A throwaway app whose one GET route raises ``message``."""
+    from fastapi import FastAPI
+
+    from crawlutron_rest.main import install_error_surface
+
+    app = FastAPI()
+    install_error_surface(app)
+
+    @app.get("/boom")
+    async def _boom():
+        raise RuntimeError(message)
+
+    return app
+
+
+async def _boom_get(app, url: str = "/boom", headers: dict[str, str] | None = None):
+    """Send one GET to the boom app over ASGI without raising app exceptions."""
+    import httpx
+
+    async with httpx.ASGITransport(app=app, raise_app_exceptions=False) as transport:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            return await client.get(url, headers=headers)
+
+
 class TestErrorEnvelope:
     def test_shape_is_code_message_details(self):
         assert error_envelope("not_found", "nope") == {"code": "not_found", "message": "nope", "details": {}}
@@ -171,21 +196,8 @@ class TestEnvelopeFromDetail:
         'Internal Server Error' -- ServerErrorMiddleware always re-raises after sending for logging. A
         throwaway app carries the REAL error surface so the shared route table is never mutated.
         """
-        import httpx
-        from fastapi import FastAPI
-
-        from crawlutron_rest.main import install_error_surface
-
-        app = FastAPI()
-        install_error_surface(app)
-
-        @app.get("/boom")
-        async def _boom():
-            raise RuntimeError("kaboom")
-
-        async with httpx.ASGITransport(app=app, raise_app_exceptions=False) as transport:
-            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                resp = await client.get("/boom")
+        app = _boom_app("kaboom")
+        resp = await _boom_get(app)
 
         assert resp.status_code == 500
         assert resp.headers["content-type"].startswith("application/json")
@@ -198,26 +210,10 @@ class TestEnvelopeFromDetail:
     async def test_unhandled_exception_logs_one_structured_record(self, tmp_path):
         """The catch-all 500 renders one JSON sink record: the traceback survives,
         redacted by the sink, and never carries the request's secret fields."""
-        import httpx
-        from fastapi import FastAPI
-
-        from crawlutron_rest.main import install_error_surface
-
-        app = FastAPI()
-        install_error_surface(app)
-
-        @app.get("/boom")
-        async def _boom():
-            raise RuntimeError("failed GET https://example.com/x?token=s3cret")
-
+        app = _boom_app("failed GET https://example.com/x?token=s3cret")
         log_file = tmp_path / "service.jsonl"
         with service_json_sink(log_file):
-            async with httpx.ASGITransport(app=app, raise_app_exceptions=False) as transport:
-                async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                    resp = await client.get(
-                        "/boom?token=s3cret",
-                        headers={"X-Secret": "s3cret"},
-                    )
+            resp = await _boom_get(app, "/boom?token=s3cret", {"X-Secret": "s3cret"})
 
         assert resp.status_code == 500
         assert resp.json() == {

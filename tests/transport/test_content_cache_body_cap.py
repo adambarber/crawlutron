@@ -28,6 +28,17 @@ _URL = "http://example.com/wide-body"
 _WIDE_BODY = b"<html>" + b"x" * 4096 + b"</html>"
 
 
+async def _stored_miss(tmp_path, stored, message: str):
+    """Crawl over one planted stored value and assert it misses and re-fetches."""
+    fetches = {"n": 0}
+    planted = _StoredValue(tmp_path, stored)
+    result = await _crawl(planted, fetches, 65536)
+    assert planted.asked is not None, "the replay never consulted the cache"
+    assert fetches["n"] == 1, message
+    assert result.status == "success", result.status
+    return result
+
+
 def _policy(cap: int) -> dict[str, JsonValue]:
     return {
         "strategies": [HTTP_DECLARED_CRAWLER],
@@ -37,17 +48,23 @@ def _policy(cap: int) -> dict[str, JsonValue]:
     }
 
 
-class _CountingFetcher(FetcherDouble):
-    """The double answers 413 above the cap it is handed, 200 below it."""
+class _CountingBase(FetcherDouble):
+    """Base for counting fetchers: store counters and delegate to ``_answer``."""
 
     def __init__(self, fetches: dict[str, int]) -> None:
         self._fetches = fetches
-        # The answer speaks the sanctioned mapping shape, so the base factory is the
-        # one place that turns it into ``HttpFetchResult`` -- not a pass-through arm.
         super().__init__(self._answer)
 
-    async def _answer(self, url, sent, _timeout, cap):
+    def _count_dial(self) -> None:
+        """Record one outbound dial."""
         self._fetches["n"] += 1
+
+
+class _CountingFetcher(_CountingBase):
+    """The double answers 413 above the cap it is handed, 200 below it."""
+
+    async def _answer(self, url, sent, _timeout, cap):
+        self._count_dial()
         if len(_WIDE_BODY) > cap:
             return {"status": 413, "headers": {"content-type": "text/html"}, "body": b""}
         return {
@@ -61,16 +78,15 @@ async def _crawl(cache, fetches, cap: int):
     return await run_http_strategy(_URL, _policy(cap), _CountingFetcher(fetches), content_cache=cache)
 
 
-class _ValidatorFetcher(FetcherDouble):
+class _ValidatorFetcher(_CountingBase):
     """200 with an ETag and the wide body; 304 whenever the request names that ETag."""
 
     def __init__(self, fetches: dict[str, int], headers: dict[str, str]) -> None:
-        self._fetches = fetches
         self._headers = headers
-        super().__init__(self._answer)
+        super().__init__(fetches)
 
     async def _answer(self, url, sent, _timeout, cap):
-        self._fetches["n"] += 1
+        self._count_dial()
         if any(key.lower() == "if-none-match" for key in sent):
             self._fetches["conditional"] += 1
             return {"status": 304, "headers": {"etag": '"v1"'}, "body": b""}
@@ -152,14 +168,11 @@ async def test_a_corrupt_stored_value_is_a_miss_not_a_raise(tmp_path):
     Killer mutant: dropping the admission's shape checks -- the replay reads a field
     of the corrupt value and raises instead of a miss.
     """
-    fetches = {"n": 0}
-    planted = _StoredValue(tmp_path, {"headers": {"content-type": "text/html"}})
-
-    result = await _crawl(planted, fetches, 65536)
-
-    assert planted.asked is not None, "the replay never consulted the cache"
-    assert fetches["n"] == 1, "a malformed entry was served instead of re-fetched"
-    assert result.status == "success", result.status
+    await _stored_miss(
+        tmp_path,
+        {"headers": {"content-type": "text/html"}},
+        "a malformed entry was served instead of re-fetched",
+    )
 
 
 async def test_a_stored_entry_that_cannot_be_readmitted_is_a_miss(tmp_path):
@@ -168,14 +181,11 @@ async def test_a_stored_entry_that_cannot_be_readmitted_is_a_miss(tmp_path):
     Killer mutant: dropping the re-admission at the cache boundary -- the replay's
     ``NormalizedUrl`` raise escapes the crawl and the row reds on a failed status.
     """
-    fetches = {"n": 0}
-    planted = _StoredValue(tmp_path, {**_ENVELOPE, "final_url": ""})
-
-    result = await _crawl(planted, fetches, 65536)
-
-    assert planted.asked is not None, "the replay never consulted the cache"
-    assert fetches["n"] == 1, "an unreadable entry was replayed instead of re-fetched"
-    assert result.status == "success", result.status
+    await _stored_miss(
+        tmp_path,
+        {**_ENVELOPE, "final_url": ""},
+        "an unreadable entry was replayed instead of re-fetched",
+    )
 
 
 _ENVELOPE: dict[str, JsonValue] = {

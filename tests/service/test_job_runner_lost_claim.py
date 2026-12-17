@@ -44,11 +44,7 @@ class _LostClaimStore(JobStore):
             return self._store.renew_job_claim(job_id, token, now=now)
 
     async def arenew_job_claim(self, job_id: str, token: str, *, now: float) -> bool:
-        self._calls += 1
-        if self._calls == self._lose_on_call:
-            return False
-        with allow_on_loop():
-            return self._store.renew_job_claim(job_id, token, now=now)
+        return self.renew_job_claim(job_id, token, now=now)
 
 
 async def _fake_execute(payload, *, settings, shutdown_event):
@@ -84,9 +80,9 @@ async def _run_job(store: JobStore, monkeypatch) -> None:
         job_runner.reset_execute_crawl()
 
 
-async def test_lost_claim_stops_at_loop_level_renewal(tmp_path, monkeypatch):
-    """Renewal failure at the loop-level ``_renew_claim_and_save`` stops the job."""
-    store = _LostClaimStore(_store(tmp_path), lose_on_call=2)
+async def _assert_lost_claim_stops(tmp_path, monkeypatch, lose_on_call: int) -> None:
+    """Run one job with a lost claim and assert it stopped RUNNING."""
+    store = _LostClaimStore(_store(tmp_path), lose_on_call=lose_on_call)
     with allow_on_loop():
         store.create_single_shot(JOB_ID, ROOT, POLICY, frontier=[FrontierEntry(url=canonical(ROOT), depth=0)])
 
@@ -96,17 +92,13 @@ async def test_lost_claim_stops_at_loop_level_renewal(tmp_path, monkeypatch):
     assert reloaded is not None
     assert reloaded.status is JobStatus.RUNNING
     store.close()
+
+
+async def test_lost_claim_stops_at_loop_level_renewal(tmp_path, monkeypatch):
+    """Renewal failure at the loop-level ``_renew_claim_and_save`` stops the job."""
+    await _assert_lost_claim_stops(tmp_path, monkeypatch, 2)
 
 
 async def test_lost_claim_stops_at_batch_level_renewal(tmp_path, monkeypatch):
     """Renewal failure at the batch-level ``_renew_claim_and_save`` stops the job."""
-    store = _LostClaimStore(_store(tmp_path), lose_on_call=4)
-    with allow_on_loop():
-        store.create_single_shot(JOB_ID, ROOT, POLICY, frontier=[FrontierEntry(url=canonical(ROOT), depth=0)])
-
-    await _run_job(store, monkeypatch)
-
-    reloaded = await store.aload(JOB_ID)
-    assert reloaded is not None
-    assert reloaded.status is JobStatus.RUNNING
-    store.close()
+    await _assert_lost_claim_stops(tmp_path, monkeypatch, 4)

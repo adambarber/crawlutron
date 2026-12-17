@@ -21,11 +21,11 @@ from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.constants import INTERNAL_ERROR, INVALID_REQUEST, MCP_PROTOCOL_VERSION, METHOD_NOT_FOUND
 from crawlutron_mcp.registry import TOOLS_BY_NAME
-from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app import __main__ as entry
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch, serve
 from crawlutron_sdk.wire import Endpoint
+from tests.mcp._tool_calls import service_refusal_text
 
 
 class _EchoTransport:
@@ -54,20 +54,6 @@ async def _serve_script(monkeypatch, script: str) -> list[str]:
     out = _scripted(monkeypatch, script)
     assert await serve(_EchoTransport()) == 0
     return out.getvalue().splitlines()
-
-
-async def _refusal_message(app, *, health: bool = False) -> str:
-    """Drive one transport call expected to refuse; return the refusal text."""
-    transport = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
-    try:
-        with pytest.raises(ServiceRefusal) as refusal:
-            if health:
-                await transport.health()
-            else:
-                await transport.call_tool("list_jobs", {})
-    finally:
-        await transport.aclose()
-    return str(refusal.value)
 
 
 async def test_the_loop_answers_every_non_empty_line_and_skips_blanks(monkeypatch) -> None:
@@ -241,13 +227,13 @@ def test_the_knobs_treat_an_empty_env_as_unset(monkeypatch) -> None:
 
 async def test_a_service_error_status_is_a_typed_refusal() -> None:
     """A 500 is unreachable-by-contract: the refusal names the address."""
-    message = await _refusal_message(_BrokenApp())
+    message = await service_refusal_text(_BrokenApp(), "call_tool", ("list_jobs", {}))
     assert "http://service" in message
 
 
 async def test_an_answer_without_a_result_is_a_typed_refusal() -> None:
     """A body that is not a JSON-RPC result cannot be relayed: it is refused, not reshaped."""
-    message = await _refusal_message(_BrokenApp(body=True))
+    message = await service_refusal_text(_BrokenApp(body=True), "call_tool", ("list_jobs", {}))
     assert "no result" in message
 
 
@@ -260,7 +246,7 @@ async def test_health_passes_on_200_and_refuses_anything_else() -> None:
         await healthy.health()
     finally:
         await healthy.aclose()
-    message = await _refusal_message(_BrokenApp(), health=True)
+    message = await service_refusal_text(_BrokenApp(), "health")
     assert "GET /health answered 500" in message
 
 

@@ -11,10 +11,9 @@ import urllib.error
 import pytest
 
 import crawlutron_extract
-from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRAWLER
 from crawlutron_extract import DEFAULT_LIMITS, Extraction, ExtractLimits, Selectors
 from tests._browser_doubles import _fake_browser
-from tests._crawl_runners import crawled_result
+from tests._crawl_runners import browser_fallback_policy, crawled_result
 from tests._fetch_doubles import FetcherDouble
 
 _PAGE = (
@@ -29,6 +28,30 @@ def _fetcher() -> FetcherDouble:
         lambda url, *_: (
             (404, "", "text/plain") if "/robots.txt" in url.raw else (200, _PAGE, "text/html; charset=utf-8")
         )
+    )
+
+
+def _sniffed_fetcher() -> FetcherDouble:
+    """A fetcher serving the page as undeclared text/plain."""
+    return FetcherDouble(
+        lambda url, *_: (404, "", "text/plain") if "/robots.txt" in url.raw else (200, _PAGE, "text/plain")
+    )
+
+
+async def _browser_fallback_result(base_url: str, *, css_selector: str | None = None):
+    """Run the browser path after an HTTP transport failure."""
+    robots = (200, "User-agent: *\nAllow: /\n", "text/plain")
+    failing = FetcherDouble(
+        lambda url, _headers, *_: (
+            robots if "/robots.txt" in url.raw else urllib.error.URLError("connection refused")
+        )
+    )
+    policy = browser_fallback_policy(css_selector=css_selector)
+    return await crawled_result(
+        f"{base_url}/",
+        policy=policy,
+        http_fetcher=failing,
+        browser_worker=_fake_browser(html=_PAGE),
     )
 
 
@@ -133,9 +156,7 @@ async def test_a_sniffed_html_body_is_still_scoped_by_the_selection(recorded):
     A page served without ``text/html`` is still markup; the selection must narrow it
     rather than silently returning the whole document.
     """
-    sniffed = FetcherDouble(
-        lambda url, *_: (404, "", "text/plain") if "/robots.txt" in url.raw else (200, _PAGE, "text/plain")
-    )
+    sniffed = _sniffed_fetcher()
     result = await crawled_result(
         "http://example.com/",
         policy={"css_selector": "main"},
@@ -152,9 +173,7 @@ async def test_a_sniffed_markup_body_without_a_selector_keeps_the_declared_wire_
 
     Ground truth: ``_PAGE`` run twice, declared and undeclared, both real pipeline runs.
     """
-    sniffed = FetcherDouble(
-        lambda url, *_: (404, "", "text/plain") if "/robots.txt" in url.raw else (200, _PAGE, "text/plain")
-    )
+    sniffed = _sniffed_fetcher()
     declared = await crawled_result(
         "http://example.com/",
         policy={"browser_profile": {"include_markdown": True}},
@@ -172,23 +191,7 @@ async def test_a_sniffed_markup_body_without_a_selector_keeps_the_declared_wire_
 
 async def test_the_browser_path_threads_the_selection_too(recorded, base_url):
     """Kills: wiring only the http job (the browser job keeps a whole-page extraction)."""
-    robots = (200, "User-agent: *\nAllow: /\n", "text/plain")
-    failing = FetcherDouble(
-        lambda url, _headers, *_: (
-            robots if "/robots.txt" in url.raw else urllib.error.URLError("connection refused")
-        )
-    )
-    result = await crawled_result(
-        f"{base_url}/",
-        policy={
-            "strategies": [HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS],
-            "limits": {"timeout_seconds": 20, "max_discovered_links": 50},
-            "browser_profile": {"include_markdown": True},
-            "css_selector": "main",
-        },
-        http_fetcher=failing,
-        browser_worker=_fake_browser(html=_PAGE),
-    )
+    result = await _browser_fallback_result(base_url, css_selector="main")
     assert result.status == "success"
     assert recorded.selections == [("main", None)]
     assert "Selected body" in (result.text or "")
@@ -200,22 +203,7 @@ async def test_a_no_selector_render_delivers_extracted_text_not_the_dom(base_url
 
     Intended: ``text``/``markdown`` are extracted prose and ``html`` alone carries the DOM.
     """
-    robots = (200, "User-agent: *\nAllow: /\n", "text/plain")
-    failing = FetcherDouble(
-        lambda url, _headers, *_: (
-            robots if "/robots.txt" in url.raw else urllib.error.URLError("connection refused")
-        )
-    )
-    result = await crawled_result(
-        f"{base_url}/",
-        policy={
-            "strategies": [HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS],
-            "limits": {"timeout_seconds": 20, "max_discovered_links": 50},
-            "browser_profile": {"include_markdown": True},
-        },
-        http_fetcher=failing,
-        browser_worker=_fake_browser(html=_PAGE),
-    )
+    result = await _browser_fallback_result(base_url)
     assert result.status == "success"
     text = result.text or ""
     assert "Selected body" in text, "the render's prose was not extracted"

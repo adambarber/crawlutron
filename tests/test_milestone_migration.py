@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import json
-import runpy
-import subprocess
-import sys
 from collections.abc import Sequence
 
 import pytest
@@ -16,8 +13,7 @@ import scripts.labels_milestones as milestones_module
 from scripts.labels import GhError
 from scripts.labels_manifest import Refusal, allow, load_config, milestone_prefix
 from scripts.labels_milestones import counts, main, mapping, resolve, rows
-from tests._labels_fixtures import Stub
-from tests.chokepoint_paths import REPO_ROOT
+from tests._labels_fixtures import Stub, assert_module_entrypoint, assert_script_help
 
 #: The nine milestone titles the API served on 2026-12-13; a fixture, not a live read.
 LIVE_TITLES = [
@@ -182,12 +178,7 @@ def test_the_issue_listing_that_is_not_a_page_list_is_refused() -> None:
 
 def test_the_module_entry_point_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills a mutant that defines the entry point but never runs it."""
-    monkeypatch.setattr(sys, "argv", ["labels_milestones", "--help"])
-    module = milestones_module.__file__
-    assert module is not None
-    with pytest.raises(SystemExit) as caught:
-        runpy.run_path(module, run_name="__main__")
-    assert caught.value.code == 0
+    assert_module_entrypoint(milestones_module.__file__, "labels_milestones", monkeypatch)
 
 
 def test_an_issue_entry_that_is_not_an_object_is_refused() -> None:
@@ -200,16 +191,7 @@ def test_an_issue_entry_that_is_not_an_object_is_refused() -> None:
 
 def test_the_script_runs_as_the_workflow_invokes_it() -> None:
     """Kills a mutant whose entry point only works inside pytest's import path."""
-    done = subprocess.run(
-        [sys.executable, "-m", "scripts.labels_milestones", "--help"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert done.returncode == 0
-    assert "usage: labels_milestones" in done.stdout
+    assert_script_help("scripts.labels_milestones", "usage: labels_milestones")
 
 
 def test_counts_tallies_issues_not_labels() -> None:

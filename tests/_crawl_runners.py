@@ -358,6 +358,20 @@ def _spawn_fetch(fn: Callable[[TestServer], HttpFetchResult]) -> HttpFetchResult
         server.stop()
 
 
+def browser_fallback_policy(*, css_selector: str | None = None) -> dict[str, JsonValue]:
+    """The policy that lets an HTTP failure escalate to the browser strategy."""
+    from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRAWLER
+
+    policy: dict[str, JsonValue] = {
+        "strategies": [HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS],
+        "limits": {"timeout_seconds": 20, "max_discovered_links": 50},
+        "browser_profile": {"include_markdown": True},
+    }
+    if css_selector is not None:
+        policy["css_selector"] = css_selector
+    return policy
+
+
 def strategy_request(
     url: str, policy: CrawlPolicy | dict[str, JsonValue], strategy: CrawlStrategyName
 ) -> StrategyRequest:

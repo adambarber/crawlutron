@@ -34,6 +34,19 @@ def _paused_row(job_store):
     return job
 
 
+def _run_job_task(job, job_store, settings, **kwargs):
+    """Start one job-runner pass as a task over a fresh shutdown event."""
+    return asyncio.create_task(job_runner.run_job(job.job_id, job_store, settings, asyncio.Event(), **kwargs))
+
+
+def _resume_job_task(job, job_store, settings=None, **kwargs):
+    """Start one resume pass as a task over fresh settings and shutdown event."""
+    resolved = settings or CrawlerSettings.from_mapping({})
+    return asyncio.create_task(
+        job_runner.resume_job(job.job_id, job_store, resolved, asyncio.Event(), **kwargs)
+    )
+
+
 def _register_failing_predecessor(job_id: str, release: asyncio.Event) -> asyncio.Task[object]:
     """A predecessor that dies on its terminal write once ``release`` is set."""
 
@@ -121,9 +134,7 @@ async def test_a_resume_cancelled_mid_retire_returns_the_row_to_paused(job_store
     wedged = _WedgedPredecessor()
     predecessor = job_lifecycle.start_tracked_task(job.job_id, wedged)
     settings = CrawlerSettings.from_mapping({})
-    resume = asyncio.create_task(
-        job_runner.resume_job(job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.01)
-    )
+    resume = _resume_job_task(job, job_store, settings, wedge_grace_seconds=0.01)
     try:
         await await_signalled(wedged.cancelled, "the wedge retire cancelled the predecessor")
         resume.cancel()
@@ -251,15 +262,12 @@ async def test_a_runner_cancelled_during_its_claim_write_returns_the_row(
     job = _seed_claim_door(job_store, "renew" if preclaimed else "claim", token)
     held = _HeldWrite(job_store_lease.txn_write)
     monkeypatch.setattr(job_store_lease, "txn_write", held)
-    task = asyncio.create_task(
-        job_runner.run_job(
-            job.job_id,
-            job_store,
-            CrawlerSettings.from_mapping({}),
-            asyncio.Event(),
-            preclaimed=preclaimed,
-            claim_token=token if preclaimed else None,
-        )
+    task = _run_job_task(
+        job,
+        job_store,
+        CrawlerSettings.from_mapping({}),
+        preclaimed=preclaimed,
+        claim_token=token if preclaimed else None,
     )
     await await_until(held.mid.is_set, "the claim write to reach its commit")
     task.cancel()
@@ -275,9 +283,7 @@ async def test_a_resume_cancelled_during_its_claim_write_returns_the_row(job_sto
     job = _paused_row(job_store)
     held = _HeldWrite(job_store_lease.txn_write)
     monkeypatch.setattr(job_store_lease, "txn_write", held)
-    resume = asyncio.create_task(
-        job_runner.resume_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
-    )
+    resume = _resume_job_task(job, job_store)
     await await_until(held.mid.is_set, "resume's claim write to reach its commit")
     resume.cancel()
     held.release.set()
@@ -308,9 +314,7 @@ async def test_a_cancel_before_the_claim_write_takes_the_lock_still_returns_the_
             write_exited.set()
 
     monkeypatch.setattr(job_store, "set_status", _gated)
-    task = asyncio.create_task(
-        job_runner.run_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
-    )
+    task = _run_job_task(job, job_store, CrawlerSettings.from_mapping({}))
     await await_until(write_entered.is_set, "the claim write to queue")
     task.cancel()
     # The settled hand-back keeps waiting on the queued write; the overtaking mutant dies here.
@@ -392,17 +396,14 @@ async def test_a_double_cancel_mid_claim_write_still_returns_the_row(
     settings = CrawlerSettings.from_mapping({})
     task: asyncio.Task[object]
     if door == "resume":
-        task = asyncio.create_task(job_runner.resume_job(job.job_id, job_store, settings, asyncio.Event()))
+        task = _resume_job_task(job, job_store, settings)
     else:
-        task = asyncio.create_task(
-            job_runner.run_job(
-                job.job_id,
-                job_store,
-                settings,
-                asyncio.Event(),
-                preclaimed=door == "renew",
-                claim_token=token if door == "renew" else None,
-            )
+        task = _run_job_task(
+            job,
+            job_store,
+            settings,
+            preclaimed=door == "renew",
+            claim_token=token if door == "renew" else None,
         )
     await await_until(held.mid.is_set, "the claim write to reach its commit")
     try:
@@ -445,15 +446,7 @@ async def test_a_second_cancel_does_not_replace_resumes_original_error(job_store
 
     monkeypatch.setattr(job_runner, "retire_predecessor", _retire_fails)
     monkeypatch.setattr(job_store, "aset_status", _hand_back_blocks)
-    resume = asyncio.create_task(
-        job_runner.resume_job(
-            job.job_id,
-            job_store,
-            CrawlerSettings.from_mapping({}),
-            asyncio.Event(),
-            wedge_grace_seconds=0.01,
-        )
-    )
+    resume = _resume_job_task(job, job_store, wedge_grace_seconds=0.01)
     try:
         await await_signalled(hand_back_started, "the hand-back CAS to start")
         resume.cancel()

@@ -10,30 +10,10 @@ from crawlutron.transport.fetch_helpers import fetch_sitemap_urls
 from safe_url.normalized_url import NormalizedUrl
 from tests._fetch_doubles import FetcherDouble
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
+from tests.transport import _sitemap_xml_helpers as sitemap_xml
 
-_INDEX_OPEN = '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-_URLSET_OPEN = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
 _LOGGER = "crawlutron.transport.fetch_helpers"
 _TRUNCATED = "sitemap walk truncated"
-
-
-def _index(*children: str) -> str:
-    inner = "".join(f"<sitemap><loc>{child}</loc></sitemap>" for child in children)
-    return f"{_INDEX_OPEN}{inner}</sitemapindex>"
-
-
-def _urlset(*locs: str) -> str:
-    inner = "".join(f"<url><loc>{loc}</loc></url>" for loc in locs)
-    return f"{_URLSET_OPEN}{inner}</urlset>"
-
-
-def _routed(routes: dict[str, str]) -> FetcherDouble:
-    """A sitemap origin serving ``routes``; anything else answers an empty urlset."""
-
-    def answer(url, *_args):
-        return (200, routes.get(url.raw, _urlset()), "application/xml")
-
-    return FetcherDouble(answer)
 
 
 def _truncation_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -49,7 +29,7 @@ class TestTheNodeBudgetBoundsEveryTreeShape:
         def wide(url, *_args):
             stem = url.raw.rsplit("/", 1)[-1].removesuffix(".xml")
             children = [f"{url.origin}/{stem}_{index}.xml" for index in range(2)]
-            return (200, _index(*children), "application/xml")
+            return (200, sitemap_xml.index(*children), "application/xml")
 
         bounded = canonical("http://budget-wide.test/sitemap.xml")
         fetcher = FetcherDouble(wide)
@@ -88,11 +68,11 @@ class TestTheNodeBudgetBoundsEveryTreeShape:
         caplog.set_level(logging.WARNING, logger=_LOGGER)
         hub = f"{root.origin}/hub.xml"
         routes = {
-            root.raw: _index(f"{root.origin}/a.xml", f"{root.origin}/b.xml", hub),
-            hub: _index(f"{root.origin}/c.xml", f"{root.origin}/d.xml"),
-            f"{root.origin}/a.xml": _urlset(f"{root.origin}/page-a"),
+            root.raw: sitemap_xml.index(f"{root.origin}/a.xml", f"{root.origin}/b.xml", hub),
+            hub: sitemap_xml.index(f"{root.origin}/c.xml", f"{root.origin}/d.xml"),
+            f"{root.origin}/a.xml": sitemap_xml.urlset(f"{root.origin}/page-a"),
         }
-        fetcher = _routed(routes)
+        fetcher = sitemap_xml.routed(routes)
 
         await fetch_sitemap_urls(
             fetcher,
@@ -112,8 +92,8 @@ class TestTheNodeBudgetBoundsEveryTreeShape:
         root = canonical("http://budget-cycle.test/sitemap.xml")
         second = f"{root.origin}/second.xml"
         caplog.set_level(logging.WARNING, logger=_LOGGER)
-        routes = {root.raw: _index(second), second: _index(root.raw)}
-        fetcher = _routed(routes)
+        routes = {root.raw: sitemap_xml.index(second), second: sitemap_xml.index(root.raw)}
+        fetcher = sitemap_xml.routed(routes)
 
         out = await fetch_sitemap_urls(
             fetcher,
@@ -137,29 +117,33 @@ class TestTheBudgetBoundaryIsExact:
         second = f"{root.origin}/second.xml"
         leaf = f"{root.origin}/leaf.xml"
         routes = {
-            root.raw: _index(second),
-            second: _index(leaf),
-            leaf: _urlset(f"{root.origin}/page"),
+            root.raw: sitemap_xml.index(second),
+            second: sitemap_xml.index(leaf),
+            leaf: sitemap_xml.urlset(f"{root.origin}/page"),
         }
         return root, routes, f"{root.origin}/page"
 
-    async def test_a_walk_that_ends_exactly_at_the_budget_completes(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """Three nodes needed, three allowed: the page resolves and nothing is flagged."""
+    async def _walk_chain(self, caplog: pytest.LogCaptureFixture, *, max_documents: int):
+        """Walk the three-node chain under one document budget; return output, fetcher, page."""
         caplog.set_level(logging.WARNING, logger=_LOGGER)
         root, routes, page = self._chain()
-        fetcher = _routed(routes)
-
+        fetcher = sitemap_xml.routed(routes)
         out = await fetch_sitemap_urls(
             fetcher,
             root,
             10,
             max_depth=6,
             max_urls=10,
-            max_documents=3,
+            max_documents=max_documents,
             host_policy=UNRESTRICTED_HOST_POLICY,
         )
+        return out, fetcher, page
+
+    async def test_a_walk_that_ends_exactly_at_the_budget_completes(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Three nodes needed, three allowed: the page resolves and nothing is flagged."""
+        out, fetcher, page = await self._walk_chain(caplog, max_documents=3)
 
         assert out == {(canonical(page), None)}, out
         assert len(fetcher.calls) == 3, fetcher.calls
@@ -169,19 +153,7 @@ class TestTheBudgetBoundaryIsExact:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Two nodes allowed, three needed: the third is refused and the log says which."""
-        caplog.set_level(logging.WARNING, logger=_LOGGER)
-        root, routes, _page = self._chain()
-        fetcher = _routed(routes)
-
-        out = await fetch_sitemap_urls(
-            fetcher,
-            root,
-            10,
-            max_depth=6,
-            max_urls=10,
-            max_documents=2,
-            host_policy=UNRESTRICTED_HOST_POLICY,
-        )
+        out, fetcher, _page = await self._walk_chain(caplog, max_documents=2)
 
         assert out == set(), out
         assert len(fetcher.calls) == 2, fetcher.calls
@@ -206,11 +178,11 @@ class TestAFailedNodeIsRetried:
                 answers["flaky"] += 1
                 if answers["flaky"] == 1:
                     return (500, "", "application/xml")
-                return (200, _urlset(found), "application/xml")
+                return (200, sitemap_xml.urlset(found), "application/xml")
             if url.raw == root.raw:
                 fillers = [f"{root.origin}/f{index}.xml" for index in range(15)]
-                return (200, _index(flaky, *fillers, flaky), "application/xml")
-            return (200, _urlset(), "application/xml")
+                return (200, sitemap_xml.index(flaky, *fillers, flaky), "application/xml")
+            return (200, sitemap_xml.urlset(), "application/xml")
 
         out = await fetch_sitemap_urls(FetcherDouble(answer), root, 10, host_policy=UNRESTRICTED_HOST_POLICY)
 

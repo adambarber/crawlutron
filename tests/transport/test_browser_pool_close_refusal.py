@@ -39,15 +39,31 @@ async def _refused_waiter_over_a_popped_renderer(scope: TaskScope) -> tuple[Brow
     return pool, spy
 
 
+def _popped_empty_pool() -> tuple[BrowserPool, SpyRenderer]:
+    """A pool of one renderer whose queue has been drained empty."""
+    spy = SpyRenderer()
+    pool = BrowserPool.for_testing([spy])
+    pool._available.get_nowait()
+    return pool, spy
+
+
+async def _live_after_reopen(pool: BrowserPool, spy: SpyRenderer, message: str):
+    """Initialize ``pool`` and return the live renderer it hands out."""
+    await pool.initialize()
+    live = await asyncio.wait_for(pool.acquire(timeout=1.0), timeout=_BOUND_SECONDS)
+    assert live is not spy, message
+    return live
+
+
 async def test_a_reopened_pool_serves_a_live_renderer_after_a_close_refusal() -> None:
     """The whole defect: refused, reopened, and then the first acquire must work."""
     async with _waiter_scope() as scope:
         pool, spy = await _refused_waiter_over_a_popped_renderer(scope)
 
-        await pool.initialize()
         try:
-            live = await asyncio.wait_for(pool.acquire(timeout=1.0), timeout=_BOUND_SECONDS)
-            assert live is not spy, "the reopened pool handed out the renderer close() swept"
+            live = await _live_after_reopen(
+                pool, spy, "the reopened pool handed out the renderer close() swept"
+            )
             pool.release(live)
         finally:
             await pool.close()
@@ -77,9 +93,7 @@ async def _suspended_waiter(scope: TaskScope) -> tuple[BrowserPool, SpyRenderer,
     """A _wait_available task provably suspended on an EMPTY queue, with the
     renderer it will be handed. The pool starts empty: for_testing pre-fills it,
     so a stray queued renderer would be popped before the test plants anything."""
-    spy = SpyRenderer()
-    pool = BrowserPool.for_testing([spy])
-    pool._available.get_nowait()
+    pool, spy = _popped_empty_pool()
     handle = await scope.spawn(lambda: pool._wait_available())
     for _ in range(3):
         await asyncio.sleep(0)
@@ -117,9 +131,7 @@ async def test_a_reopened_pool_never_takes_back_the_renderer_a_waiter_held() -> 
     """Ownership conjunct alone: a renderer held across close()+initialize() is
     dropped when the waiter refuses after the reopen, with closing already clear."""
     async with _waiter_scope() as scope:
-        spy = SpyRenderer()
-        pool = BrowserPool.for_testing([spy])
-        pool._available.get_nowait()
+        pool, spy = _popped_empty_pool()
         handle = await scope.spawn(lambda: pool.acquire(timeout=1.0))
         for _ in range(3):
             await asyncio.sleep(0)
@@ -154,10 +166,8 @@ async def test_initialize_discards_a_swept_renderer_a_racing_requeue_left() -> N
     # The race window: close() already swept and drained, a late requeue lands.
     pool._available.put_nowait(spy)
 
-    await pool.initialize()
     try:
-        live = await asyncio.wait_for(pool.acquire(timeout=1.0), timeout=_BOUND_SECONDS)
-        assert live is not spy, "initialize() kept a swept renderer in the queue"
+        live = await _live_after_reopen(pool, spy, "initialize() kept a swept renderer in the queue")
         pool.release(live)
     finally:
         await pool.close()

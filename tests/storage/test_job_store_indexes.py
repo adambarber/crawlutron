@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from crawlutron.models.crawl_policy import CrawlPolicy
@@ -39,40 +40,32 @@ def _make_store(tmp_path: Path) -> tuple[JobStore, Path]:
     return store, db_path
 
 
-def test_listing_uses_index_without_temp_b_tree(tmp_path: Path) -> None:
+def _plan_on(tmp_path: Path, sql: str, params: tuple[object, ...] = ()) -> str:
+    """Build the seeded store and return one query's plan."""
     _, db_path = _make_store(tmp_path)
-    conn = sqlite3.connect(db_path)
-    try:
-        plan = _plan(conn, LIST_SQL)
-        assert "crawl_jobs_listing" in plan, plan
-        assert "USE TEMP B-TREE" not in plan, plan
-    finally:
-        conn.close()
+    with closing(sqlite3.connect(db_path)) as conn:
+        return _plan(conn, sql, params)
+
+
+def test_listing_uses_index_without_temp_b_tree(tmp_path: Path) -> None:
+    plan = _plan_on(tmp_path, LIST_SQL)
+    assert "crawl_jobs_listing" in plan, plan
+    assert "USE TEMP B-TREE" not in plan, plan
 
 
 def test_active_count_uses_owner_index(tmp_path: Path) -> None:
-    _, db_path = _make_store(tmp_path)
-    conn = sqlite3.connect(db_path)
-    try:
-        plan = _plan(
-            conn,
-            ACTIVE_SQL,
-            ("caller-1", JobStatus.PENDING.value, JobStatus.RUNNING.value),
-        )
-        assert "crawl_jobs_owner" in plan, plan
-        assert "SEARCH" in plan, plan
-    finally:
-        conn.close()
+    plan = _plan_on(
+        tmp_path,
+        ACTIVE_SQL,
+        ("caller-1", JobStatus.PENDING.value, JobStatus.RUNNING.value),
+    )
+    assert "crawl_jobs_owner" in plan, plan
+    assert "SEARCH" in plan, plan
 
 
 def test_count_jobs_uses_covering_index(tmp_path: Path) -> None:
-    _, db_path = _make_store(tmp_path)
-    conn = sqlite3.connect(db_path)
-    try:
-        plan = _plan(conn, COUNT_SQL)
-        assert "SEARCH crawl_jobs USING COVERING INDEX crawl_jobs_listing" in plan, plan
-    finally:
-        conn.close()
+    plan = _plan_on(tmp_path, COUNT_SQL)
+    assert "SEARCH crawl_jobs USING COVERING INDEX crawl_jobs_listing" in plan, plan
 
 
 def test_declared_indexes_match_the_schema() -> None:

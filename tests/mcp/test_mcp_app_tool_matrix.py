@@ -26,7 +26,13 @@ from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch, serve
 from crawlutron_sdk.wire import Endpoint
 from tests._quota_harness import mcp_crawl_keys_routers, service_client
-from tests.mcp._tool_calls import META, issue_key, tool_call
+from tests.mcp._tool_calls import META, issue_key, service_refusal_text, tool_call
+
+
+def _method_arguments(method: str) -> tuple[str, dict[str, JsonValue]] | None:
+    """The tool name and payload a method call passes, or None for a no-arg method."""
+    return ("admit", {"url": "https://example.com/"}) if method == "call_tool" else None
+
 
 #: One deterministic argument set per registered tool. State-free refusals and
 #: validation refusals only: a mutating call would answer a fresh id each time.
@@ -152,17 +158,9 @@ async def test_an_unreachable_service_refuses_every_method(method, arguments) ->
 @pytest.mark.parametrize("method", ["call_tool", "discover", "list_tools"])
 async def test_a_service_error_status_refuses_every_method(method) -> None:
     """A non-200 answer is the same typed refusal whichever method asked."""
-    wire = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=_RefusingApp())))
-    try:
-        with pytest.raises(ServiceRefusal) as refusal:
-            if method == "call_tool":
-                await wire.call_tool("admit", {"url": "https://example.com/"})
-            else:
-                await getattr(wire, method)()
-    finally:
-        await wire.aclose()
-    assert "answered 503" in str(refusal.value)
-    assert "http://service" in str(refusal.value)
+    message = await service_refusal_text(_RefusingApp(), method, _method_arguments(method))
+    assert "answered 503" in message
+    assert "http://service" in message
 
 
 async def test_a_real_service_401_is_relayed_with_its_code(served) -> None:
@@ -222,17 +220,9 @@ _UNRELAYABLE_BODIES: dict[str, tuple[bytes, str]] = {
 async def test_a_200_with_an_unrelayable_body_is_the_typed_refusal(framing, method) -> None:
     """A 200 is no promise of JSON: one unreadable answer is the typed refusal, not a raise."""
     body, needle = _UNRELAYABLE_BODIES[framing]
-    wire = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=_BodyApp(body))))
-    try:
-        with pytest.raises(ServiceRefusal) as refusal:
-            if method == "call_tool":
-                await wire.call_tool("admit", {"url": "https://example.com/"})
-            else:
-                await getattr(wire, method)()
-    finally:
-        await wire.aclose()
-    assert needle in str(refusal.value)
-    assert "http://service" in str(refusal.value)
+    message = await service_refusal_text(_BodyApp(body), method, _method_arguments(method))
+    assert needle in message
+    assert "http://service" in message
 
 
 @pytest.mark.parametrize("framing", sorted(_UNRELAYABLE_BODIES))

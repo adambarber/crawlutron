@@ -38,6 +38,21 @@ def _backdate_db(db_path, created_at: float) -> None:
         conn.commit()
 
 
+def _mutate_spills(tmp_path, sql: str, params: tuple[object, ...] = ()) -> None:
+    """Run one mutation against the spills database behind the store's back."""
+    with closing(sqlite3.connect(tmp_path / "spills.db")) as conn:
+        conn.execute(sql, params)
+        conn.commit()
+
+
+def _store_with_planted_payload(tmp_path, payload: str) -> CrawlSpillStore:
+    """One store holding a single row whose payload was overwritten with ``payload``."""
+    store = make_spill_store(tmp_path)
+    store.put("r1", 0, engine_result("https://spill.test/0", "rendered"))
+    _mutate_spills(tmp_path, "UPDATE crawl_spills SET payload = ?", (payload,))
+    return store
+
+
 def test_each_result_lands_as_one_row_before_the_crawl_finishes(tmp_path):
     """Incremental write: one row per result, committed per write, so a mid-crawl
     reader sees the rows already written."""
@@ -128,9 +143,7 @@ def test_gc_deletes_only_rows_older_than_the_age(tmp_path):
     store = _backdated_store(tmp_path, now)
     try:
         store.put("r1", 0, engine_result("https://spill.test/0", "rendered"))
-        with closing(sqlite3.connect(tmp_path / "spills.db")) as conn:
-            conn.execute("UPDATE crawl_spills SET created_at = ?", (now - 7200,))
-            conn.commit()
+        _mutate_spills(tmp_path, "UPDATE crawl_spills SET created_at = ?", (now - 7200,))
         assert store.gc_stale_spills(3600.0) == 0, "the fence must hold before the release"
         store.release_spill("r1")
         assert store.gc_stale_spills(3600.0) == 1
@@ -158,9 +171,7 @@ def test_an_undecodable_row_raises_strict_not_serves_n_minus_one(tmp_path):
     try:
         store.put("r1", 0, engine_result("https://spill.test/0", "rendered"))
         store.put("r1", 1, engine_result("https://spill.test/1", "rendered"))
-        with closing(sqlite3.connect(tmp_path / "spills.db")) as conn:
-            conn.execute("UPDATE crawl_spills SET payload = ? WHERE sequence = 1", ("not json",))
-            conn.commit()
+        _mutate_spills(tmp_path, "UPDATE crawl_spills SET payload = ? WHERE sequence = 1", ("not json",))
         with pytest.raises(json.JSONDecodeError):
             store.load_ordered("r1", policy=UNRESTRICTED_HOST_POLICY)
     finally:
@@ -169,12 +180,8 @@ def test_an_undecodable_row_raises_strict_not_serves_n_minus_one(tmp_path):
 
 def test_a_nonfinite_spill_payload_is_refused_by_the_json_door(tmp_path):
     """Kills the mutant that keeps bare json.loads: Infinity would reassemble as a result."""
-    store = make_spill_store(tmp_path)
+    store = _store_with_planted_payload(tmp_path, '{"r": {"n": Infinity}}')
     try:
-        store.put("r1", 0, engine_result("https://spill.test/0", "rendered"))
-        with closing(sqlite3.connect(tmp_path / "spills.db")) as conn:
-            conn.execute("UPDATE crawl_spills SET payload = ?", ('{"r": {"n": Infinity}}',))
-            conn.commit()
         with pytest.raises(ParseRefused):
             store.load_ordered("r1", policy=UNRESTRICTED_HOST_POLICY)
     finally:
@@ -185,12 +192,8 @@ def test_a_nonfinite_spill_payload_is_refused_by_the_json_door(tmp_path):
 def test_a_payload_without_a_result_envelope_is_the_named_refusal(tmp_path, payload):
     """Kills the mutant that drops the isinstance(record, dict) guard: both
     shapes must raise the named ValueError, never a KeyError or a type error."""
-    store = make_spill_store(tmp_path)
+    store = _store_with_planted_payload(tmp_path, payload)
     try:
-        store.put("r1", 0, engine_result("https://spill.test/0", "rendered"))
-        with closing(sqlite3.connect(tmp_path / "spills.db")) as conn:
-            conn.execute("UPDATE crawl_spills SET payload = ?", (payload,))
-            conn.commit()
         with pytest.raises(ValueError, match="stored spill payload is not a result envelope"):
             store.load_ordered("r1", policy=UNRESTRICTED_HOST_POLICY)
     finally:

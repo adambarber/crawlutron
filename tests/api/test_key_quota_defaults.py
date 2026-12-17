@@ -11,7 +11,6 @@ from typing import TypedDict
 import pytest
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.vocabulary.limits import DEFAULT_MAX_PAGES
 from tests._api_harnesses import stored_request as _stored_request
 from tests.factories.client import post_crawl, quota_client
 
@@ -42,20 +41,21 @@ async def _assert_crawl_default_limit(client, store, issued: _IssuedKey, expecte
     assert stored.policy.limits.max_pages == expected
 
 
-async def test_a_key_issued_without_max_pages_stores_the_default(tmp_path):
+async def _assert_quota_roundtrip(tmp_path, body: dict[str, JsonValue], expected: int) -> None:
+    """Issue a key, then assert its stored and crawl-effective page quota."""
     async with quota_client(tmp_path) as (client, store, _results, keys):
-        issued = await _issue(client, {"label": "agent-default"})
-        assert issued["max_pages"] == 100, "the public default is 100; pin the literal, not the constant"
-        await _assert_stored_max_pages(keys, issued, DEFAULT_MAX_PAGES)
-        await _assert_crawl_default_limit(client, store, issued, DEFAULT_MAX_PAGES)
+        issued = await _issue(client, body)
+        assert issued["max_pages"] == expected
+        await _assert_stored_max_pages(keys, issued, expected)
+        await _assert_crawl_default_limit(client, store, issued, expected)
+
+
+async def test_a_key_issued_without_max_pages_stores_the_default(tmp_path):
+    await _assert_quota_roundtrip(tmp_path, {"label": "agent-default"}, 100)
 
 
 async def test_a_key_issued_with_an_explicit_zero_is_unbounded_at_the_door(tmp_path):
-    async with quota_client(tmp_path) as (client, store, _results, keys):
-        issued = await _issue(client, {"label": "agent-unbounded", "max_pages": 0})
-        assert issued["max_pages"] == 0
-        await _assert_stored_max_pages(keys, issued, 0)
-        await _assert_crawl_default_limit(client, store, issued, 0)
+    await _assert_quota_roundtrip(tmp_path, {"label": "agent-unbounded", "max_pages": 0}, 0)
 
 
 async def test_a_key_issued_with_an_explicit_zero_admits_a_one_page_request(tmp_path):
@@ -93,8 +93,4 @@ async def test_a_bounded_key_refuses_a_crawl_past_its_bound(tmp_path):
 
 
 async def test_a_key_issued_with_a_page_bound_keeps_it(tmp_path):
-    async with quota_client(tmp_path) as (client, store, _results, keys):
-        issued = await _issue(client, {"label": "agent-five", "max_pages": 5})
-        assert issued["max_pages"] == 5
-        await _assert_stored_max_pages(keys, issued, 5)
-        await _assert_crawl_default_limit(client, store, issued, 5)
+    await _assert_quota_roundtrip(tmp_path, {"label": "agent-five", "max_pages": 5}, 5)

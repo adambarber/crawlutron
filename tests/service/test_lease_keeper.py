@@ -100,12 +100,25 @@ def _renewals_reached(ledger: _RenewalStore, target: int) -> Callable[[], bool]:
     return lambda: ledger.renewals >= target
 
 
-async def test_the_claim_outlives_a_batch_that_passes_the_bound_many_times(tmp_path):
-    """Kills renewal on batch boundaries only: the sweep reaps a batch nobody renewed."""
+def _renewing_rig(tmp_path):
+    """A claimed row with its renewal-counting store and live keeper."""
     state, clock = arrange_clock(1_000.0)
     store = _claimed(tmp_path, now=clock())
     renewing = _RenewalStore(store)
     keeper = LeaseKeeper(renewing, JOB_ID, TOKEN, claim_seconds=CLAIM_SECONDS, clock=clock)
+    return state, clock, store, renewing, keeper
+
+
+def _blocked_store(tmp_path):
+    """A claimed row whose renewal view is permanently busy."""
+    state, clock = arrange_clock(1_000.0)
+    store = _claimed(tmp_path, now=clock())
+    return state, clock, store, _RenewalStore(store, busy_calls=10**9)
+
+
+async def test_the_claim_outlives_a_batch_that_passes_the_bound_many_times(tmp_path):
+    """Kills renewal on batch boundaries only: the sweep reaps a batch nobody renewed."""
+    state, clock, store, renewing, keeper = _renewing_rig(tmp_path)
     try:
         for _ in range(3):
             settled = renewing.renewals + 1
@@ -141,9 +154,7 @@ async def test_a_held_lock_costs_one_attempt_per_tick(tmp_path, monkeypatch):
 
     Mutant: a retry budget derived from the interval (5000 attempts) reds the count below.
     """
-    _state, clock = arrange_clock(1_000.0)
-    store = _claimed(tmp_path, now=clock())
-    blocked = _RenewalStore(store, busy_calls=10**9)
+    _state, clock, store, blocked = _blocked_store(tmp_path)
     parked = asyncio.Event()
     real_sleep = asyncio.sleep
 
@@ -171,9 +182,7 @@ async def test_a_held_lock_costs_one_attempt_per_tick(tmp_path, monkeypatch):
 
 async def test_an_unconfirmed_renewal_past_a_whole_bound_is_a_lost_claim(tmp_path):
     """Kills reading a bound of silence as ownership: nobody renewed, so anyone may claim."""
-    state, clock = arrange_clock(1_000.0)
-    store = _claimed(tmp_path, now=clock())
-    blocked = _RenewalStore(store, busy_calls=10**9)
+    state, clock, store, blocked = _blocked_store(tmp_path)
     abort = asyncio.Event()
     keeper = LeaseKeeper(blocked, JOB_ID, TOKEN, claim_seconds=CLAIM_SECONDS, clock=clock, abort=abort)
     try:
@@ -221,10 +230,7 @@ async def test_a_refused_renewal_is_the_one_lost_verdict(tmp_path):
 
 async def test_closing_a_keeper_keeps_the_claim_and_reports_no_loss(tmp_path):
     """Kills treating a normal close as a loss, and a close that forgot to stop renewal."""
-    state, clock = arrange_clock(1_000.0)
-    store = _claimed(tmp_path, now=clock())
-    renewing = _RenewalStore(store)
-    keeper = LeaseKeeper(renewing, JOB_ID, TOKEN, claim_seconds=CLAIM_SECONDS, clock=clock)
+    state, clock, store, renewing, keeper = _renewing_rig(tmp_path)
     try:
         before = renewing.renewals
         advance_clock(state, CLAIM_SECONDS)

@@ -13,6 +13,14 @@ from crawlutron.transport.cache_control import (
 )
 
 
+def _assert_expires_stale(expires_header: str) -> None:
+    """Assert the fixed Expires header parses as stale at the fixed instant."""
+    from crawlutron.transport.cache_control import expires_seconds
+
+    seconds = expires_seconds({"expires": expires_header}, now=1_445_420_000.0)
+    assert seconds is not None and seconds < 0
+
+
 def test_forbids_store_detects_no_store():
     assert forbids_store({"cache-control": "max-age=60, no-store"})
     assert not forbids_store({"cache-control": "max-age=60"})
@@ -116,38 +124,20 @@ def test_expires_seconds_minus_zero_zero_zero_zero_under_non_utc_tz():
 @pytest.mark.usefixtures("non_utc_tz")
 def test_expires_seconds_plus_zero_zero_zero_zero_under_non_utc_tz():
     """Expires with +0000 offset must normalize to UTC."""
-    from crawlutron.transport.cache_control import expires_seconds
-
-    now = 1_445_420_000.0
-    expires_header = "Wed, 21 Oct 2015 07:28:00 +0000"
-
-    seconds = expires_seconds({"expires": expires_header}, now=now)
-    assert seconds is not None and seconds < 0
+    _assert_expires_stale("Wed, 21 Oct 2015 07:28:00 +0000")
 
 
 @pytest.mark.usefixtures("non_utc_tz")
 def test_expires_seconds_naive_utc_under_non_utc_tz():
     """Naive-looking UTC (no offset) must be treated as UTC."""
-    from crawlutron.transport.cache_control import expires_seconds
-
     # RFC-822 date without timezone offset - parsed as naive, must be UTC
-    now = 1_445_420_000.0
-    expires_header = "Wed, 21 Oct 2015 07:28:00"
-
-    seconds = expires_seconds({"expires": expires_header}, now=now)
-    assert seconds is not None and seconds < 0
+    _assert_expires_stale("Wed, 21 Oct 2015 07:28:00")
 
 
 @pytest.mark.usefixtures("non_utc_tz")
 def test_expires_seconds_gmt_under_non_utc_tz():
     """Expires with GMT suffix must normalize to UTC."""
-    from crawlutron.transport.cache_control import expires_seconds
-
-    now = 1_445_420_000.0
-    expires_header = "Wed, 21 Oct 2015 07:28:00 GMT"
-
-    seconds = expires_seconds({"expires": expires_header}, now=now)
-    assert seconds is not None and seconds < 0
+    _assert_expires_stale("Wed, 21 Oct 2015 07:28:00 GMT")
 
 
 @pytest.mark.usefixtures("non_utc_tz")

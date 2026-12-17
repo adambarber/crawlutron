@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import runpy
+import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pytest
 import yaml
 
 from scripts.labels import GhError
 from scripts.labels_classify import Plan, derive_labels, plan_issue
 from scripts.labels_manifest import load_config
+from tests.chokepoint_paths import REPO_ROOT
 
 ALIASES = {"severity-minor": "severity:low"}
 
@@ -77,6 +82,29 @@ def refuse(tmp_path: Path, **overrides: object) -> None:
     path = tmp_path / "labels.yml"
     path.write_text(yaml.safe_dump(document(**overrides)), encoding="utf-8")
     load_config(path)
+
+
+def assert_script_help(module_name: str, usage: str) -> None:
+    """Run ``python -m <module> --help`` the way the workflow invokes it."""
+    done = subprocess.run(
+        [sys.executable, "-m", module_name, "--help"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0
+    assert usage in done.stdout
+
+
+def assert_module_entrypoint(module_file: str | None, argv0: str, monkeypatch) -> None:
+    """Run ``module_file`` as ``__main__`` and assert a clean help exit."""
+    monkeypatch.setattr(sys, "argv", [argv0, "--help"])
+    assert module_file is not None
+    with pytest.raises(SystemExit) as caught:
+        runpy.run_path(module_file, run_name="__main__")
+    assert caught.value.code == 0
 
 
 def derive(

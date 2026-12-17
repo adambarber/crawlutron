@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import runpy
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,20 +11,30 @@ import pytest
 import scripts.labels as labels_module
 from scripts.labels import GhError, main, run_gh
 from scripts.labels_manifest import Refusal
-from tests._labels_fixtures import ALIASES, Stub, manifest
-from tests.chokepoint_paths import REPO_ROOT
+from tests._labels_fixtures import ALIASES, Stub, assert_module_entrypoint, assert_script_help, manifest
+
+
+def _tidy_issue_stub() -> Stub:
+    """A stub holding one tidy issue with a declared kind."""
+    return Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}])
+
+
+def _alias_stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, labels) -> Stub:
+    """A config with alias migration enabled and one tidy issue."""
+    monkeypatch.setattr("scripts.labels.load_config", lambda: manifest(tmp_path, aliases=ALIASES))
+    return Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "", "labels": labels}])
 
 
 def test_a_dry_run_census_writes_nothing() -> None:
     """Kills a mutant that drops the dry-run branch and edits on a plan print."""
-    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}])
+    stub = _tidy_issue_stub()
     assert main(["--all", "--dry-run"], runner=stub) == 1
     assert stub.writes == [], "a dry run must not call issue edit or label edit"
 
 
 def test_a_census_writes_the_plan_it_printed() -> None:
     """Kills a mutant that forgets `--add-label`, writing an edit with no change."""
-    stub = Stub(issues=[{"number": 7, "title": "chore: tidy", "body": "Kind: defect", "labels": []}])
+    stub = _tidy_issue_stub()
     assert main(["--all"], runner=stub) == 0
     edits = [argv for argv in stub.writes if argv[:2] == ["issue", "edit"]]
     assert edits == [["issue", "edit", "7", "--add-label", "kind:defect,managed:tagger"]]
@@ -223,17 +231,7 @@ def test_an_alias_carrier_is_migrated_on_the_live_repo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Kills a mutant that prints `-severity-minor` and never removes it."""
-    monkeypatch.setattr("scripts.labels.load_config", lambda: manifest(tmp_path, aliases=ALIASES))
-    stub = Stub(
-        issues=[
-            {
-                "number": 7,
-                "title": "chore: tidy",
-                "body": "",
-                "labels": [{"name": "severity-minor"}, {"name": "managed:tagger"}],
-            }
-        ]
-    )
+    stub = _alias_stub(tmp_path, monkeypatch, [{"name": "severity-minor"}, {"name": "managed:tagger"}])
     assert main(["--all"], runner=stub) == 0
     assert [
         "issue",
@@ -250,10 +248,7 @@ def test_a_dry_run_census_prints_the_removal_it_would_make(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Kills a mutant whose printed plan omits the labels a rerun would remove."""
-    monkeypatch.setattr("scripts.labels.load_config", lambda: manifest(tmp_path, aliases=ALIASES))
-    stub = Stub(
-        issues=[{"number": 7, "title": "chore: tidy", "body": "", "labels": [{"name": "severity-minor"}]}]
-    )
+    stub = _alias_stub(tmp_path, monkeypatch, [{"name": "severity-minor"}])
     assert main(["--all", "--dry-run"], runner=stub) == 1
     assert "#7 +managed:tagger,severity:low -severity-minor" in capsys.readouterr().out
     assert stub.writes == []
@@ -289,26 +284,12 @@ def test_the_gh_door_returns_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_script_runs_as_the_workflow_invokes_it() -> None:
     """Kills a mutant whose entry point only works inside pytest's import path."""
-    done = subprocess.run(
-        [sys.executable, "-m", "scripts.labels", "--help"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert done.returncode == 0
-    assert "usage: labels" in done.stdout
+    assert_script_help("scripts.labels", "usage: labels")
 
 
 def test_the_module_entry_point_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
     """Kills a mutant that defines the entry point but never runs it."""
-    monkeypatch.setattr(sys, "argv", ["labels", "--help"])
-    module = labels_module.__file__
-    assert module is not None
-    with pytest.raises(SystemExit) as caught:
-        runpy.run_path(module, run_name="__main__")
-    assert caught.value.code == 0
+    assert_module_entrypoint(labels_module.__file__, "labels", monkeypatch)
 
 
 def test_the_gh_door_reports_a_timeout_as_a_retryable_failure(monkeypatch: pytest.MonkeyPatch) -> None:

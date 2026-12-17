@@ -210,6 +210,13 @@ class TestStructuralMarkerEvidence:
         assert "<p>" not in evidence[0]["context"]
 
 
+def _assert_rendered_without_prose(html: str) -> None:
+    """Classify one page as rendered without an HTML-prose evidence source."""
+    classification, evidence = classify_page_with_evidence(html, "Welcome to our site")
+    assert classification == "rendered"
+    assert all(row["source"] != "html_without_script_style" for row in evidence)
+
+
 class TestHtmlProseHaystack:
     """The html-without-script-style source reads the HTML a reader actually sees."""
 
@@ -221,22 +228,16 @@ class TestHtmlProseHaystack:
 
     def test_a_commented_out_signature_never_reaches_the_html_prose(self):
         html = "<html><!-- access denied 403 forbidden --><body>Welcome</body></html>"
-        classification, evidence = classify_page_with_evidence(html, "Welcome to our site")
-        assert classification == "rendered"
-        assert all(row["source"] != "html_without_script_style" for row in evidence)
+        _assert_rendered_without_prose(html)
 
     def test_a_script_body_signature_never_reaches_the_html_prose(self):
         script = "<script>throw new Error('access denied 403 forbidden')</script>"
         html = f"<html>{script}<body>Welcome</body></html>"
-        classification, evidence = classify_page_with_evidence(html, "Welcome to our site")
-        assert classification == "rendered"
-        assert all(row["source"] != "html_without_script_style" for row in evidence)
+        _assert_rendered_without_prose(html)
 
     def test_a_style_body_signature_never_reaches_the_html_prose(self):
         html = "<html><style>/* access denied 403 forbidden */</style><body>Welcome</body></html>"
-        classification, evidence = classify_page_with_evidence(html, "Welcome to our site")
-        assert classification == "rendered"
-        assert all(row["source"] != "html_without_script_style" for row in evidence)
+        _assert_rendered_without_prose(html)
 
     def test_an_unclosed_comment_hides_the_rest_of_the_document(self):
         html = "<html><!-- access denied 403 forbidden <body>Welcome</body></html>"

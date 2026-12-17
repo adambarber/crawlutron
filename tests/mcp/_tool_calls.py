@@ -5,8 +5,13 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, cast
 
+import httpx
+import pytest
 from typing_extensions import TypedDict
 
+from crawlutron_mcp.transport import ServiceRefusal
+from crawlutron_mcp_app.http_transport import HttpServiceTransport
+from crawlutron_sdk.wire import Endpoint
 from tests._async_harnesses import issue_key
 
 if TYPE_CHECKING:
@@ -72,6 +77,23 @@ def _mcp_headers(*, key: str, tool: str) -> dict[str, str]:
         "Accept": "application/json, text/event-stream",
         "X-API-Key": key,
     }
+
+
+async def service_refusal_text(
+    app, action: str, arguments: tuple[str, dict[str, JsonValue]] | None = None
+) -> str:
+    """Drive one transport action against a refusing app; return its refusal text."""
+    transport = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            if arguments is not None:
+                name, payload = arguments
+                await transport.call_tool(name, payload)
+            else:
+                await getattr(transport, action)()
+    finally:
+        await transport.aclose()
+    return str(refusal.value)
 
 
 async def tool_call(client: AsyncClient, tool: str, arguments: dict[str, JsonValue], *, key: str):

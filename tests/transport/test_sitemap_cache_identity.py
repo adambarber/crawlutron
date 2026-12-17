@@ -17,30 +17,11 @@ from crawlutron.transport.fetch_helpers import (
 from safe_url.normalized_url import NormalizedUrl
 from tests._fetch_doubles import FetcherDouble
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
+from tests.transport import _sitemap_xml_helpers as sitemap_xml
 
 _ROOT = "http://bounds.test/sitemap.xml"
 type _Pages = set[tuple[NormalizedUrl, str | None]]
 type _Walk = Callable[[], Awaitable[_Pages]]
-
-_INDEX_OPEN = '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-_URLSET_OPEN = '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-
-
-def _index(*children: str) -> str:
-    inner = "".join(f"<sitemap><loc>{child}</loc></sitemap>" for child in children)
-    return f"{_INDEX_OPEN}{inner}</sitemapindex>"
-
-
-def _urlset(*locs: str) -> str:
-    inner = "".join(f"<url><loc>{loc}</loc></url>" for loc in locs)
-    return f"{_URLSET_OPEN}{inner}</urlset>"
-
-
-def _routed(routes: dict[str, str]) -> FetcherDouble:
-    def answer(url, *_args):
-        return (200, routes.get(url.raw, _urlset()), "application/xml")
-
-    return FetcherDouble(answer)
 
 
 async def _narrow_then_wide(narrow: _Walk, wide: _Walk) -> tuple[_Pages, _Pages]:
@@ -81,13 +62,13 @@ def _pages(
 def _fan_tree(root_url: str, pages: int) -> dict[str, str]:
     """An index of ``pages`` children, each a urlset resolving one page."""
     children = [f"{root_url}/child{i}.xml" for i in range(pages)]
-    routes = {root_url: _index(*children)}
-    routes.update({child: _urlset(f"{root_url}/p{i}") for i, child in enumerate(children)})
+    routes = {root_url: sitemap_xml.index(*children)}
+    routes.update({child: sitemap_xml.urlset(f"{root_url}/p{i}") for i, child in enumerate(children)})
     return routes
 
 
 async def test_a_wider_page_budget_is_not_served_a_narrower_walk() -> None:
-    fetcher = _routed(_fan_tree(_ROOT, 5))
+    fetcher = sitemap_xml.routed(_fan_tree(_ROOT, 5))
     root = canonical(_ROOT)
     narrow, wide = await _narrow_then_wide(
         _pages(fetcher, root, max_urls=2), _pages(fetcher, root, max_urls=5)
@@ -98,39 +79,43 @@ async def test_a_wider_page_budget_is_not_served_a_narrower_walk() -> None:
 
 def _chain_routes() -> dict[str, str]:
     return {
-        _ROOT: _index(f"{_ROOT}/mid.xml"),
-        f"{_ROOT}/mid.xml": _index(f"{_ROOT}/leaf.xml"),
-        f"{_ROOT}/leaf.xml": _urlset(f"{_ROOT}/page"),
+        _ROOT: sitemap_xml.index(f"{_ROOT}/mid.xml"),
+        f"{_ROOT}/mid.xml": sitemap_xml.index(f"{_ROOT}/leaf.xml"),
+        f"{_ROOT}/leaf.xml": sitemap_xml.urlset(f"{_ROOT}/page"),
     }
 
 
-async def test_a_deeper_walk_is_not_served_a_shallower_one() -> None:
-    fetcher = _routed(_chain_routes())
+async def _chain_pair(narrow_bounds: dict[str, int], wide_bounds: dict[str, int]):
+    """Run narrow and wide walks over the shared chain routes and return both."""
+    fetcher = sitemap_xml.routed(_chain_routes())
     root = canonical(_ROOT)
-    narrow, wide = await _narrow_then_wide(
-        _pages(fetcher, root, max_depth=1), _pages(fetcher, root, max_depth=3)
+    return await _narrow_then_wide(
+        _pages(fetcher, root, **narrow_bounds), _pages(fetcher, root, **wide_bounds)
     )
+
+
+async def test_a_deeper_walk_is_not_served_a_shallower_one() -> None:
+    narrow, wide = await _chain_pair({"max_depth": 1}, {"max_depth": 3})
     assert narrow == set(), narrow
     assert len(wide) == 1, "the shallow walk's entry answered the caller with the deeper budget"
 
 
 async def test_a_larger_node_budget_is_not_served_a_smaller_walk() -> None:
-    fetcher = _routed(_chain_routes())
-    root = canonical(_ROOT)
-    narrow, wide = await _narrow_then_wide(
-        _pages(fetcher, root, max_documents=2), _pages(fetcher, root, max_documents=3)
-    )
+    narrow, wide = await _chain_pair({"max_documents": 2}, {"max_documents": 3})
     assert narrow == set(), narrow
     assert len(wide) == 1, "the smaller walk's entry answered the caller with the larger node budget"
 
 
 async def test_a_longer_timeout_is_not_served_a_shorter_walk() -> None:
-    routes = {_ROOT: _index(f"{_ROOT}/child.xml"), f"{_ROOT}/child.xml": _urlset(f"{_ROOT}/page")}
+    routes = {
+        _ROOT: sitemap_xml.index(f"{_ROOT}/child.xml"),
+        f"{_ROOT}/child.xml": sitemap_xml.urlset(f"{_ROOT}/page"),
+    }
 
     async def answer(url, _headers, timeout, *_args):
         if timeout < 5:  # the short walk's child is a transport failure, so it caches empty
             return (500, "", "application/xml")
-        return (200, routes.get(url.raw, _urlset()), "application/xml")
+        return (200, routes.get(url.raw, sitemap_xml.urlset()), "application/xml")
 
     narrow, wide = await _narrow_then_wide(
         _pages(FetcherDouble(answer), canonical(_ROOT), timeout=0.05),
@@ -147,7 +132,7 @@ async def test_parallel_callers_with_different_bounds_do_not_share_one_walk() ->
     async def slow_answer(url, *_args):
         for _ in range(5):
             await asyncio.sleep(0)
-        return (200, routes.get(url.raw, _urlset()), "application/xml")
+        return (200, routes.get(url.raw, sitemap_xml.urlset()), "application/xml")
 
     fetcher = FetcherDouble(slow_answer)
     try:
@@ -164,7 +149,7 @@ async def test_parallel_callers_with_different_bounds_do_not_share_one_walk() ->
 async def test_the_same_bounds_still_reuse_the_walk() -> None:
     """The positive control: keying by bounds must not turn the cache off."""
     root = canonical(_ROOT)
-    fetcher = _routed(_fan_tree(root.raw, 5))
+    fetcher = sitemap_xml.routed(_fan_tree(root.raw, 5))
     try:
         first = await fetch_sitemap_urls(fetcher, root, 10, max_urls=5, host_policy=UNRESTRICTED_HOST_POLICY)
         fetched = len(fetcher.calls)

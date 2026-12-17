@@ -15,38 +15,34 @@ def _message_of(caplog, prefix: str) -> str:
     return record.getMessage()
 
 
-async def test_a_pause_failure_escapes_a_forged_job_id(tmp_path, monkeypatch, caplog):
-    """Kills the mutant that interpolates job_id raw into the pause-failed message."""
+async def _pause_failure_message(tmp_path, monkeypatch, caplog, *, clear_failure: bool) -> str:
+    """Run one refused pause and return the recovery log message it emits."""
     store = make_job_store(tmp_path)
 
     async def _refuse(*args, **kwargs):
         raise StorageError("boom")
 
     monkeypatch.setattr(store, "aset_status", _refuse)
+    if clear_failure:
+        monkeypatch.setattr(store, "arelease_job_claim", _refuse)
     try:
         with caplog.at_level("ERROR", logger=_RECOVERY_LOGGER):
             await pause_for_recovery(store, HOSTILE_FIELD, "owner", "err")
     finally:
         store.close()
-    message = _message_of(caplog, "job_runner_pause_failed")
+    prefix = "job_runner_claim_clear_failed" if clear_failure else "job_runner_pause_failed"
+    return _message_of(caplog, prefix)
+
+
+async def test_a_pause_failure_escapes_a_forged_job_id(tmp_path, monkeypatch, caplog):
+    """Kills the mutant that interpolates job_id raw into the pause-failed message."""
+    message = await _pause_failure_message(tmp_path, monkeypatch, caplog, clear_failure=False)
     assert f"job_id={ESCAPED_FIELD}" in message
     assert "\n" not in message and "\r" not in message
 
 
 async def test_a_claim_clear_failure_escapes_a_forged_job_id(tmp_path, monkeypatch, caplog):
     """Kills the mutant that interpolates job_id raw into the claim-clear message."""
-    store = make_job_store(tmp_path)
-
-    async def _refuse(*args, **kwargs):
-        raise StorageError("boom")
-
-    monkeypatch.setattr(store, "aset_status", _refuse)
-    monkeypatch.setattr(store, "arelease_job_claim", _refuse)
-    try:
-        with caplog.at_level("ERROR", logger=_RECOVERY_LOGGER):
-            await pause_for_recovery(store, HOSTILE_FIELD, "owner", "err")
-    finally:
-        store.close()
-    message = _message_of(caplog, "job_runner_claim_clear_failed")
+    message = await _pause_failure_message(tmp_path, monkeypatch, caplog, clear_failure=True)
     assert f"job_id={ESCAPED_FIELD}" in message
     assert "\n" not in message and "\r" not in message

@@ -20,6 +20,7 @@ from crawlutron.vocabulary.extraction import EXTRACTION_DOCUMENT, EXTRACTION_FUL
 from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRAWLER
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from tests._browser_doubles import _fake_browser
+from tests._crawl_runners import browser_fallback_policy
 from tests._fetch_doubles import FetcherDouble
 from tests._fetcher_factories import (
     crawled_result,
@@ -78,11 +79,7 @@ class TestEngineCrawlRequest:
 
         result = await crawled_result(
             f"{base_url}/",
-            policy={
-                "strategies": [HTTP_DECLARED_CRAWLER, BROWSER_HEADLESS],
-                "limits": {"timeout_seconds": 20, "max_discovered_links": 50},
-                "browser_profile": {"include_markdown": True},
-            },
+            policy=browser_fallback_policy(),
             http_fetcher=failing_fetcher,
             browser_worker=_fake_browser(
                 html="<html><body>Example Org</body></html>",
