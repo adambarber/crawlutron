@@ -929,6 +929,7 @@ jobs:
     uses: $/.github/workflows/packaging.yml
     with:
       image: ${{ needs.changes.outputs.image }}
+      tag: ${{ inputs.tag || github.sha }}
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

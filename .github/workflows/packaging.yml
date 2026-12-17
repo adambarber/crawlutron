@@ -11,6 +11,11 @@ on:
         required: false
         default: "true"
         type: string
+      tag:
+        description: Released tag to check out (leave empty for this commit)
+        required: false
+        default: ""
+        type: string
     secrets:
       DOCKERHUB_USERNAME:
         required: false
@@ -31,6 +36,7 @@ jobs:
       # probe resolves them -- so the checkout carries tags, no extra fetch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -61,6 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false

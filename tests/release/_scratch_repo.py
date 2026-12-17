@@ -75,6 +75,11 @@ def tag(root: Path, name: str) -> None:
     _git(root, "tag", name)
 
 
+def annotated_tag(root: Path, name: str) -> None:
+    """Create an annotated tag object named ``name`` at ``root``'s HEAD."""
+    _git(root, "tag", "-a", name, "-m", name)
+
+
 def pack_tag(root: Path, raw_name: bytes) -> None:
     """Record a tag at HEAD whose name may carry bytes no filename accepts."""
     head = _git(root, "rev-parse", "HEAD").stdout.strip()

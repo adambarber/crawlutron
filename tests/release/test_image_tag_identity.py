@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.release._scratch_repo import commit, head_commit, stand_up, tag, write
+from tests.release._scratch_repo import annotated_tag, commit, head_commit, stand_up, tag, write
 from tests.release._script_loader import load_script
 
 VERSION = "1.0.0"
@@ -42,11 +42,13 @@ def _identity_refusal(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[i
     return _refusal(lambda: image._assert_checkout_matches_tag(VERSION, root), capsys)
 
 
+@pytest.mark.parametrize("tag_kind", ["lightweight", "annotated"])
 def test_a_checkout_whose_commit_is_the_tag_peel_stays_quiet(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tag_kind: str
 ) -> None:
-    """The correct tag checkout passes the identity guard with no output."""
-    root, _sha = _repo_with_tag(tmp_path)
+    """The correct tag checkout passes for both lightweight and annotated tags."""
+    root = stand_up(tmp_path / "repo")
+    (tag if tag_kind == "lightweight" else annotated_tag)(root, TAG)
     image = load_script("image")
     image._assert_checkout_matches_tag(VERSION, root)
     captured = capsys.readouterr()

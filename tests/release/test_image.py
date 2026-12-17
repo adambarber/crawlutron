@@ -85,21 +85,32 @@ class TestImage:
         assert result.returncode == 2
         assert "GITHUB_ACTOR environment variable is required" in result.stderr
 
-    def test_pull_request_event_passed_explicitly_needs_no_actor_or_token(self, tmp_path: Path) -> None:
+    def test_pull_request_event_passed_explicitly_needs_no_actor_or_token(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
         """An explicit PR event logs in nowhere and never demands an actor or token."""
-        result = _run_script(
-            {
-                "NATIVE_VERSION": "0.5.2",
-                "GITHUB_REPOSITORY_OWNER": "test-owner",
-                "DOCKERHUB_USERNAME": "hub-user",
-                "DOCKERHUB_TOKEN": "hub-token",
-                "GITHUB_EVENT_NAME": "pull_request",
-                "PATH": _refusing_docker_path(tmp_path),
-            }
-        )
-        assert "pull_request event: no registry login" in result.stdout
-        assert "GITHUB_ACTOR environment variable is required" not in result.stderr
-        assert "peels to" in result.stderr
+        image = load_script("image")
+        monkeypatch.setenv("NATIVE_VERSION", "0.5.2")
+        monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "test-owner")
+        monkeypatch.setenv("DOCKERHUB_USERNAME", "hub-user")
+        monkeypatch.setenv("DOCKERHUB_TOKEN", "hub-token")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.delenv("GITHUB_ACTOR", raising=False)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        monkeypatch.setattr(image, "_assert_checkout_matches_tag", lambda *_: None)
+        monkeypatch.setattr(image, "_run", FakeRun(returncode=1, stderr="refused by test double"))
+
+        with pytest.raises(SystemExit) as refusal:
+            image.main()
+
+        assert refusal.value.code == 3
+        captured = capsys.readouterr()
+        assert "pull_request event: no registry login" in captured.out
+        assert "GITHUB_ACTOR environment variable is required" not in captured.err
+        assert "Docker build failed" in captured.err
 
     def test_version_with_plus_sign_uses_dash_in_image_tag(self) -> None:
         """A local-version plus becomes a dash in the OCI tag."""

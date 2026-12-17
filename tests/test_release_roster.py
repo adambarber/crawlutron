@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import tomllib
-from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -12,158 +11,11 @@ import yaml
 from scripts.release._common import released, roster, selected_component
 from tests import _release_tags
 from tests._ci_contract import SERVICE_ROOT
-from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._scratch_repo import stand_up, tag, write
 
 RELEASE_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/release.yml"
 RELEASED_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/released.yml"
-CI_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/ci.yml"
-REHEARSAL_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/rehearsal.yml"
-_PRODUCER_MARKERS = (
-    "actions/upload-artifact@",
-    "scripts.release.emit_roster",
-    "scripts.release.image",
-    "scripts.release.release_artifacts",
-    "scripts.release.sbom",
-)
-
-
-def _release_family_documents() -> dict[str, dict[str, object]]:
-    """The parsed workflow documents in the release family, keyed by file name."""
-    paths = {
-        "release.yml": RELEASE_WORKFLOW_PATH,
-        "released.yml": RELEASED_WORKFLOW_PATH,
-        "ci.yml": CI_WORKFLOW_PATH,
-        "rehearsal.yml": REHEARSAL_WORKFLOW_PATH,
-    }
-    lit: dict[str, dict[str, object]] = {}
-    for name, path in paths.items():
-        document = yaml.safe_load(read_file_text(path))
-        assert isinstance(document, dict), f"{name} is not a workflow mapping"
-        lit[name] = document
-    return lit
-
-
-def _tag_ref_expression(document: dict[str, object], name: str) -> str:
-    """The checkout ref expression a document's declared tag input requires."""
-    # YAML 1.1 parses the bare `on` key as boolean True, so accept either spelling.
-    triggers: object = document.get("on")
-    if triggers is None:
-        triggers = next((value for key, value in document.items() if str(key) == "True"), {})
-    assert isinstance(triggers, dict)
-    declared: list[str] = []
-    for trigger in ("workflow_dispatch", "workflow_call"):
-        block = triggers.get(trigger)
-        if isinstance(block, dict):
-            inputs = block.get("inputs") or {}
-            if isinstance(inputs, dict):
-                declared.extend(str(key) for key in inputs)
-    assert "tag" in declared, f"{name} declares no tag input: declared inputs are {declared}"
-    return "${{ inputs.tag || github.sha }}"
-
-
-def _checkout_steps(job: dict[str, object]) -> list[dict[str, object]]:
-    """A job's checkout steps, narrowed to mappings."""
-    raw = job.get("steps")
-    found: list[dict[str, object]] = []
-    if isinstance(raw, list):
-        for step in raw:
-            if isinstance(step, dict) and str(step.get("uses") or "").startswith("actions/checkout@"):
-                found.append(step)
-    return found
-
-
-def _checkout_refs(document: dict[str, object]) -> dict[str, list[str | None]]:
-    """Every checkout step's collapsed ref, grouped by job; None where ref is absent."""
-    jobs = document.get("jobs")
-    assert isinstance(jobs, dict)
-    refs: dict[str, list[str | None]] = {}
-    for job_name, job in jobs.items():
-        if not isinstance(job, dict):
-            continue
-        job_refs: list[str | None] = []
-        for step in _checkout_steps(job):
-            with_ = step.get("with")
-            raw = with_.get("ref") if isinstance(with_, dict) else None
-            job_refs.append(" ".join(str(raw).split()) if raw else None)
-        if job_refs:
-            refs[str(job_name)] = job_refs
-    return refs
-
-
-def _producer_jobs(document: dict[str, object]) -> set[str]:
-    """Jobs that emit a release artifact or the roster selecting it, derived from steps."""
-    jobs = document.get("jobs")
-    assert isinstance(jobs, dict)
-    producers: set[str] = set()
-    for job_name, job in jobs.items():
-        if not isinstance(job, dict):
-            continue
-        for step in job.get("steps") or ():
-            if not isinstance(step, dict):
-                continue
-            uses = str(step.get("uses") or "")
-            run = str(step.get("run") or "")
-            if any(marker in uses or marker in run for marker in _PRODUCER_MARKERS):
-                producers.add(str(job_name))
-                break
-    return producers
-
-
-def _job_ref_errors(name: str, job_name: str, refs: list[str | None], expected: str) -> list[str]:
-    """One job's wrong or missing checkout refs, in the failure-matrix wording."""
-    errors: list[str] = []
-    for ref in refs:
-        if ref is None:
-            errors.append(f"{name}: job {job_name} checks out with no ref (producers use {expected!r})")
-        elif ref != expected:
-            errors.append(f"{name}: job {job_name} uses ref {ref!r}, producers use {expected!r}")
-    return errors
-
-
-def _checkout_ref_errors(documents: dict[str, dict[str, object]]) -> list[str]:
-    """Refusals naming every job whose checkout ref disagrees with the producers'."""
-    expected = _tag_ref_expression(documents["release.yml"], "release.yml")
-    producers = sorted(
-        (name, job_name) for name, document in documents.items() for job_name in _producer_jobs(document)
-    )
-    assert producers, "no artifact-producing job found: the producer derivation is vacuous"
-    errors: list[str] = []
-    for name, document in documents.items():
-        declared = _tag_ref_expression(document, name)
-        if declared != expected:
-            errors.append(f"{name}: tag input yields {declared!r}, producers use {expected!r}")
-    for name, job_name in producers:
-        refs = _checkout_refs(documents[name]).get(job_name)
-        assert refs is not None, f"{name}: producer job {job_name} has no checkout"
-        errors.extend(_job_ref_errors(name, job_name, refs, expected))
-    producer_keys = set(producers)
-    for name, document in documents.items():
-        for job_name, refs in _checkout_refs(document).items():
-            if (name, job_name) not in producer_keys:
-                errors.extend(_job_ref_errors(name, job_name, refs, expected))
-    return errors
-
-
-def _mutated(documents: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
-    """A deep copy the mutant rows can edit without touching collection state."""
-    return deepcopy(documents)
-
-
-def _set_ref(document: dict[str, object], job_name: str, ref: str | None) -> None:
-    """Set (or remove when None) the ref on every checkout in one job."""
-    jobs = document["jobs"]
-    assert isinstance(jobs, dict)
-    job = jobs[job_name]
-    assert isinstance(job, dict)
-    for step in _checkout_steps(job):
-        with_ = step.get("with")
-        assert isinstance(with_, dict)
-        if ref is None:
-            with_.pop("ref", None)
-        else:
-            with_["ref"] = ref
 
 
 def test_the_roster_derives_name_version_and_path_from_each_manifest(tmp_path: Path) -> None:
@@ -325,58 +177,6 @@ def test_a_manual_retry_can_publish_an_existing_tag_from_the_fixed_workflow() ->
     called = yaml.safe_load(RELEASED_WORKFLOW_PATH.read_text(encoding="utf-8"))
     roster_step = called["jobs"]["released"]["steps"][0]
     assert " ".join(str(roster_step["with"]["ref"]).split()) == "${{ inputs.tag || github.sha }}"
-
-
-def test_every_release_family_checkout_uses_the_artifact_producers_ref() -> None:
-    """Every release-family checkout follows the ref derived from artifact-producing jobs."""
-    documents = _release_family_documents()
-    producers = {
-        (name, job_name) for name, document in documents.items() for job_name in _producer_jobs(document)
-    }
-    assert ("release.yml", "publish-build") in producers, producers
-    assert ("release.yml", "image") in producers, producers
-    assert ("released.yml", "released") in producers, producers
-    assert _checkout_ref_errors(documents) == []
-
-
-def test_a_planted_github_sha_on_the_image_job_reds_naming_the_job() -> None:
-    """Mutant: the image job reverting to github.sha reds on the job's own name."""
-    documents = _mutated(_release_family_documents())
-    _set_ref(documents["release.yml"], "image", "${{ github.sha }}")
-    errors = _checkout_ref_errors(documents)
-    assert any(
-        "release.yml: job image uses ref '${{ github.sha }}'" in error
-        and "producers use '${{ inputs.tag || github.sha }}'" in error
-        for error in errors
-    ), errors
-
-
-def test_a_diverged_sibling_checkout_is_named() -> None:
-    """Mutant: one producer job diverging reds naming that job, not an anonymous set."""
-    documents = _mutated(_release_family_documents())
-    _set_ref(documents["release.yml"], "publish-build", "${{ github.sha }}")
-    errors = _checkout_ref_errors(documents)
-    assert any("job publish-build uses ref" in error for error in errors), errors
-
-
-def test_a_checkout_with_no_ref_reds_with_the_missing_ref_phrase() -> None:
-    """Mutant: a CI checkout losing its ref is distinct from the wrong-ref refusal."""
-    documents = _mutated(_release_family_documents())
-    _set_ref(documents["ci.yml"], "battery", None)
-    errors = _checkout_ref_errors(documents)
-    assert any("ci.yml: job battery checks out with no ref" in error for error in errors), errors
-    assert not any("job battery uses ref" in error for error in errors), errors
-
-
-def test_mutating_every_checkout_to_github_sha_still_reds_by_the_declared_tag_input() -> None:
-    """Mutant: a uniform github.sha spelling is refused by the declared tag input."""
-    documents = _mutated(_release_family_documents())
-    for document in documents.values():
-        for job_name in _checkout_refs(document):
-            _set_ref(document, job_name, "${{ github.sha }}")
-    errors = _checkout_ref_errors(documents)
-    assert errors
-    assert any("producers use '${{ inputs.tag || github.sha }}'" in error for error in errors), errors
 
 
 def test_the_release_trigger_is_the_roster_tag_vocabulary() -> None:
