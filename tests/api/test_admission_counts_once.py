@@ -306,8 +306,12 @@ async def test_the_sync_door_decides_the_async_row_inside_its_transaction(
         expect_quota_refused(await _first_refusal(sync_tasks))
 
 
-async def test_a_replayed_create_is_not_refused_by_its_own_row(tmp_path: Path, parked_runner):
-    """Kills counting the row the upsert owns: a re-created request at the bound is admitted."""
+async def test_a_replayed_create_excludes_its_own_row_then_hits_the_generation_fence(
+    tmp_path: Path, parked_runner
+):
+    """Kills counting the row the upsert owns: admission excludes its own row,
+    then the generation fence refuses the replay.
+    """
     from crawlutron.models.crawl_policy import CrawlPolicy
     from crawlutron.storage.job_store_admission import RowAdmission
     from crawlutron.storage.safe_db import RowWriteRefused
@@ -318,7 +322,7 @@ async def test_a_replayed_create_is_not_refused_by_its_own_row(tmp_path: Path, p
             assert accepted.status_code == 202, accepted.text
         assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND
         replayed = parked_runner[-1]
-        with pytest.raises(RowWriteRefused):
+        with pytest.raises(RowWriteRefused) as refused:
             await store.acreate(
                 "http://example.com/",
                 CrawlPolicy(),
@@ -326,6 +330,7 @@ async def test_a_replayed_create_is_not_refused_by_its_own_row(tmp_path: Path, p
                 job_id=replayed,
                 admission=RowAdmission(BOUND),
             )
+        assert refused.value.tombstoned is False
         assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND, "the replay added a row"
 
 

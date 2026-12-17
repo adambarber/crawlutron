@@ -72,6 +72,13 @@ async def _created_job_response(job_store: JobStore, job_id: str) -> JobCreateRe
     )
 
 
+def _create_conflict_message(exc: RowWriteRefused) -> str:
+    """The 409 wording for a row-fence refusal on create."""
+    if exc.tombstoned:
+        return "This job id belongs to a deleted job; retry with a new request."
+    return "This job id is being created concurrently; retry shortly."
+
+
 async def create_job_core(
     payload: JobCreateRequest,
     job_store: JobStore,
@@ -122,8 +129,8 @@ async def create_job_core(
                 job_id=request_id,
                 admission=RowAdmission(caller.max_concurrency),
             )
-        except RowWriteRefused:
-            raise_job_conflict("This job id belongs to a deleted job; retry with a new request.")
+        except RowWriteRefused as exc:
+            raise_job_conflict(_create_conflict_message(exc))
     job_runner.start_job(job.job_id, job_store, settings, shutdown_event)
     return await _created_job_response(job_store, job.job_id)
 

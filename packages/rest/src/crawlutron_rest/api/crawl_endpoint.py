@@ -213,6 +213,13 @@ async def _admitted_crawl(
         )
 
 
+def _create_conflict(exc: RowWriteRefused) -> JobStateConflict:
+    """The 409 for a create refused by the row fence, naming tombstone vs race."""
+    if exc.tombstoned:
+        return JobStateConflict("This Idempotency-Key belongs to a deleted crawl; retry with a new request.")
+    return JobStateConflict("This Idempotency-Key is being created concurrently; retry shortly.")
+
+
 def _accepted_response(request_id: str, webhook_url: WebhookTarget | None) -> JSONResponse:
     """The 202 body a fresh accept and a replayed retry both answer."""
     accepted = CrawlAccepted(
@@ -259,9 +266,7 @@ async def _accepted_async(
             admission=RowAdmission(caller.max_concurrency),
         )
     except RowWriteRefused as exc:
-        raise JobStateConflict(
-            "This Idempotency-Key belongs to a deleted crawl; retry with a new request."
-        ) from exc
+        raise _create_conflict(exc) from exc
     from crawlutron.service.async_crawl_runner import run_async_crawl
 
     start_tracked_task(

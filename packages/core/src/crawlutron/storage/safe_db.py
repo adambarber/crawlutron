@@ -39,6 +39,8 @@ class WriteRejected(StorageError):
 class RowWriteRefused(WriteRejected):
     """A job row's tombstone or generation fence refused the write."""
 
+    tombstoned: bool = False
+
 
 class ReadRejected(StorageError):
     """A read was refused: loop thread, row cap, size cap, deadline, or data_version mismatch."""

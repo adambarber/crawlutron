@@ -31,10 +31,12 @@ def test_creating_a_job_on_a_tombstoned_id_raises_the_row_refusal(tmp_path):
         job = store.create_single_shot("tombstoned-id", "http://example.com/", CrawlPolicy())
         assert store.delete(job.job_id) is True
 
-        with pytest.raises(RowWriteRefused, match="tombstoned-id"):
+        with pytest.raises(RowWriteRefused, match="tombstoned-id") as refused:
             store.create_single_shot(job.job_id, "http://example.com/", CrawlPolicy())
-        with pytest.raises(RowWriteRefused):
+        assert refused.value.tombstoned is True
+        with pytest.raises(RowWriteRefused) as whole_site_refused:
             store.create("http://example.com/", CrawlPolicy(), job_id=job.job_id)
+        assert whole_site_refused.value.tombstoned is True
 
         assert store.load(job.job_id) is None, "the refusal must not resurrect the deleted row"
         with closing(sqlite3.connect(store.db_path)) as conn:
