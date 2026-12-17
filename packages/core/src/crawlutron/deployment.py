@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlparse
 
+from crawlutron._deployment_refs import docker_ref_refusal
 from crawlutron.console import Flag, console_parser, without_userinfo
 from crawlutron.deployment_docker import run_docker
 from crawlutron.deployment_errors import (
@@ -229,11 +230,9 @@ def _invalid_up_argv(args: argparse.Namespace, docker_bin: str | None) -> int | 
         return EXIT_USAGE
     if not _docker_mode(args, docker_bin):
         return None
-    if args.tag is None:
-        sys.stderr.write("crawlutron up: --tag is required in docker mode\n")
-        return EXIT_USAGE
-    if args.tag == "latest":
-        sys.stderr.write("refusing to auto-deploy 'latest'; pass an explicit --tag\n")
+    refusal = docker_ref_refusal(args.image, args.tag)
+    if refusal is not None:
+        sys.stderr.write(refusal)
         return EXIT_USAGE
     return None
 

@@ -36,3 +36,11 @@ def _postures() -> dict[tuple[str, str], RoutePolicy]:
 def test_named_routes_carry_their_posture(method: str, path: str, expected: RoutePolicy) -> None:
     """The one posture each named door serves, read off the mounted app."""
     assert _postures()[(method, path)] == expected
+
+
+def test_the_framework_docs_routes_boot_public_in_the_posture_map() -> None:
+    """Mutant killed: leaving default Starlette docs routes unpostured or unlisted."""
+    postures = _postures()
+    for path in ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"):
+        assert postures[("get", path)] == RoutePolicy.PUBLIC, path
+    assert postures[("head", "/docs")] == RoutePolicy.PUBLIC

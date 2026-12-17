@@ -8,20 +8,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from crawlutron_rest.api.exempt_route_boot import collect_mounted
-from crawlutron_rest.api.route_layer import PosturedRouter
+from crawlutron_rest.api.route_postures import build_route_postures
+from crawlutron_rest.api.route_walk import collect_mounted
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
-    from fastapi.routing import APIRoute
 
 __all__ = ["validate_route_postures"]
-
-
-def _declared_posture(route: APIRoute, owners: dict[int, object]) -> object | None:
-    """The posture the router that mounted this route declared, if any."""
-    owner = owners.get(id(route))
-    return owner.policy if isinstance(owner, PosturedRouter) else None
 
 
 def validate_route_postures(app: FastAPI) -> None:
@@ -29,13 +22,13 @@ def validate_route_postures(app: FastAPI) -> None:
 
     HEAD folds onto GET: the tables declare GET only (#664 fold law).
     """
-    mounted: dict[tuple[str, str], APIRoute] = {}
-    owners: dict[int, object] = {}
-    collect_mounted(app.router.routes, mounted, owners)
+    mounted: dict[tuple[str, str], object] = {}
+    collect_mounted(app.router.routes, mounted)
+    postures = build_route_postures(app)
     offenders = [
         f"{'GET' if method == 'head' else method.upper()} {path}"
-        for (method, path), route in sorted(mounted.items())
-        if _declared_posture(route, owners) is None
+        for method, path in sorted(mounted)
+        if (method, path) not in postures
     ]
     if offenders:
         raise RuntimeError(

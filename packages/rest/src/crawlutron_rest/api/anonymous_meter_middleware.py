@@ -17,7 +17,6 @@ from crawlutron_rest.api.route_policy import RoutePolicy
 from crawlutron_rest.api.throttle import Throttle, Throttled, shared_throttle
 from crawlutron_rest.api.throttle_refusal import refuse
 
-METERED_PREFIXES = ("/docs", "/redoc")
 METERED_EXACT = ("/mcp",)
 _MAPPED_INDEPENDENT_EXACT = ("/metrics",)
 

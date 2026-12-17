@@ -48,12 +48,12 @@ async def admit(
     request: Request,
     settings=settings_dep,
 ) -> AdmitResponse:
-    """The robots arm is outbound egress: a keyed caller spends one admission slot.
+    """The robots arm is outbound egress: every caller spends one admission slot.
 
     The pure arm resolves no store, so an app that wires none still answers it;
     the metered arm resolves the strict seams on demand and fails closed.
     """
-    if not (payload.check_robots and caller.authenticated):
+    if not payload.check_robots:
         return await admit_url(payload, settings=settings)
     admission = get_caller_quota(request)
     tracking = get_tracking(request, get_job_store(request), get_concurrency_tracker(request))

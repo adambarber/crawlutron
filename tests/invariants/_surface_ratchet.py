@@ -305,7 +305,8 @@ DECLARED_SURFACE_RATCHET = {
     # #915 lowers (7, 4) -> (4, 3): the middleware moved to its own module.
     "packages/rest/src/crawlutron_rest/api/throttle.py": (4, 3),
     # #915: the anonymous meter middleware over the derived posture map.
-    "packages/rest/src/crawlutron_rest/api/anonymous_meter_middleware.py": (3, 1),
+    # #2387: the dead METERED_PREFIXES constant is gone; two doors remain.
+    "packages/rest/src/crawlutron_rest/api/anonymous_meter_middleware.py": (2, 1),
     # #1481: shared-store ownership split out at the 500-line ceiling.
     "packages/rest/src/crawlutron_rest/api/throttle_store_ownership.py": (2, 2),
     "packages/core/src/crawlutron/service/policy_defaults.py": (2, 0),
@@ -361,7 +362,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/rest/src/crawlutron_rest/api/route_postures.py": (1, 1),
     "packages/rest/src/crawlutron_rest/api/route_boot.py": (1, 1),
     # #818: the fail-closed boot validator for the layer-exempt ratchet.
-    "packages/rest/src/crawlutron_rest/api/exempt_route_boot.py": (2, 2),
+    # #2387: the shared route walker moved to route_walk; only the validator remains.
+    "packages/rest/src/crawlutron_rest/api/exempt_route_boot.py": (1, 1),
     # #668: the anonymous IP-bucket meter over the docs surfaces, /mcp
     # anonymous traffic, and the 404 route-miss (metered on the response stage).
     "packages/core/src/crawlutron/service/meter_ledger.py": (2, 2),

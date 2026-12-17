@@ -16,7 +16,6 @@ from fastapi.routing import APIRoute
 
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron_rest.api.caller_auth import get_caller_identity
-from crawlutron_rest.api.exempt_route_boot import collect_mounted
 from crawlutron_rest.api.route_layer import (
     ANONYMOUS_METERED,
     ANONYMOUS_RESOLVING_GUARDS,
@@ -31,6 +30,7 @@ from crawlutron_rest.api.route_layer import (
     guarded_router,
     operator_guard,
 )
+from crawlutron_rest.api.route_walk import collect_mounted
 from tests._app_harnesses import harness_app
 from tests._async_harnesses import serve
 from tests.invariants._route_layer_helpers import (
@@ -67,9 +67,9 @@ def _mounted_guard_names(router: APIRouter) -> set[str]:
 
 def _mounted_api_routes(app: FastAPI) -> list[APIRoute]:
     """Every APIRoute served by a mounted router, descending into included routers."""
-    mounted: dict[tuple[str, str], APIRoute] = {}
+    mounted: dict[tuple[str, str], object] = {}
     collect_mounted(app.router.routes, mounted)
-    return list(mounted.values())
+    return [route for route in mounted.values() if isinstance(route, APIRoute)]
 
 
 def _lives_in_tests(route: APIRoute) -> bool:

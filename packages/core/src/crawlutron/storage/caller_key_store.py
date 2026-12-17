@@ -378,6 +378,10 @@ class CallerKeyStore(CoordinationStore):
                 ).fetchone()
         return None if row is None else _record_from_row(row)
 
+    def caller_key_shaped(self, presented: str) -> bool:
+        """Whether ``presented`` has the caller-key secret shape ``ck_<id>.<body>``."""
+        return _secret_id_and_body(presented) is not None
+
     def key_body_proven(self, presented: str) -> bool:
         """Whether ``presented`` names a live key whose body matches its proof.
 

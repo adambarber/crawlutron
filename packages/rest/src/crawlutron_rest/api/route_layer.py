@@ -13,17 +13,10 @@ from typing import TypedDict, Unpack
 from fastapi import APIRouter, Depends, Request, params
 
 from crawlutron.models.caller_identity import CallerIdentity
-from crawlutron_rest.api.caller_auth import (
-    auth_denials,
-    get_keys_caller,
-    presented_key,
-    record_operator_auth_failure,
-    verify_admin_secret,
-)
-from crawlutron_rest.api.credentials import remote_host
+from crawlutron_rest.api._operator_gate import evaluate_operator_gate
+from crawlutron_rest.api.caller_auth import auth_denials, get_keys_caller
 from crawlutron_rest.api.dependencies import CallerDep
 from crawlutron_rest.api.route_policy import RoutePolicy
-from crawlutron_rest.api.throttle import shared_throttle
 
 #: The layer's guards by what each does to a credential-free caller: refuse it,
 #: resolve the anonymous identity, or meter only. Walk and boot both read it (#1857).
@@ -57,25 +50,8 @@ async def guard_admin_request(request: Request) -> None:
 
 
 async def operator_guard(request: Request) -> bool:
-    """The soft operator gate: negatives pace the remote-scoped admin ladder.
-
-    A presented token is paced BEFORE the compare and its outcome recorded
-    (#659), keeping the soft 200-on-miss contract (#209).
-    """
-    secret = presented_key(request)
-    if not secret:
-        return False
-    throttle = shared_throttle()
-    remote = remote_host(request)
-    await throttle.acheck_admin(remote)
-    matched = verify_admin_secret(secret, request)
-    if matched:
-        await throttle.arecord_admin_success(remote)
-    else:
-        await throttle.arecord_admin_failure(remote)
-        await record_operator_auth_failure(getattr(getattr(request.app, "state", None), "audit_store", None))
-    request.state.caller = matched
-    return matched
+    """The soft operator gate: delegates to the shared admin-ladder helper."""
+    return await evaluate_operator_gate(request)
 
 
 #: The guard each posture mounts; Depends instances, keyed by posture.
@@ -302,7 +278,7 @@ ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
         "post",
         "/v1/admit",
         "Anonymous admission check: the pure base verdict is I/O-free by construction "
-        "and its robots arm meters, so it answers an anonymous caller by design.",
+        "and its robots arm spends the shared anonymous admission slot, metered per IP.",
     ),
     ExemptRow(
         "post",

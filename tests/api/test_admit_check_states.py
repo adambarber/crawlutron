@@ -33,10 +33,11 @@ async def test_admitted_url_marks_robots_not_run():
 
 
 async def test_invalid_url_refuses_url_and_marks_the_rest_not_run():
-    body = await _admit(
-        CrawlerSettings.from_mapping({}),
-        {"url": "https:///no-host", "check_robots": True},
-    )
+    from tests._app_factory import serve_fresh_app
+
+    async with serve_fresh_app() as (_, client):
+        response = await client.post("/v1/admit", json={"url": "https:///no-host", "check_robots": True})
+    body = response.json()
     assert body["classification"] == "invalid_url"
     assert body["check_states"] == {
         "url": "refused:invalid_url",

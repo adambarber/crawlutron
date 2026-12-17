@@ -7,7 +7,7 @@ It is not a crawler: it never fetches a page, validates a target, or reads robot
 # A service must already be listening; `crawlutron up` below starts the container.
 crawlutron https://example.com                    # one page, JSON to stdout
 crawlutron https://example.com --deep-crawl bfs   # recursive crawl, depth 2 unless --max-depth is given
-crawlutron up --image IMAGE --tag TAG             # start the service container, then crawl
+crawlutron up --image ghcr.io/adambarber/crawlutron --tag TAG  # start the service container, then crawl
 crawlutron admit https://example.com               # dry-run admission verdict, no crawl
 ```
 

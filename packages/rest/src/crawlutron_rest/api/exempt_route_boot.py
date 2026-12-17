@@ -6,39 +6,12 @@ or boot refuses naming the drifted rows.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import TYPE_CHECKING
+
+from crawlutron_rest.api.route_walk import collect_mounted
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
-    from fastapi.routing import APIRoute
-
-
-def collect_mounted(
-    routes: Sequence[object],
-    mounted: dict[tuple[str, str], APIRoute],
-    owners: dict[int, object] | None = None,
-    owner: object | None = None,
-) -> None:
-    """Walk mounted routes, descending into included routers."""
-    from fastapi.routing import APIRoute
-
-    for route in routes:
-        if type(route).__name__ == "_IncludedRouter":
-            inner = getattr(route, "original_router", None)
-            if inner is not None:
-                collect_mounted(getattr(inner, "routes", ()), mounted, owners, inner)
-            continue
-        mounted_routes = getattr(route, "routes", None)
-        if mounted_routes is not None and not isinstance(route, APIRoute):
-            collect_mounted(mounted_routes, mounted, owners, None)
-            continue
-        if not isinstance(route, APIRoute):
-            continue
-        if owners is not None:
-            owners[id(route)] = owner
-        for method in route.methods or ():
-            mounted.setdefault((method.lower(), route.path), route)
 
 
 def validate_exempt_routes(app: FastAPI) -> None:
@@ -61,8 +34,10 @@ def validate_exempt_routes(app: FastAPI) -> None:
     # The layer's own partition, not a second roster of names that can drift (#1857).
     refusing = frozenset(guard_by_name[name] for name in sorted(route_layer.CREDENTIAL_REFUSING_GUARDS))
 
-    def _guard_calls(route: APIRoute) -> frozenset[object]:
-        return frozenset(dep.call for dep in route.dependant.dependencies if dep.call is not None)
+    def _guard_calls(route: object) -> frozenset[object]:
+        dependant = getattr(route, "dependant", None)
+        deps = getattr(dependant, "dependencies", ()) or ()
+        return frozenset(dep.call for dep in deps if getattr(dep, "call", None) is not None)
 
     def _declared_guard(path: str) -> str:
         _, _, condition = path.partition(":")
@@ -79,7 +54,7 @@ def validate_exempt_routes(app: FastAPI) -> None:
             return f"{label}: declares {declared}, which the route does not carry"
         return f"{label}: behind a layer guard ({declared}); a condition cannot narrow an exemption"
 
-    mounted: dict[tuple[str, str], APIRoute] = {}
+    mounted: dict[tuple[str, str], object] = {}
     collect_mounted(app.router.routes, mounted)
 
     offenders: list[str] = []

@@ -16,29 +16,26 @@ __all__ = ["build_route_postures"]
 
 
 def build_route_postures(app: FastAPI) -> dict[tuple[str, str], RoutePolicy]:
-    """The (method, path) -> posture map over every mounted route carrying a stamp.
+    """The (method, path) -> posture map over every mounted route.
 
-    ``include_router`` copies routes into a mount wrapper; the stamp is read
-    through ``original_router``, never per-route.
+    Included routers carry the stamp; bare Starlette routes inherit their
+    router's policy, and framework docs URLs are PUBLIC.
     """
-    from fastapi.routing import APIRoute, APIRouter
+    from fastapi.routing import APIRoute
 
     from crawlutron_rest.api.route_layer import PosturedRouter
+    from crawlutron_rest.api.route_policy import RoutePolicy
+    from crawlutron_rest.api.route_walk import collect_mounted, docs_paths
 
+    mounted: dict[tuple[str, str], object] = {}
+    owners: dict[int, object] = {}
+    collect_mounted(app.router.routes, mounted, owners)
+    docs = docs_paths(app)
     postures: dict[tuple[str, str], RoutePolicy] = {}
-    for route in app.router.routes:
-        if type(route).__name__ != "_IncludedRouter":
-            continue
-        source = getattr(route, "original_router", None)
-        if not isinstance(source, PosturedRouter):
-            continue
-        for inner in source.routes:
-            if isinstance(inner, APIRoute):
-                for method in inner.methods or ():
-                    postures[(method.lower(), inner.path)] = source.policy
-            elif isinstance(inner, APIRouter):
-                for sub in inner.routes:
-                    if isinstance(sub, APIRoute):
-                        for method in sub.methods or ():
-                            postures[(method.lower(), sub.path)] = source.policy
+    for key, route in mounted.items():
+        owner = owners.get(id(route))
+        if isinstance(owner, PosturedRouter):
+            postures[key] = owner.policy
+        elif not isinstance(route, APIRoute) and key[1] in docs:
+            postures[key] = RoutePolicy.PUBLIC
     return postures

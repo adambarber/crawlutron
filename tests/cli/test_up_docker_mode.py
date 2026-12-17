@@ -9,6 +9,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from crawlutron.deployment import (
     DockerBinaryMissing,
     DockerDaemonUnreachable,
@@ -178,6 +180,104 @@ def test_pull_without_a_docker_binary_refuses_instead_of_nativizing(monkeypatch,
     assert code == EXIT_USAGE
     assert spawn.argvs == [], "docker intent must never fall back to the native door"
     assert "docker is not on PATH" in capsys.readouterr().err
+
+
+def _assert_ref_refused(monkeypatch, capsys, argv, flag, marker, example):
+    """One unsafe-ref refusal: usage exit, no docker call, shape/example named."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    run = ScriptedRun()
+    code = run_up(argv, run=run)
+    assert code == EXIT_USAGE
+    assert not any(call[0] == "docker" for call in run.calls)
+    stderr = capsys.readouterr().err
+    assert flag in stderr and marker in stderr, stderr
+    assert example in stderr, stderr
+
+
+@pytest.mark.parametrize(
+    ("image", "marker"),
+    [
+        ("", "is empty"),
+        ("--privileged", "option-shaped"),
+        ("img\n--privileged", "control or whitespace"),
+        ("bad image", "control or whitespace"),
+        ("img\tname", "control or whitespace"),
+        ("IMG", "Docker-safe names"),
+        ("img:", "registry must be"),
+        ("/img", "empty path component"),
+        (".ghcr.io/img", "registry must be"),
+        ("registry.example.com:/img", "registry must be"),
+        ("registry.example.com:70000/img", "registry must be"),
+        ("ghcr.io/adambarber/crawlutron/../evil", "Docker-safe names"),
+    ],
+)
+def test_an_unsafe_image_ref_refuses_before_any_docker_call(monkeypatch, capsys, image, marker):
+    """Mutant killed: dropping the image-ref shape/charset check in deployment."""
+    _assert_ref_refused(
+        monkeypatch,
+        capsys,
+        [f"--image={image}", "--tag", "1.2.3", "--yes"],
+        "--image",
+        marker,
+        "ghcr.io/adambarber/crawlutron",
+    )
+
+
+@pytest.mark.parametrize(
+    ("tag", "marker"),
+    [
+        ("", "is empty"),
+        ("--privileged", "option-shaped"),
+        ("\x1b[31m", "control or whitespace"),
+        ("bad\ntag", "control or whitespace"),
+        ("bad tag", "control or whitespace"),
+        ("tag/slash", "tag grammar"),
+        ("tag@sha256:deadbeef", "tag grammar"),
+        ("t" * 129, "tag grammar"),
+    ],
+)
+def test_an_unsafe_tag_ref_refuses_before_any_docker_call(monkeypatch, capsys, tag, marker):
+    """Mutant killed: dropping the tag grammar check in deployment."""
+    _assert_ref_refused(
+        monkeypatch,
+        capsys,
+        ["--image", "img", f"--tag={tag}", "--yes"],
+        "--tag",
+        marker,
+        "1.2.3",
+    )
+
+
+@pytest.mark.parametrize(
+    ("image", "tag"),
+    [
+        ("ghcr.io/adambarber/crawlutron", "1.2.3"),
+        ("localhost:5000/img", "v1.2.3_rc1"),
+        ("packages/core/crawlutron/crawlutron", "0.7.0"),
+    ],
+)
+def test_docker_safe_refs_reach_docker_run_unchanged(monkeypatch, image, tag):
+    """Control: registry:port/name and tag grammar refs are accepted and passed through."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    run = ScriptedRun()
+    code = run_up(
+        ["--image", image, "--tag", tag, "--yes", "--no-wait-for-health"],
+        run=run,
+    )
+    assert code == EXIT_SUCCESS
+    assert any(f"{image}:{tag}" in call for call in run.calls), run.calls
+
+
+def test_no_docker_ignored_refs_still_refuse_without_shape_validation(monkeypatch, capsys):
+    """Native-door refusal stays the --no-docker contract, never the docker-ref shape error."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda name: f"/bin/{name}")
+    run = ScriptedRun()
+    spawn = ScriptedSpawn()
+    code = run_up(["--no-docker", "--image=--privileged"], run=run, spawn=spawn)
+    stderr = capsys.readouterr().err
+    assert code == EXIT_USAGE, stderr
+    assert run.calls == [] and spawn.argvs == []
+    assert "--no-docker ignores" in stderr, stderr
 
 
 def test_docker_mode_missing_curl_is_a_typed_refusal_not_a_traceback(monkeypatch, capsys):
