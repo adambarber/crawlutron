@@ -6,6 +6,7 @@ keyed harness), not a mock: the service is the sole enforcement chokepoint.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -191,6 +192,93 @@ async def test_the_refusal_is_what_the_loop_renders() -> None:
         await transport.aclose()
     assert _error(relayed)["code"] == -32603
     assert "127.0.0.1:1" in str(_error(relayed)["message"])
+
+
+class _FixedApp:
+    """An ASGI stub answering one fixed status, JSON body and headers."""
+
+    def __init__(self, status: int, payload: dict[str, JsonValue], headers: dict[str, str] | None = None):
+        self._status = status
+        self._payload = payload
+        self._headers = headers or {}
+
+    async def __call__(self, scope, receive, send) -> None:
+        raw_headers = [(b"content-type", b"application/json")]
+        raw_headers += [(key.lower().encode(), value.encode()) for key, value in self._headers.items()]
+        await send({"type": "http.response.start", "status": self._status, "headers": raw_headers})
+        await send({"type": "http.response.body", "body": json.dumps(self._payload).encode()})
+
+
+async def _refuse_and_relay(
+    status: int, payload: dict[str, JsonValue], headers: dict[str, str] | None = None
+) -> tuple[ServiceRefusal, dict[str, JsonValue]]:
+    """Call and dispatch once against a fixed non-200 answer; return refusal and reply."""
+    wire = HttpServiceTransport(
+        Endpoint("http://service", transport=httpx.ASGITransport(app=_FixedApp(status, payload, headers)))
+    )
+    try:
+        with pytest.raises(ServiceRefusal) as refusal:
+            await wire.call_tool("admit", {"url": "https://example.com/"})
+        relayed = await dispatch(_request("admit", {"url": "https://example.com/"}), wire)
+    finally:
+        await wire.aclose()
+    assert relayed is not None, "an id-bearing request is always answered"
+    return refusal.value, relayed
+
+
+@pytest.mark.parametrize(
+    ("status", "rpc_code", "machine", "message"),
+    [
+        (429, -31002, "throttled", "Too many requests; retry later"),
+        (401, -31001, "invalid_api_key", "Unknown or revoked API key"),
+    ],
+)
+async def test_a_non_200_jsonrpc_error_keeps_the_service_verdict(status, rpc_code, machine, message) -> None:
+    """A non-200 JSON-RPC error keeps its code, remedy and Retry-After, not -32603."""
+    payload: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": rpc_code, "message": message, "data": {"code": machine}},
+    }
+    headers = {"Retry-After": "60"} if status == 429 else {}
+    refusal, relayed = await _refuse_and_relay(status, payload, headers)
+    assert refusal.status == status
+    assert refusal.rpc_code == rpc_code
+    assert refusal.code == machine
+    assert refusal.message == message
+    assert message in str(refusal)
+    assert str(status) in str(refusal)
+    if status == 429:
+        assert refusal.retry_after == 60
+        assert "60" in str(refusal)
+    assert relayed["id"] == 7
+    error = _error(relayed)
+    assert error["code"] == rpc_code
+    assert error["message"] == message
+    data = error["data"]
+    assert isinstance(data, dict)
+    assert data["code"] == machine
+    if status == 429:
+        assert data["retry_after"] == 60
+    else:
+        assert "retry_after" not in data
+
+
+async def test_a_non_200_protocol_error_is_re_emitted_not_laundered() -> None:
+    """A 400 protocol error passes its code, message and caller id through untouched."""
+    payload: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": -32600, "message": "Invalid Request"},
+    }
+    refusal, relayed = await _refuse_and_relay(400, payload)
+    assert refusal.rpc_code == -32600
+    assert refusal.message == "Invalid Request"
+    assert relayed["id"] == 7
+    error = _error(relayed)
+    assert error["code"] == -32600
+    assert error["message"] == "Invalid Request"
+    assert "data" not in error
 
 
 def _mcp_router():

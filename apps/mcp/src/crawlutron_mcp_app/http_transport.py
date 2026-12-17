@@ -56,6 +56,17 @@ def _headers(method: str, name: str | None = None) -> dict[str, str]:
     return headers
 
 
+def _retry_after(response: httpx.Response) -> int | str | None:
+    """The ``Retry-After`` window as delta-seconds, or its raw header text."""
+    raw = response.headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return raw
+
+
 class HttpServiceTransport:
     """``ServiceTransport`` over HTTP: one ``tools/call`` per invocation."""
 
@@ -88,8 +99,35 @@ class HttpServiceTransport:
         except httpx.HTTPError as error:
             raise ServiceRefusal(self._endpoint.base_url, str(error)) from error
         if response.status_code != httpx.codes.OK:
-            raise ServiceRefusal(self._endpoint.base_url, f"{label} answered {response.status_code}")
+            raise self._refusal(label, response)
         return self._answer(label, response)
+
+    def _refusal(self, label: str, response: httpx.Response) -> ServiceRefusal:
+        """Decode a non-200 body through ``_answer`` so a service error keeps its verdict."""
+        status = response.status_code
+        try:
+            payload = self._answer(label, response)
+        except ServiceRefusal:
+            payload = None
+        if payload is not None:
+            error = payload.get("error")
+            if isinstance(error, dict):
+                rpc_code = error.get("code")
+                message = error.get("message")
+                if isinstance(rpc_code, int) and not isinstance(rpc_code, bool) and isinstance(message, str):
+                    data = error.get("data")
+                    machine = data.get("code") if isinstance(data, dict) else None
+                    return ServiceRefusal(
+                        self._endpoint.base_url,
+                        f"{label} answered {status}",
+                        status=status,
+                        rpc_code=rpc_code,
+                        code=machine if isinstance(machine, str) else None,
+                        message=message,
+                        data=data,
+                        retry_after=_retry_after(response),
+                    )
+        return ServiceRefusal(self._endpoint.base_url, f"{label} answered {status}")
 
     def _answer(self, label: str, response: httpx.Response) -> dict[str, JsonValue]:
         """Decode the one 200 answer; an interstitial, an empty body or an SSE stream is

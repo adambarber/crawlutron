@@ -16,6 +16,8 @@ dependencies = [
     # its install closure includes core's runtime stack. rest (the FastAPI
     # carrier) depends on this wheel, never the reverse.
     "crawlutron-core>=0.7.0",
+    # The one URL-redaction door: a refusal never echoes authority userinfo.
+    "crawlutron-safe-url>=0.6.2",
     "pydantic",
 ]
 
@@ -26,3 +28,4 @@ packages = ["src/crawlutron_mcp"]
 # Resolve the sibling wheel from the workspace, not PyPI: core is a member of
 # this workspace and its version is git-derived at build time.
 crawlutron-core = { workspace = true }
+crawlutron-safe-url = { workspace = true }

@@ -165,6 +165,27 @@ async def test_a_service_error_status_refuses_every_method(method) -> None:
     assert "http://service" in str(refusal.value)
 
 
+async def test_a_real_service_401_is_relayed_with_its_code(served) -> None:
+    """The service's own 401 body reaches the caller as -31001, not -32603."""
+    _client, _key, app = served
+    wire = HttpServiceTransport(
+        Endpoint("http://service", "not-a-real-key", transport=httpx.ASGITransport(app=app))
+    )
+    try:
+        relayed = await dispatch(_tool_call_body(7), wire)
+    finally:
+        await wire.aclose()
+    assert relayed is not None
+    assert relayed["id"] == 7
+    error = relayed["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == -31001
+    assert error["message"] == "Unknown or revoked API key"
+    data = error["data"]
+    assert isinstance(data, dict)
+    assert data["code"] == "invalid_api_key"
+
+
 class _RefusingApp:
     """An ASGI stub answering 503 to everything: the non-200 half of the one error door."""
 

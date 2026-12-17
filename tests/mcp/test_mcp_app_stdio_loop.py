@@ -19,7 +19,7 @@ import pytest
 from crawlutron.console import resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron.models.json_value import JsonValue
-from crawlutron_mcp.constants import INVALID_REQUEST, MCP_PROTOCOL_VERSION, METHOD_NOT_FOUND
+from crawlutron_mcp.constants import INTERNAL_ERROR, INVALID_REQUEST, MCP_PROTOCOL_VERSION, METHOD_NOT_FOUND
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app import __main__ as entry
@@ -157,6 +157,40 @@ def test_the_entry_point_refuses_a_service_that_skews_the_contract(
     assert needle in reported
 
 
+def test_a_credential_bearing_base_url_is_masked_on_stderr(capsys) -> None:
+    """The startup refusal masks userinfo in the address it names."""
+    assert entry.main(["--base-url", "http://user:supersecret@127.0.0.1:1"]) == 3
+    reported = capsys.readouterr().err
+    assert "supersecret" not in reported
+    assert "[REDACTED]" in reported
+
+
+def test_a_credential_bearing_env_base_url_is_masked_on_stderr(monkeypatch, capsys) -> None:
+    """The environment knob reaches the same masked refusal as the flag."""
+    monkeypatch.setenv("CRAWLUTRON_BASE_URL", "http://user:supersecret@127.0.0.1:1")
+    assert entry.main([]) == 3
+    reported = capsys.readouterr().err
+    assert "supersecret" not in reported
+    assert "[REDACTED]" in reported
+
+
+async def test_a_credential_bearing_service_address_is_masked_in_the_error_response() -> None:
+    """An unreachable refusal's JSON-RPC text masks userinfo in the address it names."""
+    transport = HttpServiceTransport(
+        Endpoint("http://user:supersecret@service", transport=httpx.ASGITransport(app=_BrokenApp()))
+    )
+    try:
+        response = await dispatch(_tool_call_body(7), transport)
+    finally:
+        await transport.aclose()
+    assert response is not None
+    error = response["error"]
+    assert isinstance(error, dict)
+    assert error["code"] == INTERNAL_ERROR
+    assert "supersecret" not in str(error)
+    assert "[REDACTED]" in str(error)
+
+
 def test_the_module_entry_point_exits_three_without_a_service(monkeypatch, capsys) -> None:
     """``python -m crawlutron_mcp_app`` is the same verdict the console script gives."""
     monkeypatch.setattr(sys, "argv", ["crawlutron-mcp", "--base-url", "http://127.0.0.1:1"])
@@ -282,3 +316,13 @@ class _BrokenApp:
             return
         await send({"type": "http.response.start", "status": 500, "headers": []})
         await send({"type": "http.response.body", "body": b"{}"})
+
+
+def _tool_call_body(request_id: int) -> dict[str, JsonValue]:
+    """One tools/call body, as the loop would decode it."""
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": "tools/call",
+        "params": {"name": "list_jobs", "arguments": {}, "_meta": _CEREMONY},
+    }

@@ -839,12 +839,14 @@ version = "0.8.0"
 source = { editable = "packages/mcp" }
 dependencies = [
     { name = "crawlutron-core" },
+    { name = "crawlutron-safe-url" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "crawlutron-core", editable = "packages/core" },
+    { name = "crawlutron-safe-url", editable = "packages/safe-url" },
     { name = "pydantic" },
 ]
 

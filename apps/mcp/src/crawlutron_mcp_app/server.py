@@ -73,8 +73,22 @@ async def dispatch(body: dict[str, JsonValue], transport: ServiceTransport) -> d
     try:
         result = await transport.call_tool(name, arguments)
     except ServiceRefusal as refusal:
-        return error_response(request_id, INTERNAL_ERROR, str(refusal))
+        return _refusal_response(request_id, refusal)
     return _envelope(result_response(request_id, result))
+
+
+def _refusal_response(request_id: int | str, refusal: ServiceRefusal) -> dict[str, JsonValue]:
+    """Re-emit the service's own JSON-RPC error, or the unreachable internal error."""
+    if refusal.rpc_code is None:
+        return error_response(request_id, INTERNAL_ERROR, str(refusal))
+    data: JsonValue = refusal.data
+    if refusal.retry_after is not None:
+        data = (
+            {**data, "retry_after": refusal.retry_after}
+            if isinstance(data, dict)
+            else {"retry_after": refusal.retry_after}
+        )
+    return error_response(request_id, refusal.rpc_code, refusal.message or str(refusal), data=data)
 
 
 def _decode(line: str) -> dict[str, JsonValue] | None:
