@@ -276,11 +276,17 @@ def robots_pattern_to_regex(host: str, pattern: str) -> RobotsMatcher:
 def _bounded_rules(rules: list[tuple[bool, str]]) -> tuple[list[tuple[bool, str]], bool]:
     """Retain at most ``ROBOTS_MAX_RULES`` within ``ROBOTS_MAX_PATTERN_CHARS`` each.
 
-    Returns the retained rules and whether anything was dropped, so a hostile file's
-    policy is bounded in memory and the caller can report the truncation.
+    Dropping any non-empty Disallow fails closed to a whole-set deny, still flagged.
     """
-    retained = rules[:ROBOTS_MAX_RULES]
-    kept = [rule for rule in retained if len(rule[1]) <= ROBOTS_MAX_PATTERN_CHARS]
+    kept: list[tuple[bool, str]] = []
+    dropped_disallow = False
+    for index, (is_allow, pattern) in enumerate(rules):
+        if index < ROBOTS_MAX_RULES and len(pattern) <= ROBOTS_MAX_PATTERN_CHARS:
+            kept.append((is_allow, pattern))
+        elif not is_allow and pattern:
+            dropped_disallow = True
+    if dropped_disallow:
+        return [(False, "/")], True
     return kept, len(kept) != len(rules)
 
 
@@ -291,11 +297,18 @@ def robots_allows(target_url: NormalizedUrl, rules: list[tuple[bool, str]]) -> b
     host = target_url.host
     # No allow-all shortcut for the empty `Disallow:` form: RFC 9309 2.2.2 makes it a
     # rule to IGNORE, and returning True on sight read that as whole-group permission.
+    retained = rules[:ROBOTS_MAX_RULES]
+    for is_allow, pattern in retained:
+        if not is_allow and len(pattern) > ROBOTS_MAX_PATTERN_CHARS:
+            return False
+    for is_allow, pattern in rules[ROBOTS_MAX_RULES:]:
+        if not is_allow and pattern:
+            return False
     allowed = True
     best_len = -1
-    # Bounded at the matching door, not only at retention: whatever list a caller
-    # hands in, work stops at the cap and an over-long pattern is never compiled.
-    for is_allow, pattern in rules[:ROBOTS_MAX_RULES]:
+    # Bounded at the matching door: dropped over-long or beyond-cap Disallows fail
+    # closed above, and an over-long Allow pattern is never compiled.
+    for is_allow, pattern in retained:
         if not pattern or len(pattern) > ROBOTS_MAX_PATTERN_CHARS:
             continue
         if robots_pattern_to_regex(host, pattern).match(path):
