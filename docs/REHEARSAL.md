@@ -35,11 +35,11 @@ Each row names its deferred check.
 
 | Surface | Where | Deferred check |
 |---|---|---|
-| `publish-build` | `release.yml:78-115` | `contents: read` build verification; no credentials, no attestation |
-| `publish` | `release.yml:148-179` | PyPI upload with Trusted Publishing (`id-token: write`, `pypi` environment) and `attestations: true` structurally verified; real check on next tagged release |
+| `publish-build` | `release.yml:publish-build` | `contents: read` build verification; no credentials, no attestation |
+| `publish` | `release.yml:publish` | PyPI upload with Trusted Publishing (`id-token: write`, `pypi` environment) and `attestations: true` structurally verified; real check on next tagged release |
 | `image`, `attest-image` | `release.yml:image`, `release.yml:attest-image` | push to every published registry (`ghcr.io` and `docker.io`) + SBOM attestation structurally verified; real check on next tagged release |
-| `sbom`, `release-artifacts` | `release.yml:257-end` | Structurally verified; real check on next tagged release |
-| TestPyPI publish | `ci.yml:703-728` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
+| `sbom`, `release-artifacts` | `release.yml:sbom`, `release.yml:release-artifacts` | Structurally verified; real check on next tagged release |
+| TestPyPI publish | `ci.yml:testpypi` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
 
 The TestPyPI observation was a push-path event, not a rehearsal capability: no dispatch
 input was added and rehearsal's `contents: read` posture is unchanged.
@@ -48,7 +48,7 @@ input was added and rehearsal's `contents: read` posture is unchanged.
 
 The file `tests/test_release_contract.py` verifies:
 1. Attach-parity: rehearsal entrypoints are pinned to the frozen spec; B1 adopts them in release.yml
-2. Image job twin: release.yml:211-256 has documented unrehearsed-surface entry
+2. Image job twin: the `image` and `attest-image` jobs have documented unrehearsed-surface entries
 3. PR-path list: tag globs match release.yml and the spec's tag vocabulary
 4. Every non-publish release job has a rehearsal twin with same entrypoint, env contract, needs edges
 5. No shell control flow in rehearsal run blocks

@@ -270,7 +270,6 @@ def _export_outputs(digests: Mapping[str, str], sbom_path: pathlib.Path, referen
         sys.exit(2)
     subjects = _attestation_subjects(references, digests)
     with open(github_output, "a", encoding="utf-8") as out:
-        out.write(f"digest={digests[references[0]]}\n")
         out.write(f"sbom-path={sbom_path}\n")
         out.write(f"refs={json.dumps(list(references))}\n")
         out.write(f"subjects={json.dumps(list(subjects))}\n")

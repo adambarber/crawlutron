@@ -262,7 +262,6 @@ jobs:
       # Keyless cosign signing mints its short-lived certificate with OIDC.
       id-token: write
     outputs:
-      digest: ${{ steps.image.outputs.digest }}
       sbom-path: ${{ steps.image.outputs.sbom-path }}
       refs: ${{ steps.image.outputs.refs }}
       subjects: ${{ steps.image.outputs.subjects }}

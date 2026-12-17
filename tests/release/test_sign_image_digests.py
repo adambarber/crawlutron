@@ -362,10 +362,9 @@ def _signed_targets(fake: FakeRun) -> list[str]:
     return [command[-1] for command in fake.commands if command[0] == "cosign"]
 
 
-def _unsigned_refs(published: list[str], signed: list[str]) -> list[str]:
-    """Published references absent from the signed set; the gate row sits on this."""
-    covered = {entry.rsplit("@", 1)[0] for entry in signed}
-    return [ref for ref in published if ref not in covered]
+def _signed_references(fake: FakeRun) -> set[str]:
+    """The distinct references the signer sent to cosign, read from real invocations."""
+    return {entry.rsplit("@", 1)[0] for entry in _signed_targets(fake)}
 
 
 def test_a_two_registry_roster_signs_each_digest_once_per_registry(
@@ -379,7 +378,7 @@ def test_a_two_registry_roster_signs_each_digest_once_per_registry(
     assert module.main() == 0
 
     signed = _signed_targets(fake)
-    assert _unsigned_refs(published, signed) == []
+    assert _signed_references(fake) == set(published)
     for digest in (_INDEX, _AMD64, _ARM64):
         assert [entry for entry in signed if entry.endswith("@" + digest)] == [
             f"{published[0]}@{digest}",
@@ -416,7 +415,7 @@ def test_a_one_registry_roster_stays_quiet_about_the_second(
 
     assert module.main() == 0
     captured = capsys.readouterr()
-    assert _unsigned_refs(published, _signed_targets(fake)) == []
+    assert _signed_references(fake) == set(published)
     assert not host_in_text(captured.out + captured.err, "docker.io")
 
 
@@ -452,13 +451,3 @@ def test_a_planted_third_registry_target_refuses_naming_the_unpublished_ref(
     assert module.main() == 3
     assert planted in capsys.readouterr().err
     assert fake.commands == []
-
-
-def test_the_signed_coverage_gate_names_a_dropped_registry_target() -> None:
-    """Mutant: drop the Docker Hub signature and the coverage gate names the unsigned ref."""
-    published = [
-        "ghcr.io/adambarber/crawlutron:0.6.2-rc1",
-        "docker.io/hub-user/crawlutron:0.6.2-rc1",
-    ]
-    signed = [f"{published[0]}@{_INDEX}"]
-    assert _unsigned_refs(published, signed) == [published[1]]

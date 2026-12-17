@@ -1,7 +1,7 @@
 """Keyless-sign every digest of a published image: the index and each platform.
 
-A signature on the index does not travel with the platform manifests a runtime
-pulls by digest, so this signs what the registry actually holds.
+Published refs come from ``published_refs()``; only ``release-backfill.yml``'s
+explicit ``IMAGE`` override replaces that roster, and ``release.yml`` never sets it.
 """
 
 from __future__ import annotations
@@ -158,7 +158,11 @@ def _published_references(version: str) -> tuple[str, ...] | None:
 
 
 def _references() -> tuple[str, ...] | None:
-    """Resolve the release's references: an explicit override, a version, or a root tag."""
+    """Resolve the references: a backfill-only override, a version, or a root tag.
+
+    The ``IMAGE`` override exists for ``release-backfill.yml``'s operator input and
+    is never set by ``release.yml``, whose published refs come from ``published_refs()``.
+    """
     override = os.environ.get("IMAGE", "").strip()
     if override:
         return (override,)

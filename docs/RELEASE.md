@@ -286,9 +286,12 @@ repository's publication predicate
 (`.github/attestation/release-publication-v1.schema.json`, which states that
 nothing was rebuilt), and keyless-signs the image digests of every published
 reference the configured registries hold (`ghcr.io` and `docker.io` when
-`DOCKERHUB_USERNAME` is set).
-The signer reads the docker config that step writes and never asks for a token
-itself, so a runner already logged in needs nothing passed to it.
+`DOCKERHUB_USERNAME` is set). The operator can still pass an explicit `image`
+reference to override that set for a one-off backfill; when it is empty the
+signer derives every published reference from `published_refs()` exactly as a
+release run does, and `release.yml` never sets the override. The signer reads
+the docker config that step writes and never asks for a token itself, so a
+runner already logged in needs nothing passed to it.
 
 ## Deferred
 
