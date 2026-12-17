@@ -1299,7 +1299,6 @@ graph LR
     transport_fetch_helpers --> models_http_fetcher
     transport_fetch_helpers --> runtime_process_state
     transport_fetch_helpers --> safety_bounded_ttl
-    transport_fetch_helpers --> safety_safe_regex
     transport_fetch_helpers --> transport_discovery_fetch
     transport_fetch_helpers --> vocabulary_limits
     transport_fetch_helpers --> task_scope

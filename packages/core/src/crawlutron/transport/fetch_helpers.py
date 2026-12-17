@@ -12,13 +12,12 @@ import functools
 import html
 import logging
 from bisect import bisect_right as _bisect_right
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from crawlutron.models.http_fetcher import HttpFetcher as HttpFetcher
 from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
-from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 from crawlutron.transport.discovery_fetch import fetch_text
 from crawlutron.vocabulary.limits import (
     SITEMAP_CACHE_MAX_ENTRIES,
@@ -114,11 +113,60 @@ SITEMAP_CACHE: BoundedTTLCache[SitemapCacheKey, tuple[list, str | None, str | No
 )
 
 
-_LOC_PATTERN = compile_bounded(r"(?i)<loc>\s*([^<\s]+)\s*</loc>")
-_LASTMOD_PATTERN = compile_bounded(r"(?i)<lastmod>([^<]+)</lastmod>")
-
 # Body size past which the lastmod association runs in a worker thread.
 _COLLECT_OFFLOAD_MIN_BYTES = 262_144
+
+
+def _tag_at(text: str, tag: str, index: int) -> int:
+    """End offset of the case-insensitive ``tag`` at ``index``, or -1."""
+    end = index + len(tag)
+    return end if end <= len(text) and text[index:end].lower() == tag else -1
+
+
+def _find_tag(text: str, tag: str, start: int) -> int:
+    """Offset of the next case-insensitive ``tag`` at or after ``start``, or -1."""
+    index = text.find("<", start)
+    while index != -1:
+        if _tag_at(text, tag, index) != -1:
+            return index
+        index = text.find("<", index + 1)
+    return -1
+
+
+def _iter_loc_matches(text: str) -> Iterator[tuple[int, str]]:
+    """Linear scan for ``<loc>`` bodies with the retired regex's exact spans."""
+    pos = 0
+    length = len(text)
+    while (start := _find_tag(text, "<loc>", pos)) != -1:
+        index = start + len("<loc>")
+        while index < length and text[index].isspace():
+            index += 1
+        body_start = index
+        while index < length and text[index] != "<" and not text[index].isspace():
+            index += 1
+        body = text[body_start:index]
+        while index < length and text[index].isspace():
+            index += 1
+        end = _tag_at(text, "</loc>", index) if body else -1
+        if end == -1:
+            pos = start + 1
+            continue
+        yield start, body
+        pos = end
+
+
+def _iter_lastmod_matches(text: str) -> Iterator[tuple[int, str]]:
+    """Linear scan for ``<lastmod>`` bodies with the retired regex's exact spans."""
+    pos = 0
+    while (start := _find_tag(text, "<lastmod>", pos)) != -1:
+        body_start = start + len("<lastmod>")
+        body_end = text.find("<", body_start)
+        end = _tag_at(text, "</lastmod>", body_end) if body_end > body_start else -1
+        if end == -1:
+            pos = start + 1
+            continue
+        yield start, text[body_start:body_end]
+        pos = end
 
 
 def admit_same_site_loc(base: NormalizedUrl, candidate: str) -> NormalizedUrl | None:
@@ -160,12 +208,8 @@ def _collect_page_entries(
 
     Matched by byte offsets so wrapped and bare entry shapes both parse; the
     ascending lastmod offsets bisect in, keeping large sitemaps linear."""
-    loc_items = [
-        (m.start(), html.unescape(m.group(1))) for m in match_bounded(_LOC_PATTERN, text, op="finditer")
-    ]
-    lastmod_items = [
-        (m.start(), m.group(1).strip()) for m in match_bounded(_LASTMOD_PATTERN, text, op="finditer")
-    ]
+    loc_items = [(pos, html.unescape(body)) for pos, body in _iter_loc_matches(text)]
+    lastmod_items = [(pos, body.strip()) for pos, body in _iter_lastmod_matches(text)]
     # finditer yields ascending offsets, so these positions are already sorted.
     lastmod_positions = [pos for pos, _ in lastmod_items]
     text_end = len(text)
@@ -289,7 +333,7 @@ _INFLIGHT_SITEMAP: dict[SitemapCacheKey, asyncio.Task[set]] = {}
 def _scan_sitemap_text(text: str) -> tuple[list[str], str]:
     """(locs, lowered) for one sitemap body -- the loop-blocking scan that
     large bodies offload."""
-    return [html.unescape(loc) for loc in match_bounded(_LOC_PATTERN, text, op="findall")], text.lower()
+    return [html.unescape(body) for _, body in _iter_loc_matches(text)], text.lower()
 
 
 def _cache_walk_result(
