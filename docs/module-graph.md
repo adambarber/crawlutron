@@ -625,7 +625,6 @@ graph LR
     service_job_control --> service_errors
     service_job_control --> service_job_runner
     service_job_control --> service_main_helpers
-    service_job_control --> storage_job_store
     service_job_cores --> admission_payload_helpers
     service_job_cores --> admission_policy
     service_job_cores --> models_crawl_request
@@ -640,6 +639,7 @@ graph LR
     service_job_cores --> service_main_helpers
     service_job_cores --> service_request_identity
     service_job_cores --> storage_job_store_admission
+    service_job_cores --> storage_safe_db
     service_job_cores --> transport_request_profile
     service_job_cores --> vocabulary_limits
     service_job_cores --> host_policy
@@ -777,6 +777,7 @@ graph LR
     service_retention_sweep --> config_settings
     service_retention_sweep --> service_job_recovery
     service_retention_sweep --> service_sweep_loop
+    service_retention_sweep --> storage_coordination_store
     service_retention_sweep --> storage_job_store
     service_retention_sweep --> storage_result_store
     service_retention_sweep --> transport_freshness
@@ -945,6 +946,7 @@ graph LR
     storage_job_store_state --> admission_policy
     storage_job_store_state --> models_crawl_policy
     storage_job_store_state --> safety_json_safe
+    storage_job_store_state --> storage_safe_db
     storage_job_store_state --> host_policy
     storage_job_store_state --> normalized_url
     storage_job_store_table_truth --> models_json_value
@@ -1780,6 +1782,7 @@ graph LR
     api_crawl_endpoint --> storage_job_store
     api_crawl_endpoint --> storage_job_store_admission
     api_crawl_endpoint --> storage_result_store
+    api_crawl_endpoint --> storage_safe_db
     api_crawl_endpoint --> vocabulary_limits
     api_crawl_endpoint --> api_exceptions
     api_crawl_endpoint --> fastapi

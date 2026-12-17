@@ -30,7 +30,7 @@ from crawlutron.service.crawl_endpoint_cores import (
 )
 from crawlutron.service.crawl_executor import execute_crawl
 from crawlutron.service.effects import EffectBounds, EffectContainer, EffectOutcome
-from crawlutron.service.errors import AuthRefusal, DomainError, validation_refusal
+from crawlutron.service.errors import AuthRefusal, DomainError, JobStateConflict, validation_refusal
 from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.service.main_helpers import crawl_tail, request_gate
 from crawlutron.service.request_identity import IDEMPOTENCY_HEADER, derive_request_id
@@ -39,6 +39,7 @@ from crawlutron.storage.ids import new_request_id
 from crawlutron.storage.job_store import FrontierEntry, JobStore
 from crawlutron.storage.job_store_admission import RowAdmission
 from crawlutron.storage.result_store import CrawlResultStore, CrawlSpillStore
+from crawlutron.storage.safe_db import RowWriteRefused
 from crawlutron.vocabulary.limits import (
     MAX_HTTP_TIMEOUT_SECONDS,
     SYNC_CRAWL_EFFECT_FLOOR_SECONDS,
@@ -248,14 +249,19 @@ async def _accepted_async(
     # The store's tier, not ``settings``: the row is read back with the
     # store's tier, and two tier sources drift apart the moment they differ.
     batch = [FrontierEntry(url=url, depth=0) for _, url in checked]
-    await job_store.acreate_single_shot(
-        request_id,
-        checked[0][0],
-        payload.policy,
-        owner=owner,
-        frontier=batch,
-        admission=RowAdmission(caller.max_concurrency),
-    )
+    try:
+        await job_store.acreate_single_shot(
+            request_id,
+            checked[0][0],
+            payload.policy,
+            owner=owner,
+            frontier=batch,
+            admission=RowAdmission(caller.max_concurrency),
+        )
+    except RowWriteRefused as exc:
+        raise JobStateConflict(
+            "This Idempotency-Key belongs to a deleted crawl; retry with a new request."
+        ) from exc
     from crawlutron.service.async_crawl_runner import run_async_crawl
 
     start_tracked_task(

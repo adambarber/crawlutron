@@ -4,12 +4,15 @@ import datetime
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+
+import pytest
 
 from crawlutron.admission.policy import read_policy
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus, OrderedUrlSet
-from crawlutron.storage.safe_db import StoreClosed
+from crawlutron.storage.safe_db import StorageBusy, StoreClosed
 from tests._job_harnesses import (
     frontier,
     loaded_job,
@@ -154,8 +157,27 @@ class TestJobStoreLifecycle:
         try:
             store.create("http://example.com/", CrawlPolicy())
             assert wal.exists() and wal.stat().st_size > 0, "a write must leave frames in the WAL"
-            store.checkpoint()
+            verdict = store.checkpoint()
+            assert verdict[0] == 0 and verdict[1] == verdict[2], verdict
             assert wal.stat().st_size == 0, "the checkpoint must truncate the WAL"
+        finally:
+            store.close()
+
+    def test_checkpoint_refuses_rather_than_swallowing_a_busy_wal(self, tmp_path):
+        """A reader holds the log open: the PRAGMA's busy row must surface as StorageBusy."""
+        store = make_job_store(tmp_path)
+        try:
+            store.create("http://example.com/", CrawlPolicy())
+            store._conn.execute("PRAGMA busy_timeout=0")
+            with closing(sqlite3.connect(store.db_path)) as reader:
+                reader.execute("BEGIN")
+                reader.execute("SELECT count(*) FROM crawl_jobs").fetchone()
+                try:
+                    with pytest.raises(StorageBusy, match="busy=1"):
+                        store.checkpoint()
+                finally:
+                    reader.execute("ROLLBACK")
+            assert store.checkpoint()[0] == 0
         finally:
             store.close()
 

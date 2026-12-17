@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+
+import pytest
 from pydantic import BaseModel
 
 from crawlutron.models.caller_identity import CallerIdentity
@@ -54,6 +57,20 @@ class TestCrawlRetryIdentity:
         first = await accepted_crawl(crawl_api.client, crawl_api.payload(async_mode=True))
         second = await accepted_crawl(crawl_api.client, crawl_api.payload(async_mode=True))
         assert first["request_id"] != second["request_id"]
+
+    async def test_retry_after_delete_is_a_typed_conflict(self, crawl_api):
+        payload = crawl_api.payload(async_mode=True)
+        first = await _post_crawl(crawl_api.client, payload, "crawl-retry-deleted")
+        assert first.status_code == 202, first.text
+        request_id = first.json()["request_id"]
+        deleted = await crawl_api.client.delete(f"/v1/jobs/{request_id}")
+        assert deleted.status_code == 200, deleted.text
+
+        retry = await _post_crawl(crawl_api.client, payload, "crawl-retry-deleted")
+
+        assert retry.status_code == 409, retry.text
+        assert retry.json()["code"] == "invalid_state"
+        assert await service_app().state.job_store.acount_jobs() > 0, "the delete must have left a tombstone"
 
     async def test_empty_token_is_untokened_behavior(self, crawl_api):
         first = await _post_crawl(crawl_api.client, crawl_api.payload(async_mode=True), "")
@@ -130,6 +147,47 @@ class TestJobRetryIdentity:
         first = await self._post_job(crawl_api.client, payload)
         second = await self._post_job(crawl_api.client, payload)
         assert first.json()["job_id"] != second.json()["job_id"]
+
+    async def test_retry_after_delete_is_a_typed_conflict_not_500(self, crawl_api):
+        payload = {"root_url": f"{crawl_api.base}/"}
+        first = await self._post_job(crawl_api.client, payload, "job-retry-deleted")
+        assert first.status_code == 200, first.text
+        job_id = first.json()["job_id"]
+        deleted = await crawl_api.client.delete(f"/v1/jobs/{job_id}")
+        assert deleted.status_code == 200, deleted.text
+
+        retry = await self._post_job(crawl_api.client, payload, "job-retry-deleted")
+
+        assert retry.status_code == 409, retry.text
+        assert retry.json()["code"] == "invalid_state"
+
+
+async def test_create_job_core_maps_a_missing_post_create_read_to_not_found(tmp_path, monkeypatch):
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron.models.job_create_request import JobCreateRequest
+    from crawlutron.service import job_cores, job_runner
+    from crawlutron.service.errors import JobNotFound
+    from tests._job_harnesses import make_job_store
+
+    store = make_job_store(tmp_path)
+    try:
+        monkeypatch.setattr(job_runner, "start_job", lambda *args, **kwargs: None)
+
+        async def missing(job_id):
+            return None
+
+        monkeypatch.setattr(store, "astatus", missing)
+        with pytest.raises(JobNotFound):
+            await job_cores.create_job_core(
+                JobCreateRequest(root_url="http://example.com/"),
+                store,
+                CrawlerSettings.from_mapping({}),
+                asyncio.Event(),
+                CallerIdentity(),
+                concurrency_tracker=None,
+            )
+    finally:
+        store.close()
 
 
 def test_openapi_advertises_the_request_token_header():

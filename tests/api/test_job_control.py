@@ -278,6 +278,29 @@ class TestJobControlTransitions:
         # Resume requires PAUSED; from PENDING it is a state conflict.
         await self._control("resume", 409)
 
+    async def test_a_row_missing_after_the_action_is_a_typed_not_found(self, job_store, monkeypatch):
+        from crawlutron.models.caller_identity import CallerIdentity
+        from crawlutron.service.errors import JobNotFound
+        from crawlutron.service.job_control import control_job_core
+
+        with allow_on_loop():
+            job = job_store.create("http://example.com/", CrawlPolicy(), owner="caller-1")
+
+        async def missing(*args, **kwargs):
+            return None
+
+        monkeypatch.setattr(job_store, "astatus_for_caller", missing)
+        with pytest.raises(JobNotFound) as exc_info:
+            await control_job_core(
+                job.job_id,
+                "cancel",
+                job_store,
+                CrawlerSettings.from_mapping({}),
+                asyncio.Event(),
+                CallerIdentity(caller_id="caller-1", authenticated=True),
+            )
+        assert (exc_info.value.status, exc_info.value.code) == (404, "not_found")
+
 
 class TestEveryVisitedUrlHasAnEnvelope:
     """A job's results must account for every URL it marked visited.

@@ -17,6 +17,7 @@ from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.admission.policy import stored_policy as _stored_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.safety.json_safe import dump_json
+from crawlutron.storage.safe_db import RowWriteRefused
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 
@@ -342,7 +343,8 @@ def _create_job(
         tier=store.tier,
     )
     with store._lock:
-        store._persist(job, admission=admission)
+        if not store._persist(job, admission=admission):
+            raise RowWriteRefused(f"job row {job.job_id!r} was refused by the tombstone/generation fence")
     return job
 
 

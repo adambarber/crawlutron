@@ -6,11 +6,13 @@ the WAL.
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Callable
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.job_recovery import recover_and_start_pending_jobs
 from crawlutron.service.sweep_loop import sweep_forever
+from crawlutron.storage.coordination_store import store_executor
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.transport.freshness import default_clock
@@ -72,13 +74,17 @@ async def sweep_retention_forever(
     """
 
     async def tick() -> None:
-        await asyncio.to_thread(
-            retention_maintenance_once,
-            job_store,
-            result_store,
-            grace_seconds=grace_seconds,
-            terminal_retention_seconds=terminal_retention_seconds,
-            now=clock(),
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            store_executor(),
+            functools.partial(
+                retention_maintenance_once,
+                job_store,
+                result_store,
+                grace_seconds=grace_seconds,
+                terminal_retention_seconds=terminal_retention_seconds,
+                now=clock(),
+            ),
         )
         # One door for the rewind and the claim, so a rewound PENDING row is
         # handed to a runner before the tick returns instead of waiting for boot.

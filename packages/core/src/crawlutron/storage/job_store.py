@@ -410,10 +410,10 @@ class JobStore(JobReap, JobLease):
                 if lifecycle is not None:
                     lifecycle.detach()
 
-    def checkpoint(self) -> None:
-        """Truncate the WAL under the store's own lock and connection."""
+    def checkpoint(self) -> tuple[int, int, int]:
+        """Truncate the WAL under the store's own lock; a busy checkpoint raises."""
         with self._lock:
-            wal_checkpoint(self._conn)
+            return wal_checkpoint(self._conn)
 
     async def asave(self, job: CrawlJobState) -> bool:
         return await self._container.db_write(lambda: self.save(job), owner="job_store.save")

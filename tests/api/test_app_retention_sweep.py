@@ -5,6 +5,9 @@ tick never ends the loop, and the lifespan starts and drains the sweep task.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import threading
+from contextlib import closing
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service import job_runner, retention_sweep
@@ -16,12 +19,80 @@ from tests._retention_sweep_support import (
 )
 
 
+async def _run_sweep(job_store, result_store, stop, caplog) -> None:
+    with caplog.at_level("ERROR", logger="crawlutron.service.retention_sweep"):
+        await asyncio.wait_for(
+            retention_sweep.sweep_retention_forever(
+                job_store,
+                result_store,
+                shutdown_event=stop,
+                settings=CrawlerSettings.from_mapping({}),
+                start_runner=job_runner.start_job,
+                interval_seconds=0.0,
+            ),
+            timeout=30,
+        )
+
+
 class TestRetentionSweepTick:
     def test_the_tick_reclaims_a_past_grace_tombstone_and_an_expired_result(self, tmp_path):
         sweep_reclaims_tombstone_and_expired_result(tmp_path)
 
 
 class TestRetentionSweepLoop:
+    async def test_the_pass_runs_on_the_store_executor(self, monkeypatch, caplog, tmp_path):
+        job_store, result_store = stores(tmp_path)
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        names: list[str] = []
+
+        def recording_pass(*args, **kwargs):
+            names.append(threading.current_thread().name)
+            loop.call_soon_threadsafe(stop.set)
+            return 0
+
+        monkeypatch.setattr(retention_sweep, "retention_maintenance_once", recording_pass)
+        try:
+            await _run_sweep(job_store, result_store, stop, caplog)
+        finally:
+            job_store.close()
+            result_store.close()
+
+        assert names and names[0].startswith("coordination-store"), (
+            f"the retention pass ran on {names}, not the dedicated store executor"
+        )
+
+    async def test_a_busy_checkpoint_is_logged_as_a_failed_pass(self, monkeypatch, caplog, tmp_path):
+        job_store, result_store = stores(tmp_path)
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        try:
+            await job_store.acreate("http://example.com/", {})
+            job_store._conn.execute("PRAGMA busy_timeout=0")
+            real_pass = retention_sweep.retention_maintenance_once
+
+            def busy_pass(*args, **kwargs):
+                try:
+                    return real_pass(*args, **kwargs)
+                finally:
+                    loop.call_soon_threadsafe(stop.set)
+
+            monkeypatch.setattr(retention_sweep, "retention_maintenance_once", busy_pass)
+            with closing(sqlite3.connect(job_store.db_path)) as reader:
+                reader.execute("BEGIN")
+                reader.execute("SELECT count(*) FROM crawl_jobs").fetchone()
+                try:
+                    await _run_sweep(job_store, result_store, stop, caplog)
+                finally:
+                    reader.execute("ROLLBACK")
+            records = [r for r in caplog.records if r.message == "retention_maintenance_pass_failed"]
+            assert records, "a busy checkpoint must surface as a failed maintenance pass"
+            traceback = " ".join(str(r.__dict__.get("traceback", "")) for r in records)
+            assert "StorageBusy" in traceback and "busy=1" in traceback, traceback
+        finally:
+            job_store.close()
+            result_store.close()
+
     async def test_a_raising_tick_does_not_end_the_loop(self, monkeypatch, caplog, tmp_path):
         job_store, result_store = stores(tmp_path)
         try:
@@ -35,19 +106,7 @@ class TestRetentionSweepLoop:
                 stop.set()
 
             monkeypatch.setattr(retention_sweep, "retention_maintenance_once", _tick)
-
-            with caplog.at_level("ERROR", logger="crawlutron.service.retention_sweep"):
-                await asyncio.wait_for(
-                    retention_sweep.sweep_retention_forever(
-                        job_store,
-                        result_store,
-                        shutdown_event=stop,
-                        settings=CrawlerSettings.from_mapping({}),
-                        start_runner=job_runner.start_job,
-                        interval_seconds=0.0,
-                    ),
-                    timeout=30,
-                )
+            await _run_sweep(job_store, result_store, stop, caplog)
 
             assert len(calls) == 2, "the loop must survive a raising tick and run the next one"
             assert any("retention_maintenance_pass_failed" in r.message for r in caplog.records)

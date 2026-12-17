@@ -310,6 +310,7 @@ async def test_a_replayed_create_is_not_refused_by_its_own_row(tmp_path: Path, p
     """Kills counting the row the upsert owns: a re-created request at the bound is admitted."""
     from crawlutron.models.crawl_policy import CrawlPolicy
     from crawlutron.storage.job_store_admission import RowAdmission
+    from crawlutron.storage.safe_db import RowWriteRefused
 
     async with _quota_client(tmp_path) as (client, store, _tracker, _keys):
         for index in range(1, BOUND + 1):
@@ -317,13 +318,14 @@ async def test_a_replayed_create_is_not_refused_by_its_own_row(tmp_path: Path, p
             assert accepted.status_code == 202, accepted.text
         assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND
         replayed = parked_runner[-1]
-        await store.acreate(
-            "http://example.com/",
-            CrawlPolicy(),
-            owner=ANONYMOUS,
-            job_id=replayed,
-            admission=RowAdmission(BOUND),
-        )
+        with pytest.raises(RowWriteRefused):
+            await store.acreate(
+                "http://example.com/",
+                CrawlPolicy(),
+                owner=ANONYMOUS,
+                job_id=replayed,
+                admission=RowAdmission(BOUND),
+            )
         assert await store.aactive_count_for_caller(ANONYMOUS) == BOUND, "the replay added a row"
 
 

@@ -36,6 +36,10 @@ class WriteRejected(StorageError):
     """A write was refused: loop thread, duplicate statement, or size cap."""
 
 
+class RowWriteRefused(WriteRejected):
+    """A job row's tombstone or generation fence refused the write."""
+
+
 class ReadRejected(StorageError):
     """A read was refused: loop thread, row cap, size cap, deadline, or data_version mismatch."""
 
@@ -421,9 +425,17 @@ def assert_data_version_stable(conn: sqlite3.Connection, before: int) -> None:
         raise ReadRejected(f"data_version changed from {before} to {after}; concurrent write detected")
 
 
-def wal_checkpoint(conn: sqlite3.Connection) -> None:
-    """Truncate the WAL on a clean close."""
-    _exec(conn, "PRAGMA wal_checkpoint(TRUNCATE)")
+def wal_checkpoint(conn: sqlite3.Connection) -> tuple[int, int, int]:
+    """Truncate the WAL; refuse a busy or incomplete checkpoint with its PRAGMA columns."""
+    row = _exec(conn, "PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    if row is None or len(row) < 3:
+        raise StorageBusy(f"wal_checkpoint returned no verdict row: {row!r}")
+    busy, log_frames, checkpointed = (int(row[0]), int(row[1]), int(row[2]))
+    if busy != 0 or checkpointed != log_frames:
+        raise StorageBusy(
+            f"wal_checkpoint incomplete: busy={busy}, log={log_frames}, checkpointed={checkpointed}"
+        )
+    return (busy, log_frames, checkpointed)
 
 
 def _reset() -> None:
@@ -446,6 +458,7 @@ process_state.register(__name__, _reset, _has)
 
 __all__ = [
     "ReadRejected",
+    "RowWriteRefused",
     "StorageBusy",
     "StorageError",
     "StoreClosed",

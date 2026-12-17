@@ -6,7 +6,7 @@ control, delete -- so caller scoping and quota admission cannot diverge.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from crawlutron.admission.payload_helpers import checked_payload_urls
 from crawlutron.admission.policy import read_policy
@@ -24,10 +24,11 @@ from crawlutron.service.caller_auth import (
     resolve_page_limit,
 )
 from crawlutron.service.errors import AuthRefusal
-from crawlutron.service.job_control import control_job_core, raise_job_not_found
+from crawlutron.service.job_control import control_job_core, raise_job_conflict, raise_job_not_found
 from crawlutron.service.main_helpers import build_job_status
 from crawlutron.service.request_identity import derive_request_id
 from crawlutron.storage.job_store_admission import RowAdmission
+from crawlutron.storage.safe_db import RowWriteRefused
 from crawlutron.transport.request_profile import cookie_namespace_for
 from crawlutron.vocabulary.limits import DEFAULT_JOB_LIST_LIMIT
 from safe_url.host_policy import HostPolicy
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
     from crawlutron.models.job_id_request import JobIdRequest
     from crawlutron.models.job_list_request import JobListRequest
     from crawlutron.models.job_status_response import JobStatusResponse
-    from crawlutron.storage.job_store import JobStatusView, JobStore
+    from crawlutron.storage.job_store import JobStore
     from crawlutron.storage.result_store import CrawlResultStore
 
 
@@ -55,6 +56,19 @@ async def _replayed_job_response(
         status=existing["status"],
         root_url=existing["root_url"],
         created_at=existing["created_at"],
+    )
+
+
+async def _created_job_response(job_store: JobStore, job_id: str) -> JobCreateResponse:
+    """The persisted job's response, or the typed 404 when the row vanished."""
+    row = await job_store.astatus(job_id)
+    if row is None:
+        raise_job_not_found(job_id)
+    return JobCreateResponse(
+        job_id=row["job_id"],
+        status=row["status"],
+        root_url=row["root_url"],
+        created_at=row["created_at"],
     )
 
 
@@ -100,24 +114,18 @@ async def create_job_core(
     # counts rows and slots, so admit reserves no slot beside it.
     tracking = Tracking(job_store=job_store, concurrency_tracker=concurrency_tracker)
     async with admit(caller, bound, tracking=tracking, row_backed=True):
-        job = await job_store.acreate(
-            checked[0][0],
-            resolved_policy,
-            owner=caller.caller_id,
-            job_id=request_id,
-            admission=RowAdmission(caller.max_concurrency),
-        )
+        try:
+            job = await job_store.acreate(
+                checked[0][0],
+                resolved_policy,
+                owner=caller.caller_id,
+                job_id=request_id,
+                admission=RowAdmission(caller.max_concurrency),
+            )
+        except RowWriteRefused:
+            raise_job_conflict("This job id belongs to a deleted job; retry with a new request.")
     job_runner.start_job(job.job_id, job_store, settings, shutdown_event)
-    row = await job_store.astatus(job.job_id)
-    # Non-None by construction -- `acreate` wrote it moments ago on the same
-    # store -- so this narrows for the type checker rather than guarding.
-    row = cast("JobStatusView", row)
-    return JobCreateResponse(
-        job_id=row["job_id"],
-        status=row["status"],
-        root_url=row["root_url"],
-        created_at=row["created_at"],
-    )
+    return await _created_job_response(job_store, job.job_id)
 
 
 async def list_jobs_core(

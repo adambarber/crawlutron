@@ -406,9 +406,9 @@ DECLARED_SURFACE_RATCHET = {
     # RAISED (4,2) -> (5,3) by #1672: store_executor is the public door db_write
     # routes through, so store work never rides the default asyncio pool.
     "packages/core/src/crawlutron/storage/coordination_store.py": (5, 3),
-    # #1777: read_closed_as, the closed-store read door a teardown probe uses.
-    # #2136: stored_number is the one door for an untyped SQLite scalar column.
-    "packages/core/src/crawlutron/storage/safe_db.py": (18, 12),  # #1043 + read_txn_depth
+    # #1777: read_closed_as, the closed-store read door a teardown probe uses. #2136:
+    # stored_number, the one door for an untyped column; #2258 adds RowWriteRefused.
+    "packages/core/src/crawlutron/storage/safe_db.py": (19, 12),  # #1043 + read_txn_depth
     "packages/core/src/crawlutron/storage/coordination_throttle_store.py": (1, 1),
     "packages/core/src/crawlutron/storage/job_store.py": (2, 1),
     # #552: FrontierQueue is the live queue with an explicit content version, so

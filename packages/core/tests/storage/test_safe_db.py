@@ -256,8 +256,31 @@ def test_wal_checkpoint_runs_without_error(tmp_path) -> None:
     conn = sqlite3.connect(str(db_path), isolation_level=None)
     try:
         conn.execute("CREATE TABLE t (k INTEGER)")
-        wal_checkpoint(conn)
+        verdict = wal_checkpoint(conn)
+        assert verdict[0] == 0 and verdict[1] == verdict[2], verdict
     finally:
+        conn.close()
+
+
+def test_wal_checkpoint_refuses_a_busy_truncate(tmp_path) -> None:
+    db_path = tmp_path / "wal-busy.db"
+    conn = sqlite3.connect(str(db_path), isolation_level=None)
+    reader = None
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=0")
+        conn.execute("CREATE TABLE t (k INTEGER)")
+        conn.execute("INSERT INTO t VALUES (1)")
+        conn.execute("INSERT INTO t VALUES (2)")
+        reader = sqlite3.connect(str(db_path), isolation_level=None)
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM t").fetchone()
+        with pytest.raises(StorageBusy, match="busy=1"):
+            wal_checkpoint(conn)
+    finally:
+        if reader is not None:
+            reader.execute("ROLLBACK")
+            reader.close()
         conn.close()
 
 

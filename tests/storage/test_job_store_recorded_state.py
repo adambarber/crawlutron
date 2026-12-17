@@ -10,8 +10,11 @@ import sqlite3
 import time
 from contextlib import closing
 
+import pytest
+
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.storage.job_store import JobStatus
+from crawlutron.storage.safe_db import RowWriteRefused
 from tests._job_harnesses import make_job_store, seed_frontier
 from tests._job_store_doubles import frontier
 
@@ -19,6 +22,26 @@ from tests._job_store_doubles import frontier
 def _now_past() -> float:
     """A sweep clock one second past a tombstone written now."""
     return time.time() + 1.0
+
+
+def test_creating_a_job_on_a_tombstoned_id_raises_the_row_refusal(tmp_path):
+    """A create must never return a phantom state for a row the fence refused."""
+    store = make_job_store(tmp_path)
+    try:
+        job = store.create_single_shot("tombstoned-id", "http://example.com/", CrawlPolicy())
+        assert store.delete(job.job_id) is True
+
+        with pytest.raises(RowWriteRefused, match="tombstoned-id"):
+            store.create_single_shot(job.job_id, "http://example.com/", CrawlPolicy())
+        with pytest.raises(RowWriteRefused):
+            store.create("http://example.com/", CrawlPolicy(), job_id=job.job_id)
+
+        assert store.load(job.job_id) is None, "the refusal must not resurrect the deleted row"
+        with closing(sqlite3.connect(store.db_path)) as conn:
+            row = conn.execute("SELECT deleted_at FROM crawl_jobs WHERE job_id = ?", (job.job_id,)).fetchone()
+        assert row is not None and row[0] is not None, "the tombstone must survive the refusal"
+    finally:
+        store.close()
 
 
 def test_a_reaped_job_is_not_resurrected_by_a_stale_save(tmp_path):

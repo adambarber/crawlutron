@@ -6,13 +6,12 @@ a second copy is a second place a new action can miss the conflict mapping.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Literal, NoReturn
 
 from crawlutron.models.job_status_response import JobStatusResponse
 from crawlutron.service import job_runner
 from crawlutron.service.errors import JobNotFound, JobStateConflict
 from crawlutron.service.main_helpers import build_job_status
-from crawlutron.storage.job_store import JobStatusView
 
 if TYPE_CHECKING:
     from crawlutron.models.caller_identity import CallerIdentity
@@ -56,8 +55,8 @@ async def control_job_core(
     if outcome == "conflict":
         raise_job_conflict(f"Action '{action}' is not valid for the job's current state.")
     row = await job_store.astatus_for_caller(job_id, caller.caller_id)
-    # `aexists` above established the row, and the control path only reads it.
-    row = cast("JobStatusView", row)
+    if row is None:
+        raise_job_not_found(job_id)
     return build_job_status(row)
 
 
