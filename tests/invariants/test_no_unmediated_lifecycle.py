@@ -24,11 +24,11 @@ from tests.invariants._lifecycle_census import (
 from tests.invariants._lifecycle_door import DOOR_TEST_FILES
 
 # Wider detection (receivers, aliases, path doors) is the re-seed baseline; #2014 counts door
-# cancel sites by module, #1492 adds six consumers, #2258 adds the detached delete and teardown retire.
+# cancels, #1492 six consumers, #2258 delete/teardown retire, #2361 deferred drain cancel.
 _RATCHET = {
     "spawn.load_bearing": 10,
     "spawn.removable": 67,
-    "retire.load_bearing": 11,
+    "retire.load_bearing": 12,
     "retire.removable": 77,
     "substitution.load_bearing": 0,
     # #1404: five blanket closer no-ops became recording, resource-releasing doubles.

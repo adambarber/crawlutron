@@ -10,6 +10,7 @@ import itertools
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from contextvars import Context
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.pressure_sizing import ResourceGate
@@ -65,6 +66,37 @@ def stepped_clock[T](readings: Iterable[T]) -> Callable[[], T]:
 async def scripted_sleep(seconds: float) -> None:
     await asyncio.sleep(0)
     del seconds
+
+
+def stalled_loop_clock(monkeypatch, *, jump: float, arm_below: float) -> Timeline:
+    """Run the loop on a scripted timeline that jumps ``jump`` seconds once a
+    timer shorter than ``arm_below`` arms: the ready-callback stall that lets a
+    timer fire after its awaited work already finished."""
+    loop = asyncio.get_running_loop()
+    timeline = Timeline(start=loop.time())
+    pending_jump = [False]
+
+    def scripted_time() -> float:
+        if pending_jump[0]:
+            pending_jump[0] = False
+            timeline.advance(jump)
+        return timeline.now
+
+    original_call_at = loop.call_at
+
+    def call_at(
+        when: float,
+        callback: Callable[..., object],
+        *args: object,
+        context: Context | None = None,
+    ) -> asyncio.TimerHandle:
+        if when - timeline.now < arm_below:
+            pending_jump[0] = True
+        return original_call_at(when, callback, *args, context=context)
+
+    monkeypatch.setattr(loop, "time", scripted_time)
+    monkeypatch.setattr(loop, "call_at", call_at)
+    return timeline
 
 
 def lagged_gate(
@@ -325,5 +357,6 @@ __all__ = [
     "parking_clock",
     "recorder",
     "scripted_sleep",
+    "stalled_loop_clock",
     "stepped_clock",
 ]

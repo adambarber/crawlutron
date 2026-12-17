@@ -52,7 +52,7 @@ async def test_drain_joins_a_close_scheduled_while_draining():
 
     owner.schedule(first)
     drain_task = asyncio.ensure_future(owner.drain())
-    await first.started.wait()  # first is inside drain's gather
+    await first.started.wait()  # first is inside the owner's drain
     owner.schedule(second)  # second scheduled mid-drain
     first.gate.set()
     await first.finished.wait()  # first fully done
@@ -151,7 +151,7 @@ async def test_close_reaps_every_retired_renderer_scheduled_after_the_drain():
 
 class _GatedRenderer(BrowserRenderer):
     """Renderer whose close blocks on an event, so the drain is observable: ``started`` fires once the close
-    coroutine is running inside the owner's gather, ``finished`` once the close body has run, and
+    coroutine is running inside the owner's drain, ``finished`` once the close body has run, and
     ``on_close`` is awaited at the end of ``close`` -- used to schedule a third close strictly mid-drain.
     """
 

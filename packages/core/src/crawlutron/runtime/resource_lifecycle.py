@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Protocol, runtime_checkable
 
 from crawlutron.runtime import process_state
@@ -23,7 +23,7 @@ __all__ = [
 
 _logger = logging.getLogger(__name__)
 
-#: One drain gather's budget: a wedged aclose must not hang shutdown forever.
+#: One drain round's budget: a wedged aclose must not hang shutdown forever.
 _DRAIN_BUDGET_SECONDS = 10.0
 
 #: Declined close attempts, ``(reason, resource_kind)`` -> count. A decline is
@@ -102,24 +102,43 @@ class DeferredClose[T]:
         except Exception as e:
             self._log.warning("deferred_close_failed", extra={"error": str(e)})
 
+    def _name_failures(self, tasks: Iterable[asyncio.Task[None]]) -> None:
+        """Retrieve every finished task's non-cancelled failure and log it."""
+        for task in tasks:
+            if not task.done() or task.cancelled():
+                continue
+            error = task.exception()
+            if error is not None:
+                self._log.warning("deferred_close_failed", extra={"error": str(error)})
+
+    async def _cancel_and_settle(self, tasks: list[asyncio.Task[None]]) -> None:
+        """Cancel live tasks, then wait one bounded round for them to settle."""
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        done, _unsettled = await asyncio.wait(tasks, timeout=self._drain_budget_seconds)
+        self._name_failures(done)
+
     async def drain(self) -> None:
         """Await every pending close, incl. ones scheduled mid-drain.
 
-        Each gather re-snapshots ``_pending``; the ``sleep(0)`` yield keeps the
+        Each round re-snapshots ``_pending``; the ``sleep(0)`` yield keeps the
         done-callbacks from starving. One round is bounded, fail-closed on timeout.
         """
         while self._pending:
-            pending = len(self._pending)
+            tasks = list(self._pending)
             try:
-                await asyncio.wait_for(
-                    asyncio.gather(*list(self._pending), return_exceptions=True),
-                    timeout=self._drain_budget_seconds,
-                )
-            except TimeoutError:
+                done, pending = await asyncio.wait(tasks, timeout=self._drain_budget_seconds)
+            except asyncio.CancelledError:
+                await self._cancel_and_settle(tasks)
+                raise
+            self._name_failures(done)
+            if pending:
                 self._log.warning(
                     "deferred_close_drain_timed_out",
-                    extra={"pending": pending, "owner": type(self).__name__},
+                    extra={"pending": len(pending), "owner": type(self).__name__},
                 )
+                await self._cancel_and_settle(list(pending))
                 return
             await asyncio.sleep(0)
 
