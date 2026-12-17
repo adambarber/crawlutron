@@ -1,5 +1,5 @@
 {
-  "count": 348,
+  "count": 346,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -196,6 +196,7 @@
     "tests/invariants/test_taxonomy_construction.py | tests/invariants/test_url_frontier.py | c1d4ff3162e7ee7c": 1,
     "tests/makefile/bites/test_model_bites.py | tests/workflows/bites/test_model_bites.py | af00a49f19214094": 1,
     "tests/makefile/bites/test_rule_bites.py | tests/makefile/bites/test_rule_bites.py | 80a8b5ae271c5e2f": 1,
+    "tests/mcp/_tool_calls.py | tests/mcp/test_mcp_app_transport_contract.py | bd13310cf47616ce": 1,
     "tests/mcp/test_mcp.py | tests/mcp/test_mcp_error_id.py | 88e10851ddd7e0d3": 1,
     "tests/mcp/test_mcp_app_import_boundary.py | tests/mcp/test_mcp_app_import_boundary.py | 1686906c1cf0cfa6": 1,
     "tests/mcp/test_mcp_app_tool_matrix.py | tests/mcp/test_mcp_app_transport_contract.py | 317606de498f5404": 1,
@@ -261,8 +262,6 @@
     "tests/service/test_resume_owns_the_shutdown_invariant.py | tests/service/test_resume_wedge_liveness.py | 0a21bb7334931a22": 1,
     "tests/service/test_service_app_ownership.py | utils/paths.py | c8034120990a95f9": 1,
     "tests/storage/test_bool_door_verdicts.py | tests/storage/test_bool_door_verdicts.py | 2298cf4bab0d6238": 1,
-    "tests/storage/test_bool_door_verdicts.py | tests/storage/test_numeric_read_totality.py | 077f71ba34530717": 1,
-    "tests/storage/test_bool_door_verdicts.py | tests/storage/test_numeric_read_totality.py | 6f880044bfc2e235": 1,
     "tests/storage/test_caller_key_body_proof.py | tests/storage/test_caller_key_body_proof.py | bbd6b1edcc8073fb": 1,
     "tests/storage/test_coordination_cookie_eviction.py | tests/storage/test_coordination_cookie_eviction.py | 0cf52a2dc36ef99e": 1,
     "tests/storage/test_coordination_cookie_eviction.py | tests/transport/test_cookie_store_concept.py | 3a53a6e6434c5eee": 1,
@@ -286,7 +285,6 @@
     "tests/test_delivery_gate_scripts.py | tests/test_delivery_gate_scripts.py | 68e5ba4d332febb8": 1,
     "tests/test_dockerfile_contract.py | tests/test_dockerfile_contract.py | fa5b17adc88df233": 1,
     "tests/test_double_fidelity.py | tests/test_double_fidelity.py | bfa23bc789d1a0b6": 1,
-    "tests/test_egress_context_reset.py | tests/test_validation.py | 2aa7026a5e8f8734": 1,
     "tests/test_extract_comments.py | tests/test_extract_comments.py | 120939df928ce1db": 1,
     "tests/test_header_name_law.py | tests/test_header_name_law.py | 24baf5af6adea262": 1,
     "tests/test_interleaving_harness.py | tests/test_interleaving_harness.py | eb69da829c17cf7f": 1,
