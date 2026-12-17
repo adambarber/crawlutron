@@ -1,7 +1,7 @@
 """URL redaction for log lines: the ONE chokepoint (#599).
 
 A URL with credentials must never reach a log line; every log/serial form routes
-through :func:`redact_url`. Names are decoded ONCE (#659): double-encoded pass.
+through :func:`redact_url`. Names decode at most twice (#659, #2386): nested encodings mask.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from safe_url.secret_name_opinion import is_secret_name as _opinion_is_secret_na
 _REDACTED = "[REDACTED]"
 
 _SEPARATORS = frozenset("&;")
+
+_DECODE_PASSES = 2
 
 
 def redacted_marker() -> str:
@@ -29,7 +31,18 @@ def is_secret_name(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
     return _opinion_is_secret_name(name.strip(), sink=sink)
 
 
-def _redact_query(query: str, *, sink: NameSink) -> str:
+def _decoded(text: str, *, plus: bool, passes: int = _DECODE_PASSES) -> str:
+    """Decode percent escapes at most ``passes`` times, stopping once stable."""
+    decode = unquote_plus if plus else unquote
+    for _ in range(passes):
+        decoded = decode(text)
+        if decoded == text:
+            return decoded
+        text = decoded
+    return text
+
+
+def _redact_query(query: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> str:
     """The query string with every secret-named parameter's value masked.
 
     Only a secret value is rewritten: a caller's encoding, separators and valueless
@@ -40,41 +53,61 @@ def _redact_query(query: str, *, sink: NameSink) -> str:
     for index, char in enumerate(query):
         if char not in _SEPARATORS:
             continue
-        pieces.append(_redacted_pair(query[start:index], sink=sink))
+        pieces.append(_redacted_pair(query[start:index], sink=sink, depth=depth))
         pieces.append(char)
         start = index + 1
-    pieces.append(_redacted_pair(query[start:], sink=sink))
+    pieces.append(_redacted_pair(query[start:], sink=sink, depth=depth))
     return "".join(pieces)
 
 
-def _redacted_pair(chunk: str, *, sink: NameSink) -> str:
+def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
     """One raw ``name=value`` chunk: the value masked when its decoded name is secret.
 
     A name-less chunk is a flag with nothing to mask, so it stays as written.
     """
     raw_name, equals, raw_value = chunk.partition("=")
     if not equals:
-        return chunk
-    if is_secret_name(unquote_plus(raw_name), sink=sink):
+        return _redacted_unpaired(chunk, sink=sink, depth=depth)
+    if is_secret_name(_decoded(raw_name, plus=True, passes=depth), sink=sink):
         return f"{raw_name}={_REDACTED}"
-    if _carries_a_nested_secret_pair(raw_value, sink=sink):
-        return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink)}"
+    nested = _masked_nested(raw_name, raw_value, sink=sink, depth=depth)
+    if nested is not None:
+        return nested
     return chunk
 
 
-def _carries_a_nested_secret_pair(value: str, *, sink: NameSink) -> bool:
-    """Whether a decoded value holds a ``name=value`` pair whose name is secret.
+def _redacted_unpaired(chunk: str, *, sink: NameSink, depth: int) -> str:
+    """A chunk with no literal ``=``: masked only when bounded decoding reveals a pair."""
+    if not _carries_a_nested_secret_pair(chunk, sink=sink, depth=depth):
+        return chunk
+    return _redact_query(unquote_plus(chunk), sink=sink, depth=depth - 1)
+
+
+def _masked_nested(raw_name: str, raw_value: str, *, sink: NameSink, depth: int) -> str | None:
+    """The pair rewritten when its bounded-decoded value holds a secret pair, else None."""
+    if not _carries_a_nested_secret_pair(raw_value, sink=sink, depth=depth):
+        return None
+    return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink, depth=depth - 1)}"
+
+
+def _carries_a_nested_secret_pair(value: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> bool:
+    """Whether a bounded-decoded value holds a ``name=value`` pair whose name is secret.
 
     Punctuation alone is not a pair: a lone separator leaves a chunk with no ``=``, and a
     chunk with no ``=`` has no value to mask.
     """
-    return any(is_secret_name(name, sink=sink) for name in _nested_pair_names(unquote_plus(value)))
+    decoded = value
+    for _ in range(depth):
+        decoded = unquote_plus(decoded)
+        if any(is_secret_name(name, sink=sink) for name in _nested_pair_names(decoded)):
+            return True
+    return False
 
 
 def _nested_pair_names(decoded: str) -> list[str]:
     """The names of the pairs a decoded value holds, skipping empty and valueless chunks."""
     names: list[str] = []
-    for chunk in decoded.replace(";", "&").split("&"):
+    for chunk in decoded.replace(";", "&").replace("?", "&").replace("#", "&").split("&"):
         if chunk == "" or "=" not in chunk:
             continue
         names.append(chunk.partition("=")[0])
@@ -122,7 +155,7 @@ def redact_url(
         return "<unparseable-url>"
     masked_query = _redact_query(parts.query, sink=sink)
     netloc = _masked_netloc(parts.netloc)
-    path = f"/{_REDACTED}" if mask_path and parts.path.strip("/") else parts.path
+    path = _masked_path(parts.path, mask_path=mask_path, sink=sink)
     suffix = f"?{masked_query}" if masked_query else ""
     fragment = ""
     if keep_fragment and parts.fragment:
@@ -146,7 +179,7 @@ def _escaped(ch: str) -> str:
     return ch
 
 
-_PAIR_MARKERS = frozenset("?&#")  # a fragment's pairs are pairs too (`#token=x`)
+_PAIR_MARKERS = frozenset("?&#;")  # a fragment's pairs are pairs too (`#token=x`)
 
 #: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
 _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
@@ -154,7 +187,7 @@ _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
 
 def _ends_a_pair_value(char: str) -> bool:
     """True for a character that ends a pair's value rather than continuing it."""
-    if char.isspace() or char == ">" or char in "&#" or char in _PAIR_VALUE_TERMINATORS:
+    if char.isspace() or char == ">" or char in "&#;" or char in _PAIR_VALUE_TERMINATORS:
         return True
     return ord(char) < 32 or ord(char) == 127
 
@@ -164,8 +197,8 @@ def _ends_a_pair_name(char: str) -> bool:
     return char == "=" or char in _PAIR_MARKERS or char.isspace()
 
 
-def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
-    """``text`` with every ``?``/``&``/``#``-delimited secret-named pair's value masked.
+def _mask_pairs_in_text(text: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> str:
+    """``text`` with every ``?``/``&``/``#``/``;``-delimited secret-named pair's value masked.
 
     One linear scan (no backtracking regex, #1414); the leading ``&`` makes a
     fragment's first pair look delimited, so text and fragments share it.
@@ -191,12 +224,30 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
         value_end = scan + 1
         while value_end < length and not _ends_a_pair_value(text[value_end]):
             value_end += 1
-        if is_secret_name(unquote(name), sink=sink):
+        if is_secret_name(_decoded(name, plus=False, passes=depth), sink=sink):
             pieces.append(f"{marker}{name}={_REDACTED}")
         else:
-            pieces.append(text[pos:value_end])
+            raw_value = text[scan + 1 : value_end]
+            nested = _masked_nested(f"{marker}{name}", raw_value, sink=sink, depth=depth)
+            pieces.append(nested if nested is not None else text[pos:value_end])
         pos = value_end
     return "".join(pieces)
+
+
+def _masked_path(path: str, *, mask_path: bool, sink: NameSink) -> str:
+    """The path with matrix-secret pairs masked; an encoded secret masks it whole.
+
+    The bounded decode only decides whether the path needs the fail-closed whole mask.
+    """
+    if mask_path and path.strip("/"):
+        return f"/{_REDACTED}"
+    masked = _mask_pairs_in_text(path, sink=sink)
+    if masked != path:
+        return masked
+    decoded = _decoded(path, plus=False)
+    if decoded != path and _mask_pairs_in_text(decoded, sink=sink) != decoded:
+        return f"/{_REDACTED}"
+    return path
 
 
 _URL_TERMINATORS = frozenset("\"'<|`{}\\^")  # never part of a URL, so they end a span

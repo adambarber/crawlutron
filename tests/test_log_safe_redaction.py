@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import mask_urls_for_display, redact_url, redact_urls_in_text
 from tests._assertions import one_search_result
 
 
@@ -95,3 +95,46 @@ def test_marker_run_output_is_identical_at_every_size(size: int):
     out = redact_urls_in_text(payload)
     assert out == payload
     assert out.count("[REDACTED]") == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("see https://e.test/p;token=abc ok", "see https://e.test/p;token=[REDACTED] ok"),
+        ("see https://e.test/p;ke%2579=abc ok", "see https://e.test/p;ke%2579=[REDACTED] ok"),
+        ("job?%2574oken=abc", "job?%2574oken=[REDACTED]"),
+        ("job?ke%2579=abc", "job?ke%2579=[REDACTED]"),
+        ("free ;token=abc ok", "free ;token=[REDACTED] ok"),
+    ],
+)
+def test_a_matrix_or_double_encoded_name_pair_is_masked_in_log_text(text, expected):
+    """Kills mutants: no ``;`` marker in text, no second name decode, and no path masking."""
+    assert redact_urls_in_text(text) == expected
+
+
+def test_a_nested_secret_inside_a_plain_text_pair_value_is_masked():
+    """Kills mutant: scanning a free-text pair's name but never its encoded value."""
+    redacted = redact_urls_in_text("job?q=%3Ftoken%3Dabc")
+    assert redacted == "job?q=?token=[REDACTED]"
+    assert redact_urls_in_text("job?q=%253Ftoken%253Dabc") == "job?q=?token=[REDACTED]"
+    assert redact_urls_in_text("job?q=a%3D1%23token%3Dabc") == "job?q=a=1#token=[REDACTED]"
+
+
+def test_ordinary_semicolon_prose_and_double_encoded_non_secret_stay_byte_identical():
+    """Quiet rows: kills over-masking of ordinary semicolons and a non-secret nested value."""
+    assert redact_urls_in_text(";mode=grid;page=2") == ";mode=grid;page=2"
+    url = "https://e.test/p?q=%253Ffoo%253Dbar"
+    assert redact_url(url) == url
+    assert redact_urls_in_text(url) == url
+
+
+def test_caller_visible_path_matrix_and_free_query_secret_are_masked():
+    """Kills mutant: caller-visible sink skipping the path scan or a bare ``?token`` name."""
+    assert mask_urls_for_display("https://e.test/p;token=abc") == "https://e.test/p;token=[REDACTED]"
+    assert mask_urls_for_display("?token=abc") == "?token=[REDACTED]"
+
+
+def test_an_unparseable_url_masks_a_semicolon_matrix_pair_in_its_remainder():
+    """Kills mutant: an unparseable fallback that scans the query but not a matrix path."""
+    assert redact_url("https://[bad/p;token=abc") == "https://[bad/p;token=[REDACTED]"
+    assert redact_url("https://[bad/p;token=abc", mask_path=True) == "https://[bad/[REDACTED]"

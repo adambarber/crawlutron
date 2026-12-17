@@ -129,6 +129,11 @@ def _pin_deployment_time(monkeypatch) -> None:
     monkeypatch.setattr("crawlutron.deployment.time.sleep", timeline.advance)
 
 
+def _pin_docker(monkeypatch) -> None:
+    """Make the docker binary appear present so run_up reaches the URL door."""
+    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *_args, **_kwargs: "/usr/bin/docker")
+
+
 def _up(run, args: list[str]) -> int:
     """Run ``crawl up`` with the scripted docker runner."""
     return run_up(args, run=run)
@@ -219,10 +224,23 @@ def test_run_up_curl_max_time_is_the_remaining_budget_not_the_default(monkeypatc
 
 def test_run_up_unbracketed_ipv6_refuses(monkeypatch, capsys):
     """An unbracketed IPv6 literal is a usage refusal naming a usable base URL."""
-    monkeypatch.setattr("crawlutron.deployment.shutil.which", lambda *_args, **_kwargs: "/usr/bin/docker")
+    _pin_docker(monkeypatch)
     code = run_up(["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://::1:8765"])
     assert code == EXIT_USAGE
     assert "malformed base URL" in capsys.readouterr().err
+
+
+def test_run_up_malformed_base_url_masks_query_secret_and_userinfo(monkeypatch, capsys):
+    """Mutant killed: a malformed base URL error leaking its query secret and userinfo."""
+    _pin_docker(monkeypatch)
+    code = run_up(
+        ["--image", "img", "--tag", "1.2.3", "--yes", "--base-url", "http://u:pw@127.0.0.1:bad/?token=abc"]
+    )
+    assert code == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "malformed base URL" in stderr, stderr
+    assert "pw" not in stderr and "abc" not in stderr, stderr
+    assert "?token=[REDACTED]" in stderr, stderr
 
 
 def test_run_up_publishes_the_container_on_an_any_address_bind():
