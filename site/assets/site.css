@@ -1,0 +1,356 @@
+/* crawlutron site stylesheet: one token set, dark default, iOS 15 floor. */
+:root {
+  --field: #1B1D1C;
+  --surface: #242826;
+  --rule: #3B403D;
+  --ink: #E9E3D7;
+  --ink-muted: #ABA69B;
+  --patina: #86BFAE;
+  --amber: #E3AC5A;
+  --hazard: #E08A7A;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --gutter: 1rem;
+  --measure: 68ch;
+}
+
+:root[data-theme="light"] {
+  --field: #F3EFE5;
+  --surface: #E8E2D3;
+  --rule: #C4BDA9;
+  --ink: #22241E;
+  --ink-muted: #56584E;
+  --patina: #1C6350;
+  --amber: #7F4C0C;
+  --hazard: #8E2F22;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--field);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--field);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--patina);
+  text-underline-offset: 0.15em;
+  transition: color 120ms linear;
+}
+
+a:active {
+  color: var(--amber);
+}
+
+:focus {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+:focus-visible {
+  outline-width: 3px;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--gutter);
+  top: -5rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  background: var(--field);
+  color: var(--ink);
+  border: 1px solid var(--ink-muted);
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: var(--gutter);
+}
+
+.masthead {
+  padding: 1rem var(--gutter) 0.75rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.label {
+  margin: 0 0 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.wordmark {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wordmark a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.annotation {
+  margin: 0.25rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.layout {
+  padding: 1rem var(--gutter) 2rem;
+}
+
+.site-nav {
+  margin-bottom: 1.5rem;
+}
+
+.nav-section {
+  margin: 0 0 1rem;
+}
+
+.nav-section h2 {
+  margin: 0 0 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--rule);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.site-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.site-nav li {
+  border-top: 1px solid var(--rule);
+}
+
+.site-nav a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  border-left: 2px solid transparent;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.site-nav a[aria-current="page"] {
+  border-left-color: var(--patina);
+  font-weight: 600;
+}
+
+article {
+  max-width: var(--measure);
+}
+
+.page-head {
+  margin-bottom: 1.5rem;
+}
+
+.page-head h1 {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.summary {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  overflow-wrap: break-word;
+}
+
+h2 {
+  margin: 2rem 0 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--rule);
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+h3 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.0625rem;
+}
+
+p,
+ul,
+ol {
+  margin: 0 0 1rem;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+code {
+  font-size: 0.875rem;
+}
+
+pre {
+  margin: 0 0 1rem;
+  padding: 0.75rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+}
+
+table {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 0 1rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.provenance {
+  max-width: var(--measure);
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+}
+
+.provenance .annotation {
+  margin: 0 0 0.75rem;
+}
+
+button {
+  min-height: 44px;
+  padding: 0 0.9rem;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 120ms linear, color 120ms linear;
+}
+
+button:active {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+@media (max-width: 40rem) {
+  table,
+  tbody,
+  tr,
+  td {
+    display: block;
+    width: 100%;
+  }
+
+  thead {
+    position: absolute;
+    left: -9999px;
+    top: auto;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  tr {
+    border-top: 1px solid var(--rule);
+    padding: 0.5rem 0;
+  }
+
+  td {
+    border: 0;
+    padding: 0.2rem 0;
+  }
+
+  td::before {
+    content: attr(data-label) ": ";
+    color: var(--ink-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+}
+
+@media (min-width: 64rem) {
+  .layout {
+    display: grid;
+    grid-template-columns: 16rem minmax(0, var(--measure));
+    gap: 2rem;
+    align-items: start;
+    max-width: 96rem;
+    margin: 0 auto;
+    padding: 2rem 1.5rem;
+  }
+
+  .site-nav {
+    margin-bottom: 0;
+    padding-right: 1rem;
+    border-right: 1px solid var(--rule);
+  }
+}

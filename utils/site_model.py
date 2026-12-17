@@ -57,6 +57,10 @@ class HarnessMapRefusal(SiteRefusal):
     """A harness map the renderer cannot derive from the tree."""
 
 
+class RenderRefusal(SiteRefusal):
+    """A site page or asset the renderer refuses to emit."""
+
+
 @dataclass(frozen=True)
 class Prose:
     """One authored block, published verbatim, in the model's order."""
