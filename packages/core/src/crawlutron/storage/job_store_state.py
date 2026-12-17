@@ -301,7 +301,7 @@ def _job_row_params(job: CrawlJobState) -> tuple[object, ...]:
         job.job_id,
         job.kind.value,
         job.root_url,
-        _json(_stored_policy(job.policy)),
+        _json(_stored_policy(job.policy, job.tier)),
         job.status.value,
         job.created_at,
         job.updated_at,

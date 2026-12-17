@@ -251,12 +251,20 @@ def test_the_closure_covers_every_settings_field_and_every_policy_tier_field() -
     """Each PolicyTier field resolves through the roster to a file-expressible settings field."""
     roster = accepted_key_roster()
     by_field = {item.field: item for item in roster}
-    tier_names = set(PolicyTier.__dataclass_fields__)
-    assert tier_names == {"timeout_seconds", "max_retries", "respect_robots"}
+    accepted = accepted_field_names()
+    settings_fields = {item.name for item in fields(CrawlerSettings)}
+    declared_tier_fields = set(PolicyTier.__dataclass_fields__)
+    tier_names = {
+        name.removeprefix("default_")
+        for name in by_field
+        if name in declared_tier_fields or name.removeprefix("default_") in declared_tier_fields
+    }
+    assert tier_names == declared_tier_fields
     for tier_name in tier_names:
-        settings_field = tier_name if tier_name in accepted_field_names() else f"default_{tier_name}"
-        assert settings_field in accepted_field_names()
+        settings_field = tier_name if tier_name in accepted else f"default_{tier_name}"
+        assert settings_field in accepted
         assert settings_field in by_field
+        assert settings_field in settings_fields
         assert by_field[settings_field].env_name == f"CRAWLUTRON_{settings_field.upper()}"
 
 

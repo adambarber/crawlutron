@@ -8,12 +8,20 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-from crawlutron.admission.policy import PolicyTier, validate_wire_policy
+from crawlutron.admission.payload_helpers import payload_policy
+from crawlutron.admission.policy import PolicyTier, read_policy, validate_wire_policy
 from crawlutron.config.env import get_env_text
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.config.settings_cache import SettingsStore, get_cached_settings
+from crawlutron.models.crawl_policy import CrawlPolicy
+from crawlutron.models.crawl_request import CrawlRequest
+from crawlutron.models.job_create_request import JobCreateRequest
+from crawlutron.service.job_frontier import job_engine_payload
+from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
 from crawlutron_service import __main__ as service_main
 from safe_url.host_policy import HostPolicy, host_policy_reason
+from tests._policy_factories import canonical
+from tests._policy_factories import job_store as make_job_store
 from tests._policy_file_cases import VALID_POLICY, write_policy
 
 
@@ -36,6 +44,12 @@ def _file_tier(monkeypatch, tmp_path) -> PolicyTier:
     _use_policy(monkeypatch, tmp_path)
     monkeypatch.delenv("CRAWLUTRON_RESPECT_ROBOTS", raising=False)
     return PolicyTier.from_settings(SettingsStore().get())
+
+
+def _assert_file_tier_limits(policy: CrawlPolicy) -> None:
+    assert policy.limits.timeout_seconds == 12
+    assert policy.limits.max_retries == 2
+    assert policy.limits.respect_robots is False
 
 
 def _capture_uvicorn(monkeypatch) -> dict[str, object]:
@@ -199,6 +213,77 @@ def test_a_file_respect_robots_equal_to_env_is_quiet(monkeypatch, tmp_path, capl
     settings = _get_logged(caplog)
     assert settings.respect_robots is True
     assert _overrides(caplog) == []
+
+
+def test_file_robots_respect_false_overrides_env_true_with_one_log_line(
+    monkeypatch, tmp_path, caplog
+) -> None:
+    """P3: the file's robots.respect=false wins over env true and names env exactly once."""
+    _use_policy(monkeypatch, tmp_path)
+    monkeypatch.setenv("CRAWLUTRON_RESPECT_ROBOTS", "true")
+    monkeypatch.delenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("CRAWLUTRON_DEFAULT_MAX_RETRIES", raising=False)
+    settings = _get_logged(caplog)
+    assert settings.respect_robots is False
+    lines = _overrides(caplog)
+    assert len(lines) == 1, lines
+    assert "CRAWLUTRON_RESPECT_ROBOTS" in lines[0]
+    assert "policy.toml" in lines[0]
+
+
+def test_the_crawl_door_applies_the_file_tier_to_omitted_wire_limits(monkeypatch, tmp_path) -> None:
+    """P0 door: model materialization must not shadow the file tier at /v1/crawl."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    request = CrawlRequest.model_validate({"url": "https://example.com/"})
+    policy = payload_policy(request, tier)
+    _assert_file_tier_limits(policy)
+
+
+def test_the_crawl_door_keeps_stated_wire_limits_over_the_file_tier(monkeypatch, tmp_path) -> None:
+    """QUIET: caller-stated wire limits survive payload_policy over the file tier."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    request = CrawlRequest.model_validate(
+        {
+            "url": "https://example.com/",
+            "policy": {"limits": {"timeout_seconds": 7, "max_retries": 1, "respect_robots": True}},
+        }
+    )
+    policy = payload_policy(request, tier)
+    assert policy.limits.timeout_seconds == 7
+    assert policy.limits.max_retries == 1
+    assert policy.limits.respect_robots is True
+
+
+def test_the_jobs_door_applies_the_file_tier_to_an_omitted_policy(monkeypatch, tmp_path) -> None:
+    """P1 /v1/jobs: JobCreateRequest.policy is a model; its omitted limits take the file tier."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    payload = JobCreateRequest.model_validate({"root_url": "https://example.com/"})
+    policy = read_policy(payload.policy, tier)
+    _assert_file_tier_limits(policy)
+
+
+def test_a_stored_job_policy_reads_the_file_tier(monkeypatch, tmp_path) -> None:
+    """P1 stored row: the write edge resolves omitted limits so the read edge sees the tier."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    store = make_job_store(tmp_path / "jobs.db", tier=tier)
+    payload = JobCreateRequest.model_validate({"root_url": "https://example.com/"})
+    job = store.create("https://example.com/", payload.policy)
+    loaded = store.load(job.job_id)
+    try:
+        assert loaded is not None
+        _assert_file_tier_limits(loaded.policy)
+    finally:
+        store.close()
+
+
+def test_resuming_a_job_applies_the_file_tier(monkeypatch, tmp_path) -> None:
+    """P1 resume: job_engine_payload resolves a model policy's omitted limits from the tier."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    payload = JobCreateRequest.model_validate({"root_url": "https://example.com/"})
+    job = CrawlJobState(job_id="resume-1", policy=payload.policy, tier=tier)
+    batch = [FrontierEntry(url=canonical("https://example.com/"), depth=0)]
+    resumed = job_engine_payload(job, batch)
+    _assert_file_tier_limits(resumed.policy)
 
 
 def test_an_unknown_env_var_does_not_break_file_loading(monkeypatch, tmp_path) -> None:

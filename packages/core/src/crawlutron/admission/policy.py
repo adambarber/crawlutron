@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, NamedTuple
 
 from pydantic import ValidationError
 
@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 __all__ = [
     "DEFAULT_MAX_PAGES",
     "DiscoveryFlags",
-    "PolicyApplied",
     "PolicyLike",
     "PolicyTier",
     "discovery_flags",
@@ -68,14 +67,6 @@ def discovery_flags(policy: CrawlPolicy) -> DiscoveryFlags:
     return DiscoveryFlags(discovery.robots, discovery.sitemaps, discovery.feeds)
 
 
-class PolicyApplied(TypedDict):
-    """The tier as a record: the limit fields a deployment may supply."""
-
-    timeout_seconds: int
-    max_retries: int
-    respect_robots: bool
-
-
 @dataclass(frozen=True, slots=True)
 class PolicyTier:
     """A deployment's answer for limit fields a caller may omit, resolved once so an
@@ -112,12 +103,16 @@ class PolicyTier:
             respect_robots=bool(settings.respect_robots),
         )
 
-    def applied(self) -> PolicyApplied:
-        return PolicyApplied(
-            timeout_seconds=self.timeout_seconds,
-            max_retries=self.max_retries,
-            respect_robots=self.respect_robots,
-        )
+
+def _stated_policy(model: CrawlPolicy, *, drop_unset: frozenset[str]) -> dict[str, JsonValue]:
+    """The model's values with the named limits kept only where the caller stated them:
+    a validated model materializes defaults, and ``limits.model_fields_set`` is the
+    one record of omission, so a tier fills them without overwriting a stated value.
+    """
+    dumped = model.model_dump()
+    stated = model.limits.model_fields_set
+    limits = {key: value for key, value in dumped["limits"].items() if key not in drop_unset or key in stated}
+    return {**dumped, "limits": limits}
 
 
 def _with_omitted_defaults(raw: dict[str, JsonValue], tier: PolicyTier | None) -> dict[str, JsonValue]:
@@ -272,14 +267,15 @@ def read_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> Crawl
     secret. Repair is field-scoped; rejected bounds drop, a refused scope is carried.
     """
     resolved = _policy_input(raw)
+    if isinstance(resolved, CrawlPolicy):
+        if tier is None:
+            return resolved
+        resolved = _stated_policy(resolved, drop_unset=frozenset(PolicyTier.__dataclass_fields__))
     if isinstance(resolved, dict):
         _refuse_redacted_credentials(resolved)
-    if not isinstance(resolved, dict):
-        if resolved is None:
-            # Nothing supplied is the empty policy's answer, not the model's raw 0.
-            resolved = {}
-        else:
-            return resolved
+    elif resolved is None:
+        # Nothing supplied is the empty policy's answer, not the model's raw 0.
+        resolved = {}
     candidate = _with_omitted_defaults(resolved, tier)
     candidate, carried_scope = _detach_refused_scope(candidate)
     policy = CrawlPolicy.model_validate({"limits": {"max_pages": DEFAULT_MAX_PAGES}})
@@ -306,23 +302,26 @@ def read_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> Crawl
     return policy.model_copy(update={"scope": carried_scope})
 
 
-def stored_policy(policy: PolicyLike | None) -> dict[str, JsonValue]:
-    """The write edge, mirroring :func:`read_policy` in the other direction.
-    A stored row keeps the model's own dump because ``CrawlJobState`` is JSON,
-    rather than a second spelling; nothing downstream of read_policy sees this shape.
+def stored_policy(policy: PolicyLike | None, tier: PolicyTier | None = None) -> dict[str, JsonValue]:
+    """The write edge, mirroring :func:`read_policy` in the other direction; a
+    stored row keeps the model's own dump because ``CrawlJobState`` is JSON,
+    and a row tier resolves omitted limits before the dump, never a default as stated.
     """
-    return read_policy(policy).model_dump()
+    return read_policy(policy, tier).model_dump()
 
 
 def validate_wire_policy(raw: PolicyLike | None, tier: PolicyTier | None = None) -> CrawlPolicy:
     """Validate a caller's policy, rejecting with the code the API contracts for.
     Every rule is the model's own: per-field codes derive from where the model
-    reports the error; an already-built model returns as-is, since re-validating one used to reject it.
+    reports the error; a model without a tier returns as-is, with one its omitted limits resolve.
     """
     resolved = _policy_input(raw)
-    if not isinstance(resolved, dict):
-        if resolved is not None:
+    if isinstance(resolved, CrawlPolicy):
+        if tier is None:
             return resolved
+        dropped = frozenset(PolicyTier.__dataclass_fields__) | {"max_pages"}
+        resolved = _stated_policy(resolved, drop_unset=dropped)
+    if not isinstance(resolved, dict):
         raise ValueError("invalid_policy") from None
     raw_limits = resolved.get("limits")
     if raw_limits is not None and not isinstance(raw_limits, Mapping):
