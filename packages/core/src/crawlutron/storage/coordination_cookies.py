@@ -161,13 +161,17 @@ class SharedCookieStore(CoordinationStore):
         self.rejected_reads[reason] += 1
         self.last_read_rejection = reason
 
+    def _corrupt(self, note: bool) -> dict[str, str]:
+        """Name one corrupt read when noted and yield no cookies."""
+        if note:
+            self._note_rejection(CORRUPT)
+        return {}
+
     def _decode_legacy(self, payload: str, *, note: bool = True) -> dict[str, str]:
         """A pre-encryption row: readable only before the seal, and only while a key can re-seal it."""
         parsed = _parse_cookie_map(payload)
         if parsed is None:
-            if note:
-                self._note_rejection(CORRUPT)
-            return {}
+            return self._corrupt(note)
         if self._sealed_out(note):
             return {}
         if note:
@@ -182,9 +186,7 @@ class SharedCookieStore(CoordinationStore):
         """
         raw: object = payload
         if not isinstance(raw, str):
-            if note:
-                self._note_rejection(CORRUPT)
-            return {}
+            return self._corrupt(note)
         text = raw.lstrip()
         if text.startswith("{"):
             return self._decode_legacy(text, note=note)
@@ -205,9 +207,7 @@ class SharedCookieStore(CoordinationStore):
             self._note_rejection(opened.reason)
         parsed = _parse_cookie_map(opened.value)
         if parsed is None:
-            if note:
-                self._note_rejection(CORRUPT)
-            return {}
+            return self._corrupt(note)
         return parsed
 
     def _pre_seal_contents(self, namespace: str, host: str, payload: str) -> dict[str, str] | None:
@@ -242,9 +242,7 @@ class SharedCookieStore(CoordinationStore):
         namespace, host, payload = row
         slot, slot_host = str(namespace), str(host)
         contents = self._pre_seal_contents(slot, slot_host, str(payload))
-        if contents is None:
-            return None
-        return (slot, slot_host, contents)
+        return None if contents is None else (slot, slot_host, contents)
 
     def _rewrite_pre_seal_slot(
         self, _conn: sqlite3.Connection, candidate: tuple[str, str, dict[str, str]]
