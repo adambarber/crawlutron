@@ -15,13 +15,18 @@ import pytest
 from fastapi import FastAPI
 
 from crawlutron.models.json_value import JsonValue
+from crawlutron_mcp.protocol import error_response
 from crawlutron_mcp.registry import TOOL_SPECS
 from crawlutron_mcp.transport import ServiceRefusal
+from crawlutron_mcp_app import server as app_server
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch
 from crawlutron_sdk.wire import Endpoint
 from tests._quota_harness import service_client
 from tests.mcp._tool_calls import META, issue_key, tool_call
+
+_SECRET_URL = "http://user:supersecret@evil.example.com/x?token=tok999"
+_MASKED_URL = "http://[REDACTED]@evil.example.com/x?token=[REDACTED]"
 
 
 class _ServedTransport:
@@ -58,6 +63,19 @@ def _error(response: dict[str, JsonValue] | None) -> dict[str, JsonValue]:
     error = response["error"]
     assert isinstance(error, dict), response
     return error
+
+
+def _error_data(response: dict[str, JsonValue] | None) -> tuple[dict[str, JsonValue], dict[str, JsonValue]]:
+    """The JSON-RPC error object and its object-valued data."""
+    error = _error(response)
+    data = error["data"]
+    assert isinstance(data, dict), error
+    return error, data
+
+
+def _error_payload(code: int, message: str, data: JsonValue = None) -> dict[str, JsonValue]:
+    """One service JSON-RPC error body, with data only when the service sent some."""
+    return error_response(None, code, message, data)
 
 
 @pytest.fixture
@@ -195,27 +213,31 @@ async def test_the_refusal_is_what_the_loop_renders() -> None:
 
 
 class _FixedApp:
-    """An ASGI stub answering one fixed status, JSON body and headers."""
+    """An ASGI stub answering one fixed status, raw body and headers."""
 
-    def __init__(self, status: int, payload: dict[str, JsonValue], headers: dict[str, str] | None = None):
+    def __init__(self, status: int, body: bytes, headers: dict[str, str]) -> None:
         self._status = status
-        self._payload = payload
-        self._headers = headers or {}
+        self._headers = headers
+        self._body = body
 
     async def __call__(self, scope, receive, send) -> None:
         raw_headers = [(b"content-type", b"application/json")]
         raw_headers += [(key.lower().encode(), value.encode()) for key, value in self._headers.items()]
         await send({"type": "http.response.start", "status": self._status, "headers": raw_headers})
-        await send({"type": "http.response.body", "body": json.dumps(self._payload).encode()})
+        await send({"type": "http.response.body", "body": self._body})
 
 
 async def _refuse_and_relay(
-    status: int, payload: dict[str, JsonValue], headers: dict[str, str] | None = None
+    status: int,
+    payload: dict[str, JsonValue] | None = None,
+    headers: dict[str, str] | None = None,
+    *,
+    raw_body: bytes | None = None,
 ) -> tuple[ServiceRefusal, dict[str, JsonValue]]:
     """Call and dispatch once against a fixed non-200 answer; return refusal and reply."""
-    wire = HttpServiceTransport(
-        Endpoint("http://service", transport=httpx.ASGITransport(app=_FixedApp(status, payload, headers)))
-    )
+    body = raw_body if raw_body is not None else json.dumps(payload or {}).encode()
+    app = _FixedApp(status, body, headers or {})
+    wire = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
     try:
         with pytest.raises(ServiceRefusal) as refusal:
             await wire.call_tool("admit", {"url": "https://example.com/"})
@@ -235,11 +257,7 @@ async def _refuse_and_relay(
 )
 async def test_a_non_200_jsonrpc_error_keeps_the_service_verdict(status, rpc_code, machine, message) -> None:
     """A non-200 JSON-RPC error keeps its code, remedy and Retry-After, not -32603."""
-    payload: dict[str, JsonValue] = {
-        "jsonrpc": "2.0",
-        "id": None,
-        "error": {"code": rpc_code, "message": message, "data": {"code": machine}},
-    }
+    payload = _error_payload(rpc_code, message, {"code": machine})
     headers = {"Retry-After": "60"} if status == 429 else {}
     refusal, relayed = await _refuse_and_relay(status, payload, headers)
     assert refusal.status == status
@@ -266,11 +284,7 @@ async def test_a_non_200_jsonrpc_error_keeps_the_service_verdict(status, rpc_cod
 
 async def test_a_non_200_protocol_error_is_re_emitted_not_laundered() -> None:
     """A 400 protocol error passes its code, message and caller id through untouched."""
-    payload: dict[str, JsonValue] = {
-        "jsonrpc": "2.0",
-        "id": None,
-        "error": {"code": -32600, "message": "Invalid Request"},
-    }
+    payload = _error_payload(-32600, "Invalid Request")
     refusal, relayed = await _refuse_and_relay(400, payload)
     assert refusal.rpc_code == -32600
     assert refusal.message == "Invalid Request"
@@ -279,6 +293,116 @@ async def test_a_non_200_protocol_error_is_re_emitted_not_laundered() -> None:
     assert error["code"] == -32600
     assert error["message"] == "Invalid Request"
     assert "data" not in error
+
+
+@pytest.mark.parametrize(
+    ("raw_body", "marker"),
+    [
+        (b"<html>bad gateway</html>", "bad gateway"),
+        (b"[1, 2, 3]", "not a JSON object"),
+    ],
+)
+async def test_a_non_json_or_non_object_non_200_body_is_answered_with_the_internal_refusal(
+    raw_body, marker
+) -> None:
+    """A 502 whose body cannot be decoded stays the plain -32603 naming the status."""
+    refusal, relayed = await _refuse_and_relay(502, raw_body=raw_body)
+    assert refusal.status is None
+    assert refusal.rpc_code is None
+    assert "POST /mcp tools/call answered 502" in str(refusal)
+    assert marker not in str(refusal)
+    error = _error(relayed)
+    assert error["code"] == -32603
+    assert "answered 502" in str(error["message"])
+    assert marker not in str(error["message"])
+
+
+async def test_a_429_without_error_data_still_carries_retry_after() -> None:
+    """A service error with no data still surfaces the Retry-After window and nothing else."""
+    payload = _error_payload(-31002, "Too many requests; retry later")
+    refusal, relayed = await _refuse_and_relay(429, payload, {"Retry-After": "60"})
+    assert refusal.data is None
+    error, data = _error_data(relayed)
+    assert error["code"] == -31002
+    assert data == {"retry_after": 60}
+
+
+async def test_a_429_with_a_date_retry_after_keeps_the_raw_header_text() -> None:
+    """A non-integer Retry-After (an HTTP date) travels raw in text, attribute and data."""
+    date = "Wed, 21 Oct 2026 07:28:00 GMT"
+    payload = _error_payload(-31002, "Too many requests; retry later", {"code": "throttled"})
+    refusal, relayed = await _refuse_and_relay(429, payload, {"Retry-After": date})
+    assert refusal.retry_after == date
+    assert date in str(refusal)
+    error, data = _error_data(relayed)
+    assert error["code"] == -31002
+    assert data["code"] == "throttled"
+    assert data["retry_after"] == date
+
+
+async def test_a_429_masks_credentials_in_its_message_data_and_retry_after() -> None:
+    """Userinfo and query tokens never survive a refusal's text, data or Retry-After."""
+    payload = _error_payload(
+        -31002,
+        f"Too many requests; see {_SECRET_URL}",
+        {"code": "throttled", "hint": _SECRET_URL, "nested": [_SECRET_URL, {"also": _SECRET_URL}]},
+    )
+    refusal, relayed = await _refuse_and_relay(429, payload, {"Retry-After": _SECRET_URL})
+    assert "supersecret" not in str(refusal)
+    assert "tok999" not in str(refusal)
+    assert refusal.retry_after == _MASKED_URL
+    assert isinstance(refusal.data, dict)
+    assert refusal.data["hint"] == _MASKED_URL
+    assert refusal.data["nested"] == [_MASKED_URL, {"also": _MASKED_URL}]
+    error, data = _error_data(relayed)
+    assert error["code"] == -31002
+    assert "supersecret" not in json.dumps(relayed)
+    assert "tok999" not in json.dumps(relayed)
+    assert data["hint"] == _MASKED_URL
+    assert data["retry_after"] == _MASKED_URL
+    assert data["nested"] == [_MASKED_URL, {"also": _MASKED_URL}]
+
+
+async def test_a_non_dict_error_data_survives_a_retry_after_header() -> None:
+    """A scalar service error.data is preserved by name beside retry_after, masked."""
+    payload = _error_payload(-31002, "Too many requests; retry later", f"quota exhausted; see {_SECRET_URL}")
+    refusal, relayed = await _refuse_and_relay(429, payload, {"Retry-After": "60"})
+    assert refusal.data == f"quota exhausted; see {_MASKED_URL}"
+    error, data = _error_data(relayed)
+    assert error["code"] == -31002
+    assert data["retry_after"] == 60
+    assert data["service_data"] == f"quota exhausted; see {_MASKED_URL}"
+    assert "supersecret" not in json.dumps(relayed)
+
+
+class _UnusedTransport:
+    """A transport a local method never calls."""
+
+    async def call_tool(self, name: str, arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        raise AssertionError("local method never reaches the transport")
+
+
+async def test_dispatch_refuses_a_non_object_envelope(monkeypatch) -> None:
+    """A shaper returning a non-object envelope raises TypeError, never relays it silently."""
+    monkeypatch.setattr(app_server, "result_response", lambda *_args, **_kwargs: ["not", "an", "object"])
+    body: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/list",
+        "params": {"_meta": META},
+    }
+    with pytest.raises(TypeError, match="envelope"):
+        await dispatch(body, _UnusedTransport())
+
+
+async def test_an_empty_service_error_message_is_relayed_empty() -> None:
+    """An empty service message is not replaced by the refusal's trailing summary text."""
+    payload = _error_payload(-31001, "", {"code": "invalid_api_key"})
+    refusal, relayed = await _refuse_and_relay(401, payload)
+    assert refusal.message == ""
+    error = _error(relayed)
+    assert error["code"] == -31001
+    assert error["message"] == ""
 
 
 def _mcp_router():

@@ -83,12 +83,15 @@ def _refusal_response(request_id: int | str, refusal: ServiceRefusal) -> dict[st
         return error_response(request_id, INTERNAL_ERROR, str(refusal))
     data: JsonValue = refusal.data
     if refusal.retry_after is not None:
-        data = (
-            {**data, "retry_after": refusal.retry_after}
-            if isinstance(data, dict)
-            else {"retry_after": refusal.retry_after}
-        )
-    return error_response(request_id, refusal.rpc_code, refusal.message or str(refusal), data=data)
+        if isinstance(data, dict):
+            data = {**data, "retry_after": refusal.retry_after}
+        elif data is None:
+            data = {"retry_after": refusal.retry_after}
+        else:
+            # A scalar data cannot carry an extra key without dropping it; preserve it by name.
+            data = {"retry_after": refusal.retry_after, "service_data": data}
+    message = refusal.message if refusal.message is not None else str(refusal)
+    return error_response(request_id, refusal.rpc_code, message, data=data)
 
 
 def _decode(line: str) -> dict[str, JsonValue] | None:
