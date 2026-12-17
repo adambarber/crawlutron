@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from pathlib import Path
+from typing import overload
 
 from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.runtime.metrics import MetricsStore
@@ -16,6 +17,44 @@ from crawlutron.storage.coordination_counters import CoordinationCounters
 from tests._clocks import await_until
 
 _KEY = "admin_auth_failures_total"
+
+
+class _ParkedWarmLookup(dict[tuple[str, str], str]):
+    """Parks a warm cache lookup after reading its entry, widening the gap between
+    the lookup and the add a bind can slip through."""
+
+    def __init__(self, values: dict[tuple[str, str], str]) -> None:
+        super().__init__(values)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    @overload
+    def get(self, key: tuple[str, str], default: None = None, /) -> str | None: ...
+
+    @overload
+    def get(self, key: tuple[str, str], default: str, /) -> str: ...
+
+    @overload
+    def get[T](self, key: tuple[str, str], default: T, /) -> str | T: ...
+
+    def get(self, key: tuple[str, str], default: object = None, /) -> object:
+        value = super().get(key, default)
+        if key[1] == "warm":
+            self.entered.set()
+            assert self.release.wait(timeout=5), "the parked warm lookup was never released"
+        return value
+
+
+class _SignallingBindMetrics(MetricsStore):
+    """A metrics store that signals when bind_counters is entered."""
+
+    def __init__(self, counters: CoordinationCounters) -> None:
+        super().__init__(counters=counters)
+        self.bind_called = threading.Event()
+
+    async def bind_counters(self, counters: CoordinationCounters) -> None:
+        self.bind_called.set()
+        await super().bind_counters(counters)
 
 
 class _ParkedAdd(CoordinationCounters):
@@ -145,3 +184,61 @@ async def test_a_reset_never_resurrects_an_increment_racing_it() -> None:
         incrementer.join(timeout=30)
         singleton._counters = previous_store
         singleton._local = previous_local
+
+
+async def test_warm_add_racing_bind_never_crosses_the_series_cap(tmp_path) -> None:
+    """A warm caller add is atomic with the bind's cache clear and store swap: the add
+    lands in the store it looked up against, so a replacement already holding the 256
+    caller series is never pushed to 257 (kills the unlocked warm lookup plus add)."""
+    old = CoordinationCounters(tmp_path / "old.db")
+    replacement = CoordinationCounters(tmp_path / "replacement.db")
+    store = _SignallingBindMetrics(old)
+    parked: _ParkedWarmLookup | None = None
+    warm_errors: list[BaseException] = []
+    errors: list[BaseException] = []
+    warm: threading.Thread | None = None
+    binder: threading.Thread | None = None
+
+    def observe_warm() -> None:
+        try:
+            asyncio.run(store.observe_crawl(caller_id="warm"))
+        except Exception as exc:  # the failure IS the result
+            warm_errors.append(exc)
+
+    try:
+        await replacement.a_add_many({f"caller:seed-{index}": 1.0 for index in range(256)})
+        await store.observe_crawl(caller_id="warm")  # warm entry on the old store
+        parked = _ParkedWarmLookup(store._known_series)
+        store._known_series = parked
+        warm = threading.Thread(target=observe_warm)
+        warm.start()
+        assert parked.entered.wait(timeout=5), "the warm lookup never parked"
+        binder = _bind_in_thread(store, replacement, errors)
+        binder.start()
+        # Fixed: the parked lookup holds the write lock, so this is already true. Unfixed:
+        # only the binder's own lock/publish satisfies it, after the bind landed.
+        await await_until(
+            lambda: store.bind_called.is_set() and (store.counters is replacement or store.write_lock_held()),
+            "the bind never reached its publish or blocked on the write lock",
+        )
+        parked.release.set()
+        _join(warm)
+        _join(binder)
+
+        assert not warm_errors, warm_errors
+        assert not errors, errors
+        counts = (await store.snapshot()).caller_counts
+        assert len(counts) == 256, (
+            f"the racing warm add pushed the replacement store past the cap: {len(counts)}"
+        )
+        assert await old.aget("caller:warm") == 2.0, (
+            "the racing warm add did not land on the store it looked up"
+        )
+    finally:
+        if parked is not None:
+            parked.release.set()
+        for thread in (warm, binder):
+            if thread is not None:
+                thread.join(timeout=30)
+        old.close()
+        replacement.close()

@@ -440,45 +440,50 @@ async def test_repeat_search_caller_skips_the_thread_hop(make_counters, monkeypa
     assert (await store.snapshot()).search_caller_counts == {"warm": 2.0}
 
 
-class _BlockingSourceMetrics(MetricsStore):
-    """A metrics store whose caller-series source read parks until released."""
-
-    def __init__(self, counters) -> None:
-        super().__init__(counters=counters)
-        self.source_entered = threading.Event()
-        self.source_release = threading.Event()
-
-    def _source(self) -> dict[str, float]:
-        self.source_entered.set()
-        assert self.source_release.wait(timeout=5), "the blocked source read was never released"
-        return super()._source()
-
-
-class _RecordingPending(CoordinationCounters):
-    """A counters store recording every counter name added to its pending batch."""
+class _ParkedStoreCounters(CoordinationCounters):
+    """Parks inside a snapshot while holding the store's DB lock, and records every
+    pending add after it lands (so a blocked add never shows up as recorded)."""
 
     def __init__(self, db_path: Path) -> None:
-        self.added: list[str] = []
         super().__init__(db_path)
+        self.added: list[str] = []
+        self.snapshot_entered = threading.Event()
+        self.snapshot_release = threading.Event()
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:
-        self.added.append(name)
         super().add_pending(name, delta)
+        self.added.append(name)
+
+    def snapshot(self) -> dict[str, float]:
+        with self._lock:
+            self.snapshot_entered.set()
+            assert self.snapshot_release.wait(timeout=5), "the parked snapshot was never released"
+            return super().snapshot()
 
 
-async def test_blocked_cold_source_read_does_not_stall_the_loop(make_counters) -> None:
-    """A cold _source() parked off the write lock leaves the loop's own _add free."""
-    counters = make_counters(_RecordingPending)
-    store = _BlockingSourceMetrics(counters)
-    registry = NamedRegistry("process:metrics", Count(1), Duration(0.25))
+async def test_blocked_store_snapshot_does_not_stall_the_loop(make_counters) -> None:
+    """A cold source read parked in a snapshot that holds the store's DB lock leaves
+    the loop's own pending add free (kills both holding _write_lock across _source()
+    and making the pending batch wait on the store's DB lock)."""
+    counters = make_counters(_ParkedStoreCounters)
+    store = MetricsStore(counters=counters)
+    registry = NamedRegistry("process:metrics", Count(2), Duration(0.25))
     async with TaskScope.process(registry=registry, grace=Grace(0.1)) as scope:
         cold = (await scope.spawn(lambda: store.observe_crawl(caller_id="cold"))).task
+        loop_add = None
         try:
-            await await_until(store.source_entered.is_set, "the cold source read never parked")
+            await await_until(counters.snapshot_entered.is_set, "the cold source read never parked")
             assert not store.write_lock_held(), "the cold _source() read holds the write lock"
-            store._add("loop_probe_total", 1.0)
-            assert "loop_probe_total" in counters.added, "the loop's _add waited behind the source read"
+            assert store.series_lock_held(), "the cold source read runs outside the series lock"
+            loop_add = (await scope.spawn(lambda: store.record_throttle())).task
+            await await_until(
+                lambda: "resource_throttle_batches_total" in counters.added,
+                "the loop's pending add waited behind the parked snapshot",
+            )
+            assert not counters.snapshot_release.is_set(), "the snapshot released before the add landed"
         finally:
-            store.source_release.set()
+            counters.snapshot_release.set()
+            if loop_add is not None:
+                await loop_add
             await cold
     assert (await store.snapshot()).caller_counts == {"cold": 1.0}

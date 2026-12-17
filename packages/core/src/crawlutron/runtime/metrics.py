@@ -40,7 +40,7 @@ class MetricsStore:
         #: One write lock serializes the local RMW and binding publish across threads.
         self._write_lock = threading.RLock()
         #: Serializes cold caller-series admission (source read + cap check + insert)
-        #: so the series cap stays exact without making the loop wait on a store read.
+        #: so the series cap stays exact; only off-loop admission takes it, never the loop.
         self._series_lock = threading.Lock()
         #: (prefix, caller_id) -> admitted series; __overflow__ fold decisions are remembered.
         self._known_series: dict[tuple[str, str], str] = {}
@@ -122,29 +122,41 @@ class MetricsStore:
         )
 
     def _try_record_warm_caller(self, prefix: str, caller_id: str) -> bool:
-        """Record an empty or warm caller tally inline; False means a cold miss."""
+        """Record an empty or warm caller tally inline; False means a cold miss.
+        The lookup and add share ``_write_lock`` so they are atomic with a bind's cache
+        clear and swap: a warm add lands in the store it looked up against."""
         if not caller_id:
             return True
-        series = self._known_series.get((prefix, caller_id))
-        if series is None:
-            return False
-        self._add(prefix + series, 1)
-        return True
+        with self._write_lock:
+            series = self._known_series.get((prefix, caller_id))
+            if series is None:
+                return False
+            self._add(prefix + series, 1)
+            return True
 
     def _record_caller_series(self, prefix: str, caller_id: str) -> None:
-        """Caller series under the cap: a warm entry is read inline; a miss reads
-        the store once under the series lock and remembers the fold-or-mint decision."""
+        """Caller series under the cap: warm inline, else read the store once under
+        the series lock and remember the fold-or-mint decision. The source read stays
+        outside the write lock; a bind or reset makes a stale generation retry."""
         if self._try_record_warm_caller(prefix, caller_id):
             return
         with self._series_lock:
-            series = self._known_series.get((prefix, caller_id))
-            if series is None:
-                series = self._caller_series(self._source(), prefix, caller_id)
-                #: only own-series admissions are remembered; __overflow__
-                #: resolutions are re-derived from the store so the dict stays capped.
-                if series != _OVERFLOW_SERIES:
-                    self._known_series[(prefix, caller_id)] = series
-            self._add(prefix + series, 1)
+            if self._try_record_warm_caller(prefix, caller_id):
+                return
+            while True:
+                with self._write_lock:
+                    generation = self._binding_generation
+                source = self._source()
+                with self._write_lock:
+                    if generation != self._binding_generation:
+                        continue
+                    series = self._caller_series(source, prefix, caller_id)
+                    #: only own-series admissions are remembered; __overflow__
+                    #: resolutions are re-derived from the store so the dict stays capped.
+                    if series != _OVERFLOW_SERIES:
+                        self._known_series[(prefix, caller_id)] = series
+                    self._add(prefix + series, 1)
+                    return
 
     async def _observe_caller(self, prefix: str, caller_id: str) -> None:
         """Record one caller tally: empty and warm ids stay on the loop; only a miss hops."""
@@ -171,6 +183,10 @@ class MetricsStore:
         if acquired:
             self._write_lock.release()
         return not acquired
+
+    def series_lock_held(self) -> bool:
+        """Test seam: whether a cold caller-series admission holds the series lock."""
+        return self._series_lock.locked()
 
     async def observe_crawl(
         self,
@@ -280,16 +296,15 @@ class MetricsStore:
 
         The swap is not a teardown: the displaced store's close belongs to its owner.
         """
-        with self._series_lock:
-            with self._write_lock:
-                previous = self._counters
-                if previous is None:
-                    carried = self._local
-                    self._local = {}
-                else:
-                    carried = {}
-                generation = self._publish_binding(counters)
-                self._known_series.clear()
+        with self._write_lock:
+            previous = self._counters
+            if previous is None:
+                carried = self._local
+                self._local = {}
+            else:
+                carried = {}
+            generation = self._publish_binding(counters)
+            self._known_series.clear()
         if previous is not None:
             try:
                 await previous.aflush()
@@ -311,8 +326,9 @@ class MetricsStore:
 
     def reset(self) -> None:
         """Zero every counter and gauge; clear the admitted-series cache."""
-        with self._series_lock, self._write_lock:
+        with self._write_lock:
             self._known_series.clear()
+            self._binding_generation += 1
         if self._counters is not None:
             try:
                 asyncio.get_running_loop()

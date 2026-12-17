@@ -41,7 +41,12 @@ def _write_deltas(conn: sqlite3.Connection, params: list[tuple[str, float]], own
         )
 
 
-def _persist_then_close(pending: dict[str, float], lock: threading.RLock, conn: sqlite3.Connection) -> None:
+def _persist_then_close(
+    pending: dict[str, float],
+    lock: threading.RLock,
+    pending_lock: threading.Lock,
+    conn: sqlite3.Connection,
+) -> None:
     """The GC-path teardown door: persist what the batch still holds, then close.
 
     A finalizer has no caller to retry, so the close is unconditional: a raise
@@ -49,9 +54,11 @@ def _persist_then_close(pending: dict[str, float], lock: threading.RLock, conn: 
     """
     try:
         with allow_on_loop():
-            if pending:
-                with lock:
-                    _write_deltas(conn, _finite_params(pending), "coordination_counters.finalize")
+            with lock:
+                with pending_lock:
+                    batch = dict(pending)
+                if batch:
+                    _write_deltas(conn, _finite_params(batch), "coordination_counters.finalize")
     finally:
         conn.close()
 
@@ -72,6 +79,9 @@ class CoordinationCounters(CoordinationStore):
         # Created before the base binds its GC door, which holds this very dict:
         # the batch must outlive the store for a finalizer to persist it.
         self._pending = {}
+        #: Guards the process-local pending batch only: add_pending never waits on
+        #: SQLite I/O, so the event loop's own increment stays off the store lock.
+        self._pending_lock = threading.Lock()
         super().__init__(db_path)
 
     def _bind_lifecycle(self) -> None:
@@ -81,7 +91,8 @@ class CoordinationCounters(CoordinationStore):
         store alive and the finalizer would never run.
         """
         self._lifecycle = bind_conn_lifecycle(
-            self, door=functools.partial(_persist_then_close, self._pending, self._lock)
+            self,
+            door=functools.partial(_persist_then_close, self._pending, self._lock, self._pending_lock),
         )
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:
@@ -89,23 +100,27 @@ class CoordinationCounters(CoordinationStore):
         value = float(delta)
         if not math.isfinite(value):
             raise ValueError(f"counter delta must be finite, got {delta!r}")
-        with self._lock:
+        with self._pending_lock:
             self._pending[name] = self._pending.get(name, 0.0) + value
 
     def flush(self) -> None:
-        """Commit the batch under ``_lock`` (swap, commit, restore), clearing the dict
-        in place: the GC door holds this object, and a pre-COMMIT failure is retryable.
-        """
+        """Commit the batch under ``_lock`` (swap, commit, restore), clearing the dict in
+        place: the GC door holds this object and a pre-COMMIT failure is retryable.
+        The swap is serialized with ``snapshot`` so a reader never sees neither state."""
         with self._lock:
-            if not self._pending:
-                return
-            batch = dict(self._pending)
-            self._pending.clear()
+            with self._pending_lock:
+                if not self._pending:
+                    return
+                batch = dict(self._pending)
+                self._pending.clear()
             try:
                 self.add_many(batch)
             except BaseException:
-                # Un-written: hand the batch back so the next close retries it.
-                self._pending.update(batch)
+                # Un-written: hand the batch back so the next close retries it; adds that
+                # landed during the failed commit are summed with it, never overwritten.
+                with self._pending_lock:
+                    for name, value in batch.items():
+                        self._pending[name] = self._pending.get(name, 0.0) + value
                 raise
 
     def _before_close(self) -> None:
@@ -151,7 +166,8 @@ class CoordinationCounters(CoordinationStore):
         with self._lock:
             with txn_read(self._conn, owner="coordination_counters.snapshot"):
                 rows = self._conn.execute("SELECT name, value FROM coordination_counters").fetchall()
-            pending = dict(self._pending)
+            with self._pending_lock:
+                pending = dict(self._pending)
         merged = {str(name): float(value) for name, value in rows}
         for name, value in pending.items():
             merged[name] = merged.get(name, 0.0) + value
@@ -159,13 +175,14 @@ class CoordinationCounters(CoordinationStore):
 
     def has_pending(self) -> bool:
         """Whether this process holds increments not yet flushed to the store."""
-        with self._lock:
+        with self._pending_lock:
             return bool(self._pending)
 
     def reset(self) -> None:
         """Drop every counter. Test isolation and operator reset."""
         with self._lock:
-            self._pending.clear()
+            with self._pending_lock:
+                self._pending.clear()
             with txn_write(self._conn, owner="coordination_counters.reset"):
                 self._conn.execute("DELETE FROM coordination_counters")
 
