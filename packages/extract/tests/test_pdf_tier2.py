@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
 from pdfminer.converter import PDFPageAggregator
 from pdfminer.pdfcolor import PDFColorSpace
 from pdfminer.pdfdevice import PDFTextSeq
 from pdfminer.pdfinterp import PDFGraphicState, PDFTextState
+from pdfminer.pdfpage import PDFPage
 
 import crawlutron_extract.pdf_pass as pdf_pass
 import crawlutron_extract.pdf_tables as pdf_tables
@@ -329,18 +331,20 @@ def test_pdf_tier2_never_opens_the_document_on_a_spent_deadline(monkeypatch):
     monkeypatch.setattr(pdf_pass, "_now", clock)
     opened: list[tuple[object, ...]] = []
 
-    def recording(*args: object, **kwargs: object) -> object:
+    def recording_open(*args: object, **kwargs: object) -> object:
         opened.append(args)
         return iter(())
 
-    monkeypatch.setattr(pdf_pass, "_page_layouts", recording, raising=False)
-    monkeypatch.setattr(pdf_pass, "_page_layouts", recording, raising=False)
-    _text, _quality, flags, _tables, _degraded, truncated = pdf_pass._tier2_extract(
-        _blank_pdf(1), ExtractLimits(deadline=state["now"] - 1.0)
-    )
+    monkeypatch.setattr(PDFPage, "get_pages", recording_open)
+    monkeypatch.setattr(pdf_pass, "extract_pages", recording_open, raising=False)
+    spent = ExtractLimits(deadline=state["now"] - 1.0)
+    _text, _quality, flags, _tables, _degraded, truncated = pdf_pass._tier2_extract(_blank_pdf(1), spent)
     assert opened == [], "the document was opened after its deadline was spent"
     assert "pdf_deadline_exceeded" in flags
     assert truncated is True
+    with pytest.raises(pdf_pass.DeadlineStop):
+        next(iter(pdf_pass._page_layouts(_blank_pdf(1), spent)))
+    assert opened == [], "the layout seam opened the document after its deadline was spent"
 
 
 def test_pdf_tier2_checks_the_deadline_per_operator_inside_one_page(monkeypatch):
