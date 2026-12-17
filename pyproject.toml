@@ -111,10 +111,10 @@ dev = [
     # pre-commit config/JSONC as YAML, and tests/_ci_contract.py parses the CI
     # workflow. It was previously only a transitive dependency of pre-commit.
     "pyyaml==6.0.4",
-    # The documentation site's renderer (markdown-it-py) is deliberately absent: the
-    # registry and generators here emit and validate markdown, and nothing parses it
-    # into HTML yet. Re-add the exact pin in the cohort that lands the renderer, so
-    # the dependency arrives with its first consumer rather than before it.
+    # The documentation site's renderer: markdown-it-py parses page bodies and its
+    # anchors plugin assigns deterministic heading ids; both are direct consumers now.
+    "markdown-it-py==4.2.0",
+    "mdit-py-plugins==0.7.0",
     # Stubs for the above. Two test modules import `yaml` and mypy cannot type a
     # library it has no stub for, so the import was reported as untyped --
     # which is not the same as untyped, and a reader of that report has to work
