@@ -285,6 +285,7 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
     assert raw.getvalue() == (
         b"usage: crawlutron <url> [options]\n"
         b"       crawlutron crawl <url> [options]\n"
+        b"       crawlutron admit <url> [--check-robots] [--key KEY] [--base-url URL]\n"
         b"       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
         b"       crawlutron service up --image IMAGE --tag TAG\n"
         b"       crawlutron mcp [--base-url URL] [--api-key KEY]\n"

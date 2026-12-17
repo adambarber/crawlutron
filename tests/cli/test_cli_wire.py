@@ -130,10 +130,15 @@ def test_the_client_exposes_no_dead_health_door():
 
 @pytest.mark.parametrize(
     ("method", "arguments"),
-    [("crawl", ({"url": DEFAULT_URL},)), ("result", ("r1",)), ("trace", ("r1",))],
+    [
+        ("crawl", ({"url": DEFAULT_URL},)),
+        ("admit", ({"url": DEFAULT_URL},)),
+        ("result", ("r1",)),
+        ("trace", ("r1",)),
+    ],
 )
 def test_every_cli_method_maps_a_transport_refusal(method, arguments):
-    """Each of the three live doors maps httpx's refusal onto the one SDK error type."""
+    """Each of the four live doors maps httpx's refusal onto the one SDK error type."""
     transport = httpx.MockTransport(_refusing_transport)
     with CrawlClient(
         base_url=SERVICE_BASE, api_key=None, timeout=5.0, client=httpx.Client(transport=transport)

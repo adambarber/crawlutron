@@ -63,6 +63,7 @@ CRAWL_PATH = _advertised_crawl_path()
 
 CONTRACT = ServiceContract(
     crawl_path=CRAWL_PATH,
+    admit_path=LINKS["admit"],
     result_template=RESULT_TEMPLATE,
     trace_template=TRACE_TEMPLATE,
 )

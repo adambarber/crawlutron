@@ -1494,9 +1494,8 @@ graph LR
     crawlutron_cli___main__ --> console
     crawlutron_cli___main__ --> deployment
     crawlutron_cli___main__ --> models_crawl_extraction_method
-    crawlutron_cli___main__ --> safety_json_safe
-    crawlutron_cli___main__ --> service_error_rendering
     crawlutron_cli___main__ --> crawlutron_mcp_app___main__
+    admit --> console
     body --> httpx
     crawlutron_cli_client --> body
     crawlutron_cli_client --> contract
@@ -1509,8 +1508,11 @@ graph LR
     contract --> safety_json_safe
     contract --> httpx
     dispatch --> console
+    output --> console
     output --> safety_json_safe
+    output --> service_error_rendering
     preflight --> console
+    preflight --> deployment
     preflight --> service_error_rendering
     preflight --> httpx
     crawlutron_extract --> _extract

@@ -15,6 +15,7 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
     package = os.path.dirname(crawlutron_cli.__file__)
     forbidden = (
         "crawlutron.admission",
+        "crawlutron.service.admit_endpoint",
         "safe_url.host_policy",
         "safe_url.normalized_url",
         "crawlutron.safety",

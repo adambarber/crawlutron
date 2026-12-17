@@ -98,9 +98,8 @@ SDK_KNOB_ROWS: dict[tuple[str, str], frozenset[str]] = {
     ("POST", "/v1/keys/{key_id}/rotate"): frozenset({"key_id"}),
 }
 
-#: The CLI forwards POST /v1/crawl only (audit-1: intentionally thin).
+#: The CLI forwards POST /v1/crawl and POST /v1/admit only (audit-1: intentionally thin).
 CLI_EXCLUDED_ROUTES: tuple[tuple[str, str], ...] = (
-    ("POST", "/v1/admit"),
     ("POST", "/v1/jobs"),
     ("POST", "/v1/jobs/{job_id}/control"),
     ("POST", "/v1/keys"),

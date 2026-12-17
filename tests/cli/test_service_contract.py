@@ -251,13 +251,16 @@ def test_a_retrieval_get_that_cannot_connect_is_a_transport_error():
 
 
 #: The one admitted endpoint table: the documented defaults for a pre-discovery service.
-_FALLBACK_ROUTES = frozenset({"/v1/crawl", "/v1/crawl/{request_id}", "/v1/crawl/{request_id}/trace"})
+_FALLBACK_ROUTES = frozenset(
+    {"/v1/crawl", "/v1/admit", "/v1/crawl/{request_id}", "/v1/crawl/{request_id}/trace"}
+)
 
 
 def test_the_fallback_contract_is_the_one_admitted_table():
     """The admitted literals are the fallback contract's, not a second hand-kept table."""
     assert {
         DEFAULT_CONTRACT.crawl_path,
+        DEFAULT_CONTRACT.admit_path,
         DEFAULT_CONTRACT.result_template,
         DEFAULT_CONTRACT.trace_template,
     } == _FALLBACK_ROUTES

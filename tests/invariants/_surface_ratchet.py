@@ -436,20 +436,26 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/content_pipeline.py": (10, 7),
     "packages/core/src/crawlutron/transport/http_client_pool.py": (1, 1),
     "packages/core/src/crawlutron/transport/strategy_request.py": (1, 0),
-    # Issue #710: crawl CLI facade. Counts derived by running the gate, not predicted;
-    # #1947 kept the sink code and error class private; #731 raises to (11, 3): run_mcp.
-    "apps/cli/src/crawlutron_cli/__main__.py": (11, 3),
+    # Issue #710: crawl CLI facade. Counts derived by running the gate, not
+    # predicted; #732 moves the exit table to exits.py and adds run_admit; #731 adds run_mcp.
+    "apps/cli/src/crawlutron_cli/__main__.py": (5, 3),
     # The dispatch rule: subcommand table and URL/usage deciders; host.tld shape stays private.
     # #2080 adds crawl_url; #2322 publishes url_advice so the CLI's top-level door imports a public name.
     "apps/cli/src/crawlutron_cli/dispatch.py": (6, 5),
+    # #732: the admit command door over the discovered admission link.
+    "apps/cli/src/crawlutron_cli/admit.py": (1, 1),
+    # #732: the CLI's documented exit-code table, one declaration for every door.
+    "apps/cli/src/crawlutron_cli/exits.py": (6, 0),
     # #2322: the local usage-door checks before dialing, one public helper each.
-    "apps/cli/src/crawlutron_cli/preflight.py": (4, 4),
+    # #732: add shared auth args, target resolve, and owned-client dial helpers.
+    "apps/cli/src/crawlutron_cli/preflight.py": (7, 7),
     # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
     # derived route value, the documented fallback, and prove_contract, its one door.
     "apps/cli/src/crawlutron_cli/contract.py": (6, 1),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
-    "apps/cli/src/crawlutron_cli/output.py": (1, 1),
+    # #732: report line, redaction, status echo, parse, and failure handling shared by CLI doors.
+    "apps/cli/src/crawlutron_cli/output.py": (6, 6),
     # #1543 Wave 2: service runtime contract and console script; #1925 RAISED to (8, 3):
     # resolve_workers; #2321 RAISED to (9, 4): resolve_port, the one legal-port rule.
     "apps/service/src/crawlutron_service/runtime.py": (9, 4),

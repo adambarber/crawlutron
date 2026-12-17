@@ -21,7 +21,7 @@ __all__ = [
 
 #: The top-level subcommands `crawlutron` answers to; ``crawl`` is the explicit
 #: spelling of the bare-URL convenience.
-SUBCOMMANDS = ("crawl", "up", "service", "mcp")
+SUBCOMMANDS = ("crawl", "admit", "up", "service", "mcp")
 
 #: Schemes a crawl URL may carry. Other schemes (ftp:, file:, javascript:) name
 #: other programs, so they refuse.

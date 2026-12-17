@@ -11,36 +11,52 @@ import sys
 import time
 
 from crawlutron.config.env_census import warn_unknown_env_names
-from crawlutron.console import SafeArgumentParser, masked_text, resolve_api_key, resolve_base_url
-from crawlutron.deployment import DEFAULT_BASE_URL, run_up
+from crawlutron.console import SafeArgumentParser
+from crawlutron.deployment import DEFAULT_BASE_URL as DEFAULT_BASE_URL
+from crawlutron.deployment import run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
-from crawlutron.safety.json_safe import ParseRefused, parse_stored_json
-from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
+from .admit import run_admit
 from .body import ServiceBody
 from .client import CrawlClient, CrawlClientError
 from .contract import ContractMismatch
 from .dispatch import crawl_url, looks_like_url, url_advice, usage_error
-from .output import _BufferlessSinkError, write_bytes
-from .preflight import async_door_payload, base_url_refusal, flag_refusal, unusable_accepted_report
+from .exits import (
+    _EXIT_INTERNAL,
+    EXIT_PARTIAL,
+    EXIT_PROTOCOL,
+    EXIT_SIGINT,
+    EXIT_SUCCESS,
+    EXIT_USAGE,
+)
+from .exits import (
+    EXIT_SERVER_OR_TRANSPORT as EXIT_SERVER_OR_TRANSPORT,
+)
+from .output import (
+    _BufferlessSinkError,
+    client_failure_exit,
+    echo_status,
+    parse_body,
+    redacted_line,
+    report_line,
+    write_bytes,
+)
+from .preflight import (
+    add_auth_args,
+    async_door_payload,
+    flag_refusal,
+    opened_client,
+    resolve_target,
+    unusable_accepted_report,
+)
 
 __all__ = ["main"]
 
 DEFAULT_POLL_INTERVAL = 1.0
-_DEFAULT_HTTP_TIMEOUT = 300.0
 DEFAULT_DEEP_CRAWL_BFS_DEPTH = 2
 
-EXIT_SUCCESS = 0
-EXIT_PARTIAL = 1
-EXIT_USAGE = 2
-EXIT_SERVER_OR_TRANSPORT = 3
-EXIT_SIGINT = 130
-EXIT_PROTOCOL = 4
 #: The service body cannot be echoed: the sink has no byte buffer (stdout is text-only).
 _EXIT_NO_BYTE_SINK = 5
-#: An unexpected failure inside the CLI, kept apart from EXIT_PARTIAL (1), which means
-#: the SERVICE reported partial results.
-_EXIT_INTERNAL = 70
 
 _OUTPUT_FORMATS = ("json", "jsonl", "ndjson", "markdown", "csv")
 _DEEP_CRAWL_MODES = ("none", "bfs")
@@ -51,6 +67,7 @@ _EXTRACTION_METHODS = tuple(member.value for member in CrawlExtractionMethod)
 _HELP = (
     "usage: crawlutron <url> [options]\n"
     "       crawlutron crawl <url> [options]\n"
+    "       crawlutron admit <url> [--check-robots] [--key KEY] [--base-url URL]\n"
     "       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
     "       crawlutron service up --image IMAGE --tag TAG\n"
     "       crawlutron mcp [--base-url URL] [--api-key KEY]\n"
@@ -63,17 +80,9 @@ _HELP = (
 )
 
 
-def _report(payload: bytes) -> None:
-    """Write one report line to stderr; a closed stream must not become a traceback."""
-    try:
-        write_bytes(sys.stderr, payload, diagnostic=True)
-    except (OSError, ValueError):
-        return
-
-
 def _print_help() -> None:
     """Print compact usage and the exit-code table to stderr."""
-    _report(_HELP.encode("utf-8"))
+    report_line(_HELP.encode("utf-8"))
 
 
 def _crawl_url_argument(token: str) -> str:
@@ -174,13 +183,7 @@ def _add_delta_args(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_auth_trace_exit_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--key", metavar="KEY", help="API key (env CRAWLUTRON_API_KEY).")
-    parser.add_argument(
-        "--base-url",
-        metavar="URL",
-        default=None,
-        help=f"Service base URL (env CRAWLUTRON_BASE_URL, default {DEFAULT_BASE_URL}).",
-    )
+    add_auth_args(parser)
     parser.add_argument("--trace", action="store_true", help="Also print the crawl trace.")
     parser.add_argument("--pretty", action="store_true", help="Pretty-print JSON output.")
     parser.add_argument(
@@ -244,53 +247,24 @@ def _build_payload(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _handle_status(code: int, response: ServiceBody) -> int:
-    """Convert a non-200 service response to an exit code, echoing its envelope.
-
-    Verbatim per #1947, except a URL span, whose credential never reaches the terminal."""
-    # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
-    echoed = response.body.decode("utf-8", errors="surrogateescape")
-    _report(mask_urls_for_display(masked_text(echoed)).encode("utf-8", errors="surrogateescape"))
-    if 400 <= code < 500:
-        return EXIT_USAGE
-    return EXIT_SERVER_OR_TRANSPORT
-
-
-def _redacted_text(message: str) -> str:
-    """One line's text with URL spans and authority userinfo masked."""
-    return redact_urls_in_text(masked_text(message))
-
-
-def _error_message(message: str) -> bytes:
-    """One stderr line's bytes for a client error, its URLs and userinfo redacted.
-
-    The message can name the service URL, which is operator input, so a
-    credential there must never reach the terminal.
-    """
-    return _redacted_text(message).encode("utf-8", errors="backslashreplace")
+    """Convert a non-200 service response to an exit code, echoing its envelope."""
+    return echo_status(code, response.body)
 
 
 def _internal_error(exc: Exception) -> bytes:
-    """One report line naming an unexpected failure, its URLs redacted, never a traceback.
-
-    The smuggling door flattens newlines and masks credentials, so a payload or
-    doorway echo in the text cannot forge a second line.
-    """
-    detail = _redacted_text(f"{type(exc).__name__}: {exc}")
-    return f"crawlutron: internal error: {detail}".encode("utf-8", errors="backslashreplace")
+    """One report line naming an unexpected failure, its URLs redacted, never a traceback."""
+    return redacted_line(f"crawlutron: internal error: {type(exc).__name__}: {exc}")
 
 
 def _report_bufferless_sink() -> int:
     """Report a text-only stdout as one line; a traceback would read as a crash."""
-    _report(b"crawlutron: cannot write service bytes: stdout has no byte buffer")
+    report_line(b"crawlutron: cannot write service bytes: stdout has no byte buffer")
     return _EXIT_NO_BYTE_SINK
 
 
 def _parsed_body(body: bytes) -> object | None:
     """The body's parsed JSON, or None when it does not parse; one parse per body."""
-    try:
-        return parse_stored_json(body.decode("utf-8-sig"))
-    except (UnicodeDecodeError, ParseRefused, ValueError):
-        return None
+    return parse_body(body)
 
 
 def _exit_code_from_body(data: object | None, exit_on: str) -> int:
@@ -390,53 +364,38 @@ def run_crawl(
 
     refusal = flag_refusal(args)
     if refusal is not None:
-        _report(f"crawlutron: {refusal}".encode("utf-8", errors="backslashreplace"))
+        report_line(f"crawlutron: {refusal}".encode("utf-8", errors="backslashreplace"))
         return EXIT_USAGE
-    api_key = resolve_api_key(args.key)
-    base_url = resolve_base_url(DEFAULT_BASE_URL, args.base_url)
-    base_refusal = base_url_refusal(base_url)
-    if base_refusal is not None:
-        _report(_error_message(base_refusal))
-        return EXIT_USAGE
+    target = resolve_target(args)
+    if isinstance(target, int):
+        return target
+    api_key, base_url = target
     payload = _build_payload(args)
-
-    owned: CrawlClient | None = None
     try:
-        if client is None:
-            owned = CrawlClient(base_url=base_url, api_key=api_key, timeout=_DEFAULT_HTTP_TIMEOUT)
-            client = owned
-        payload = async_door_payload(args, payload)
-        response = client.crawl(payload)
-        if args.wait and response.status_code == 202:
-            body = response.body
-            write_bytes(sys.stdout, body)
-            request_id = _request_id(_parsed_body(body))
-            if request_id is None:
-                _report(unusable_accepted_report(body))
-                return EXIT_PROTOCOL
-            return _wait_and_print(client, request_id, args)
-        if (args.async_mode or args.webhook) and response.status_code == 202:
-            write_bytes(sys.stdout, response.body)
-            return EXIT_SUCCESS
-        return _handle_sync(client, response, args)
+        with opened_client(client, base_url=base_url, api_key=api_key, factory=CrawlClient) as active:
+            payload = async_door_payload(args, payload)
+            response = active.crawl(payload)
+            if args.wait and response.status_code == 202:
+                body = response.body
+                write_bytes(sys.stdout, body)
+                request_id = _request_id(_parsed_body(body))
+                if request_id is None:
+                    report_line(unusable_accepted_report(body))
+                    return EXIT_PROTOCOL
+                return _wait_and_print(active, request_id, args)
+            if (args.async_mode or args.webhook) and response.status_code == 202:
+                write_bytes(sys.stdout, response.body)
+                return EXIT_SUCCESS
+            return _handle_sync(active, response, args)
     except _BufferlessSinkError:
         return _report_bufferless_sink()
-    except ContractMismatch as exc:
-        _report(_error_message(f"service contract mismatch: {exc}"))
-        return EXIT_PROTOCOL
-    except CrawlClientError as exc:
-        _report(_error_message(str(exc)))
-        return EXIT_SERVER_OR_TRANSPORT
-    except KeyboardInterrupt:
-        return EXIT_SIGINT
+    except (ContractMismatch, CrawlClientError, KeyboardInterrupt) as exc:
+        return client_failure_exit(exc)
     except Exception as exc:
         # The boundary reports one redacted line: an uncaught crash must never
         # borrow EXIT_PARTIAL, which means the service reported partial results.
-        _report(_internal_error(exc))
+        report_line(_internal_error(exc))
         return _EXIT_INTERNAL
-    finally:
-        if owned is not None:
-            owned.close()
 
 
 def _up(argv: list[str]) -> int:
@@ -475,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
         return _up(rest)
     if head == "mcp":
         return run_mcp(rest)
+    if head == "admit":
+        return run_admit(rest)
     if head == "crawl":
         return run_crawl(rest)
     if head.startswith("-") or looks_like_url(head):
@@ -483,9 +444,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_crawl(argv)
     advice = url_advice(head)
     if advice is not None:
-        _report(f"crawlutron: {advice}".encode())
+        report_line(f"crawlutron: {advice}".encode())
         return EXIT_USAGE
-    _report(usage_error(head).encode("utf-8"))
+    report_line(usage_error(head).encode("utf-8"))
     return EXIT_USAGE
 
 

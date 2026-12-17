@@ -3,11 +3,30 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import IO, Protocol
 
+from crawlutron.console import masked_text
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
+from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
 
-__all__ = ["write_bytes"]
+from .client import CrawlClientError
+from .contract import ContractMismatch
+from .exits import (
+    EXIT_PROTOCOL,
+    EXIT_SERVER_OR_TRANSPORT,
+    EXIT_SIGINT,
+    EXIT_USAGE,
+)
+
+__all__ = [
+    "client_failure_exit",
+    "echo_status",
+    "parse_body",
+    "redacted_line",
+    "report_line",
+    "write_bytes",
+]
 
 
 class _TextSink(Protocol):
@@ -93,3 +112,45 @@ def write_bytes(
         raise _BufferlessSinkError("the output stream has no byte buffer")
     stream.write(framed.decode("utf-8", "backslashreplace"))
     stream.flush()
+
+
+def report_line(payload: bytes) -> None:
+    """Write one diagnostic line to stderr; a closed stream must not become a traceback."""
+    try:
+        write_bytes(sys.stderr, payload, diagnostic=True)
+    except (OSError, ValueError):
+        return
+
+
+def redacted_line(message: str) -> bytes:
+    """One diagnostic line's bytes, with URL spans and authority userinfo masked."""
+    return redact_urls_in_text(masked_text(message)).encode("utf-8", errors="backslashreplace")
+
+
+def echo_status(status_code: int, body: bytes) -> int:
+    """Echo one non-200 service body masked to stderr; 4xx is usage, anything else transport."""
+    # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
+    echoed = body.decode("utf-8", errors="surrogateescape")
+    report_line(mask_urls_for_display(masked_text(echoed)).encode("utf-8", errors="surrogateescape"))
+    if 400 <= status_code < 500:
+        return EXIT_USAGE
+    return EXIT_SERVER_OR_TRANSPORT
+
+
+def parse_body(body: bytes) -> object | None:
+    """The body's parsed JSON value, or None when it does not parse."""
+    try:
+        return parse_stored_json(body.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ParseRefused, ValueError):
+        return None
+
+
+def client_failure_exit(exc: ContractMismatch | CrawlClientError | KeyboardInterrupt) -> int:
+    """Report one typed client-boundary failure redacted; return its documented exit code."""
+    if isinstance(exc, ContractMismatch):
+        report_line(redacted_line(f"service contract mismatch: {exc}"))
+        return EXIT_PROTOCOL
+    if isinstance(exc, CrawlClientError):
+        report_line(redacted_line(str(exc)))
+        return EXIT_SERVER_OR_TRANSPORT
+    return EXIT_SIGINT

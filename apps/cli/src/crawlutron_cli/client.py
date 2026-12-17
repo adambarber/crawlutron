@@ -85,6 +85,10 @@ class CrawlClient:
         """POST one crawl request to the service door its contract advertises."""
         return self._send("POST", self.prove_contract().crawl_path, payload)
 
+    def admit(self, payload: dict[str, object]) -> ServiceBody:
+        """POST one admit request to the service door its contract advertises."""
+        return self._send("POST", self.prove_contract().admit_path, payload)
+
     def result(self, request_id: str) -> ServiceBody:
         """Poll the stored result for ``request_id`` at the advertised door."""
         template = self.prove_contract().result_template

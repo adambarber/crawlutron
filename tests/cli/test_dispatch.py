@@ -69,7 +69,7 @@ def test_unknown_token_that_is_not_a_url_is_a_usage_error_without_dialing(monkey
     code, stderr, requests = _refused(["keys"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == [], "a non-URL token must never reach the service"
-    assert "valid commands: crawl, up, service, mcp" in stderr, stderr
+    assert "valid commands: crawl, admit, up, service, mcp" in stderr, stderr
 
 
 def test_scheme_url_routes_to_crawl(monkeypatch):
@@ -90,6 +90,14 @@ def test_up_is_a_subcommand_not_a_url(monkeypatch):
 def test_crawl_spelling_passes_only_the_rest(monkeypatch):
     """The explicit `crawlutron crawl <url>` spelling drops its own name."""
     assert _routed(["crawl", URL], monkeypatch, "run_crawl") == [[URL]]
+
+
+def test_admit_is_a_subcommand_that_passes_its_raw_url(monkeypatch):
+    """`crawlutron admit <url>` dispatches to the admit door with the URL verbatim."""
+    assert _routed(["admit", URL], monkeypatch, "run_admit") == [[URL]]
+    assert _routed(["admit", "ftp://example.com/file"], monkeypatch, "run_admit") == [
+        ["ftp://example.com/file"]
+    ]
 
 
 def test_service_up_reaches_the_deployment_door(monkeypatch):
@@ -125,7 +133,7 @@ def test_a_near_neighbor_of_mcp_names_mcp(monkeypatch, capsys):
     code, stderr, requests = _refused(["mc"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == []
-    assert "did you mean 'mcp'? valid commands: crawl, up, service, mcp" in stderr, stderr
+    assert "did you mean 'mcp'? valid commands: crawl, admit, up, service, mcp" in stderr, stderr
 
 
 def test_leading_flag_reaches_the_crawl_parser(monkeypatch, capsys):
