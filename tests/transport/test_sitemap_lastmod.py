@@ -2,11 +2,12 @@
 
 import asyncio
 
-from crawlutron.transport import fetch_helpers
+import pytest
+
 from crawlutron.transport.fetch_helpers import SITEMAP_CACHE, fetch_sitemap_urls
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.safe_regex import RegexTimeout
-from tests._assertions import install_to_thread_spy
+from tests._assertions import install_bounded_door_guard, install_to_thread_spy
 from tests._fetch_doubles import FetcherDouble, make_fetch
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
@@ -204,21 +205,9 @@ async def test_lastmod_empty_still_no_match():
     assert pairs == {("http://x.test/a", None)}
 
 
-def _refusing_bounded_door(monkeypatch):
-    """Replace fetch_helpers.match_bounded with a door that always refuses."""
-    calls = []
-
-    def refuse(*args, **kwargs):
-        calls.append((args, kwargs))
-        raise RegexTimeout("injected: static sitemap scan reached the bounded-regex door")
-
-    monkeypatch.setattr(fetch_helpers, "match_bounded", refuse, raising=False)
-    return calls
-
-
 async def test_large_sitemap_pairs_never_hit_the_bounded_regex_door(monkeypatch):
     """20,000 entries scan linearly even when the bounded door refuses every call."""
-    calls = _refusing_bounded_door(monkeypatch)
+    calls = install_bounded_door_guard(monkeypatch)
     entries = _entries(20_000)
     pairs = await _walk(entries, 30_000)
     expected = {(f"http://x.test/p{i}", f"2024-06-0{1 + i % 3}T00:00:00Z") for i in range(20_000)}
@@ -229,7 +218,7 @@ async def test_large_sitemap_pairs_never_hit_the_bounded_regex_door(monkeypatch)
 
 async def test_large_sitemapindex_scan_never_calls_the_bounded_regex_door(monkeypatch):
     """A large index body scans linearly without the bounded-regex door."""
-    calls = _refusing_bounded_door(monkeypatch)
+    calls = install_bounded_door_guard(monkeypatch)
     body = _sitemapindex(_entries(20_000))
     pairs = await _walk(body, 4)
     assert pairs == set()
@@ -257,6 +246,35 @@ async def test_linear_loc_scan_matches_regex_semantics_on_tricky_inputs():
         canonical("http://x.test/café").raw,
         canonical("http://x.test/nested").raw,
     }, pairs
+
+
+async def test_linear_scans_match_regex_casefold_and_whitespace_semantics():
+    """Long s folds in a tag as ``(?i)`` did; C0 separators are not ``\\s``."""
+    body = (
+        "<url><loc>http://x.test/a</loc><la\u017ftmod>2024-06-01</la\u017ftmod></url>"
+        "<url><loc>http://x.test/control\x1c</loc></url>"
+    )
+    pairs = await _walk(body, 10)
+    assert pairs == {("http://x.test/a", "2024-06-01")}, pairs
+
+
+def test_bounded_door_guard_bites_direct_and_aliased_calls(monkeypatch):
+    """The guard is not hollow: an alias and a direct call both raise."""
+    import types
+
+    import safe_url.safe_regex as safe_regex
+
+    probe = types.ModuleType("crawlutron._guard_probe")
+    pattern = safe_regex.compile_bounded("<loc>")
+    vars(probe)["door"] = safe_regex.match_bounded
+    calls = install_bounded_door_guard(monkeypatch, extra_modules=(probe,))
+    with pytest.raises(RegexTimeout):
+        vars(probe)["door"](pattern)
+    with pytest.raises(RegexTimeout):
+        safe_regex.match_bounded(pattern)
+    with pytest.raises(RegexTimeout):
+        safe_regex.compile_bounded("<loc>")
+    assert len(calls) == 3
 
 
 async def test_linear_lastmod_pairs_match_regex_semantics_on_tricky_inputs():

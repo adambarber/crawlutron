@@ -4,7 +4,9 @@ import asyncio
 import functools
 import inspect
 import json
+from collections.abc import Iterable
 from contextlib import contextmanager
+from types import ModuleType
 
 import pytest
 
@@ -187,6 +189,46 @@ async def poll_until(predicate, *, timeout: float = 10.0, interval: float = 0.1,
     if not ok:
         pytest.fail(message or f"poll_until timed out after {timeout}s")
     return True
+
+
+#: Modules that scan a sitemap or admit its locs: the bounded door must stay unreachable here.
+_SITEMAP_PATH_MODULES = (
+    "crawlutron.transport.fetch_helpers",
+    "crawlutron_extract.sitemap",
+    "safe_url.sitemap_tags",
+    "safe_url.normalized_url",
+)
+
+
+def install_bounded_door_guard(
+    monkeypatch, *, extra_modules: Iterable[ModuleType] = ()
+) -> list[tuple[tuple[object, ...], dict[str, object]]]:
+    """Replace every bounded-regex door entry and sitemap-path alias with a raiser."""
+    import sys
+
+    from safe_url import safe_regex
+
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        calls.append((args, kwargs))
+        raise safe_regex.RegexTimeout("injected: static sitemap scan reached the bounded-regex door")
+
+    original_ids = {id(safe_regex.match_bounded), id(safe_regex.compile_bounded)}
+    modules: list[ModuleType] = [sys.modules[name] for name in _SITEMAP_PATH_MODULES if name in sys.modules]
+    modules.extend(extra_modules)
+    aliases: list[tuple[ModuleType, str]] = []
+    for module in modules:
+        for attribute, value in list(vars(module).items()):
+            if id(value) in original_ids or (
+                attribute in {"match_bounded", "compile_bounded"} and callable(value)
+            ):
+                aliases.append((module, attribute))
+    for module, attribute in aliases:
+        monkeypatch.setattr(module, attribute, refuse, raising=False)
+    monkeypatch.setattr(safe_regex, "match_bounded", refuse)
+    monkeypatch.setattr(safe_regex, "compile_bounded", refuse)
+    return calls
 
 
 def install_to_thread_spy(monkeypatch):

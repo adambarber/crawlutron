@@ -1304,6 +1304,7 @@ graph LR
     transport_fetch_helpers --> task_scope
     transport_fetch_helpers --> host_policy
     transport_fetch_helpers --> normalized_url
+    transport_fetch_helpers --> sitemap_tags
     transport_fetch_policy --> admission_policy
     transport_fetch_policy --> models_crawl_diagnostics
     transport_fetch_policy --> models_crawl_policy
@@ -1651,8 +1652,7 @@ graph LR
     selection --> xpath_select
     sitemap --> _html_common
     sitemap --> limits
-    sitemap --> text_format
-    sitemap --> safe_regex
+    sitemap --> sitemap_tags
     text_format --> json_door
     text_format --> limits
     text_format --> lxml
@@ -2126,7 +2126,6 @@ graph LR
     normalized_url --> host_policy
     normalized_url --> port_policy
     normalized_url --> registrable_domain
-    normalized_url --> safe_regex
     normalized_url --> url_redaction
     registrable_domain --> address_class
     registrable_domain --> host_canonical

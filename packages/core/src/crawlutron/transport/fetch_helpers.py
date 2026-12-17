@@ -12,7 +12,7 @@ import functools
 import html
 import logging
 from bisect import bisect_right as _bisect_right
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from crawlutron.models.http_fetcher import HttpFetcher as HttpFetcher
@@ -33,6 +33,7 @@ from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+from safe_url.sitemap_tags import iter_lastmod_bodies, iter_loc_bodies
 
 logger = logging.getLogger(__name__)
 
@@ -117,58 +118,6 @@ SITEMAP_CACHE: BoundedTTLCache[SitemapCacheKey, tuple[list, str | None, str | No
 _COLLECT_OFFLOAD_MIN_BYTES = 262_144
 
 
-def _tag_at(text: str, tag: str, index: int) -> int:
-    """End offset of the case-insensitive ``tag`` at ``index``, or -1."""
-    end = index + len(tag)
-    return end if end <= len(text) and text[index:end].lower() == tag else -1
-
-
-def _find_tag(text: str, tag: str, start: int) -> int:
-    """Offset of the next case-insensitive ``tag`` at or after ``start``, or -1."""
-    index = text.find("<", start)
-    while index != -1:
-        if _tag_at(text, tag, index) != -1:
-            return index
-        index = text.find("<", index + 1)
-    return -1
-
-
-def _iter_loc_matches(text: str) -> Iterator[tuple[int, str]]:
-    """Linear scan for ``<loc>`` bodies with the retired regex's exact spans."""
-    pos = 0
-    length = len(text)
-    while (start := _find_tag(text, "<loc>", pos)) != -1:
-        index = start + len("<loc>")
-        while index < length and text[index].isspace():
-            index += 1
-        body_start = index
-        while index < length and text[index] != "<" and not text[index].isspace():
-            index += 1
-        body = text[body_start:index]
-        while index < length and text[index].isspace():
-            index += 1
-        end = _tag_at(text, "</loc>", index) if body else -1
-        if end == -1:
-            pos = start + 1
-            continue
-        yield start, body
-        pos = end
-
-
-def _iter_lastmod_matches(text: str) -> Iterator[tuple[int, str]]:
-    """Linear scan for ``<lastmod>`` bodies with the retired regex's exact spans."""
-    pos = 0
-    while (start := _find_tag(text, "<lastmod>", pos)) != -1:
-        body_start = start + len("<lastmod>")
-        body_end = text.find("<", body_start)
-        end = _tag_at(text, "</lastmod>", body_end) if body_end > body_start else -1
-        if end == -1:
-            pos = start + 1
-            continue
-        yield start, text[body_start:body_end]
-        pos = end
-
-
 def admit_same_site_loc(base: NormalizedUrl, candidate: str) -> NormalizedUrl | None:
     """Resolve one sitemap loc against ``base`` and admit it only on the same site.
 
@@ -208,8 +157,8 @@ def _collect_page_entries(
 
     Matched by byte offsets so wrapped and bare entry shapes both parse; the
     ascending lastmod offsets bisect in, keeping large sitemaps linear."""
-    loc_items = [(pos, html.unescape(body)) for pos, body in _iter_loc_matches(text)]
-    lastmod_items = [(pos, body.strip()) for pos, body in _iter_lastmod_matches(text)]
+    loc_items = [(pos, html.unescape(body)) for pos, body in iter_loc_bodies(text)]
+    lastmod_items = [(pos, body.strip()) for pos, body in iter_lastmod_bodies(text)]
     # finditer yields ascending offsets, so these positions are already sorted.
     lastmod_positions = [pos for pos, _ in lastmod_items]
     text_end = len(text)
@@ -333,7 +282,7 @@ _INFLIGHT_SITEMAP: dict[SitemapCacheKey, asyncio.Task[set]] = {}
 def _scan_sitemap_text(text: str) -> tuple[list[str], str]:
     """(locs, lowered) for one sitemap body -- the loop-blocking scan that
     large bodies offload."""
-    return [html.unescape(body) for _, body in _iter_loc_matches(text)], text.lower()
+    return [html.unescape(body) for _, body in iter_loc_bodies(text)], text.lower()
 
 
 def _cache_walk_result(

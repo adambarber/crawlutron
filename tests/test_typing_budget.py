@@ -139,7 +139,7 @@ suite_offenders, suite_measurement = _gate(*_SUITE_HOMES)
 
 #: Production: every member import root, derived from the uv manifest rather than a hand list,
 #: so a new member is walked without an edit here. Both metrics move down only.
-_PRODUCTION_BUDGETS = {_METRIC: 70, _ANY: 14}
+_PRODUCTION_BUDGETS = {_METRIC: 69, _ANY: 14}
 
 #: Per-root Any literals: a growth inside one root names that root (a clean root goes red on its
 #: own seal at 0), instead of hiding in a raised aggregate. Each removal lowers its literal.

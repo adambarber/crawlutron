@@ -1,4 +1,4 @@
-"""One compiled-regex prefilter replaces the per-char walk in _reject_control_chars:
+"""Deterministic linear control-char refusal in _reject_control_chars:
 identical verdicts over the fuzz corpus, same refusals kept."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import pytest
 
 from safe_url.host_canonical import idna_host
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import _CONTROL_CHAR_RE, NormalizedUrl, _reject_control_chars
+from safe_url.normalized_url import NormalizedUrl, _reject_control_chars
 
 UNRESTRICTED = HostPolicy.unrestricted()
 
@@ -50,14 +50,18 @@ def _fuzz_corpus() -> list[str]:
     return samples
 
 
-def test_prefilter_is_a_compiled_regex():
-    """Admission scans with one compiled regex (one C pass), not per-char Python."""
-    import regex
+def test_prefilter_is_deterministic_and_never_reaches_the_bounded_regex_door(monkeypatch):
+    """The control filter scans linearly; the bounded regex door is never called."""
+    from safe_url import safe_regex
 
-    from safe_url.normalized_url import _CONTROL_CHAR_RE
+    def refuse(*args, **kwargs):
+        raise AssertionError("bounded regex door called")
 
-    assert isinstance(_CONTROL_CHAR_RE, regex.Pattern)
-    assert _CONTROL_CHAR_RE.pattern == r"[\x00-\x1f\x7f]"
+    monkeypatch.setattr(safe_regex, "match_bounded", refuse)
+    monkeypatch.setattr(safe_regex, "compile_bounded", refuse)
+    _reject_control_chars("http://example.com/a")
+    with pytest.raises(ValueError, match="invalid_url"):
+        _reject_control_chars("http://bad\x00/")
 
 
 def test_prefilter_verdicts_match_old_predicate_over_fuzz_corpus():
@@ -163,7 +167,7 @@ def _assert_admission_contract(url: NormalizedUrl) -> None:
     assert again.raw == url.raw
     assert again.host == url.host
     authority = urlparse(url.raw).netloc
-    assert _CONTROL_CHAR_RE.search(authority) is None
+    _reject_control_chars(authority)
     assert not any(ch.isspace() for ch in authority)
 
 

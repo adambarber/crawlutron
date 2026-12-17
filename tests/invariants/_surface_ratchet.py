@@ -134,6 +134,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #1676: compile_bounded joins compile_untrusted/match_bounded as the third
     # bounded-regex door entry point; surface grows by one symbol.
     "packages/safe-url/src/safe_url/safe_regex.py": (8, 3),
+    # #1871: the shared linear sitemap tag scanners both transport and extract use.
+    "packages/safe-url/src/safe_url/sitemap_tags.py": (7, 7),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     # #1995: mask_urls_for_display is the caller-visible door's own name, separate from the
     # log door, so a terminal/body sink cannot reach a formatter-only escape switch.
