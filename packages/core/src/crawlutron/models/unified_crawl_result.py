@@ -120,3 +120,18 @@ class UnifiedCrawlResult(BaseModel):
             "null otherwise.",
         ),
     ] = None
+    chunks_truncated: Annotated[
+        bool | None,
+        Field(
+            description="Whether chunks was capped per result: true when more chunks exist past "
+            "chunks_next_offset, false when chunking ran and returned every chunk, null when "
+            "chunking was not requested or markdown was absent.",
+        ),
+    ] = None
+    chunks_next_offset: Annotated[
+        int | None,
+        Field(
+            description="Code-point start offset into markdown where the next chunk page begins "
+            "when chunks_truncated is true; null otherwise.",
+        ),
+    ] = None

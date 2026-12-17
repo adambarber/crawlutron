@@ -36,6 +36,7 @@ from tests._numeric_surface import (
 
 #: Census pins (2026-12-13): a walk that loses a root or a field reds against these.
 _PINNED_TOOL_COUNT = 18
+#: 22 = 21 + CrawlChunkingConfig reached via CrawlPolicy.chunking (#783); it adds no numeric field.
 _PINNED_MODEL_COUNT = 22
 _PINNED_FIELD_COUNT = 18
 #: A DECLARED table, so the walk is compared against a hand-kept source rather than

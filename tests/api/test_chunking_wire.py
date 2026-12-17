@@ -80,6 +80,64 @@ async def test_r5_async_crawl_door_carries_chunks(crawl_api):
     _assert_chunk_offsets(wire_result(response.json()))
 
 
+async def test_r5_job_door_carries_chunks_into_persisted_job_results(client, job_store):
+    from crawlutron.admission.policy import PolicyLike
+    from crawlutron.models.crawl_request import CrawlRequest
+    from tests._job_harnesses import ScriptedExecute, _create_api_job, _wait_status, recording_execute
+    from tests._result_builders import GRAPH_ROOT, engine_result
+
+    markdown = "# Title\nintro\n\n## Details\nmore\n"
+    policy: PolicyLike = {
+        "strategies": ["HTTP_DECLARED_CRAWLER"],
+        "browser_profile": {"include_markdown": True},
+        "chunking": {"strategy": "heading_path"},
+        "limits": {"max_depth": 0, "max_pages": 0},
+    }
+    engine = ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered", markdown=markdown)])
+    captured: list[CrawlRequest] = []
+    job_id = await _create_api_job(client, GRAPH_ROOT, recording_execute(engine, captured), policy)
+    assert await _wait_status(job_store, job_id, {"completed", "failed"}) == "completed"
+    assert captured and captured[0].policy.chunking is not None
+    job = await job_store.aload(job_id)
+    assert job is not None and job.policy.chunking is not None
+    result = job.results[0]
+    chunks = _assert_chunk_offsets(result)
+    assert [chunk["heading_path"] for chunk in chunks] == [["Title"], ["Title", "Details"]]
+    assert result["chunks_truncated"] is False
+    assert result["chunks_next_offset"] is None
+
+
+async def test_r5_map_door_refuses_chunking_with_named_code(async_client):
+    response = await async_client.post(
+        "/v1/map",
+        json={"url": "https://example.com/", "policy": CHUNK_POLICY},
+    )
+    assert response.status_code == 422, response.text
+    envelope = response.json()
+    assert envelope["code"] == "chunking_not_supported_on_map"
+    assert envelope["details"]["field"] == "policy.chunking"
+
+
+def test_r5_wire_carries_chunk_cap_tail_and_untruncated_false():
+    from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
+    from crawlutron.service.unified_shaping import build_unified_result
+    from crawlutron.vocabulary.limits import MAX_CHUNKS_PER_PAGE
+    from tests._result_builders import engine_result
+
+    markdown = "".join(f"# H{i}\nbody {i}\n" for i in range(MAX_CHUNKS_PER_PAGE + 2))
+    item = engine_result("https://example.com/a", "rendered", markdown=markdown)
+    capped = build_unified_result(item, chunking=CrawlChunkingConfig()).model_dump()
+    chunks = capped["chunks"]
+    assert isinstance(chunks, list) and len(chunks) == MAX_CHUNKS_PER_PAGE
+    assert capped["chunks_truncated"] is True
+    assert capped["chunks_next_offset"] == markdown.index(f"# H{MAX_CHUNKS_PER_PAGE}\n")
+
+    small = engine_result("https://example.com/a", "rendered", markdown="# Title\nbody\n")
+    whole = build_unified_result(small, chunking=CrawlChunkingConfig()).model_dump()
+    assert whole["chunks_truncated"] is False
+    assert whole["chunks_next_offset"] is None
+
+
 def test_quiet_no_chunking_serializes_chunks_null_and_render_path_is_none():
     from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
     from crawlutron.service.unified_shaping import build_unified_result, render_result_to_unified
@@ -87,13 +145,22 @@ def test_quiet_no_chunking_serializes_chunks_null_and_render_path_is_none():
 
     item = engine_result("https://example.com/a", "rendered", markdown="# Title\nbody\n")
     plain = build_unified_result(item)
+    dumped = plain.model_dump()
     assert plain.chunks is None
-    assert "chunks" in plain.model_dump()
-    assert plain.model_dump()["chunks"] is None
+    assert plain.chunks_truncated is None
+    assert plain.chunks_next_offset is None
+    assert dumped["chunks"] is None
+    assert dumped["chunks_truncated"] is None
+    assert dumped["chunks_next_offset"] is None
 
     rendered = render_result_to_unified(crawl_result("https://example.com/a"), chunking=CrawlChunkingConfig())
+    rendered_dump = rendered.model_dump()
     assert rendered.chunks is None
-    assert rendered.model_dump()["chunks"] is None
+    assert rendered.chunks_truncated is None
+    assert rendered.chunks_next_offset is None
+    assert rendered_dump["chunks"] is None
+    assert rendered_dump["chunks_truncated"] is None
+    assert rendered_dump["chunks_next_offset"] is None
 
 
 def test_quiet_output_format_chunks_is_not_a_wire_output_format():
@@ -112,8 +179,13 @@ def test_discovery_advertises_chunking_and_hints_reconcile_chonkie():
 
     hints = agent_hints_payload()
     guidance = " ".join(hints["guidance"]).lower()
+    from crawlutron.vocabulary.limits import MAX_CHUNKS_PER_PAGE
+
     assert "chunk_id" in guidance
     assert "policy.chunking" in guidance
     assert "chonkie" in guidance
+    assert str(MAX_CHUNKS_PER_PAGE) in guidance
+    assert "chunks_truncated" in guidance
+    assert "chunks_next_offset" in guidance
     chunked = EXAMPLE_POLICIES["rag_chunked"]
     assert CrawlPolicy.model_validate(chunked).chunking is not None

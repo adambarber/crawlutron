@@ -145,7 +145,9 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 `attempted_strategies[]`, `markdown`, `metadata`, `html`, `text`, `quality_score`,
 `classification_evidence[]`, `http_status`, `headers`, `content_type`, `extraction_method`,
 `diagnostics{}`, `discovered_link_count`, `discovered_links_truncated`, `discovered_links[]`,
-`next_page_url`, `chunks[]` (when `policy.chunking` requested and markdown exists).
+`next_page_url`, `chunks[]` (when `policy.chunking` requested and markdown exists),
+`chunks_truncated`, `chunks_next_offset` (nullable cap/resumption tail; `policy.chunking` is
+supported on `/v1/crawl` and `/v1/jobs`, and refused on `/v1/map`).
 
 ### 6.1 Strategy coverage
 | TC | Strategy(s) | Expectation |

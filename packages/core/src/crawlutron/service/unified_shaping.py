@@ -208,13 +208,14 @@ def _chunk_models(
     markdown: str | None,
     item: EngineCrawlResult,
     chunking: CrawlChunkingConfig | None,
-) -> list[ContentChunkResponse] | None:
-    """The wire chunk models when chunking was requested and markdown exists, else None."""
+) -> tuple[list[ContentChunkResponse] | None, bool | None, int | None]:
+    """The wire (chunks, truncated, next_offset) when chunking ran, else all None."""
     if chunking is None or markdown is None:
-        return None
+        return None, None, None
     url = str(item.normalized_url or item.original_url)
     result = chunk_markdown(markdown, url=url)
-    return [ContentChunkResponse.model_validate(chunk) for chunk in result.chunks]
+    chunks = [ContentChunkResponse.model_validate(chunk) for chunk in result.chunks]
+    return chunks, result.truncated, result.next_offset
 
 
 def build_unified_result(
@@ -233,7 +234,7 @@ def build_unified_result(
     if metadata.source_url is None:
         metadata.source_url = url.raw if url is not None else item.original_url
     delta_classification, delta_evidence = classify_result(item, context=delta_context)
-    chunks = _chunk_models(markdown, item, chunking)
+    chunks, chunks_truncated, chunks_next_offset = _chunk_models(markdown, item, chunking)
     return UnifiedCrawlResult(
         original_url=item.original_url,
         normalized_url=item.normalized_url,
@@ -266,6 +267,8 @@ def build_unified_result(
         delta_classification=delta_classification,
         delta_evidence=delta_evidence,
         chunks=chunks,
+        chunks_truncated=chunks_truncated,
+        chunks_next_offset=chunks_next_offset,
     )
 
 

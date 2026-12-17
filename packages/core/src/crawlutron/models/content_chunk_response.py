@@ -12,7 +12,11 @@ class ContentChunkResponse(BaseModel):
 
     chunk_id: Annotated[
         str,
-        Field(description="Stable content-addressed id: sha256(url, heading_path, content_hash)."),
+        Field(
+            description="Stable content-addressed id: sha256(url, heading_path, content_hash). "
+            "Identical heading_path+text sections under one URL share an id; use chunk_ordinal "
+            "and char_offsets to tell duplicate sections apart."
+        ),
     ]
     heading_path: Annotated[
         list[str],
@@ -24,7 +28,10 @@ class ContentChunkResponse(BaseModel):
     ]
     char_offsets: Annotated[
         dict[str, int],
-        Field(description="Character offsets into this result's markdown: {start, end}."),
+        Field(
+            description="Code-point offsets into this result's markdown: {start, end}, as Python "
+            "str indices (not UTF-16 code units or UTF-8 bytes); text == markdown[start:end]."
+        ),
     ]
     token_count: Annotated[
         int,

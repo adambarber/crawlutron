@@ -50,7 +50,7 @@ async def _entry_result(
             error="retries_exhausted",
         )
     try:
-        unified = await abuild_unified_result(item)
+        unified = await abuild_unified_result(item, chunking=job.policy.chunking)
     except Exception:
         unified = failed_unified_result(item)
     job.results.append(unified.model_dump())

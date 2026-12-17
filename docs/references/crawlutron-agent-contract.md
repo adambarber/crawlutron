@@ -119,7 +119,11 @@ Policy fields agents may send:
 - `browser_profile`
 - `discovery`
 - `chunking` (optional `{strategy: heading_path}`; returns `chunks` with stable `chunk_id`,
-  `heading_path`, exact `char_offsets` into `markdown`, and an approximate `token_count`)
+  `heading_path`, exact code-point `char_offsets` into `markdown` (Python `str` indices, not UTF-16
+  or UTF-8 bytes), and an approximate `token_count`. Supported on `/v1/crawl` and `/v1/jobs`;
+  `/v1/map` refuses it with code `chunking_not_supported_on_map` because map responses carry URLs
+  only. Identical `heading_path` + text sections under one URL intentionally share one `chunk_id`;
+  `chunk_ordinal` and `char_offsets` distinguish them.)
 
 ## Recommended Browser Fallback Policy
 
@@ -171,7 +175,12 @@ Persist these fields downstream for auditability and policy review:
 - `discovered_links`
 - `discovered_link_count`
 - `discovered_links_truncated`
-- `chunks` (when requested via `policy.chunking`; capped at 256 chunks per result)
+- `chunks` (when requested via `policy.chunking`; capped per result at the service's
+  `MAX_CHUNKS_PER_PAGE` safety bound)
+- `chunks_truncated` (true when the chunk cap dropped sections, false when chunking ran untruncated,
+  null when chunking was not requested or `markdown` was absent)
+- `chunks_next_offset` (code-point `markdown` offset where the next chunk page resumes when
+  `chunks_truncated` is true; null otherwise)
 - `error`
 - `validators` (origin `etag` / `last_modified`; feed back via
   `CrawlRequest.validators` keyed by URL with `if_none_match` / `if_modified_since`

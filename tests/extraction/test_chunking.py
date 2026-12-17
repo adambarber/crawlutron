@@ -6,6 +6,8 @@ import ast
 import inspect
 from collections.abc import Sequence
 
+import pytest
+
 from crawlutron.models.content_chunk import ContentChunk
 from crawlutron.service.unified_shaping import build_unified_result
 from tests._result_builders import engine_result
@@ -126,6 +128,41 @@ def test_r6_hashtags_and_fenced_code_do_not_split_and_non_ascii_offsets_are_exac
     _assert_exact_offsets(markdown, result.chunks)
     assert "näive ↑ text" in result.chunks[1]["text"]
     assert "# inside fence" in result.chunks[0]["text"]
+
+
+def test_r2_start_offset_must_be_zero_or_a_section_boundary():
+    from crawlutron.extraction.chunking import chunk_markdown
+
+    markdown = "# A\nbody a\n\n# B\nbody b\n"
+    with pytest.raises(ValueError, match="start_offset must be 0 or a section boundary"):
+        chunk_markdown(markdown, url=URL, start_offset=3)
+    resumed = chunk_markdown(markdown, url=URL, start_offset=markdown.index("# B"))
+    assert [chunk["heading_path"] for chunk in resumed.chunks] == [["B"]]
+
+
+def test_r6_identical_sections_share_chunk_id_but_keep_offsets_and_ordinals():
+    from crawlutron.extraction.chunking import chunk_markdown
+
+    markdown = "# Same\nidentical\n# Other\nx\n# Same\nidentical\n"
+    chunks = chunk_markdown(markdown, url=URL).chunks
+    assert [chunks[0]["chunk_id"], chunks[2]["chunk_id"]] == [chunks[0]["chunk_id"]] * 2
+    assert chunks[0]["char_offsets"] != chunks[2]["char_offsets"]
+    assert [chunk["chunk_ordinal"] for chunk in chunks] == [0, 1, 2]
+    _assert_exact_offsets(markdown, chunks)
+
+
+def test_r6_backtick_fence_info_cannot_contain_backtick_and_tilde_allows_it():
+    from crawlutron.extraction.chunking import chunk_markdown
+
+    invalid = "# Before\n```py`x\n# Heading After Invalid Fence\n"
+    assert [chunk["heading_path"] for chunk in chunk_markdown(invalid, url=URL).chunks] == [
+        ["Before"],
+        ["Heading After Invalid Fence"],
+    ]
+    tilted = "# Before\n~~~py`x\n# Fenced Heading\n~~~\n# After\n"
+    result = chunk_markdown(tilted, url=URL)
+    assert [chunk["heading_path"] for chunk in result.chunks] == [["Before"], ["After"]]
+    assert "# Fenced Heading" in result.chunks[0]["text"]
 
 
 def test_quiet_chunker_imports_no_lxml_and_no_tokenizer_dependency():

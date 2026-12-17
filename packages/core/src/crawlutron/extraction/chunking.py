@@ -1,7 +1,7 @@
 """Pure ATX-heading chunker over extracted markdown for RAG output.
 
-Splits on CommonMark ATX headings outside fenced code, preserving exact
-character offsets into the source markdown and content-addressed chunk ids.
+Splits on ATX headings outside fenced code: a CommonMark subset -- setext headings,
+indented code and HTML blocks are not parsed, and backtick fence info cannot hold a backtick.
 """
 
 from __future__ import annotations
@@ -34,7 +34,9 @@ class ChunkingResult:
 
 
 def chunk_id_for(url: str, heading_path: Sequence[str], content_hash: str) -> str:
-    """The single stable chunk identity: sha256(url NUL heading_path NUL hash)."""
+    """The single stable chunk identity: sha256(url NUL heading_path NUL hash).
+    Identical heading path+text sections under one URL share an id; ordinal and offsets disambiguate.
+    """
     heading_key = _HEADING_PATH_SEPARATOR.join(heading_path)
     material = f"{url}\x00{heading_key}\x00{content_hash}"
     return sha256(material.encode("utf-8")).hexdigest()
@@ -48,15 +50,16 @@ def chunk_markdown(
     max_chunks: int = MAX_CHUNKS_PER_PAGE,
 ) -> ChunkingResult:
     """Chunk ``markdown`` by ATX heading path, resuming at ``start_offset``.
-
-    Offsets are code-point indices; ``markdown[start:end]`` is the exact text.
-    A capped page reports the first omitted chunk's start for resumption.
+    Offsets are code-point indices; ``start_offset`` must be 0 or a prior result's
+    ``next_offset``; a capped page reports the first omitted chunk's start.
     """
     if start_offset < 0:
         raise ValueError("start_offset must be >= 0")
     if max_chunks < 1:
         raise ValueError("max_chunks must be >= 1")
     sections = [section for section in _sections(markdown) if markdown[section[0] : section[1]].strip()]
+    if start_offset and not any(section[0] == start_offset for section in sections):
+        raise ValueError("start_offset must be 0 or a section boundary (a prior next_offset)")
     selected = [section for section in sections if section[0] >= start_offset]
     truncated = len(selected) > max_chunks
     page = selected[:max_chunks]
@@ -124,6 +127,8 @@ def _fence_marker(line: str) -> tuple[str, int] | None:
         run += 1
     count = run - indent
     if count < 3:
+        return None
+    if character == "`" and "`" in stripped[run:]:
         return None
     return character, count
 

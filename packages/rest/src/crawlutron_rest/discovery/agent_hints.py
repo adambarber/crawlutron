@@ -9,7 +9,7 @@ from crawlutron.models.example_policy import ExamplePolicy
 from crawlutron.service.policy_defaults import BROWSER_FALLBACK_POLICY, DOCUMENT_EXTRACTION_POLICY
 from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from crawlutron.vocabulary.identity import SERVICE_ID
-from crawlutron.vocabulary.limits import LARGE_CRAWL_GUIDANCE
+from crawlutron.vocabulary.limits import LARGE_CRAWL_GUIDANCE, MAX_CHUNKS_PER_PAGE
 from crawlutron.vocabulary.strategies import CFFI_IMPERSONATE_TARGET, HTTP_DECLARED_CRAWLER
 
 STRATEGY_DESCRIPTIONS = {
@@ -152,10 +152,12 @@ GUIDANCE = [
     "must not click, solve, outsource, or evade challenges.",
     "Cookie-consent auto-accept is disabled by default: pass browser_profile.auto_accept_cookie_consent=true "
     "to allow consent-banner clicks on your behalf.",
-    "RAG chunking: set policy.chunking={strategy: 'heading_path'} (with markdown included) to return "
-    "per-result chunks carrying a stable chunk_id, heading_path, exact char_offsets into markdown, and "
-    "an approximate token_count (whitespace+punctuation heuristic, no tokenizer dependency); capped at "
-    "256 chunks per result. Keep Chonkie and other splitters downstream of extracted text rather than "
+    "RAG chunking: set policy.chunking={strategy: 'heading_path'} (with markdown included) on /v1/crawl "
+    "or /v1/jobs (/v1/map refuses it) to return per-result chunks carrying a stable chunk_id, "
+    "heading_path, exact code-point char_offsets into markdown (Python str indices), and an approximate "
+    f"token_count (whitespace+punctuation heuristic, no tokenizer dependency); capped at "
+    f"{MAX_CHUNKS_PER_PAGE} chunks per result, with chunks_truncated and chunks_next_offset reporting "
+    "the cap for resumption. Keep Chonkie and other splitters downstream of extracted text rather than "
     "part of retrieval strategy selection.",
 ]
 

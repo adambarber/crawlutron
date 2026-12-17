@@ -10,6 +10,7 @@ from crawlutron.models.discovery_config import DiscoveryConfig
 from crawlutron.models.map_request import MapRequest
 from crawlutron.models.site_map_response import SiteMapPayload
 from crawlutron.service.crawl_executor import execute_crawl
+from crawlutron.service.errors import DomainError
 from crawlutron.service.main_helpers import record_crawl_completion
 from crawlutron.service.site_map import build_site_map
 from crawlutron.vocabulary.limits import MAX_DISCOVERED_LINKS
@@ -28,6 +29,16 @@ async def map_site(
     Readiness admission (``request_gate``) and caller admission (``admit``) live
     at the door; this runs only the mapping crawl.
     """
+    if payload.policy.chunking is not None:
+        # The site-map response carries URLs only, so chunks could never reach the wire.
+        raise DomainError(
+            422,
+            "chunking_not_supported_on_map",
+            "policy.chunking is not supported on /v1/map: the site-map response carries URLs only. "
+            "Call POST /v1/crawl or POST /v1/jobs with "
+            "policy.chunking={'strategy': 'heading_path'} to receive chunks, or omit policy.chunking.",
+            {"field": "policy.chunking", "supported_doors": ["/v1/crawl", "/v1/jobs"]},
+        )
     # Built on the model, not a dumped dict: the engine receives what pydantic
     # validated, reshaped into the declared request model discovery forces on.
     policy = payload.policy.model_copy(

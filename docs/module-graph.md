@@ -735,6 +735,7 @@ graph LR
     service_map_endpoint --> models_map_request
     service_map_endpoint --> models_site_map_response
     service_map_endpoint --> service_crawl_executor
+    service_map_endpoint --> service_errors
     service_map_endpoint --> service_main_helpers
     service_map_endpoint --> service_site_map
     service_map_endpoint --> vocabulary_limits
