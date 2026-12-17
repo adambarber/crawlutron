@@ -37,9 +37,10 @@ def test_publish_authenticates_with_trusted_publishing_and_no_token() -> None:
     assert test_step.with_.get("attestations") is True
     assert testpypi.permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     assert release.jobs["image"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
+    assert release.jobs["attest-image"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     assert release.jobs["ci"].permissions.get(PermissionScope.ID_TOKEN) == PermissionLevel.WRITE
     for name, job in release.jobs.items():
-        if name not in {"ci", "image", "publish", "release-artifacts"}:
+        if name not in {"attest-image", "ci", "image", "publish", "release-artifacts"}:
             assert PermissionScope.ID_TOKEN not in job.permissions
     for name, job in workflow("ci").jobs.items():
         if name not in {"testpypi", "coverage"}:

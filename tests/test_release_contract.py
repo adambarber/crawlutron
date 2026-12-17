@@ -112,10 +112,14 @@ class TestImageJob:
 
     def test_image_job_has_unrehearsed_surface_entry(self) -> None:
         """The privileged image surface is documented and thin-adapter wired."""
-        image_job = _yaml_section(_read_yml(RELEASE_WORKFLOW), "image")
+        release_text = _read_yml(RELEASE_WORKFLOW)
+        image_job = _yaml_section(release_text, "image")
         assert "python3 -m scripts.release.image" in image_job
-        for credential in ("packages: write", "attestations: write", "id-token: write"):
+        for credential in ("packages: write", "id-token: write"):
             assert credential in image_job, f"Image job missing '{credential}'"
+        attest_job = _yaml_section(release_text, "attest-image")
+        for credential in ("attestations: write", "id-token: write"):
+            assert credential in attest_job, f"Attest job missing '{credential}'"
         doc_text = (REPO_ROOT / "docs/REHEARSAL.md").read_text().lower()
         assert "unrehearsed-surface" in doc_text, "image surface not documented as unrehearsed"
 

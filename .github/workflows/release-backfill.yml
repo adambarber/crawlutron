@@ -93,6 +93,8 @@ jobs:
       - name: Sign the image digests keyless
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           TAG: ${{ inputs.release }}
           IMAGE: ${{ inputs.image }}
         run: python3 -m scripts.release.sign_image_digests

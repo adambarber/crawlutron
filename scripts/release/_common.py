@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -91,6 +92,50 @@ def registry_targets(repository_owner: str) -> tuple[RegistryTarget, ...]:
     if hub_namespace := os.environ.get("DOCKERHUB_USERNAME", ""):
         entries.append(("docker.io", hub_namespace, "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"))
     return tuple(entries)
+
+
+#: A stable release moves :latest; a prerelease or local build never does.
+_STABLE_SEMVER = re.compile(r"\d+\.\d+\.\d+")
+
+
+def is_stable_semver(version: str) -> bool:
+    """True only for a stable X.Y.Z release: no prerelease or local segment."""
+    return _STABLE_SEMVER.fullmatch(version) is not None
+
+
+def image_version(tag: str) -> str | None:
+    """The version an image-publishing root tag names, or None for another tag."""
+    prefix = f"{IMAGE_NAME}-v"
+    if not tag.startswith(prefix):
+        return None
+    return tag[len(prefix) :]
+
+
+def published_refs(
+    version: str,
+    repository_owner: str,
+    *,
+    registries: Registries | None = None,
+) -> tuple[str, ...]:
+    """Every OCI image reference a release of ``version`` publishes, across every registry target.
+
+    One formula feeds the push, the signer and the attester: the tag is normalized the
+    same way for all three, and a stable release adds ``:latest`` once per registry.
+    """
+    roster = registries or registry_targets
+    tag = version.lower().replace("+", "-")
+    suffixes = (tag, "latest") if is_stable_semver(version) else (tag,)
+    return tuple(
+        f"{host}/{namespace}/{IMAGE_NAME}:{suffix}"
+        for host, namespace, _username_env, _token_env in roster(repository_owner)
+        for suffix in suffixes
+    )
+
+
+def missing_published_refs(published: tuple[str, ...], covered: tuple[str, ...]) -> tuple[str, ...]:
+    """Published references absent from ``covered``; an empty tuple means complete coverage."""
+    covered_set = set(covered)
+    return tuple(reference for reference in published if reference not in covered_set)
 
 
 def registry_login(

@@ -37,7 +37,7 @@ Each row names its deferred check.
 |---|---|---|
 | `publish-build` | `release.yml:78-115` | `contents: read` build verification; no credentials, no attestation |
 | `publish` | `release.yml:148-179` | PyPI upload with Trusted Publishing (`id-token: write`, `pypi` environment) and `attestations: true` structurally verified; real check on next tagged release |
-| `image` | `release.yml:211-256` | GHCR push + SBOM attestation structurally verified; real check on next tagged release |
+| `image`, `attest-image` | `release.yml:image`, `release.yml:attest-image` | push to every published registry (`ghcr.io` and `docker.io`) + SBOM attestation structurally verified; real check on next tagged release |
 | `sbom`, `release-artifacts` | `release.yml:257-end` | Structurally verified; real check on next tagged release |
 | TestPyPI publish | `ci.yml:703-728` | One owner-approved observation on green main `34666cb4`: all seven distributions propagated (sdist + wheel); guard unchanged, a repeat push no-ops on version-exists |
 

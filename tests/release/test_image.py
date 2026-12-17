@@ -452,12 +452,12 @@ def test_main_builds_and_smokes_every_declared_platform(tmp_path, monkeypatch) -
     monkeypatch.setattr(image, "_smoke_image", lambda name, ref, version: smoked.append(ref))
     monkeypatch.setattr(image, "_generate_sbom", lambda ref, path: sbommed.append((ref, str(path))))
 
-    def _publish(images: tuple[str, ...], local: dict[str, str]) -> str:
-        published.append(images)
-        return "sha256:x"
+    def record_publish(references: tuple[str, ...], _local: dict[str, str]) -> dict[str, str]:
+        published.append(references)
+        return dict.fromkeys(references, "sha256:x")
 
-    monkeypatch.setattr(image, "_publish", _publish)
-    monkeypatch.setattr(image, "_export_outputs", lambda *_: None)
+    monkeypatch.setattr(image, "_publish", record_publish)
+    monkeypatch.setattr(image, "_export_outputs", lambda *args: None)
     monkeypatch.setattr(image, "_run", lambda *args, **kwargs: _Done())
 
     assert image.main() == 0

@@ -11,11 +11,15 @@ import os
 import sys
 from pathlib import Path
 
-from scripts.release._common import _require_env, _run
+from scripts.release._common import (
+    _require_env,
+    _run,
+    image_version,
+    missing_published_refs,
+    published_refs,
+    registry_targets,
+)
 from scripts.walk_primitives import read_file_text
-
-#: Only a root release publishes an image; every component tag shares its commit.
-_ROOT_TAG_PREFIX = "crawlutron-v"
 
 _DIGEST_PREFIX = "sha256:"
 
@@ -57,14 +61,6 @@ def _require_registry_config(host: str) -> bool:
             return True
     print(f"no docker config for {host} in {config}: run the login step first", file=sys.stderr)
     return False
-
-
-def image_reference(tag: str, repository: str) -> str | None:
-    """The image one release tag published, or None when the tag published none."""
-    if not tag.startswith(_ROOT_TAG_PREFIX):
-        return None
-    version = tag[len(_ROOT_TAG_PREFIX) :].lower().replace("+", "-")
-    return f"ghcr.io/{repository}:{version}"
 
 
 def _platform_digests(raw_index: str) -> tuple[str, ...]:
@@ -120,35 +116,106 @@ def _repository() -> str:
     return os.environ.get("GITHUB_REPOSITORY", "adambarber/crawlutron")
 
 
+def _repository_owner() -> str:
+    """The owner whose registry namespaces this release published under."""
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    return owner or _repository().split("/", 1)[0]
+
+
+def _published_references(version: str) -> tuple[str, ...] | None:
+    """Every reference this release published, refusing a roster that cannot cover them."""
+    references = published_refs(version, _repository_owner(), registries=registry_targets)
+    if not references:
+        print("refusing to sign: the registry roster names no published reference", file=sys.stderr)
+        return None
+    announced_raw = os.environ.get("PUBLISHED_REFS", "").strip()
+    if not announced_raw:
+        return references
+    try:
+        parsed = json.loads(announced_raw)
+    except ValueError:
+        parsed = None
+    if not isinstance(parsed, list):
+        print("refusing to sign: PUBLISHED_REFS is not a JSON list of references", file=sys.stderr)
+        return None
+    announced = tuple(str(item) for item in parsed)
+    unsigned = missing_published_refs(announced, references)
+    if unsigned:
+        print(
+            f"refusing to sign: published references with no signer registry target: {', '.join(unsigned)}",
+            file=sys.stderr,
+        )
+        return None
+    extra = missing_published_refs(references, announced)
+    if extra:
+        print(
+            "refusing to sign: signer registry targets name references this release did not publish: "
+            f"{', '.join(extra)}",
+            file=sys.stderr,
+        )
+        return None
+    return announced
+
+
+def _references() -> tuple[str, ...] | None:
+    """Resolve the release's references: an explicit override, a version, or a root tag."""
+    override = os.environ.get("IMAGE", "").strip()
+    if override:
+        return (override,)
+    version_value = os.environ.get("VERSION", "").strip()
+    if version_value:
+        return _published_references(version_value)
+    version = image_version(_require_env("TAG"))
+    if version is None:
+        print("this release tag publishes no image; nothing to sign")
+        return ()
+    return _published_references(version)
+
+
 def digests(reference: str) -> tuple[str, ...]:
     """Every digest to sign for one tag: the index first, then its platforms."""
     return tuple(dict.fromkeys((_index_digest(reference), *_platform_digests(_raw_index(reference)))))
 
 
 def main() -> int:
-    repository = _repository()
-    reference = os.environ.get("IMAGE", "") or image_reference(_require_env("TAG"), repository)
-    if reference is None:
-        print("this release tag publishes no image; nothing to sign")
+    references = _references()
+    if references is None:
+        return 3
+    if not references:
         return 0
-    host = reference.split("/", 1)[0]
-    if not _require_registry_config(host):
-        return 3
-    try:
-        targets = digests(reference)
-    except (ValueError, TypeError) as error:
-        print(f"cannot read the digest list of {reference}: {error}", file=sys.stderr)
-        return 3
-    for digest in targets:
-        if not digest.startswith(_DIGEST_PREFIX):
-            print(f"refusing to sign {digest!r}: not a {_DIGEST_PREFIX} digest", file=sys.stderr)
+    for host in dict.fromkeys(reference.split("/", 1)[0] for reference in references):
+        if not _require_registry_config(host):
             return 3
-        result = _run(_cosign_command(reference, digest))
-        if result.returncode != 0:
-            print(f"cosign sign failed for {digest}: {result.stderr}", file=sys.stderr)
-            return 4
-        print(f"signed {reference}@{digest}")
-    print(f"keyless signatures pushed for {len(targets)} digest(s) of {reference}")
+    signed_digests = 0
+    completed: list[str] = []
+    for reference in references:
+        try:
+            targets = digests(reference)
+        except (ValueError, TypeError) as error:
+            print(f"cannot read the digest list of {reference}: {error}", file=sys.stderr)
+            return 3
+        for digest in targets:
+            if not digest.startswith(_DIGEST_PREFIX):
+                print(f"refusing to sign {digest!r}: not a {_DIGEST_PREFIX} digest", file=sys.stderr)
+                return 3
+            result = _run(_cosign_command(reference, digest))
+            if result.returncode != 0:
+                print(f"cosign sign failed for {digest}: {result.stderr}", file=sys.stderr)
+                return 4
+            print(f"signed {reference}@{digest}")
+            signed_digests += 1
+        completed.append(reference)
+    if len(completed) != len(references):
+        print(
+            f"refusing to report success: signed {len(completed)} of {len(references)} "
+            "published reference(s)",
+            file=sys.stderr,
+        )
+        return 3
+    print(
+        f"keyless signatures pushed: signed {len(completed)} of {len(references)} published "
+        f"reference(s), {signed_digests} digest(s)"
+    )
     return 0
 
 

@@ -7,11 +7,13 @@ PEP 740 attestations through Trusted Publishing, never a repository token.
 from __future__ import annotations
 
 import inspect
+import json
 
 import yaml
 
 import scripts.pin_verify as pv
 from tests._ci_contract import ENV_CREDENTIAL_INPUTS, RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
+from tests._host_assert import host_in_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._script_loader import load_script
 
@@ -205,9 +207,9 @@ class TestPublishBoundaryTrust:
     def test_each_job_level_attestation_mismatch_is_an_offender(self) -> None:
         """Both directions bite: an attester without the grant, and a grant without a step."""
         jobs = _jobs()
-        image = {**jobs["image"], "permissions": {"contents": "read"}}
-        assert _attestation_scope_offenders({**_workflow(), "jobs": {**jobs, "image": image}}) == [
-            "image attests without attestations: write"
+        attest = {**jobs["attest-image"], "permissions": {"contents": "read"}}
+        assert _attestation_scope_offenders({**_workflow(), "jobs": {**jobs, "attest-image": attest}}) == [
+            "attest-image attests without attestations: write"
         ]
         publish = {**jobs["publish"], "permissions": {"id-token": "write", "attestations": "write"}}
         assert _attestation_scope_offenders({**_workflow(), "jobs": {**jobs, "publish": publish}}) == [
@@ -226,11 +228,11 @@ class TestPublishBoundaryTrust:
     def test_the_oidc_boundary_is_the_image_and_upload_boundary(self) -> None:
         """Every artifact boundary signs: the image SBOM, the dist bundle, the dist upload."""
         holders = set(_attestation_step_sites())
-        assert holders == {"image", "release-artifacts"}, (
-            f"only the SBOM and the distribution bundle attest in the release, found {sorted(holders)}"
+        assert holders == {"attest-image", "release-artifacts"}, (
+            f"only the SBOM matrix and the distribution bundle attest in the release, found {sorted(holders)}"
         )
-        assert _oidc_jobs() == {"ci", "image", "publish", "release-artifacts"}, (
-            f"only the called-coverage, image, publish, and bundle jobs may hold id-token, "
+        assert _oidc_jobs() == {"attest-image", "ci", "image", "publish", "release-artifacts"}, (
+            f"only the called-coverage, image, attest-image, publish, and bundle jobs may hold id-token, "
             f"found {sorted(_oidc_jobs())}"
         )
 
@@ -260,14 +262,21 @@ class TestImageSbomSurface:
         """attest-sbom is a push-to-registry step, sequenced by job needs."""
         sites = _attestation_step_sites()
         holders = {name for name, uses in sites.items() if any("attest-sbom" in u for u in uses)}
-        assert holders == {"image"}, f"attest-sbom must run only in the image job, found {sorted(holders)}"
+        assert holders == {"attest-image"}, (
+            f"attest-sbom must run only in the derived registry matrix, found {sorted(holders)}"
+        )
         image = _jobs()["image"]
         needs = image.get("needs")
         assert isinstance(needs, list) and "publish" in {str(item) for item in needs}, (
             "the image job already runs after publish; keep that ordering"
         )
-        steps = [step for step in _steps_of(image) if "attest-sbom" in str(step.get("uses", ""))]
-        assert len(steps) == 1, "one SBOM attestation step per image job"
+        attest = _jobs()["attest-image"]
+        attest_needs = attest.get("needs")
+        assert isinstance(attest_needs, list) and "image" in {str(item) for item in attest_needs}, (
+            "the attestation matrix consumes the image job's published subjects"
+        )
+        steps = [step for step in _steps_of(attest) if "attest-sbom" in str(step.get("uses", ""))]
+        assert len(steps) == 1, "one SBOM attestation step per derived registry matrix entry"
         with_block = steps[0].get("with")
         assert isinstance(with_block, dict), "attest-sbom must declare its inputs"
         assert with_block.get("push-to-registry") is True, (
@@ -280,6 +289,34 @@ class TestImageSbomSurface:
         """syft runs through the rehearsal entrypoint, not a workflow-only path."""
         script = IMAGE_SCRIPT.read_text(encoding="utf-8")
         assert "GITHUB_OUTPUT" in script and "syft" in script, "the SBOM flow must be scripted"
+
+    def test_image_sbom_attestation_iterates_every_published_registry(self) -> None:
+        """The attest job's matrix is derived from the image output, never a ghcr literal."""
+        attest = _jobs().get("attest-image")
+        assert attest is not None, "the image SBOM attestation must run in its own matrix job"
+        strategy = attest.get("strategy")
+        assert isinstance(strategy, dict), "the attest job must declare a matrix strategy"
+        matrix = strategy.get("matrix")
+        assert isinstance(matrix, dict), "the attest matrix must be derived from the image output"
+        rendered = " ".join(str(value) for value in matrix.values())
+        assert "fromJSON(needs.image.outputs.subjects)" in rendered
+        steps = [step for step in _steps_of(attest) if "attest-sbom" in str(step.get("uses", ""))]
+        assert len(steps) == 1, "one SBOM attestation step per derived registry subject"
+        with_block = steps[0].get("with")
+        assert isinstance(with_block, dict), "attest-sbom must declare its inputs"
+        assert with_block.get("subject-name") == "${{ matrix.subject.name }}"
+        assert with_block.get("subject-digest") == "${{ matrix.subject.digest }}"
+        assert not host_in_text(json.dumps(with_block), "ghcr.io")
+
+    def test_release_signer_derives_every_published_reference(self) -> None:
+        """The signer receives the published refs from the image step, never a typed IMAGE."""
+        image = _jobs()["image"]
+        sign = next(step for step in _steps_of(image) if "sign_image_digests" in str(step.get("run", "")))
+        env = sign.get("env")
+        assert isinstance(env, dict), "the signer step must declare its env contract"
+        assert "IMAGE" not in env, "a hand-typed registry reference bypasses published_refs"
+        assert env.get("PUBLISHED_REFS") == "${{ steps.image.outputs.refs }}"
+        assert env.get("VERSION") == "${{ needs.released.outputs.root_version }}"
 
 
 class TestSupplyChainPosture:

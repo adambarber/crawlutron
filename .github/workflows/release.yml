@@ -259,9 +259,13 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # Provenance attestation signs the pushed image with OIDC.
-      attestations: write
+      # Keyless cosign signing mints its short-lived certificate with OIDC.
       id-token: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+      sbom-path: ${{ steps.image.outputs.sbom-path }}
+      refs: ${{ steps.image.outputs.refs }}
+      subjects: ${{ steps.image.outputs.subjects }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -287,21 +291,69 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: python3 -m scripts.release.image
-      - name: Attest the SBOM to the pushed image
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+      - name: Upload the image SBOM for the attestation matrix
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/crawlutron
-          subject-digest: ${{ steps.image.outputs.digest }}
-          sbom-path: ${{ steps.image.outputs.sbom-path }}
-          push-to-registry: true
+          name: image-sbom
+          path: ${{ steps.image.outputs.sbom-path }}
+          if-no-files-found: error
       - name: Sign the pushed digests keyless
         # An SBOM attestation is not an image signature, and a verifier asking
         # cosign for one reads nothing until this runs.
         if: github.event_name != 'pull_request'
         env:
           # The image step logged in on this runner, so cosign reads that config.
-          IMAGE: ghcr.io/${{ github.repository_owner }}/crawlutron:${{ needs.released.outputs.root_version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          VERSION: ${{ needs.released.outputs.root_version }}
+          PUBLISHED_REFS: ${{ steps.image.outputs.refs }}
         run: python3 -m scripts.release.sign_image_digests
+
+  attest-image:
+    name: Attest the image SBOM to ${{ matrix.subject.name }}
+    needs: [released, image]
+    if: ${{ needs.released.outputs.selected != '[]' && needs.released.outputs.root_version != '' && contains(needs.released.outputs.selected, '"name":"crawlutron"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      # Provenance attestation signs each published image with OIDC.
+      attestations: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        subject: ${{ fromJSON(needs.image.outputs.subjects) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Download the image SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-sbom
+          path: sbom
+      - name: Log in to the registries
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: python3 -m scripts.release.image --login-only
+      - name: Attest the SBOM to the pushed image
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ matrix.subject.name }}
+          subject-digest: ${{ matrix.subject.digest }}
+          sbom-path: sbom/${{ needs.image.outputs.sbom-path }}
+          push-to-registry: true
 
   sbom:
     name: Attach the dependency SBOM to the ${{ matrix.package.name }} release

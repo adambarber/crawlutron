@@ -9,11 +9,10 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from utils.paths import REPO_ROOT
 
@@ -27,8 +26,17 @@ def _setup_paths() -> pathlib.Path:
 
 _setup_paths()
 
-from scripts.release._common import IMAGE_NAME as _IMAGE_NAME
-from scripts.release._common import _require_env, _run, registry_login, registry_targets
+from scripts.release._common import (
+    IMAGE_NAME as _IMAGE_NAME,
+)
+from scripts.release._common import (
+    _require_env,
+    _run,
+    is_stable_semver,
+    published_refs,
+    registry_login,
+    registry_targets,
+)
 from scripts.release.image_manifest import (
     Document,
     _manifest_platforms,
@@ -226,8 +234,8 @@ def _index_digest(reference: str) -> str:
     return digest_result.stdout.strip()
 
 
-def _publish(images: tuple[str, ...], local: dict[str, str]) -> str:
-    """Push every platform for every target, then one index per tag."""
+def _publish(images: tuple[str, ...], local: dict[str, str]) -> dict[str, str]:
+    """Push every platform for every target, then read each published index digest."""
     sources = {image: _manifest_sources(image, tuple(local)) for image in images}
     for image in images:
         for platform, source in zip(local, sources[image], strict=True):
@@ -236,26 +244,36 @@ def _publish(images: tuple[str, ...], local: dict[str, str]) -> str:
     for image in images:
         _publish_manifest(image, sources[image])
         _assert_index_platforms(image)
-    return _index_digest(images[0])
+    return {image: _index_digest(image) for image in images}
 
 
-def _export_outputs(digest: str, sbom_path: pathlib.Path) -> None:
-    """Hand the digest and SBOM path to the workflow's attest step."""
+def _attestation_subjects(
+    references: tuple[str, ...], digests: Mapping[str, str]
+) -> tuple[dict[str, str], ...]:
+    """The unique (repository name, index digest) subjects to attest, in published order."""
+    seen: set[tuple[str, str]] = set()
+    subjects: list[dict[str, str]] = []
+    for reference in references:
+        repository = reference.rsplit(":", 1)[0]
+        digest = digests[reference]
+        if (repository, digest) not in seen:
+            seen.add((repository, digest))
+            subjects.append({"name": repository, "digest": digest})
+    return tuple(subjects)
+
+
+def _export_outputs(digests: Mapping[str, str], sbom_path: pathlib.Path, references: tuple[str, ...]) -> None:
+    """Hand every published ref, attestation subject and SBOM path to the workflow."""
     github_output = os.environ.get("GITHUB_OUTPUT")
     if not github_output:
         print("GITHUB_OUTPUT is required so the SBOM attestation can address the push")
         sys.exit(2)
+    subjects = _attestation_subjects(references, digests)
     with open(github_output, "a", encoding="utf-8") as out:
-        out.write(f"digest={digest}\n")
+        out.write(f"digest={digests[references[0]]}\n")
         out.write(f"sbom-path={sbom_path}\n")
-
-
-_STABLE_SEMVER = re.compile(r"\d+\.\d+\.\d+")
-
-
-def _is_stable_semver(native_version: str) -> bool:
-    """True only for a stable X.Y.Z release: no prerelease or local segment."""
-    return _STABLE_SEMVER.fullmatch(native_version) is not None
+        out.write(f"refs={json.dumps(list(references))}\n")
+        out.write(f"subjects={json.dumps(list(subjects))}\n")
 
 
 #: Every registry the release publishes to, as (host, namespace, username env, token env).
@@ -264,19 +282,18 @@ def _registries(repository_owner: str) -> tuple[tuple[str, str, str, str], ...]:
     return registry_targets(repository_owner)
 
 
+def _is_stable_semver(native_version: str) -> bool:
+    """True only for a stable X.Y.Z release: no prerelease or local segment."""
+    return is_stable_semver(native_version)
+
+
 def _image_tags(native_version: str, repository_owner: str) -> tuple[str, ...]:
     """OCI image references for a released version, one per registry and tag.
 
-    A stable X.Y.Z release returns the version ref and :latest; a prerelease or
-    local version returns the version ref only, so it never moves :latest.
+    The one shared ``published_refs`` formula; a stable X.Y.Z release returns the
+    version ref and :latest, a prerelease or local version returns the version ref only.
     """
-    tag = native_version.lower().replace("+", "-")
-    suffixes = (tag, "latest") if _is_stable_semver(native_version) else (tag,)
-    return tuple(
-        f"{host}/{namespace}/{_IMAGE_NAME}:{suffix}"
-        for host, namespace, _username_env, _token_env in _registries(repository_owner)
-        for suffix in suffixes
-    )
+    return published_refs(native_version, repository_owner, registries=_registries)
 
 
 def _image_tag(native_version: str, repository_owner: str) -> str:
@@ -303,9 +320,9 @@ def main() -> int:
     for platform in PLATFORMS:
         _generate_sbom(local[platform], _sbom_path(platform))
 
-    digest = _publish(images, local)
-    _export_outputs(digest, _sbom_path(PLATFORMS[0]))
-    print(f"image built, smoked, SBOMed, and published for {', '.join(PLATFORMS)}: {images[0]}")
+    digests = _publish(images, local)
+    _export_outputs(digests, _sbom_path(PLATFORMS[0]), images)
+    print(f"image built, smoked, SBOMed, and published for {', '.join(PLATFORMS)}: {', '.join(images)}")
     return 0
 
 

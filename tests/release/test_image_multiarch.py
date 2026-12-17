@@ -11,6 +11,7 @@ import pytest
 
 from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
 from scripts.release import image_smoke
+from tests._walk_primitives import read_file_text
 from tests.release._script_loader import load_script
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
@@ -72,6 +73,16 @@ class _Docker:
         ]
 
 
+def _wire_docker(monkeypatch: pytest.MonkeyPatch, image: ModuleType, docker: _Docker) -> None:
+    """Point the image and smoke modules at one docker double with a stub env."""
+    monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
+    monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
+    monkeypatch.setattr(image, "_run", docker)
+    # image.py imports the smoke functions from the real module, so the double
+    # must answer on that module's ``_run`` too or the smoke would run for real.
+    monkeypatch.setattr(image_smoke, "_run", docker)
+
+
 def _arrange(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -81,15 +92,10 @@ def _arrange(
     """Wire the script to the docker double; return it with the exported-output sink."""
     image = load_script("image")
     recorded: list[str] = []
-    monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
-    monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
-    monkeypatch.setattr(image, "_run", docker)
-    # image.py imports the smoke functions from the real module, so the double
-    # must answer on that module's ``_run`` too or the smoke would run for real.
-    monkeypatch.setattr(image_smoke, "_run", docker)
+    _wire_docker(monkeypatch, image, docker)
 
-    def _export(digest: str, sbom: Path) -> None:
-        recorded.append(f"{digest} {sbom.name}")
+    def _export(digests: dict[str, str], sbom: Path, references: tuple[str, ...]) -> None:
+        recorded.append(f"{digests[references[0]]} {sbom.name}")
 
     monkeypatch.setattr(image, "_export_outputs", _export)
     if sbommed is not None:
@@ -318,13 +324,15 @@ def test_the_attestation_digest_is_read_from_the_published_index(
 
     assert image.main() == 0
 
-    version_ref = image._image_tags(_VERSION, "owner")[0]
+    published = image._image_tags(_VERSION, "owner")
+    version_ref = published[0]
     digests = [
         command
         for command in docker.commands
         if command[:3] == ["docker", "buildx", "imagetools"] and "--format" in command
     ]
-    assert digests[-1][-3] == version_ref
+    assert [command[-3] for command in digests] == list(published)
+    assert version_ref in {command[-3] for command in digests}
     assert recorded[0].startswith("sha256:")
 
 
@@ -340,6 +348,36 @@ def test_a_sbom_is_generated_for_every_platform(monkeypatch: pytest.MonkeyPatch,
     assert {Path(path).name for _, path in sbommed} == {
         f"crawlutron-sbom-{platform.split('/')[1]}.cdx.json" for platform in image.PLATFORMS
     }
+
+
+def test_image_exports_every_published_ref_and_subject_digest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every published registry target is exported as an attestation subject, per ref."""
+    monkeypatch.setenv("DOCKERHUB_USERNAME", "hub-user")
+    output = tmp_path / "github-output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    docker = _Docker()
+    image = load_script("image")
+    _wire_docker(monkeypatch, image, docker)
+    monkeypatch.setattr(image, "_generate_sbom", lambda *args, **kwargs: None)
+    digests: dict[str, str] = {}
+
+    def digest(reference: str) -> str:
+        value = f"sha256:{len(digests) + 1:064x}"
+        digests[reference] = value
+        return value
+
+    monkeypatch.setattr(image, "_index_digest", digest)
+
+    assert image.main() == 0
+
+    outputs = dict(line.split("=", 1) for line in read_file_text(output).splitlines())
+    published = image._image_tags(_VERSION, "owner")
+    assert json.loads(outputs["refs"]) == list(published)
+    subjects = json.loads(outputs["subjects"])
+    expected = {(reference.rsplit(":", 1)[0], digests[reference]) for reference in published}
+    assert {(subject["name"], subject["digest"]) for subject in subjects} == expected
 
 
 class TestManifestSources:

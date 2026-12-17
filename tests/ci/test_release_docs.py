@@ -147,3 +147,40 @@ def test_a_benign_env_at_every_level_is_quiet() -> None:
         step_env={"ACTIONS_STEP_DEBUG": "true"},
     )
     assert _token_wiring(document) == []
+
+
+def _missing_registry_hosts(text: str, hosts: tuple[str, ...]) -> list[str]:
+    """Registry hosts the live roster publishes to that this document never names."""
+    return [host for host in hosts if host not in text]
+
+
+def _published_registry_hosts(monkeypatch: pytest.MonkeyPatch) -> tuple[str, ...]:
+    """Every registry host the live target roster publishes to when Docker Hub is configured."""
+    from scripts.release._common import registry_targets
+
+    monkeypatch.setenv("DOCKERHUB_USERNAME", "hub-user")
+    return tuple(host for host, *_rest in registry_targets("owner"))
+
+
+def test_the_release_docs_name_every_published_registry_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The image and signing docs cannot hand-type one registry once two publish."""
+    hosts = _published_registry_hosts(monkeypatch)
+    assert len(hosts) >= 2, f"the roster lost a registry target: {hosts}"
+    offenders = [
+        f"{relative}: does not name {host}"
+        for relative in ("docs/RELEASE.md", "docs/REHEARSAL.md")
+        for host in _missing_registry_hosts(
+            read_file_text(REPO_ROOT / relative),
+            hosts,
+        )
+    ]
+    assert not offenders, "; ".join(offenders)
+
+
+def test_the_registry_doc_gate_bites_a_missing_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mutant: drop docker.io from the doc text and the gate names the missing host."""
+    hosts = _published_registry_hosts(monkeypatch)
+    dropped = read_file_text(_RELEASE_DOC).replace("docker.io", "")
+    assert _missing_registry_hosts(dropped, hosts) == ["docker.io"]

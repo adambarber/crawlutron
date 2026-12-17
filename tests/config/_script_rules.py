@@ -37,7 +37,7 @@ def image_release_script(bundle: Bundle) -> Iterator[Finding]:
             yield _finding(
                 RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, f"image script lost the {value!r} contract"
             )
-    if not any(fact.name == "lower" for fact in image.of_kind("call")):
+    if not any(fact.name == "lower" for fact in (*image.of_kind("call"), *bundle.common.of_kind("call"))):
         yield _finding(RuleId.IMAGE_RELEASE_SCRIPT, image.path.name, 1, "a tag must be lowercased before use")
     smoke = bundle.smoke
     for value in ("CRAWLUTRON_HOST=0.0.0.0", "CRAWLUTRON_EGRESS_PROXY_URL="):

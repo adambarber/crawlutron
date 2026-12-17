@@ -71,7 +71,7 @@ tag at the same commit can never publish the root, and vice versa.
 | `publish` | one package (sdist + wheel) to **PyPI** | asserts the built wheel's `Version` equals the tag, then `twine check --strict`; `skip-existing` resumes a partial upload |
 | `validate-all` | nothing | validates the **full** released set before any upload; always runs when `selected` is non-empty |
 | `install-graph` | nothing | installs the just-published `name==version` from the index and runs `pip check`; a missing-distribution report names the unfetched spec and waits for the index to offer it before one final window, so a slow member publish no longer exhausts a fixed budget |
-| `image` | the `runtime` image to **GHCR** | only when the event-selected component is the root (`crawlutron`); runs the image before pushing, asserting the baked root distribution via `version('crawlutron')` equals the tag, and renders one page in the bundled browser |
+| `image` | the `runtime` image to every registry target in `registry_targets()` — **GHCR** (`ghcr.io`) and **Docker Hub** (`docker.io`) when `DOCKERHUB_USERNAME` is set (the release workflow wires it, so both publish) | only when the event-selected component is the root (`crawlutron`); runs the image before pushing, asserting the baked root distribution via `version('crawlutron')` equals the tag, and renders one page in the bundled browser |
 | `sbom` | a CycloneDX SBOM attached to the selected package's release | built from the frozen lock |
 | `release-artifacts` | attaches the selected package's distributions and checksums | one matrix job over the selected component |
 
@@ -80,7 +80,7 @@ spaced by job startup instead of bursting the roster at PyPI and hitting the 429
 rate limit that lost `crawlutron-safe-url` and `crawlutron-sdk` in run
 43535563524. A re-run of a failed matrix job publishes only that distribution.
 A second dispatch for the same tag performs no new publication (PyPI
-`skip-existing`, GHCR digest comparison) and cannot publish a sibling component.
+`skip-existing`, published manifest digest comparison in `ghcr.io` and `docker.io`) and cannot publish a sibling component.
 
 A tag that names a version the tree does not declare releases nothing, and a
 wheel whose version disagrees with its tag fails before upload, so no artifact
@@ -183,9 +183,10 @@ Publishing authenticates with **Trusted Publishing**: no PyPI API token is
 stored anywhere. The `publish` job holds `id-token: write` and runs in the
 `pypi` environment; `testpypi` in `ci.yml` holds the same grant in the
 `testpypi` environment. The upload action signs PEP 740 attestations from that
-credential (`attestations: true`). The `image` job keeps its own
-`attestations: write` plus `id-token: write`, because it signs the SBOM
-attachment to the GHCR push.
+credential (`attestations: true`). The `image` job keeps `id-token: write` for
+keyless cosign signing, and `attest-image` holds `attestations: write` plus
+`id-token: write` because it signs the SBOM attestation for every published
+registry (`ghcr.io` and `docker.io`).
 
 Provisioning is two owner steps, and the second blocks the first tag that
 publishes the server:
@@ -267,15 +268,25 @@ produced in the run that publishes it:
 | --- | --- | --- |
 | wheel + sdist | PEP 740 attestations | `publish` (PyPI's own upload path) |
 | wheel, sdist, checksums | `actions/attest` bundle, attached as `<tag>.intoto.jsonl` | `release-artifacts` |
-| image | SBOM attestation pushed to the registry | `image` |
-| image | keyless Cosign signature on the index and each platform digest | `image` |
+| image | SBOM attestation pushed to every published registry (`ghcr.io` and `docker.io` when Docker Hub is a target) | `attest-image` (matrix over `image` subjects) |
+| image | keyless Cosign signature on the index and each platform digest of every published reference (`published_refs()` across `ghcr.io` and `docker.io`) | `image` signer |
+
+The image push, signer and attester share one reference formula: `published_refs()`
+derives every reference (the version tag and, for a stable release, `:latest`) from
+`registry_targets()` once, so every registry target this release published to in
+`ghcr.io` and `docker.io` is signed and attested. A published reference with no
+signer target or credential stops the run naming the unsigned reference instead
+of signing one registry and reporting success; the signer's summary names the
+signed and published counts separately.
 
 `release-backfill.yml` is the repair path for a release that shipped before this
-existed: it logs in to the registry with the one shared login door, downloads
-the assets the release already carries, attests exactly that with this
+existed: it logs in to every configured registry with the one shared login door,
+downloads the assets the release already carries, attests exactly that with this
 repository's publication predicate
 (`.github/attestation/release-publication-v1.schema.json`, which states that
-nothing was rebuilt), and keyless-signs the image digests the registry holds.
+nothing was rebuilt), and keyless-signs the image digests of every published
+reference the configured registries hold (`ghcr.io` and `docker.io` when
+`DOCKERHUB_USERNAME` is set).
 The signer reads the docker config that step writes and never asks for a token
 itself, so a runner already logged in needs nothing passed to it.
 

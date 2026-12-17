@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._host_assert import host_in_text
 from tests.release._fake_run import FakeRun
 from tests.release._script_loader import load_script
 
@@ -55,27 +56,33 @@ def _config_document(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, document: 
     monkeypatch.setenv("DOCKER_CONFIG", str(config))
 
 
-def test_the_root_tag_names_the_image_the_release_published() -> None:
+def test_the_root_tag_names_the_image_the_release_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A root release publishes one image per version; the tag is the version."""
-    module = load_script("sign_image_digests")
-    assert (
-        module.image_reference("crawlutron-v0.6.2", "adambarber/crawlutron")
-        == "ghcr.io/adambarber/crawlutron:0.6.2"
+    from scripts.release._common import image_version, published_refs
+
+    monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
+    assert image_version("crawlutron-v0.6.2") == "0.6.2"
+    assert published_refs("0.6.2", "adambarber") == (
+        "ghcr.io/adambarber/crawlutron:0.6.2",
+        "ghcr.io/adambarber/crawlutron:latest",
     )
 
 
 @pytest.mark.parametrize(
-    ("tag", "expected"),
+    ("tag", "version"),
     [
         ("crawlutron-sdk-v0.6.2", None),
         ("v0.6.2", None),
-        ("crawlutron-v0.7.0+local", "ghcr.io/adambarber/crawlutron:0.7.0-local"),
+        ("crawlutron-v0.7.0+local", "0.7.0+local"),
     ],
 )
-def test_only_a_root_release_publishes_an_image(tag: str, expected: str | None) -> None:
+def test_only_a_root_release_publishes_an_image(tag: str, version: str | None) -> None:
     """A component tag shares the commit but publishes no image; a local segment is retagged."""
-    module = load_script("sign_image_digests")
-    assert module.image_reference(tag, "adambarber/crawlutron") == expected
+    from scripts.release._common import image_version
+
+    assert image_version(tag) == version
 
 
 def test_every_platform_digest_is_read_from_the_index() -> None:
@@ -319,3 +326,139 @@ def test_a_component_release_signs_nothing_and_succeeds(
     assert module.main() == 0
     assert "publishes no image" in capsys.readouterr().out
     assert fake.commands == []
+
+
+def _two_registry_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Stage the docker config the image step writes after logging in to both registries."""
+    _config_document(
+        monkeypatch,
+        tmp_path,
+        {
+            "auths": {
+                "ghcr.io": {"auth": "stub"},
+                "https://index.docker.io/v1/": {"auth": "stub"},
+            }
+        },
+    )
+
+
+def _two_registry_env(monkeypatch: pytest.MonkeyPatch, version: str = "0.6.2-rc1") -> list[str]:
+    """The release-signer env for both registries, with the canonical published refs."""
+    published = [
+        f"ghcr.io/adambarber/crawlutron:{version}",
+        f"docker.io/hub-user/crawlutron:{version}",
+    ]
+    monkeypatch.delenv("IMAGE", raising=False)
+    monkeypatch.delenv("TAG", raising=False)
+    monkeypatch.setenv("DOCKERHUB_USERNAME", "hub-user")
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "adambarber")
+    monkeypatch.setenv("VERSION", version)
+    monkeypatch.setenv("PUBLISHED_REFS", json.dumps(published))
+    return published
+
+
+def _signed_targets(fake: FakeRun) -> list[str]:
+    """Every reference@digest argument a cosign sign call received, in order."""
+    return [command[-1] for command in fake.commands if command[0] == "cosign"]
+
+
+def _unsigned_refs(published: list[str], signed: list[str]) -> list[str]:
+    """Published references absent from the signed set; the gate row sits on this."""
+    covered = {entry.rsplit("@", 1)[0] for entry in signed}
+    return [ref for ref in published if ref not in covered]
+
+
+def test_a_two_registry_roster_signs_each_digest_once_per_registry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A two-registry roster produces one signature per digest in each registry."""
+    module, fake = _module_with_registry(monkeypatch, tmp_path)
+    _two_registry_config(monkeypatch, tmp_path)
+    published = _two_registry_env(monkeypatch)
+
+    assert module.main() == 0
+
+    signed = _signed_targets(fake)
+    assert _unsigned_refs(published, signed) == []
+    for digest in (_INDEX, _AMD64, _ARM64):
+        assert [entry for entry in signed if entry.endswith("@" + digest)] == [
+            f"{published[0]}@{digest}",
+            f"{published[1]}@{digest}",
+        ]
+
+
+def test_the_signer_summary_reports_signed_and_published_counts_separately(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The success line names both counts so a partial set cannot read as complete."""
+    module, _ = _module_with_registry(monkeypatch, tmp_path)
+    _two_registry_config(monkeypatch, tmp_path)
+    _two_registry_env(monkeypatch)
+
+    assert module.main() == 0
+    out = capsys.readouterr().out
+    assert "signed 2 of 2 published reference(s)" in out
+    assert "6 digest(s)" in out
+
+
+def test_a_one_registry_roster_stays_quiet_about_the_second(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With only ghcr configured, one reference is signed and docker.io is never mentioned."""
+    module, fake = _module_with_registry(monkeypatch, tmp_path)
+    published = ["ghcr.io/adambarber/crawlutron:0.6.2-rc1"]
+    monkeypatch.delenv("IMAGE", raising=False)
+    monkeypatch.delenv("TAG", raising=False)
+    monkeypatch.delenv("DOCKERHUB_USERNAME", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "adambarber")
+    monkeypatch.setenv("VERSION", "0.6.2-rc1")
+    monkeypatch.setenv("PUBLISHED_REFS", json.dumps(published))
+
+    assert module.main() == 0
+    captured = capsys.readouterr()
+    assert _unsigned_refs(published, _signed_targets(fake)) == []
+    assert not host_in_text(captured.out + captured.err, "docker.io")
+
+
+def test_a_dropped_registry_target_refuses_naming_the_unsigned_ref(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """If the signer cannot reach a published target it refuses; it never signs ghcr only."""
+    module, fake = _module_with_registry(monkeypatch, tmp_path)
+    _two_registry_config(monkeypatch, tmp_path)
+    published = _two_registry_env(monkeypatch)
+    monkeypatch.setattr(
+        module,
+        "registry_targets",
+        lambda owner: (("ghcr.io", owner, "GITHUB_ACTOR", "GITHUB_TOKEN"),),
+    )
+
+    assert module.main() == 3
+    err = capsys.readouterr().err
+    assert published[1] in err
+    assert fake.commands == []
+
+
+def test_a_planted_third_registry_target_refuses_naming_the_unpublished_ref(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A published ref with no signer target reds by name before any signature."""
+    module, fake = _module_with_registry(monkeypatch, tmp_path)
+    _two_registry_config(monkeypatch, tmp_path)
+    published = _two_registry_env(monkeypatch)
+    planted = "registry.example/team/crawlutron:0.6.2-rc1"
+    monkeypatch.setenv("PUBLISHED_REFS", json.dumps([*published, planted]))
+
+    assert module.main() == 3
+    assert planted in capsys.readouterr().err
+    assert fake.commands == []
+
+
+def test_the_signed_coverage_gate_names_a_dropped_registry_target() -> None:
+    """Mutant: drop the Docker Hub signature and the coverage gate names the unsigned ref."""
+    published = [
+        "ghcr.io/adambarber/crawlutron:0.6.2-rc1",
+        "docker.io/hub-user/crawlutron:0.6.2-rc1",
+    ]
+    signed = [f"{published[0]}@{_INDEX}"]
+    assert _unsigned_refs(published, signed) == [published[1]]
