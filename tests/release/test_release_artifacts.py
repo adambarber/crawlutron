@@ -24,6 +24,19 @@ def _dist(tmp_path: Path) -> Path:
     return dist
 
 
+def _module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    module = load_script("release_artifacts")
+    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
+    return module
+
+
+def _expect_exit3(capsys: pytest.CaptureFixture[str], action, message: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        action()
+    assert exc.value.code == 3
+    assert message in capsys.readouterr().err
+
+
 def test_missing_tag_is_error() -> None:
     """Missing TAG → exit 2."""
     result = _run_script({"GH_TOKEN": "dummy"})
@@ -42,12 +55,8 @@ def test_missing_dist_dir_is_exit_3(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """No dist/ directory refuses collection regardless of the host tree."""
-    module = load_script("release_artifacts")
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    with pytest.raises(SystemExit) as exc:
-        module._collect_files()
-    assert exc.value.code == 3
-    assert "no dist/ directory found" in capsys.readouterr().err
+    module = _module(tmp_path, monkeypatch)
+    _expect_exit3(capsys, module._collect_files, "no dist/ directory found")
 
 
 def _digest(name: str) -> str:
@@ -112,15 +121,11 @@ def test_a_non_ascii_name_refuses_with_exit_3(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A name the checksum line cannot carry refuses through the exit-3 contract."""
-    module = load_script("release_artifacts")
+    module = _module(tmp_path, monkeypatch)
     _dist(tmp_path)
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(module, "files_matching", lambda root, *patterns: (Path(name),))
     monkeypatch.setattr(module, "file_bytes", lambda path: b"wheel-bytes")
-    with pytest.raises(SystemExit) as exc:
-        module._build_checksums()
-    assert exc.value.code == 3
-    assert "Checksum generation failed" in capsys.readouterr().err
+    _expect_exit3(capsys, module._build_checksums, "Checksum generation failed")
 
 
 def test_an_empty_dist_writes_an_empty_checksum_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,30 +143,18 @@ def test_a_missing_dist_is_a_checksum_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """No dist/ directory refuses with exit 3 instead of a traceback."""
-    module = load_script("release_artifacts")
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-
-    with pytest.raises(SystemExit) as exc:
-        module._build_checksums()
-
-    assert exc.value.code == 3
-    assert "Checksum generation failed" in capsys.readouterr().err
+    module = _module(tmp_path, monkeypatch)
+    _expect_exit3(capsys, module._build_checksums, "Checksum generation failed")
 
 
 def test_a_directory_masquerading_as_an_artifact_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A *.whl directory cannot be hashed; the failure is exit 3, not a traceback."""
-    module = load_script("release_artifacts")
+    module = _module(tmp_path, monkeypatch)
     dist = _dist(tmp_path)
     (dist / "fake.whl").mkdir()
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-
-    with pytest.raises(SystemExit) as exc:
-        module._build_checksums()
-
-    assert exc.value.code == 3
-    assert "Checksum generation failed" in capsys.readouterr().err
+    _expect_exit3(capsys, module._build_checksums, "Checksum generation failed")
 
 
 def test_only_wheel_and_sdist_names_are_hashed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,30 +205,22 @@ def test_no_wheel_fails_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An empty dist/ cannot produce an empty release."""
-    module = load_script("release_artifacts")
+    module = _module(tmp_path, monkeypatch)
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "SHA256SUMS").touch()
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    with pytest.raises(SystemExit) as exc:
-        module._collect_files()
-    assert exc.value.code == 3
-    assert "no wheel or sdist found" in capsys.readouterr().err
+    _expect_exit3(capsys, module._collect_files, "no wheel or sdist found")
 
 
 def test_missing_checksum_file_fails_collection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A wheel without SHA256SUMS refuses instead of uploading an unverifiable set."""
-    module = load_script("release_artifacts")
+    module = _module(tmp_path, monkeypatch)
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "pkg.whl").touch()
-    monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    with pytest.raises(SystemExit) as exc:
-        module._collect_files()
-    assert exc.value.code == 3
-    assert "SHA256SUMS not found" in capsys.readouterr().err
+    _expect_exit3(capsys, module._collect_files, "SHA256SUMS not found")
 
 
 def test_main_uploads_the_collected_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

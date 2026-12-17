@@ -10,6 +10,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 import pytest
 
+from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.orchestration import resource_governor as rg
 from crawlutron.runtime.pressure_sizing import kernel_admit
 from crawlutron_admit import AdmissionRefused, Count, Granted, IdleReason, LaneId, Want
@@ -17,6 +18,23 @@ from tests._admission_doubles import run_sync_batch, simple_page_route
 from tests._fetch_doubles import FetcherDouble
 
 _REFUSED_PAGES = 20
+
+
+async def _run_batch(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    pages: int = 3,
+    governor: rg.ResourceGovernor | None = None,
+) -> tuple[FetcherDouble, ProducerEnvelope]:
+    fetcher = FetcherDouble(simple_page_route)
+    envelope = await run_sync_batch(
+        monkeypatch,
+        n_urls=pages,
+        policy={"limits": {"max_depth": 0}},
+        fetcher=fetcher,
+        governor=governor,
+    )
+    return fetcher, envelope
 
 
 class _Refusal(AbstractAsyncContextManager[Granted]):
@@ -57,15 +75,7 @@ async def test_a_refused_batch_dispatches_nothing_and_reports_every_page(monkeyp
     records 20 calls, so the batch trades backpressure for unbounded concurrency.
     """
     governor = RefusingGovernor(reason)
-    rg.install_resource_governor(governor)
-    fetcher = FetcherDouble(simple_page_route)
-
-    envelope = await run_sync_batch(
-        monkeypatch,
-        n_urls=_REFUSED_PAGES,
-        policy={"limits": {"max_depth": 0}},
-        fetcher=fetcher,
-    )
+    fetcher, envelope = await _run_batch(monkeypatch, pages=_REFUSED_PAGES, governor=governor)
 
     assert _page_calls(fetcher) == [], f"a refused want dispatched {len(_page_calls(fetcher))} pages"
     assert len(governor.wants) >= 1, "the sync batch never consulted the kernel"
@@ -86,15 +96,7 @@ async def test_a_refusal_row_states_whether_the_same_request_can_succeed(monkeyp
     Kills the mutant: without the reason mapping a stale refusal carries no
     ``retryable``, so a caller cannot tell a sensor from a permanent refusal.
     """
-    rg.install_resource_governor(RefusingGovernor(reason))
-    fetcher = FetcherDouble(simple_page_route)
-
-    envelope = await run_sync_batch(
-        monkeypatch,
-        n_urls=3,
-        policy={"limits": {"max_depth": 0}},
-        fetcher=fetcher,
-    )
+    _fetcher, envelope = await _run_batch(monkeypatch, governor=RefusingGovernor(reason))
 
     rows = envelope["results"]
     assert {row.diagnostics["retryable"] for row in rows} == {retryable}
@@ -107,14 +109,7 @@ async def test_a_fitting_want_still_dispatches_every_page(monkeypatch):
     Kills the mutant: turn every admit into a refusal row -- three pages come back
     admission_stalled and the fetcher records nothing.
     """
-    fetcher = FetcherDouble(simple_page_route)
-
-    envelope = await run_sync_batch(
-        monkeypatch,
-        n_urls=3,
-        policy={"limits": {"max_depth": 0}},
-        fetcher=fetcher,
-    )
+    fetcher, envelope = await _run_batch(monkeypatch)
 
     assert len(_page_calls(fetcher)) == 3, "a fitting want must dispatch its pages"
     assert {result.classification for result in envelope["results"]} == {"rendered"}
@@ -143,15 +138,7 @@ async def test_a_partial_grant_drains_the_batch_without_a_bypass(monkeypatch):
     admission_stalled with nothing dispatched, so bounded capacity stops working.
     """
     governor = _OnePerGrantGovernor()
-    rg.install_resource_governor(governor)
-    fetcher = FetcherDouble(simple_page_route)
-
-    envelope = await run_sync_batch(
-        monkeypatch,
-        n_urls=3,
-        policy={"limits": {"max_depth": 0}},
-        fetcher=fetcher,
-    )
+    fetcher, envelope = await _run_batch(monkeypatch, governor=governor)
 
     assert len(_page_calls(fetcher)) == 3, "a one-at-a-time gate must still drain three pages"
     assert governor.wants == 3, "each admitted chunk needs its own want, not one bypassing grant"
@@ -186,14 +173,7 @@ async def test_a_lane_less_grant_reports_the_batch_instead_of_crashing(monkeypat
     with the pages already dispatched stranded behind it.
     """
     monkeypatch.setattr("crawlutron.orchestration.request_pipeline.kernel_admit", _lane_less_grant)
-    fetcher = FetcherDouble(simple_page_route)
-
-    envelope = await run_sync_batch(
-        monkeypatch,
-        n_urls=3,
-        policy={"limits": {"max_depth": 0}},
-        fetcher=fetcher,
-    )
+    fetcher, envelope = await _run_batch(monkeypatch)
 
     rows = envelope["results"]
     assert _page_calls(fetcher) == [], "a lane-less grant dispatched pages anyway"

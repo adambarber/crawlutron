@@ -5,7 +5,6 @@ Every hop carries the logical URL; the proxy owns target DNS and the dial.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import TypeGuard
 
 import httpx
@@ -13,60 +12,20 @@ import pytest
 
 from crawlutron.models.http_fetch_result import HttpFetchResult
 from crawlutron.safety.bounded_io import BodyTooLarge
-from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.transport import FetchRequest, http_413
 from safe_url.normalized_url import NormalizedUrl
-from tests._fetch_doubles import make_fetch
 from tests._fetcher_factories import ScriptedTransport
 from tests._policy_factories import canonical
-from tests._redirect_walker_helpers import _CookieStore
+from tests._redirect_walker_helpers import (
+    ORIGINAL,
+    TARGET,
+    _redirect,
+    _result,
+    _run_walk,
+    _terminal,
+)
 
-ORIGINAL = canonical("http://a.com/x")
-TARGET = canonical("http://a.com/y")
 THIRD = canonical("http://a.com/z")
-
-
-def _result(
-    status: int = 200,
-    *,
-    url: NormalizedUrl = ORIGINAL,
-    final_url: NormalizedUrl | None = None,
-    body: bytes = b"",
-    headers: dict[str, str] | None = None,
-    location: str | None = None,
-) -> HttpFetchResult:
-    """One hop result; headers are what the walker captures cookies from."""
-    merged = dict(headers or {})
-    if location is not None:
-        merged["location"] = location
-    return make_fetch(
-        status=status,
-        body=body,
-        url=url,
-        final_url=final_url if final_url is not None else url,
-        headers=merged,
-    )
-
-
-def _terminal(
-    body: bytes = b"ok", url: NormalizedUrl = TARGET, headers: dict[str, str] | None = None
-) -> HttpFetchResult:
-    return _result(200, url=url, final_url=url, body=body, headers=headers)
-
-
-def _redirect(location: str = "/y", url: NormalizedUrl = ORIGINAL) -> HttpFetchResult:
-    return _result(302, url=url, final_url=url, headers={"set-cookie": "hop=1"}, location=location)
-
-
-async def _walk(
-    transport: ScriptedTransport,
-    store: _CookieStore,
-    max_bytes: int = 1024,
-    url: NormalizedUrl = ORIGINAL,
-    headers: dict[str, str] | None = None,
-) -> HttpFetchResult | None:
-    walker = RedirectWalker(transport, store_cookies=store)
-    return await walker.walk(url, headers if headers is not None else {}, 10, max_bytes=max_bytes)
 
 
 def _assert_http_413(result: HttpFetchResult | None) -> TypeGuard[HttpFetchResult]:
@@ -75,21 +34,6 @@ def _assert_http_413(result: HttpFetchResult | None) -> TypeGuard[HttpFetchResul
     assert result.status_code == 413, result
     assert result.body == b""
     return True
-
-
-async def _run_walk(
-    script: Sequence[HttpFetchResult | BaseException],
-    *,
-    max_bytes: int = 1024,
-    url: NormalizedUrl = ORIGINAL,
-    headers: dict[str, str] | None = None,
-    store: _CookieStore | None = None,
-) -> tuple[HttpFetchResult | None, ScriptedTransport, _CookieStore]:
-    """Build the walker's doubles, run one walk, return result plus doubles."""
-    transport = ScriptedTransport(list(script))
-    store = _CookieStore() if store is None else store
-    result = await _walk(transport, store, max_bytes=max_bytes, url=url, headers=headers)
-    return result, transport, store
 
 
 def _walked_urls(transport: ScriptedTransport) -> list[str]:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sqlite3
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +20,7 @@ from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.service.job_recovery import recover_and_start_pending_jobs
 from crawlutron.storage.caller_key_store import CallerKeyStore
+from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
 from crawlutron.storage.job_store import CrawlJobState, JobStore
 from tests._admission_hooks import parked_insert
 from tests._app_harnesses import mounted_app
@@ -138,6 +139,53 @@ async def _accept_parked(client: AsyncClient, parked: list[str], total: int) -> 
     return await accepted
 
 
+def _hold_until_open(window_open: asyncio.Event) -> Callable[[CrawlJobState], Awaitable[None]]:
+    async def _hold(job: CrawlJobState) -> None:
+        """Hold the completed insert, so every request stays inside its admit window."""
+        await window_open.wait()
+
+    return _hold
+
+
+def _parked_areserve(
+    real_areserve: Callable[..., Awaitable[str]],
+    reached: asyncio.Event,
+    gate: asyncio.Event,
+    *,
+    after: bool,
+) -> Callable[..., Awaitable[str]]:
+    async def _parked(self: object, *args: object, **kwargs: object) -> str:
+        if not after:
+            reached.set()
+            await gate.wait()
+            return await real_areserve(self, *args, **kwargs)
+        written = await real_areserve(self, *args, **kwargs)
+        reached.set()
+        await gate.wait()
+        return written
+
+    return _parked
+
+
+def _install_parked_areserve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Event, asyncio.Event]:
+    wrote = asyncio.Event()
+    gate = asyncio.Event()
+    real_areserve = CoordinationSyncSlotsStore.areserve
+    parked = _parked_areserve(real_areserve, wrote, gate, after=True)
+    monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", parked)
+    return wrote, gate
+
+
+async def _cancel_during(client: AsyncClient, signal: asyncio.Event, message: str) -> None:
+    task = asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))
+    await await_signalled(signal, message)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
 async def test_four_concurrent_anonymous_async_accepts_all_answer_202(
     tmp_path: Path, parked_runner, monkeypatch: pytest.MonkeyPatch
 ):
@@ -145,15 +193,12 @@ async def test_four_concurrent_anonymous_async_accepts_all_answer_202(
     async with _quota_client(tmp_path) as (client, store, _tracker, _keys):
         committed: list[str] = []
         window_open = asyncio.Event()
-
-        async def _hold(job: CrawlJobState) -> None:
-            """Hold the completed insert, so every request stays inside its admit window."""
-            await window_open.wait()
-
         monkeypatch.setattr(
             store,
             "acreate_single_shot",
-            parked_insert(store, observe=lambda job: committed.append(job.job_id), after=_hold),
+            parked_insert(
+                store, observe=lambda job: committed.append(job.job_id), after=_hold_until_open(window_open)
+            ),
         )
         tasks = [asyncio.create_task(post_crawl(client)) for _ in range(BOUND)]
         await await_until(
@@ -271,27 +316,13 @@ async def test_the_sync_door_decides_the_async_row_inside_its_transaction(
     tmp_path: Path, engine, parked_runner, monkeypatch: pytest.MonkeyPatch
 ):
     """Kills a pre-read count: a sync admit on a stale row count over-admits past the bound."""
-    from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
-
     async with _quota_client(tmp_path) as (client, store, _tracker, _keys):
         await _sync_crawls(client, engine, BOUND - 1, parked=BOUND - 1)
         at_the_write = asyncio.Event()
         gate = asyncio.Event()
         real_areserve = CoordinationSyncSlotsStore.areserve
-
-        async def _parked_write(
-            self: CoordinationSyncSlotsStore,
-            caller_id: str,
-            max_concurrency: int,
-            slot_id: str | None = None,
-            now: float | None = None,
-        ) -> str:
-            """Park before the durable decision, so the async row lands on a stale pre-read."""
-            at_the_write.set()
-            await gate.wait()
-            return await real_areserve(self, caller_id, max_concurrency, slot_id, now)
-
-        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", _parked_write)
+        parked_write = _parked_areserve(real_areserve, at_the_write, gate, after=False)
+        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", parked_write)
         sync_tasks = [asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))]
         await await_signalled(at_the_write, "the sync door to reach its durable write")
         accepted = await post_crawl(client)
@@ -338,31 +369,9 @@ async def test_a_cancel_at_the_reserve_await_leaves_no_durable_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Kills appending the slot id after the durable write: a cancel strands the slot (#1964)."""
-    from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
-
     async with _quota_client(tmp_path) as (client, store, tracker, _keys):
-        wrote = asyncio.Event()
-        gate = asyncio.Event()
-        real_areserve = CoordinationSyncSlotsStore.areserve
-
-        async def _park_after_write(
-            self: CoordinationSyncSlotsStore,
-            caller_id: str,
-            max_concurrency: int,
-            slot_id: str | None = None,
-            now: float | None = None,
-        ) -> str:
-            written = await real_areserve(self, caller_id, max_concurrency, slot_id, now)
-            wrote.set()
-            await gate.wait()
-            return written
-
-        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", _park_after_write)
-        task = asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))
-        await await_signalled(wrote, "the sync door to write its durable slot")
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        wrote, gate = _install_parked_areserve(monkeypatch)
+        await _cancel_during(client, wrote, "the sync door to write its durable slot")
         await await_until(lambda: _durable_slots(store) == 0, "the discarded slot row to be deleted")
         assert await tracker.sync_in_flight(ANONYMOUS) == 0
 
@@ -371,27 +380,11 @@ async def test_a_cancel_whose_discard_fails_keeps_the_slot_for_a_later_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """Kills holding the id only after the write: a failed discard must leave a retry handle."""
-    from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
-
     async with _quota_client(tmp_path) as (client, store, tracker, _keys):
-        wrote = asyncio.Event()
-        gate = asyncio.Event()
+        wrote, gate = _install_parked_areserve(monkeypatch)
         failed = asyncio.Event()
         deletes = 0
-        real_areserve = CoordinationSyncSlotsStore.areserve
         real_arelease = CoordinationSyncSlotsStore.arelease
-
-        async def _park_after_write(
-            self: CoordinationSyncSlotsStore,
-            caller_id: str,
-            max_concurrency: int,
-            slot_id: str | None = None,
-            now: float | None = None,
-        ) -> str:
-            written = await real_areserve(self, caller_id, max_concurrency, slot_id, now)
-            wrote.set()
-            await gate.wait()
-            return written
 
         async def _fails_once(self: CoordinationSyncSlotsStore, caller_id: str, slot_id: str) -> None:
             nonlocal deletes
@@ -401,13 +394,8 @@ async def test_a_cancel_whose_discard_fails_keeps_the_slot_for_a_later_release(
                 raise RuntimeError("the discard write failed")
             await real_arelease(self, caller_id, slot_id)
 
-        monkeypatch.setattr(CoordinationSyncSlotsStore, "areserve", _park_after_write)
         monkeypatch.setattr(CoordinationSyncSlotsStore, "arelease", _fails_once)
-        task = asyncio.create_task(client.post("/v1/crawl", json={"url": "http://example.com/"}))
-        await await_signalled(wrote, "the sync door to write its durable slot")
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await _cancel_during(client, wrote, "the sync door to write its durable slot")
         await await_signalled(failed, "the discard task to fail its delete")
         assert _durable_slots(store) == 1, "a failed discard left no durable row to retry"
         await tracker.release(ANONYMOUS)
@@ -466,15 +454,12 @@ async def test_four_concurrent_jobs_posts_all_answer_200(tmp_path: Path, monkeyp
     async with service_client(tmp_path, routers={"jobs": jobs_router}) as (client, store, _keys):
         committed: list[str] = []
         window_open = asyncio.Event()
-
-        async def _hold(job: CrawlJobState) -> None:
-            """Hold every completed insert, so all four posts sit inside their admit window."""
-            await window_open.wait()
-
         monkeypatch.setattr(
             store,
             "acreate",
-            parked_create(store, observe=lambda job: committed.append(job.job_id), after=_hold),
+            parked_create(
+                store, observe=lambda job: committed.append(job.job_id), after=_hold_until_open(window_open)
+            ),
         )
         body = {"root_url": "http://example.com/"}
         tasks = [asyncio.create_task(client.post("/v1/jobs", json=body)) for _ in range(BOUND)]

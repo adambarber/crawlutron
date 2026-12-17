@@ -16,6 +16,14 @@ import pytest
 from crawlutron.runtime import process_state
 from crawlutron.storage import read_door_registry
 from crawlutron.storage.safe_db import StorageBusy, StoreClosed, WriteRejected, txn_read, txn_write
+from tests._read_door_helpers import (
+    assert_query_only,
+    assert_row_count,
+    expect_leak_refusal,
+    insert_second_row,
+    refused_write_message,
+    start_guarded,
+)
 
 
 def _shared_seeded(tmp_path, name: str = "shared.db") -> sqlite3.Connection:
@@ -31,17 +39,13 @@ def _shared_seeded(tmp_path, name: str = "shared.db") -> sqlite3.Connection:
 def _read_door_held_on_another_thread(conn: sqlite3.Connection) -> Generator[int, None, None]:
     """Open a read door on a worker thread, yielding its ident until the block ends."""
     entered, release = threading.Event(), threading.Event()
-    errors: list[BaseException] = []
 
     def hold() -> None:
-        try:
-            with txn_read(conn):
-                entered.set()
-                release.wait(5.0)
-        except BaseException as exc:
-            errors.append(exc)
+        with txn_read(conn):
+            entered.set()
+            release.wait(5.0)
 
-    holder = threading.Thread(target=hold, daemon=True)
+    holder, errors = start_guarded(hold)
     holder.start()
     try:
         assert entered.wait(5.0), "the read door never opened on the worker thread"
@@ -60,14 +64,11 @@ def test_a_read_door_on_another_thread_is_not_reported_as_a_leak(tmp_path) -> No
     conn = _shared_seeded(tmp_path)
     try:
         with _read_door_held_on_another_thread(conn) as holder_ident:
-            with pytest.raises(WriteRejected) as caught:
-                with txn_write(conn):
-                    conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
-            message = str(caught.value)
+            message = refused_write_message(conn)
             assert "leaked" not in message, message
             assert str(holder_ident) in message, message
-            assert conn.execute("PRAGMA query_only").fetchone() == (1,)
-            assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
+            assert_query_only(conn, 1)
+            assert_row_count(conn, 1)
     finally:
         conn.close()
 
@@ -79,9 +80,7 @@ def test_a_genuine_leak_is_still_named_after_a_cross_thread_door_closes(tmp_path
         with _read_door_held_on_another_thread(conn):
             pass
         conn.execute("PRAGMA query_only=ON")
-        with pytest.raises(WriteRejected, match="leaked"):
-            with txn_write(conn):
-                pass
+        expect_leak_refusal(conn)
     finally:
         conn.close()
 
@@ -93,9 +92,7 @@ def test_a_read_door_on_another_connection_never_excuses_this_one(tmp_path) -> N
     try:
         with _read_door_held_on_another_thread(other):
             conn.execute("PRAGMA query_only=ON")
-            with pytest.raises(WriteRejected, match="leaked"):
-                with txn_write(conn):
-                    pass
+            expect_leak_refusal(conn)
     finally:
         conn.close()
         other.close()
@@ -112,18 +109,14 @@ def test_a_colliding_read_leaves_the_surviving_door_enforcing(tmp_path) -> None:
             with pytest.raises(StorageBusy, match="within a transaction"):
                 with txn_read(conn):
                     pass
-            assert conn.execute("PRAGMA query_only").fetchone() == (1,)
-            with pytest.raises(WriteRejected) as caught:
-                with txn_write(conn):
-                    conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
-            message = str(caught.value)
+            assert_query_only(conn, 1)
+            message = refused_write_message(conn)
             assert "leaked" not in message, message
             assert message.rstrip().endswith(f"thread(s) [{holder_ident}]"), message
-            assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
-        assert conn.execute("PRAGMA query_only").fetchone() == (0,)
-        with txn_write(conn):
-            conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
-        assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (2,)
+            assert_row_count(conn, 1)
+        assert_query_only(conn, 0)
+        insert_second_row(conn)
+        assert_row_count(conn, 2)
     finally:
         conn.close()
 
@@ -296,27 +289,22 @@ def test_a_door_finalized_on_another_thread_leaves_no_holder_row(tmp_path) -> No
     """
     conn = _shared_seeded(tmp_path)
     entered, release = threading.Event(), threading.Event()
-    errors: list[BaseException] = []
     door = txn_read(conn)
 
     def hold_open() -> None:
-        try:
-            door.__enter__()
-            entered.set()
-            release.wait(5.0)
-        except BaseException as exc:
-            errors.append(exc)
+        door.__enter__()
+        entered.set()
+        release.wait(5.0)
 
-    holder = threading.Thread(target=hold_open, daemon=True)
+    holder, errors = start_guarded(hold_open)
     holder.start()
     try:
         assert entered.wait(5.0), "the read door never opened on the worker thread"
         door.__exit__(None, None, None)  # finalization on this thread, holder still alive
         assert conn.execute("PRAGMA query_only").fetchone() == (0,), "the flag outlived its door"
         assert not read_door_registry.live_holders(conn), "a cross-thread exit kept its row"
-        with txn_write(conn):
-            conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
-        assert conn.execute("SELECT COUNT(*) FROM t").fetchone() == (2,)
+        insert_second_row(conn)
+        assert_row_count(conn, 2)
     finally:
         release.set()
         holder.join(5.0)
@@ -334,7 +322,7 @@ def test_a_process_state_reset_never_drops_a_live_read_door_row(tmp_path) -> Non
     try:
         with _read_door_held_on_another_thread(conn) as holder_ident:
             process_state.reset_all_process_state()
-            assert conn.execute("PRAGMA query_only").fetchone() == (1,)
+            assert_query_only(conn, 1)
             assert process_state.owner_has_state(doors), "the probe hid a held door row"
             with pytest.raises(WriteRejected) as caught:
                 with txn_write(conn):
@@ -355,29 +343,22 @@ def test_a_refusal_names_only_live_holders(tmp_path) -> None:
     """
     conn = _shared_seeded(tmp_path)
     entered = threading.Event()
-    errors: list[BaseException] = []
     door = txn_read(conn)
 
     def hold_and_return() -> None:
-        try:
-            door.__enter__()  # never exited: the row outlives the thread
-            entered.set()
-        except BaseException as exc:
-            errors.append(exc)
+        door.__enter__()  # never exited: the row outlives the thread
+        entered.set()
 
-    ghost = threading.Thread(target=hold_and_return, daemon=True)
+    ghost, errors = start_guarded(hold_and_return)
     ghost.start()
     assert entered.wait(5.0), "the read door never opened on the worker thread"
     ghost.join(5.0)
     try:
         assert not ghost.is_alive(), "the thread that left the row must be dead"
-        with pytest.raises(WriteRejected, match="leaked"):
-            with txn_write(conn):
-                pass
+        expect_leak_refusal(conn)
         door.__exit__(None, None, None)
         assert conn.execute("PRAGMA query_only").fetchone() == (0,), "a pruned row stranded the flag"
-        with txn_write(conn):
-            conn.execute("INSERT INTO t (k, v) VALUES (2, 8)")
+        insert_second_row(conn)
     finally:
         conn.close()
     assert not errors, errors

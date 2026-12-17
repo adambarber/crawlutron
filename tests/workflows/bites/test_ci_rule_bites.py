@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from tests.workflows._cache_keys import CACHE_ENDPOINTS, find_unrendered_cache_keys
-from tests.workflows._model import Job, workflow
+from tests.workflows._model import Job, Step, workflow
 from tests.workflows._rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
@@ -31,6 +33,35 @@ from tests.workflows.bites._assertions import assert_rule_names_the_injected_vio
 
 def _job_from(stem: str, key: str) -> Job:
     return workflow(stem).jobs[key]
+
+
+def _mapped_steps(job: Job, edit: Callable[[Step], Step]) -> Job:
+    return job.model_copy(update={"steps": tuple(edit(step) for step in job.steps)})
+
+
+def _kept_steps(job: Job, keep: Callable[[Step], bool]) -> Job:
+    return job.model_copy(update={"steps": tuple(step for step in job.steps if keep(step))})
+
+
+def _updated_steps(job: Job, matches: Callable[[Step], bool], **updates: object) -> Job:
+    return _mapped_steps(job, lambda step: step.model_copy(update=updates) if matches(step) else step)
+
+
+def _updated_with(job: Job, matches: Callable[[Step], bool], **with_updates: object) -> Job:
+    def edit(step: Step) -> Step:
+        if not matches(step):
+            return step
+        return step.model_copy(update={"with_": {**step.with_, **with_updates}})
+
+    return _mapped_steps(job, edit)
+
+
+def _uses_containing(needle: str) -> Callable[[Step], bool]:
+    return lambda step: bool(step.uses and needle in step.uses)
+
+
+def _run_containing(needle: str) -> Callable[[Step], bool]:
+    return lambda step: bool(step.run and needle in step.run)
 
 
 def _ci_secret_scan() -> Job:
@@ -66,53 +97,32 @@ def _ci_coverage() -> Job:
     [
         (
             ci_secret_scan_fetch_depth,
-            _ci_secret_scan().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {"fetch-depth": "1"}})
-                        if step.uses and step.uses.startswith("actions/checkout@")
-                        else step
-                        for step in _ci_secret_scan().steps
-                    )
-                }
+            _updated_with(
+                _ci_secret_scan(),
+                lambda step: bool(step.uses and step.uses.startswith("actions/checkout@")),
+                **{"fetch-depth": "1"},
             ),
         ),
         (
             ci_dependency_review_checkout,
-            _ci_dep_review().model_copy(
-                update={
-                    "steps": tuple(
-                        step
-                        for step in _ci_dep_review().steps
-                        if not (step.uses and step.uses.startswith("actions/checkout@"))
-                    )
-                },
+            _kept_steps(
+                _ci_dep_review(), lambda step: not (step.uses and step.uses.startswith("actions/checkout@"))
             ),
         ),
         (
             ci_dependency_review_refs,
-            _ci_dep_review().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {"base-ref": "refs/heads/main"}})
-                        if step.uses and "dependency-review-action@" in step.uses
-                        else step
-                        for step in _ci_dep_review().steps
-                    )
-                }
+            _updated_with(
+                _ci_dep_review(),
+                lambda step: bool(step.uses and "dependency-review-action@" in step.uses),
+                **{"base-ref": "refs/heads/main"},
             ),
         ),
         (
             ci_real_pbkdf2_door,
-            _ci_real_pbkdf2().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"if_": "${{ false }}"})
-                        if step.uses and "run-tests" in step.uses
-                        else step
-                        for step in _ci_real_pbkdf2().steps
-                    )
-                }
+            _updated_steps(
+                _ci_real_pbkdf2(),
+                lambda step: bool(step.uses and "run-tests" in step.uses),
+                if_="${{ false }}",
             ),
         ),
         (
@@ -121,75 +131,33 @@ def _ci_coverage() -> Job:
         ),
         (
             ci_real_pbkdf2_door,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(
-                            update={"if_": "${{ always() && needs.changes.outputs.image == 'true' }}"}
-                        )
-                        if step.name and str(step.name).startswith("Download real-pbkdf2")
-                        else step
-                        for step in _ci_coverage().steps
-                    )
-                }
+            _updated_steps(
+                _ci_coverage(),
+                lambda step: bool(step.name and str(step.name).startswith("Download real-pbkdf2")),
+                if_="${{ always() && needs.changes.outputs.image == 'true' }}",
             ),
         ),
         (
             ci_actionlint_hook,
-            _ci_actionlint().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"run": ""})
-                        if step.run and ".venv/bin/pre-commit run actionlint --all-files" in step.run
-                        else step
-                        for step in _ci_actionlint().steps
-                    )
-                }
+            _updated_steps(
+                _ci_actionlint(),
+                _run_containing(".venv/bin/pre-commit run actionlint --all-files"),
+                run="",
             ),
         ),
-        (
-            ci_browser_marker_selection,
-            _ci_test_browser().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(
-                            update={
-                                "with_": {
-                                    **step.with_,
-                                    "marker": "not (browser or slow or real_pbkdf2)",
-                                }
-                            }
-                        )
-                        if step.uses and "run-tests" in step.uses
-                        else step
-                        for step in _ci_test_browser().steps
-                    )
-                }
-            ),
-        ),
-        (
-            ci_browser_marker_selection,
-            _ci_test_browser().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {**step.with_, "browser": "false"}})
-                        if step.uses and "run-tests" in step.uses
-                        else step
-                        for step in _ci_test_browser().steps
-                    )
-                }
-            ),
-        ),
+        *[
+            (
+                ci_browser_marker_selection,
+                _updated_with(_ci_test_browser(), _uses_containing("run-tests"), **with_update),
+            )
+            for with_update in (
+                {"marker": "not (browser or slow or real_pbkdf2)"},
+                {"browser": "false"},
+            )
+        ],
         (
             ci_bytecode_compileall,
-            _ci_battery().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"run": ""}) if step.run and "compileall" in step.run else step
-                        for step in _ci_battery().steps
-                    )
-                }
-            ),
+            _updated_steps(_ci_battery(), _run_containing("compileall"), run=""),
         ),
         (
             ci_coverage_needs,
@@ -201,78 +169,56 @@ def _ci_coverage() -> Job:
         ),
         (
             ci_coverage_download_artifacts,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step
-                        for step in _ci_coverage().steps
-                        if not (step.uses and "download-artifact" in step.uses)
-                    )
-                }
-            ),
+            _kept_steps(_ci_coverage(), lambda step: not (step.uses and "download-artifact" in step.uses)),
         ),
         (
             ci_coverage_upload_hidden,
-            _ci_battery().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(
-                            update={"with_": {"path": ".coverage*", "include-hidden-files": False}}
-                        )
-                        if step.uses
-                        and "upload-artifact" in step.uses
-                        and str(step.with_.get("path", "")) == ".coverage*"
-                        else step
-                        for step in _ci_battery().steps
-                    )
-                }
+            _updated_steps(
+                _ci_battery(),
+                lambda step: bool(
+                    step.uses
+                    and "upload-artifact" in step.uses
+                    and str(step.with_.get("path", "")) == ".coverage*"
+                ),
+                with_={"path": ".coverage*", "include-hidden-files": False},
             ),
         ),
         (
             ci_coverage_junit_upload,
-            _ci_battery().model_copy(
-                update={
-                    "steps": tuple(
-                        step
-                        for step in _ci_battery().steps
-                        if not (
-                            step.uses
-                            and "upload-artifact" in step.uses
-                            and "junit" in str(step.with_.get("name", "")).lower()
-                        )
+            _kept_steps(
+                _ci_battery(),
+                lambda step: (
+                    not (
+                        step.uses
+                        and "upload-artifact" in step.uses
+                        and "junit" in str(step.with_.get("name", "")).lower()
                     )
-                }
+                ),
             ),
         ),
         (
             ci_coverage_distinct_junit_paths,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {**step.with_, "path": "junit/shared"}})
-                        if step.uses
-                        and "download-artifact" in step.uses
-                        and "junit" in str(step.with_.get("name", "")).lower()
-                        else step
-                        for step in _ci_coverage().steps
-                    )
-                }
+            _updated_with(
+                _ci_coverage(),
+                lambda step: bool(
+                    step.uses
+                    and "download-artifact" in step.uses
+                    and "junit" in str(step.with_.get("name", "")).lower()
+                ),
+                path="junit/shared",
             ),
         ),
         (
             ci_coverage_uploads_coverage_xml,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step
-                        for step in _ci_coverage().steps
-                        if not (
-                            step.uses
-                            and "codecov" in str(step.uses)
-                            and "coverage.xml" in str(step.with_.get("files", ""))
-                        )
+            _kept_steps(
+                _ci_coverage(),
+                lambda step: (
+                    not (
+                        step.uses
+                        and "codecov" in str(step.uses)
+                        and "coverage.xml" in str(step.with_.get("files", ""))
                     )
-                }
+                ),
             ),
         ),
         (
@@ -292,66 +238,24 @@ def _ci_coverage() -> Job:
         ),
         (
             ci_coverage_single_artifact,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"if_": "${{ always() }}"})
-                        if step.uses and "upload-artifact" in step.uses
-                        else step
-                        for step in _ci_coverage().steps
-                    )
-                }
-            ),
+            _updated_steps(_ci_coverage(), _uses_containing("upload-artifact"), if_="${{ always() }}"),
         ),
-        (
-            ci_coverage_single_artifact,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {**step.with_, "name": "coverage"}})
-                        if step.uses and "upload-artifact" in step.uses
-                        else step
-                        for step in _ci_coverage().steps
-                    )
-                }
-            ),
-        ),
-        (
-            ci_coverage_single_artifact,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {**step.with_, "path": "elsewhere/"}})
-                        if step.uses and "upload-artifact" in step.uses
-                        else step
-                        for step in _ci_coverage().steps
-                    )
-                }
-            ),
-        ),
-        (
-            ci_coverage_single_artifact,
-            _ci_coverage().model_copy(
-                update={
-                    "steps": tuple(
-                        step.model_copy(update={"with_": {**step.with_, "path": "coverage_reports_evil/"}})
-                        if step.uses and "upload-artifact" in step.uses
-                        else step
-                        for step in _ci_coverage().steps
-                    )
-                }
-            ),
-        ),
+        *[
+            (
+                ci_coverage_single_artifact,
+                _updated_with(_ci_coverage(), _uses_containing("upload-artifact"), **with_update),
+            )
+            for with_update in (
+                {"name": "coverage"},
+                {"path": "elsewhere/"},
+                {"path": "coverage_reports_evil/"},
+            )
+        ],
         (
             ci_gate_jobs_start_from_prepare,
-            _job_from("ci", "ruff").model_copy(
-                update={
-                    "steps": tuple(
-                        step
-                        for step in _job_from("ci", "ruff").steps
-                        if not (step.uses and str(step.uses).startswith("$/.github/actions/prepare"))
-                    )
-                }
+            _kept_steps(
+                _job_from("ci", "ruff"),
+                lambda step: not (step.uses and str(step.uses).startswith("$/.github/actions/prepare")),
             ),
         ),
     ],

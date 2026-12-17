@@ -3,60 +3,36 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
 
 from crawlutron.models.caller_identity import DEFAULT_ANONYMOUS_MAX_PAGES, CallerIdentity
 from crawlutron.service.caller_auth import check_concurrency_quota, check_page_quota, resolve_page_limit
 from crawlutron.service.errors import QuotaRefusal
+from tests._validation_error_helpers import assert_field_error
 
 
 def test_a_negative_page_quota_is_refused_by_the_model():
-    with pytest.raises(ValidationError) as raised:
-        CallerIdentity(max_pages=-1)
-    error = raised.value.errors()[0]
-    assert error["loc"] == ("max_pages",)
-    assert error["type"] == "greater_than_equal"
+    assert_field_error(lambda: CallerIdentity(max_pages=-1), "max_pages", "greater_than_equal")
 
 
 def test_a_negative_concurrency_quota_is_refused_by_the_model():
-    with pytest.raises(ValidationError) as raised:
-        CallerIdentity(max_concurrency=-1)
-    error = raised.value.errors()[0]
-    assert error["loc"] == ("max_concurrency",)
-    assert error["type"] == "greater_than_equal"
+    assert_field_error(lambda: CallerIdentity(max_concurrency=-1), "max_concurrency", "greater_than_equal")
 
 
 def test_a_bool_is_never_a_page_quota():
-    with pytest.raises(ValidationError) as raised:
-        CallerIdentity(max_pages=True)
-    error = raised.value.errors()[0]
-    assert error["loc"] == ("max_pages",)
-    assert error["type"] == "int_type"
+    assert_field_error(lambda: CallerIdentity(max_pages=True), "max_pages", "int_type")
 
 
 def test_a_bool_is_never_a_concurrency_quota():
-    with pytest.raises(ValidationError) as raised:
-        CallerIdentity(max_concurrency=True)
-    error = raised.value.errors()[0]
-    assert error["loc"] == ("max_concurrency",)
-    assert error["type"] == "int_type"
+    assert_field_error(lambda: CallerIdentity(max_concurrency=True), "max_concurrency", "int_type")
 
 
 def test_a_fractional_page_quota_is_refused_rather_than_truncated():
-    with pytest.raises(ValidationError) as raised:
-        CallerIdentity(max_pages=2.5)
-    error = raised.value.errors()[0]
-    assert error["loc"] == ("max_pages",)
-    assert error["type"] == "int_type"
+    assert_field_error(lambda: CallerIdentity(max_pages=2.5), "max_pages", "int_type")
 
 
 def test_an_unexpected_identity_field_is_refused_rather_than_dropped():
     """A typo'd quota is a refusal, never a silently dropped field (``extra=forbid``)."""
-    with pytest.raises(ValidationError) as raised:
-        CallerIdentity.model_validate({"max_page": 1})
-    error = raised.value.errors()[0]
-    assert error["loc"] == ("max_page",)
-    assert error["type"] == "extra_forbidden"
+    assert_field_error(lambda: CallerIdentity.model_validate({"max_page": 1}), "max_page", "extra_forbidden")
 
 
 def test_a_quota_carried_past_validation_is_refused_not_read_as_unbounded():

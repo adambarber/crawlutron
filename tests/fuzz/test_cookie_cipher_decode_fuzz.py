@@ -9,8 +9,8 @@ from __future__ import annotations
 import base64
 import random
 import sqlite3
-from collections.abc import Iterator
-from contextlib import closing
+from collections.abc import Generator, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -44,14 +44,37 @@ def _rejection(store: SharedCookieStore) -> str | None:
     return store.last_read_rejection
 
 
-def _check_corrupt(store: SharedCookieStore, conn: sqlite3.Connection, payload: str) -> str | None:
-    """A hostile column: named rejection, empty jar, never a raise, never a forged cookie."""
+@contextmanager
+def _open_store(
+    tmp_path: Path,
+    store_cls: type[SharedCookieStore] = SharedCookieStore,
+    encryption_key: str = KEY,
+) -> Generator[tuple[SharedCookieStore, sqlite3.Connection], None, None]:
+    path = tmp_path / "cookies.db"
+    with (
+        closing(store_cls(path, encryption_key=encryption_key)) as store,
+        closing(sqlite3.connect(path)) as conn,
+    ):
+        yield store, conn
+
+
+def _planted_load(
+    store: SharedCookieStore, conn: sqlite3.Connection, payload: str, location: str
+) -> tuple[object, str | None]:
     _plant(conn, payload)
     store.last_read_rejection = None
     try:
         loaded = store.load("", "example.com")
     except Exception as error:
-        return f"{type(error).__name__} escaped load(): {error!r}"
+        return None, f"{type(error).__name__} escaped {location}: {error!r}"
+    return loaded, None
+
+
+def _check_corrupt(store: SharedCookieStore, conn: sqlite3.Connection, payload: str) -> str | None:
+    """A hostile column: named rejection, empty jar, never a raise, never a forged cookie."""
+    loaded, escaped = _planted_load(store, conn, payload, "load()")
+    if escaped is not None:
+        return escaped
     if not is_kind(loaded, dict):
         return f"load returned {type(loaded).__name__}, not a mapping"
     if _rejection(store) not in REASONS:
@@ -104,12 +127,9 @@ def _frame_corruptions(rng: random.Random, frame: bytes) -> Iterator[str]:
 
 def _check_rotated_key(store: SharedCookieStore, conn: sqlite3.Connection, payload: str) -> str | None:
     """A re-keyed reader must name every rejection, never read as a silent empty jar."""
-    _plant(conn, payload)
-    store.last_read_rejection = None
-    try:
-        loaded = store.load("", "example.com")
-    except Exception as error:
-        return f"{type(error).__name__} escaped load() under a rotated key: {error!r}"
+    loaded, escaped = _planted_load(store, conn, payload, "load() under a rotated key")
+    if escaped is not None:
+        return escaped
     if loaded:
         return f"a rotated key decrypted a foreign frame: {loaded!r}"
     if _rejection(store) not in REASONS:
@@ -122,12 +142,9 @@ def _check_legacy_row(
 ) -> str | None:
     """A pre-encryption row reads through exactly, named legacy the whole time."""
     payload, expected = row
-    _plant(conn, payload)
-    store.last_read_rejection = None
-    try:
-        loaded = store.load("", "example.com")
-    except Exception as error:
-        return f"{type(error).__name__} escaped a legacy read: {error!r}"
+    loaded, escaped = _planted_load(store, conn, payload, "a legacy read")
+    if escaped is not None:
+        return escaped
     if _rejection(store) != "legacy":
         return f"a plaintext row was not named legacy: {_rejection(store)!r}"
     if loaded != expected:
@@ -137,11 +154,7 @@ def _check_legacy_row(
 
 def test_corrupted_columns_never_raise_and_never_forge(tmp_path: Path) -> None:
     """Every corruption of the frame's fields empties the jar and names the cause."""
-    path = tmp_path / "cookies.db"
-    with (
-        closing(SharedCookieStore(path, encryption_key=KEY)) as store,
-        closing(sqlite3.connect(path)) as conn,
-    ):
+    with _open_store(tmp_path) as (store, conn):
         walk(
             "cookie/corrupt",
             list(_corrupt_payloads(store, conn)),
@@ -191,11 +204,7 @@ def _leaf_reason(store: SharedCookieStore, conn: sqlite3.Connection, payload: st
 
 def test_the_rejection_names_distinguish_tamper_from_rotation(tmp_path: Path) -> None:
     """Two failure modes, two names: a flipped ciphertext byte reads apart from a foreign key id."""
-    path = tmp_path / "cookies.db"
-    with (
-        closing(SharedCookieStore(path, encryption_key=KEY)) as store,
-        closing(sqlite3.connect(path)) as conn,
-    ):
+    with _open_store(tmp_path) as (store, conn):
         frame = bytearray(_real_frame(store, conn))
         encrypted = bytearray(frame)
         encrypted[-1] ^= 0xFF
@@ -216,11 +225,7 @@ def test_plaintext_rows_read_through_named_legacy(tmp_path: Path) -> None:
         ),
         ('  {"a": "b"}', {"a": "b"}),
     ]
-    path = tmp_path / "cookies.db"
-    with (
-        closing(SharedCookieStore(path, encryption_key=KEY)) as store,
-        closing(sqlite3.connect(path)) as conn,
-    ):
+    with _open_store(tmp_path) as (store, conn):
         walk("cookie/legacy", rows, lambda row: _check_legacy_row(store, conn, row))
 
 
@@ -231,8 +236,7 @@ def test_an_escaping_exception_is_reported(tmp_path: Path) -> None:
         def _decode(self, payload: str, *, aad: bytes, note: bool = True) -> dict[str, str]:
             raise RuntimeError("a decode that leaks its own bug")
 
-    path = tmp_path / "cookies.db"
-    with closing(_Raising(path, encryption_key=KEY)) as store, closing(sqlite3.connect(path)) as conn:
+    with _open_store(tmp_path, _Raising) as (store, conn):
         assert _check_corrupt(store, conn, "not base64 at all!") is not None
 
 
@@ -243,17 +247,12 @@ def test_a_silently_emptied_jar_is_reported(tmp_path: Path) -> None:
         def _decode(self, payload: str, *, aad: bytes, note: bool = True) -> dict[str, str]:
             return {}
 
-    path = tmp_path / "cookies.db"
-    with closing(_Silent(path, encryption_key=KEY)) as store, closing(sqlite3.connect(path)) as conn:
+    with _open_store(tmp_path, _Silent) as (store, conn):
         assert _check_corrupt(store, conn, "not base64 at all!") is not None
 
 
 def test_text_samples_stay_inside_the_contract_too(tmp_path: Path) -> None:
     """Raw text columns at every length: the same no-raise, named-rejection contract."""
-    path = tmp_path / "cookies.db"
-    with (
-        closing(SharedCookieStore(path, encryption_key=KEY)) as store,
-        closing(sqlite3.connect(path)) as conn,
-    ):
+    with _open_store(tmp_path) as (store, conn):
         rows = corpus(SEED + 2, 30, lambda rng: text_samples(rng, max_len=64))
         walk("cookie/text", rows, lambda row: _check_corrupt(store, conn, row))
