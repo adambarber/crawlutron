@@ -25,7 +25,6 @@ from crawlutron_extract import Extraction
 from tests._async_harnesses import collected_loop_failures
 from tests._clocks import await_until
 from tests._extract_admission_harness import (
-    BREACHED_DEADLINE,
     NO_BUDGET_SECONDS,
     URL,
     await_extraction_quiescence,
@@ -238,8 +237,11 @@ async def _assert_no_new_submission_while_threads_run(capacity: int) -> None:
 async def test_a_timed_out_document_blocks_new_work_until_its_thread_ends(monkeypatch):
     """The deadline frees the waiter and slot: abandoned threads block new admissions."""
     refuse_app_dns(monkeypatch)
-    monkeypatch.setattr(doc_mod, "DEFAULT_EXTRACTION_DOC_TIMEOUT", BREACHED_DEADLINE)
-    monkeypatch.setattr(offload_mod, "DEFAULT_EXTRACTION_DOC_TIMEOUT", BREACHED_DEADLINE)
+    # A cold CI runner can take tens of ms to start each worker; give every parse
+    # thread time to start before the deadline, while the Event keeps them open.
+    deadline = 0.5
+    monkeypatch.setattr(doc_mod, "DEFAULT_EXTRACTION_DOC_TIMEOUT", deadline)
+    monkeypatch.setattr(offload_mod, "DEFAULT_EXTRACTION_DOC_TIMEOUT", deadline)
     capacity = document_extraction_concurrency()
     release = threading.Event()
     with pdf_patch(pdf_client()), patch("crawlutron_extract.extract", stalled_parse(release)):
