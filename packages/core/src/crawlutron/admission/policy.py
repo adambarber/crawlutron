@@ -69,10 +69,11 @@ def discovery_flags(policy: CrawlPolicy) -> DiscoveryFlags:
 
 
 class PolicyApplied(TypedDict):
-    """The tier as a record: the two limit fields a deployment may supply."""
+    """The tier as a record: the limit fields a deployment may supply."""
 
     timeout_seconds: int
     max_retries: int
+    respect_robots: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +85,7 @@ class PolicyTier:
 
     timeout_seconds: int
     max_retries: int
+    respect_robots: bool
 
     @classmethod
     def model_defaults(cls) -> PolicyTier:
@@ -92,7 +94,11 @@ class PolicyTier:
         "the deployment said the model's defaults" cannot be confused; a default is a tier value too.
         """
         limits = CrawlPolicyLimits()
-        return cls(timeout_seconds=limits.timeout_seconds, max_retries=limits.max_retries)
+        return cls(
+            timeout_seconds=limits.timeout_seconds,
+            max_retries=limits.max_retries,
+            respect_robots=limits.respect_robots,
+        )
 
     @classmethod
     def from_settings(cls, settings: CrawlerSettings) -> PolicyTier:
@@ -103,10 +109,15 @@ class PolicyTier:
         return cls(
             timeout_seconds=int(settings.default_timeout_seconds),
             max_retries=int(settings.default_max_retries),
+            respect_robots=bool(settings.respect_robots),
         )
 
     def applied(self) -> PolicyApplied:
-        return PolicyApplied(timeout_seconds=self.timeout_seconds, max_retries=self.max_retries)
+        return PolicyApplied(
+            timeout_seconds=self.timeout_seconds,
+            max_retries=self.max_retries,
+            respect_robots=self.respect_robots,
+        )
 
 
 def _with_omitted_defaults(raw: dict[str, JsonValue], tier: PolicyTier | None) -> dict[str, JsonValue]:
@@ -123,6 +134,7 @@ def _with_omitted_defaults(raw: dict[str, JsonValue], tier: PolicyTier | None) -
     for key, default in (
         ("timeout_seconds", tier.timeout_seconds),
         ("max_retries", tier.max_retries),
+        ("respect_robots", tier.respect_robots),
     ):
         limits.setdefault(key, default)
     return {**raw, "limits": limits}

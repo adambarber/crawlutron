@@ -32,6 +32,12 @@ def _get_logged(caplog: pytest.LogCaptureFixture) -> CrawlerSettings:
         return SettingsStore().get()
 
 
+def _file_tier(monkeypatch, tmp_path) -> PolicyTier:
+    _use_policy(monkeypatch, tmp_path)
+    monkeypatch.delenv("CRAWLUTRON_RESPECT_ROBOTS", raising=False)
+    return PolicyTier.from_settings(SettingsStore().get())
+
+
 def _capture_uvicorn(monkeypatch) -> dict[str, object]:
     recorded: dict[str, object] = {}
     monkeypatch.setattr(
@@ -155,6 +161,44 @@ def test_the_file_drives_host_policy_and_robots_through_settings(monkeypatch, tm
     assert policy.ports.reason(8443) is None
     assert policy.ports.reason(6379) == "port_denied"
     assert settings.respect_robots is False
+
+
+def test_the_file_robots_respect_reaches_the_omitted_wire_policy(monkeypatch, tmp_path) -> None:
+    """RED: a file's robots.respect=false must fill an omitted wire limits.respect_robots."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    omitted = validate_wire_policy({}, tier)
+    assert omitted.limits.respect_robots is False
+    assert tier.respect_robots is False
+
+
+def test_a_stated_wire_respect_robots_outranks_the_file_tier(monkeypatch, tmp_path) -> None:
+    """Precedence: a caller's wire limits.respect_robots stays as stated over the file tier."""
+    tier = _file_tier(monkeypatch, tmp_path)
+    stated = validate_wire_policy({"limits": {"respect_robots": True}}, tier)
+    assert stated.limits.respect_robots is True
+
+
+def test_policy_tier_model_defaults_respect_robots_is_the_model_default() -> None:
+    """RED: no deployment opinion resolves respect_robots from CrawlPolicyLimits itself."""
+    assert PolicyTier.model_defaults().respect_robots is True
+
+
+def test_no_file_or_env_keeps_the_omitted_wire_respect_robots_true(monkeypatch) -> None:
+    """QUIET: with no file and no env knob, an omitted wire respect_robots stays True."""
+    monkeypatch.delenv("CRAWLUTRON_POLICY_FILE", raising=False)
+    monkeypatch.delenv("CRAWLUTRON_RESPECT_ROBOTS", raising=False)
+    tier = PolicyTier.from_settings(SettingsStore().get())
+    assert validate_wire_policy({}, tier).limits.respect_robots is True
+
+
+def test_a_file_respect_robots_equal_to_env_is_quiet(monkeypatch, tmp_path, caplog) -> None:
+    """QUIET: robots.respect naming the env's own value logs no override."""
+    text = 'schema_version = "2026-06-23"\n[robots]\nrespect = true\n'
+    _use_policy(monkeypatch, tmp_path, text)
+    monkeypatch.setenv("CRAWLUTRON_RESPECT_ROBOTS", "true")
+    settings = _get_logged(caplog)
+    assert settings.respect_robots is True
+    assert _overrides(caplog) == []
 
 
 def test_an_unknown_env_var_does_not_break_file_loading(monkeypatch, tmp_path) -> None:
