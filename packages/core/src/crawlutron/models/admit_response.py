@@ -31,6 +31,12 @@ AdmitReason = Literal[
 #: The per-check table: key order is the order the checks run; None is a pass.
 AdmitChecks = dict[str, AdmitReason | None]
 
+#: One check's tri-state: ran and passed, ran and refused with a reason, or never ran.
+AdmitCheckState = Annotated[str, Field(pattern=r"^(pass|not_run|refused:[a-z_]+)$")]
+
+#: The per-check state table: key order mirrors ``checks``.
+AdmitCheckStates = dict[str, AdmitCheckState]
+
 
 class AdmitResponse(BaseModel):
     """The admission verdict with the per-check reason table."""
@@ -46,6 +52,15 @@ class AdmitResponse(BaseModel):
         Field(description="The canonical form; present only when the URL itself is valid."),
     ] = None
     checks: AdmitChecks = Field(..., description="Per-check reasons; None where the check passed.")
+    check_states: AdmitCheckStates = Field(
+        ..., description="Per-check tri-state: pass, refused:<reason>, or not_run."
+    )
 
 
-__all__ = ["AdmitChecks", "AdmitReason", "AdmitResponse"]
+__all__ = [
+    "AdmitCheckState",
+    "AdmitCheckStates",
+    "AdmitChecks",
+    "AdmitReason",
+    "AdmitResponse",
+]

@@ -180,6 +180,24 @@ class TestRobotsOptIn:
         assert body["admitted"] is True
         assert calls == []
 
+    async def test_allowed_robots_check_is_a_pass_state(self, monkeypatch, admit_settings):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=True)
+        assert body["check_states"] == {
+            "url": "pass",
+            "host_policy": "pass",
+            "egress": "pass",
+            "robots": "pass",
+        }
+
+    async def test_disallowed_robots_check_refuses_the_robots_state(self, monkeypatch, admit_settings):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=False)
+        assert body["check_states"] == {
+            "url": "pass",
+            "host_policy": "pass",
+            "egress": "pass",
+            "robots": "refused:robots_disallowed",
+        }
+
     def test_robots_loader_is_the_shared_one(self):
         """The cache lives inside load_robots_rules; sharing it is sharing the function."""
         from crawlutron.service import admit_endpoint
