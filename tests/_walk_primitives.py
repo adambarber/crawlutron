@@ -5,6 +5,7 @@ their single door while ``scripts/`` no longer imports the test tree (#2010).
 """
 
 import ast
+import inspect
 import io
 import pathlib
 import re
@@ -308,21 +309,6 @@ def attribute_call_on(call: ast.Call, obj: str, attr: str) -> bool:
     )
 
 
-# Derived AST caches outside this module, cleared by the one reset door when loaded.
-_DERIVED_CACHE_CLEARERS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("tests._walk_readers", ("local_subtree", "local_calls")),
-    ("tests._walk_trees", ("_app_trees", "_app_files")),
-    ("tests.trees", ("test_tree_module_names",)),
-    ("tests.invariants._timing_surface", ("test_trees", "surface_paths")),
-    ("tests.invariants._clock_family", ("suite_trees", "suite_paths")),
-    ("tests.invariants._shared", ("_app_names", "_module_definition_index_cached")),
-    ("tests.invariants._registry_machinery", ("_tree_definitions",)),
-    ("tests.invariants._doc_symbols", ("_app_symbol_definitions",)),
-    ("tests.invariants.test_tree_vocabulary", ("_reference_index",)),
-    ("tests.test_metrics_budget", ("_candidates",)),
-)
-
-
 class _CacheInfo(Protocol):
     currsize: int
 
@@ -333,17 +319,57 @@ class _Cached(Protocol):
     def cache_info(self) -> _CacheInfo: ...
 
 
+# Markers in a cached helper's source that mean its key or value holds walk state.
+_WALK_CACHE_MARKERS = (
+    "ast.",
+    "canonical_tree",
+    "trees_under",
+    "app_trees",
+    "nodes_of",
+    "local_subtree",
+    "local_calls",
+    "parent_map",
+    "_narrow",
+    "_tree_definitions",
+    "tree",
+    "trees",
+)
+_DISCOVERED_CACHES: dict[str, tuple[_Cached, ...]] = {}
+
+
+def _is_walk_cache(value: object) -> bool:
+    """Whether a cached wrapper is a test helper whose source touches walk state."""
+    if not (
+        hasattr(value, "cache_clear") and hasattr(value, "cache_info") and hasattr(value, "cache_parameters")
+    ):
+        return False
+    wrapped = getattr(value, "__wrapped__", None)
+    if wrapped is None:
+        return False
+    try:
+        source = inspect.getsource(wrapped)
+    except (OSError, TypeError):
+        return False
+    return any(marker in source for marker in _WALK_CACHE_MARKERS)
+
+
+def _module_caches(module_name: str, module: object) -> tuple[_Cached, ...]:
+    """The walk-state caches a loaded test module defines, discovered once."""
+    discovered = _DISCOVERED_CACHES.get(module_name)
+    if discovered is None:
+        namespace = getattr(module, "__dict__", {})
+        discovered = tuple(cast(_Cached, value) for value in namespace.values() if _is_walk_cache(value))
+        _DISCOVERED_CACHES[module_name] = discovered
+    return discovered
+
+
 def _loaded_caches() -> list[_Cached]:
-    """The derived cache wrappers whose modules are already imported."""
+    """Every loaded test-module cache holding walk state, discovered from source."""
     caches: list[_Cached] = []
-    for module_name, names in _DERIVED_CACHE_CLEARERS:
-        module = sys.modules.get(module_name)
-        if module is None:
+    for module_name, module in list(sys.modules.items()):
+        if module is None or not (module_name == "tests" or module_name.startswith("tests.")):
             continue
-        for name in names:
-            cached = getattr(module, name, None)
-            if cached is not None and hasattr(cached, "cache_info") and hasattr(cached, "cache_clear"):
-                caches.append(cast(_Cached, cached))
+        caches.extend(_module_caches(module_name, module))
     return caches
 
 

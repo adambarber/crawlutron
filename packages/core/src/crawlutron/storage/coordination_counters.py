@@ -94,6 +94,7 @@ class CoordinationCounters(CoordinationStore):
             self,
             door=functools.partial(_persist_then_close, self._pending, self._lock, self._pending_lock),
             lock_key=self.lock_key,
+            lock_token=self._lock_token,
         )
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:

@@ -9,7 +9,8 @@ import pathlib
 
 import tests._admission_doubles as doubles
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
-from tests._walk_primitives import _PARSE_CACHE, read_file_text
+from tests._walk_primitives import _PARSE_CACHE
+from tests.chokepoint_paths import REPO_ROOT
 
 
 def test_admission_doubles_inventory():
@@ -37,34 +38,52 @@ def test_admission_doubles_inventory():
     ), "ContentionFreeGate must answer the full gauge protocol"
 
 
-def _resource_gate_subclasses_ast() -> list[tuple[str, str]]:
-    """AST scan of test files mentioning ResourceGate; never imports the test tree."""
+def _resource_gate_subclasses_ast(directory: pathlib.Path | None = None) -> list[tuple[str, str]]:
+    """AST scan for ResourceGate subclasses, transitive through subclass bases."""
     from tests._walk_primitives import canonical_tree, read_file_text, tree_paths_under
     from tests.chokepoint_paths import TESTS_DIR
 
-    found: list[tuple[str, str]] = []
-    for path in tree_paths_under(TESTS_DIR):
-        source = read_file_text(path, errors="replace")
-        if "ResourceGate" not in source:
-            continue
-        tree = canonical_tree(path)
-        aliases = {"ResourceGate"}
-        for node in tree.body:
-            if isinstance(node, ast.ImportFrom):
-                for alias in node.names:
-                    if alias.name == "ResourceGate":
-                        aliases.add(alias.asname or alias.name)
-        relative = path.relative_to(TESTS_DIR).with_suffix("")
-        module = "tests." + ".".join(relative.parts)
-        for node in tree.body:
-            if not isinstance(node, ast.ClassDef):
-                continue
-            for base in node.bases:
-                name = base.id if isinstance(base, ast.Name) else getattr(base, "attr", None)
-                if name in aliases:
-                    found.append((module, node.name))
-                    break
-    return found
+    root = directory or TESTS_DIR
+    paths = tree_paths_under(root)
+    sources = {path: read_file_text(path, errors="replace") for path in paths}
+    trees: dict[pathlib.Path, tuple[str, ast.Module]] = {}
+    tracked = {"ResourceGate"}
+    found: dict[tuple[str, str], None] = {}
+    while True:
+        pending = [
+            path for path in paths if path not in trees and any(name in sources[path] for name in tracked)
+        ]
+        if not pending:
+            break
+        for path in pending:
+            tree = canonical_tree(path)
+            relative = path.relative_to(root).with_suffix("")
+            module = ("tests." if root.name == "tests" else "") + ".".join(relative.parts)
+            trees[path] = (module, tree)
+        changed = True
+        while changed:
+            changed = False
+            for module, tree in trees.values():
+                names = set(tracked)
+                for node in tree.body:
+                    if isinstance(node, ast.ImportFrom):
+                        for alias in node.names:
+                            if alias.name in tracked:
+                                names.add(alias.asname or alias.name)
+                for node in tree.body:
+                    if not isinstance(node, ast.ClassDef):
+                        continue
+                    bases = [
+                        base.id if isinstance(base, ast.Name) else getattr(base, "attr", None)
+                        for base in node.bases
+                    ]
+                    if any(base in names for base in bases):
+                        key = (module, node.name)
+                        if key not in found:
+                            found[key] = None
+                            tracked.add(node.name)
+                            changed = True
+    return list(found)
 
 
 def test_every_real_resource_gate_subclass_in_tests_is_sanctioned():
@@ -89,8 +108,23 @@ def test_the_scan_parses_only_test_modules_mentioning_resource_gate():
     assert added, "the AST scan parsed no candidate module; a textual skip would be hollow"
     for path_key, _digest in added:
         path = pathlib.Path(path_key)
-        assert "ResourceGate" in read_file_text(path), path
-    assert _resource_gate_subclasses() == found
+        assert path.is_relative_to(REPO_ROOT / "tests"), path
+
+
+def test_the_scan_finds_an_indirect_subclass_planted_in_tmp(tmp_path: pathlib.Path) -> None:
+    """An indirect subclass planted beside its parent is detected through the AST scan."""
+    (tmp_path / "test_parent.py").write_text(
+        "from crawlutron_admit.sensing.pressure_gates import ResourceGate\n"
+        "class _ZeroGate(ResourceGate):\n    pass\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_child.py").write_text(
+        "from tests.test_parent import _ZeroGate\nclass Sneaky(_ZeroGate):\n    pass\n",
+        encoding="utf-8",
+    )
+    found = _resource_gate_subclasses_ast(tmp_path)
+    assert ("test_child", "Sneaky") in found, found
+    assert ("test_parent", "_ZeroGate") in found, found
 
 
 def _resource_gate_subclasses() -> list[tuple[str, str]]:

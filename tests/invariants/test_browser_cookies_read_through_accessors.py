@@ -10,9 +10,9 @@ import pathlib
 from functools import cache
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import app_python_files, nodes_of, offender_at, read_file_text
+from tests.chokepoint_walks import app_python_files, canonical_tree, nodes_of, offender_at, read_file_text
 from tests.invariants._proof_paths import ELSEWHERE as _ELSEWHERE
-from tests.invariants._shared import _enclosing_defs
+from tests.invariants._shared import _enclosing_defs, module_level_bindings
 from tests.rules import Bites, Registry, Rule, Silent
 
 # The store's only sanctioned readers: the two named accessors, the lifecycle
@@ -25,13 +25,11 @@ _READ_MSG = f"reads {_STORE_NAME} outside the sanctioned accessors"
 
 @cache
 def _owner_relative() -> str:
-    """The module binding the store, located from the path-only app walk."""
-    prefixes = tuple(f"{_STORE_NAME}{suffix}" for suffix in (" ", "=", ":", "."))
+    """The module binding the store, located by AST module-level binding detection."""
     for path in app_python_files():
-        if any(
-            line.startswith(prefixes) and not line.startswith(f"{_STORE_NAME}.")
-            for line in read_file_text(path).splitlines()
-        ):
+        if _STORE_NAME not in read_file_text(path):
+            continue
+        if _STORE_NAME in module_level_bindings(canonical_tree(path)):
             return relative_posix(path)
     raise AssertionError(f"no app module binds {_STORE_NAME} at module scope")
 

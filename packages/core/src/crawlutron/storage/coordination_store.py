@@ -10,16 +10,14 @@ import asyncio
 import concurrent.futures
 import functools
 import sqlite3
-import weakref
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import ClassVar, Concatenate, ParamSpec, TypeVar
+from typing import ClassVar, Concatenate, ParamSpec, Protocol, TypeVar
 
 from crawlutron.runtime.resource_budget import store_worker_count
 from crawlutron.storage.migrations.manifest import StoreSchema
 from crawlutron.storage.sqlite_store import (
     bind_conn_lifecycle,
-    close_store_connection,
     connect_store,
     process_lock,
     store_lock_key,
@@ -36,6 +34,17 @@ _STORE_WORKERS = store_worker_count()
 _STORE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=_STORE_WORKERS, thread_name_prefix="coordination-store"
 )
+
+
+class _ConnLifecycle(Protocol):
+    """The lifecycle handle a store holds: explicit close and GC-finalizer detach."""
+
+    @property
+    def alive(self) -> bool: ...
+
+    def detach(self) -> None: ...
+
+    def close_explicit(self) -> None: ...
 
 
 def store_executor() -> concurrent.futures.ThreadPoolExecutor:
@@ -64,10 +73,11 @@ class CoordinationStore:
         # The same lock the migration took, not a private one: a per-instance lock
         # excludes this store from nothing. On the memory path that is its own name.
         self.lock_key = store_lock_key(db_path, memory_name)
-        self._lock = process_lock(self.lock_key, hold=True)
+        self._lock_token = object()
+        self._lock = process_lock(self.lock_key, token=self._lock_token)
         # A store whose last reference dies closes its connection at that GC
         # point — never at interpreter-exit finalization (see bind_conn_lifecycle).
-        self._lifecycle: weakref.finalize | None = None
+        self._lifecycle: _ConnLifecycle | None = None
         self._bind_lifecycle()
 
     def _bind_lifecycle(self) -> None:
@@ -76,16 +86,18 @@ class CoordinationStore:
         A store that buffers writes overrides this to pass its own teardown door,
         so a collected store persists its batch instead of dropping it.
         """
-        self._lifecycle = bind_conn_lifecycle(self, lock_key=self.lock_key)
+        self._lifecycle = bind_conn_lifecycle(self, lock_key=self.lock_key, lock_token=self._lock_token)
 
     def close(self) -> None:
         """Close under the lock; a raising pre-close hook still releases the connection."""
         with self._lock:
             lifecycle, self._lifecycle = self._lifecycle, None
+            if lifecycle is None:
+                return
             try:
                 self._before_close()
             finally:
-                close_store_connection(self._conn, self.lock_key, lifecycle)
+                lifecycle.close_explicit()
 
     def _before_close(self) -> None:
         """The pre-close hook: a store that buffers writes persists its batch here."""

@@ -10,7 +10,7 @@ import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from crawlutron.storage.migrations.manifest import StoreSchema
@@ -106,6 +106,16 @@ def _ensure_wal(
         _set_busy_timeout(conn, busy_timeout_ms)
 
 
+class _StoreConnection(sqlite3.Connection):
+    """Store connection: drops its transaction-state attribute on close."""
+
+    _crawlutron_store_connection = True
+
+    def close(self) -> None:
+        super().close()
+        self.__dict__.pop("_crawlutron_txn_state", None)
+
+
 def _open_raw_store_connection(
     db_path: str | Path,
 ) -> tuple[sqlite3.Connection, str | None]:
@@ -115,13 +125,60 @@ def _open_raw_store_connection(
             f"file:{memory_name}?mode=memory&cache=shared",
             check_same_thread=False,
             uri=True,
+            factory=_StoreConnection,
         )
         return conn, memory_name
-    return sqlite3.connect(str(db_path), check_same_thread=False), None
+    return sqlite3.connect(str(db_path), check_same_thread=False, factory=_StoreConnection), None
 
 
-_PROCESS_LOCKS: dict[str, tuple[threading.RLock, int]] = {}
+class _ProcessLock:
+    """Reentrant per-db lock tracking active contexts and store-owner tokens."""
+
+    __slots__ = ("_active", "_key", "_lock", "_tokens", "__weakref__")
+
+    def __init__(self, key: str) -> None:
+        self._key = key
+        self._lock = threading.RLock()
+        self._tokens: set[object] = set()
+        self._active = 0
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        """Acquire the underlying reentrant lock while tracking active holders."""
+        with _PROCESS_LOCKS_GUARD:
+            self._active += 1
+            if _PROCESS_LOCKS.get(self._key) is None:
+                _PROCESS_LOCKS[self._key] = self
+        acquired = self._lock.acquire(blocking=blocking, timeout=timeout)
+        if not acquired:
+            with _PROCESS_LOCKS_GUARD:
+                self._active -= 1
+                _drop_if_unused(self)
+        return acquired
+
+    def release(self) -> None:
+        """Release the underlying lock once; a failed release leaves active unchanged."""
+        self._lock.release()
+        with _PROCESS_LOCKS_GUARD:
+            self._active -= 1
+            _drop_if_unused(self)
+
+    def __enter__(self) -> _ProcessLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, _exc_type: object, _exc: object, _traceback: object) -> None:
+        self.release()
+
+
+_PROCESS_LOCKS: dict[str, _ProcessLock] = {}
+_LIVE_LOCKS: weakref.WeakValueDictionary[str, _ProcessLock] = weakref.WeakValueDictionary()
 _PROCESS_LOCKS_GUARD = threading.Lock()
+
+
+def _drop_if_unused(entry: _ProcessLock) -> None:
+    """Remove a lock from the strong map once no token or active context pins it."""
+    if not entry._tokens and entry._active == 0 and _PROCESS_LOCKS.get(entry._key) is entry:
+        _PROCESS_LOCKS.pop(entry._key, None)
 
 
 def store_lock_key(db_path: str | Path, memory_name: str | None = None) -> str:
@@ -134,45 +191,44 @@ def store_lock_key(db_path: str | Path, memory_name: str | None = None) -> str:
     return str(Path(db_path).resolve())
 
 
-def process_lock(key: str, *, hold: bool = False) -> threading.RLock:
-    """The one lock every writer and every migration on this database takes.
+def process_lock(key: str, *, token: object | None = None) -> threading.RLock:
+    """The one lock every writer, migration, and store on this database takes.
 
-    ``hold=True`` records a store owner; the matching lifecycle release prunes the
-    entry once no store holds it, so temp-db keys do not accumulate.
+    A store passes its own ``token``; releasing it drops the map entry only after
+    every token and active context is gone, and handed-out entries stay identical.
     """
     with _PROCESS_LOCKS_GUARD:
-        entry = _PROCESS_LOCKS.get(key)
+        entry = _LIVE_LOCKS.get(key)
         if entry is None:
-            lock, holders = threading.RLock(), 0
-        else:
-            lock, holders = entry
-        if hold:
-            holders += 1
-        _PROCESS_LOCKS[key] = (lock, holders)
-        return lock
+            entry = _ProcessLock(key)
+            _LIVE_LOCKS[key] = entry
+        if token is not None:
+            entry._tokens.add(token)
+            _PROCESS_LOCKS[key] = entry
+        return cast(threading.RLock, entry)
 
 
-def _release_process_lock(key: str) -> None:
-    """Drop one store's hold; the entry leaves the table when its last store closes."""
+def _release_process_lock(key: str, token: object) -> None:
+    """Release one store token; a repeated release is a no-op."""
     with _PROCESS_LOCKS_GUARD:
         entry = _PROCESS_LOCKS.get(key)
-        if entry is None:
+        if entry is None or token not in entry._tokens:
             return
-        lock, holders = entry
-        if holders <= 1:
-            _PROCESS_LOCKS.pop(key, None)
-        else:
-            _PROCESS_LOCKS[key] = (lock, holders - 1)
+        entry._tokens.discard(token)
+        _drop_if_unused(entry)
 
 
 def _reset() -> None:
     """Drop the per-process file locks (test isolation)."""
-    _PROCESS_LOCKS.clear()
+    with _PROCESS_LOCKS_GUARD:
+        _PROCESS_LOCKS.clear()
+        _LIVE_LOCKS.clear()
 
 
 def _has() -> bool:
     """Whether any process-wide lock is cached right now."""
-    return bool(_PROCESS_LOCKS)
+    with _PROCESS_LOCKS_GUARD:
+        return bool(_PROCESS_LOCKS)
 
 
 process_state.register(__name__, _reset, _has)
@@ -208,19 +264,50 @@ def _close_store_connection(
     conn: sqlite3.Connection,
     lock_key: str | None,
     door: Callable[[sqlite3.Connection], None] | None,
+    lock_token: object | None,
 ) -> None:
-    """Close a store connection and release its state and process-lock hold."""
-    from crawlutron.storage.safe_db import forget_connection_state
-
+    """Close a store connection and release its process-lock token natively."""
     try:
         if door is None:
             conn.close()
         else:
             door(conn)
     finally:
-        forget_connection_state(conn)
-        if lock_key is not None:
-            _release_process_lock(lock_key)
+        if lock_key is not None and lock_token is not None:
+            _release_process_lock(lock_key, lock_token)
+
+
+class _ConnLifecycle:
+    """The GC finalizer plus the explicit close door that bypasses the GC flush."""
+
+    __slots__ = ("_conn", "_finalizer", "_lock_key", "_lock_token")
+
+    def __init__(
+        self,
+        store: object,
+        conn: sqlite3.Connection,
+        lock_key: str | None,
+        lock_token: object | None,
+        door: Callable[[sqlite3.Connection], None] | None,
+    ) -> None:
+        self._conn = conn
+        self._lock_key = lock_key
+        self._lock_token = lock_token
+        self._finalizer = weakref.finalize(store, _close_store_connection, conn, lock_key, door, lock_token)
+
+    @property
+    def alive(self) -> bool:
+        """Whether the GC finalizer is still armed."""
+        return self._finalizer.alive
+
+    def detach(self) -> None:
+        """Cancel the GC finalizer (an explicit close owns the connection now)."""
+        self._finalizer.detach()
+
+    def close_explicit(self) -> None:
+        """Close without the GC-only flush door, then release the token once."""
+        self._finalizer.detach()
+        _close_store_connection(self._conn, self._lock_key, None, self._lock_token)
 
 
 def bind_conn_lifecycle(
@@ -228,25 +315,13 @@ def bind_conn_lifecycle(
     *,
     door: Callable[[sqlite3.Connection], None] | None = None,
     lock_key: str | None = None,
-) -> weakref.finalize | None:
-    """Close at the store's GC point (#838); an explicit close detaches the handle."""
+    lock_token: object | None = None,
+) -> _ConnLifecycle | None:
+    """Bind the GC-time close and explicit close doors for one store connection."""
     conn = getattr(store, "_conn", None)
     if conn is None:
         return None
-    return weakref.finalize(store, _close_store_connection, conn, lock_key, door)
-
-
-def close_store_connection(
-    conn: sqlite3.Connection,
-    lock_key: str | None = None,
-    lifecycle: weakref.finalize | None = None,
-) -> None:
-    """Explicitly close a store connection, release its state, and detach the finalizer."""
-    try:
-        _close_store_connection(conn, lock_key, None)
-    finally:
-        if lifecycle is not None:
-            lifecycle.detach()
+    return _ConnLifecycle(store, conn, lock_key, lock_token, door)
 
 
 def _validated_identifier(value: str) -> str:
@@ -297,7 +372,6 @@ __all__ = [
     "ColumnInfo",
     "IndexInfo",
     "bind_conn_lifecycle",
-    "close_store_connection",
     "configure_store_connection",
     "connect_store",
     "connection_data_version",

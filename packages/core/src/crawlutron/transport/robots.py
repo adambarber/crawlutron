@@ -247,14 +247,15 @@ _robots_pattern_cache = _RobotsPatternCache()
 
 
 def _reset() -> None:
-    """Clear the robots pattern cache and in-flight request table (test isolation)."""
+    """Clear the robots rules, pattern, and in-flight caches (test isolation)."""
+    robots_cache.clear()
     _robots_pattern_cache.clear()
     _inflight.clear()
 
 
 def _has() -> bool:
-    """Whether either robots process cache holds state."""
-    return _robots_pattern_cache.has_entries() or bool(_inflight)
+    """Whether any robots process cache holds state."""
+    return bool(robots_cache) or _robots_pattern_cache.has_entries() or bool(_inflight)
 
 
 process_state.register(__name__, _reset, _has)

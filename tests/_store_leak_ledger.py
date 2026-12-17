@@ -7,6 +7,7 @@ Python 3.14 finalization, redding a different invariant test each run (#838).
 from __future__ import annotations
 
 import gc
+import itertools
 import pathlib
 import sqlite3
 import sys
@@ -16,6 +17,7 @@ from types import FrameType
 from typing import NamedTuple
 
 _LEDGER_LOCK = threading.Lock()
+_GENERATION = itertools.count(1)
 _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-finalize
 _SESSION_LEDGER: dict[int, sqlite3.Connection] = {}  # whole session: the sweep's input
 _SITES: dict[int, str] = {}  # connection id -> open site (attribution)
@@ -140,16 +142,20 @@ class _RecordedConnection(sqlite3.Connection):
 
     opener_thread: int = -1
     recorded_closed: bool = False
+    ledger_generation: int = 0
 
     def close(self) -> None:
         super().close()
+        self.__dict__.pop("_crawlutron_txn_state", None)
         self.recorded_closed = True
         _forget_connection(self)
 
 
 def _tracking_connect(*args, **kwargs):
     if len(args) < 6:
-        kwargs.setdefault("factory", _RecordedConnection)
+        provided = kwargs.get("factory")
+        if provided is None or getattr(provided, "_crawlutron_store_connection", False):
+            kwargs["factory"] = _RecordedConnection
     conn = _REAL_CONNECT(*args, **kwargs)
     if not isinstance(conn, _RecordedConnection):
         conn.close()
@@ -158,6 +164,7 @@ def _tracking_connect(*args, **kwargs):
             "the tracked door must produce a _RecordedConnection"
         )
     conn.opener_thread = threading.get_ident()
+    conn.ledger_generation = next(_GENERATION)
     site = _open_site()
     owner = _open_owner()
     store_ref = _owning_store()
@@ -171,6 +178,17 @@ def _tracking_connect(*args, **kwargs):
         else:
             _STORE_REFS[id(conn)] = store_ref
     return conn
+
+
+def ledger_identity(conn: sqlite3.Connection) -> tuple[int, int | None]:
+    """Identity plus creation generation: a reused id can never impersonate an older entry."""
+    return (id(conn), getattr(conn, "ledger_generation", None))
+
+
+def session_identities() -> frozenset[tuple[int, int | None]]:
+    """Bounded identity snapshot of the session ledger: no strong connection refs."""
+    with _LEDGER_LOCK:
+        return frozenset(ledger_identity(conn) for conn in _SESSION_LEDGER.values())
 
 
 def still_executing(conn: sqlite3.Connection) -> bool:

@@ -19,11 +19,13 @@ from tests._store_leak_ledger import (
     _SESSION_LEDGER,
     _SITES,
     TeardownVerdict,
+    ledger_identity,
     live_sites_among,
     prune_closed_connections,
+    session_identities,
 )
 
-_BEFORE = pytest.StashKey[frozenset[int]]()
+_BEFORE = pytest.StashKey[frozenset[tuple[int, int | None]]]()
 _TESTS_RUN = pytest.StashKey[int]()
 _MISSING = object()
 _WORKER_RECORDS: dict[str, object] = {}
@@ -140,15 +142,15 @@ def ledger_snapshot() -> dict[int, sqlite3.Connection]:
 
 
 def assert_no_live_test_connections(
-    before: AbstractSet[int] | Mapping[int, object], nodeid: str, module_name: str
+    before: AbstractSet[tuple[int, int | None]] | Mapping[int, object], nodeid: str, module_name: str
 ) -> None:
-    """Fail naming ``nodeid`` when its module left a connection open; ``before`` is its id set.
+    """Fail naming ``nodeid`` when its module left a connection open; ``before`` is its identity set.
 
     A closed entry is quiet; a probe raising anything but ProgrammingError is a crash.
     """
     prior = set(before)
     with _LEDGER_LOCK:
-        opened = {cid: conn for cid, conn in _SESSION_LEDGER.items() if cid not in prior}
+        opened = {cid: conn for cid, conn in _SESSION_LEDGER.items() if ledger_identity(conn) not in prior}
         owners = {cid: _OWNERS.get(cid, _NO_OWNER) for cid in opened}
         sites = {cid: _SITES.get(cid) for cid in opened}
     own = {cid: conn for cid, conn in opened.items() if owners[cid].caller_module == module_name}
@@ -161,8 +163,7 @@ def assert_no_live_test_connections(
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item):
-    with _LEDGER_LOCK:
-        item.stash[_BEFORE] = frozenset(_SESSION_LEDGER)
+    item.stash[_BEFORE] = session_identities()
     config = item.config
     config.stash[_TESTS_RUN] = config.stash.get(_TESTS_RUN, 0) + 1
     return (yield)

@@ -9,11 +9,16 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from typing import cast
 
 from crawlutron.runtime import process_state
 from crawlutron.storage import read_door_registry
+from crawlutron.storage._conn_state import TxnState
+from crawlutron.storage._conn_state import drop_state as _drop_state
+from crawlutron.storage._conn_state import has_state as _has
+from crawlutron.storage._conn_state import held_state as _held_state
+from crawlutron.storage._conn_state import reset_state as _reset
+from crawlutron.storage._conn_state import state_for as _state_for
 
 
 class StorageError(Exception):
@@ -63,7 +68,7 @@ def _transaction(
     conn: sqlite3.Connection,
     begin_sql: str,
     *,
-    state: _TxnState | None,
+    state: TxnState | None,
 ) -> Generator[None]:
     """BEGIN ``begin_sql``, yield, roll back on failure, commit on success.
 
@@ -129,44 +134,6 @@ def allow_on_loop_read() -> Generator[None]:
         yield
     finally:
         _READ_TXN.allow_depth = getattr(_READ_TXN, "allow_depth", 0) - 1
-
-
-@dataclass
-class _TxnState:
-    active: bool = False
-    owner: str = ""
-    statements: set[str] = field(default_factory=set)
-    rows_written: int = 0
-    size_written: int = 0
-    poisoned: bool = False
-
-
-_CONN_STATE: dict[sqlite3.Connection, _TxnState] = {}
-_CONN_STATE_LOCK = threading.Lock()
-
-
-def _state_for(conn: sqlite3.Connection) -> _TxnState:
-    with _CONN_STATE_LOCK:
-        state = _CONN_STATE.get(conn)
-        if state is None:
-            state = _CONN_STATE[conn] = _TxnState()
-        return state
-
-
-def _held_state(conn: sqlite3.Connection) -> _TxnState | None:
-    """The state already recorded for this connection, never a new row."""
-    with _CONN_STATE_LOCK:
-        return _CONN_STATE.get(conn)
-
-
-def _drop_state(conn: sqlite3.Connection) -> None:
-    with _CONN_STATE_LOCK:
-        _CONN_STATE.pop(conn, None)
-
-
-def forget_connection_state(conn: sqlite3.Connection) -> None:
-    """Drop the stored transaction state for a connection that is now closed."""
-    _drop_state(conn)
 
 
 @contextmanager
@@ -445,21 +412,6 @@ def wal_checkpoint(conn: sqlite3.Connection) -> tuple[int, int, int]:
     return (busy, log_frames, checkpointed)
 
 
-def _reset() -> None:
-    """Drop every stored transaction state (test isolation).
-
-    Door rows belong to ``read_door_registry``, which is registered on its own so a
-    live holder's row survives a reset instead of stranding the flag unclaimed.
-    """
-    with _CONN_STATE_LOCK:
-        _CONN_STATE.clear()
-
-
-def _has() -> bool:
-    """Whether any transaction state is held right now."""
-    return bool(_CONN_STATE)
-
-
 process_state.register(__name__, _reset, _has)
 
 
@@ -475,7 +427,6 @@ __all__ = [
     "allow_on_loop_read",
     "assert_data_version_stable",
     "assert_off_main_thread",
-    "forget_connection_state",
     "in_txn",
     "read_closed_as",
     "read_data_version",

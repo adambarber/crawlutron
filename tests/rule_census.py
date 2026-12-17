@@ -114,14 +114,12 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_spill_single_pass.py",
         "tests/invariants/test_ssrf_doc_symbols.py",
         "tests/invariants/test_ssrf_index_row_drop.py",
-        "tests/invariants/test_store_and_process_retention.py",
         "tests/invariants/test_store_leak_end_to_end.py",
         "tests/invariants/test_store_leak_verdicts.py",
         "tests/invariants/test_subprocess_call_site_ratchet.py",
         "tests/invariants/test_suppressions_must_suppress.py",
         "tests/invariants/test_syntax_floor_parse.py",
         "tests/invariants/test_taxonomy_construction.py",
-        "tests/invariants/test_test_memory_budgets.py",
         "tests/invariants/test_url_assertions_use_host_helper.py",
         "tests/invariants/test_walk_primitives_cache.py",
         "tests/invariants/test_walk_vacuity.py",
@@ -133,7 +131,7 @@ PLAIN_ASSERTION_SET = frozenset(
 
 #: Class-B census: down only, except a new module's named row (latest: the #2293
 #: generator-shape classifier rows). tests/test_rules.py pins the ceiling.
-PLAIN_ASSERTION_CEILING = 111
+PLAIN_ASSERTION_CEILING = 109
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

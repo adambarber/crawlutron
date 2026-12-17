@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 
 import pytest
@@ -33,10 +33,11 @@ _BREACHED_DEADLINE = 0.05
 
 
 @pytest.fixture
-def release() -> Iterator[threading.Event]:
+async def release() -> AsyncIterator[threading.Event]:
     gate = threading.Event()
     yield gate
     gate.set()
+    await await_extraction_quiescence("an abandoned parse thread outlived its test's release fixture")
 
 
 @pytest.fixture
@@ -288,7 +289,7 @@ def test_the_held_ceiling_reaches_the_sync_admission_door(monkeypatch):
     assert seen["admission_ceiling_seconds"] == 5.0, "the sync door kept the process ceiling"
 
 
-def test_the_sync_door_refuses_past_the_deadline(monkeypatch, release):
+async def test_the_sync_door_refuses_past_the_deadline(monkeypatch, release):
     """The sync door carries the same bound: past it, a flagged refusal, never a raise."""
     monkeypatch.setattr(crawlutron_extract, "extract", stalled_parse(release))
 
