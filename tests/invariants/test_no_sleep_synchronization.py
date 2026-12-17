@@ -13,13 +13,12 @@ from collections.abc import Iterator
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
 from tests.invariants._clock_family import from_imports, marker_spelled, module_roots
-from tests.invariants._timing_surface import Clocks, assignments, scope
-from tests.invariants._timing_surface import test_trees as _test_trees
+from tests.invariants._timing_surface import Clocks, assignments, scope, surface_paths
 from tests.rules import Bites, Registry, Rule, Trips
 
 _SLEEP = " waits out a fixed sleep: await a real signal or yield with sleep(0) (#1608)"
 _DEAD = " marks real_sleeps but contains no sleep: a marker with no referent is a dead exemption (#1608)"
-_TIMING_SURFACE_PATHS = tuple(path for path, _ in _test_trees())
+_TIMING_SURFACE_PATHS = surface_paths()
 
 
 def _sleep_clocks(tree: ast.Module) -> Clocks:

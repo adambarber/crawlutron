@@ -6,6 +6,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_walks import (
+    app_python_files,
     app_trees,
     callable_defs,
     functions,
@@ -18,7 +19,7 @@ from tests.chokepoint_walks import (
 from tests.invariants._shared import function_defs
 from tests.rules import Bites, Registry, Rule
 
-_URL_FRONTIER_SURFACE_PATHS = tuple(path for path, _ in app_trees(exclude=frozenset({"normalized_url.py"})))
+_URL_FRONTIER_SURFACE_PATHS = app_python_files(exclude=frozenset({"normalized_url.py"}))
 
 # --------------------------------------------------------------------------- Frontier raw-href sinks ()
 # ---------------------------------------------------------------------------

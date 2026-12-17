@@ -4,7 +4,7 @@ import ast
 import pathlib
 import tokenize
 from collections.abc import Callable, Iterable, Iterator
-from functools import cache
+from functools import lru_cache
 
 from tests._walk_primitives import _narrow, canonical_tree, trees_under
 from tests.chokepoint_paths import APP_ROOTS, relative_posix
@@ -75,13 +75,13 @@ def app_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.P
     return _app_trees(frozenset(exclude))
 
 
-@cache
+@lru_cache(maxsize=64)
 def _app_files(exclude: frozenset[str]) -> tuple[pathlib.Path, ...]:
     """The one glob of app/*.py across every production package root, memoized per exclude set."""
     return tuple(sorted(p for root in APP_ROOTS for p in root.rglob("*.py") if p.name not in exclude))
 
 
-@cache
+@lru_cache(maxsize=16)
 def _app_trees(exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """``(path, tree)`` per exclude set, sharing each file's one cached parse.
 

@@ -33,7 +33,6 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 | `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/storage/coordination_store.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/core/src/crawlutron/transport/pinned_dns.py` | skip (path-keyed) | reason at call site |
 | `thread-pool-executor-only-in-pool` | `packages/rest/src/crawlutron_rest/main.py` | skip (path-keyed) | reason at call site |
-| `module-level-mutable-containers-register-process-state` | `packages/core/src/crawlutron/transport/robots.py` | skip (path-keyed) | reason at call site |
 | `module-level-mutable-containers-register-process-state` | `packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py` | skip (path-keyed) | reason at call site |
 | `reset-shaped-state-is-registered` | `packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py` | skip (path-keyed) | reason at call site |
 | `batch-dedup-keys-on-admitted-identity` | `packages/crawlutron-admit/src/crawlutron_admit/gate_decisions.py` | skip (path-keyed) | reason at call site |

@@ -22,6 +22,20 @@ from tests.invariants._mask_corpus import (
 )
 from tests.rules import Bites, Registry, Rule
 
+
+class _DeferredPaths:
+    """A declared surface that parses the app tree only when a test reads it."""
+
+    def __init__(self, load):
+        self._load = load
+        self._loaded: tuple[pathlib.Path, ...] | None = None
+
+    def __iter__(self):
+        if self._loaded is None:
+            self._loaded = tuple(path for path, _ in self._load())
+        return iter(self._loaded)
+
+
 _MESSAGE = "a masking loop rebuilds the line once per match; slice into a list and join once"
 
 #: The masking door the rule governs: the module defining this function, derived by symbol.
@@ -325,7 +339,7 @@ def _masking_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[path
 
 
 #: The surface this rule claims: every tree defining the masking door, derived, never typed.
-_MASKING_SURFACE: tuple[pathlib.Path, ...] = tuple(path for path, _ in _masking_trees())
+_MASKING_SURFACE = _DeferredPaths(_masking_trees)
 
 
 def _bites() -> Sequence[Bites]:

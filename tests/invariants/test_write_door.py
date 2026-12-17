@@ -13,10 +13,10 @@ from tests._walk_doors import conn_callee, inside_door, sql_operand
 from tests._walk_primitives import enclosing_function, offender_at, parent_map
 from tests._walk_readers import attribute_calls
 from tests.chokepoint_paths import APP_ROOTS
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under, trees_under
 from tests.rules import Registry, Rule
 
-_WRITE_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path, _ in trees_under(root))
+_WRITE_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path in tree_paths_under(root))
 
 #: sqlite_store.py PRAGMAs precede any door; safe_db.py `_exec` runs caller SQL.
 #: Named exclusions with written reasons, never a widened skip.

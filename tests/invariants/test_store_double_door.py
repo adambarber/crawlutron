@@ -6,7 +6,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import attribute_reads, from_imports, plain_imports, trees_under
+from tests.chokepoint_walks import attribute_reads, from_imports, plain_imports, tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule
 
 _STORE_DOUBLES_DOOR = "tests._job_store_doubles"
@@ -26,7 +26,7 @@ _LOOP_GUARD_NAMES = frozenset(
 )
 
 _TEST_DIR = REPO_ROOT / "tests"
-_TEST_DIR_STORE_PATHS = tuple(path for path, _ in trees_under(_TEST_DIR))
+_TEST_DIR_STORE_PATHS = tree_paths_under(_TEST_DIR)
 
 
 def _plain_import_modules(tree: ast.Module) -> dict[str, str]:

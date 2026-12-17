@@ -93,6 +93,7 @@ class CoordinationCounters(CoordinationStore):
         self._lifecycle = bind_conn_lifecycle(
             self,
             door=functools.partial(_persist_then_close, self._pending, self._lock, self._pending_lock),
+            lock_key=self.lock_key,
         )
 
     def add_pending(self, name: str, delta: float = 1.0) -> None:

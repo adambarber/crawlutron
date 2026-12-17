@@ -4,7 +4,8 @@ import ast
 import pathlib
 from collections.abc import Iterator
 
-from tests.chokepoint_walks import from_imports, offender_at, plain_imports
+from tests.chokepoint_paths import TESTS_DIR
+from tests.chokepoint_walks import from_imports, offender_at, plain_imports, tree_paths_under
 from tests.rules import Bites, Registry, Rule
 from tests.trees import test_tree_module_names as _test_tree_module_names
 from tests.trees import tree_under_tests as _tests_tree
@@ -45,7 +46,7 @@ def _bare_sibling_import_offenders(tree: ast.AST, path: pathlib.Path) -> list[st
     ]
 
 
-_TESTS_TREE_SURFACE_PATHS = tuple(path for path, _ in _tests_tree(exclude=frozenset()))
+_TESTS_TREE_SURFACE_PATHS = tree_paths_under(TESTS_DIR)
 
 
 TEST_HELPERS_IMPORTED_BY_PACKAGE_PATH = Rule(

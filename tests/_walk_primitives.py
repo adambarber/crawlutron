@@ -8,17 +8,25 @@ import ast
 import io
 import pathlib
 import re
+import sys
 import tokenize
 import weakref
 from collections.abc import Callable, Sequence
 from functools import cache
+from typing import Protocol, cast
 
 # Redundant aliases are explicit re-exports: the suite imports these names from here.
 from scripts.walk_primitives import _PARSE_CACHE as _PARSE_CACHE
 from scripts.walk_primitives import _parsed_copy as _parsed_copy
-from scripts.walk_primitives import canonical_tree, discovered_files, read_file_text
+from scripts.walk_primitives import (
+    canonical_tree,
+    canonical_tree_from_source,
+    discovered_files,
+    read_file_text,
+)
 from scripts.walk_primitives import clear_discovery_cache as clear_discovery_cache
 from scripts.walk_primitives import parsed_source as parsed_source
+from scripts.walk_primitives import tree_paths_under as tree_paths_under
 from scripts.walk_primitives import trees_under as trees_under
 from utils.paths import (
     ADMISSION_ROOT,
@@ -63,6 +71,7 @@ __all__ = [
     "TESTS_DIR",
     "TRANSPORT_DIR",
     "canonical_tree",
+    "canonical_tree_from_source",
     "discovered_files",
     "get_test_roots",
     "import_roots",
@@ -81,6 +90,7 @@ __all__ = [
     "scan_findings",
     "scan_roots",
     "scanned_files",
+    "tree_paths_under",
     "uv_workspace_members",
     "workspace_package_dirs",
     "workspace_project",
@@ -296,3 +306,66 @@ def attribute_call_on(call: ast.Call, obj: str, attr: str) -> bool:
         and isinstance(call.func.value, ast.Name)
         and call.func.value.id == obj
     )
+
+
+# Derived AST caches outside this module, cleared by the one reset door when loaded.
+_DERIVED_CACHE_CLEARERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("tests._walk_readers", ("local_subtree", "local_calls")),
+    ("tests._walk_trees", ("_app_trees", "_app_files")),
+    ("tests.trees", ("test_tree_module_names",)),
+    ("tests.invariants._timing_surface", ("test_trees", "surface_paths")),
+    ("tests.invariants._clock_family", ("suite_trees", "suite_paths")),
+    ("tests.invariants._shared", ("_app_names", "_module_definition_index_cached")),
+    ("tests.invariants._registry_machinery", ("_tree_definitions",)),
+    ("tests.invariants._doc_symbols", ("_app_symbol_definitions",)),
+    ("tests.invariants.test_tree_vocabulary", ("_reference_index",)),
+    ("tests.test_metrics_budget", ("_candidates",)),
+)
+
+
+class _CacheInfo(Protocol):
+    currsize: int
+
+
+class _Cached(Protocol):
+    def cache_clear(self) -> None: ...
+
+    def cache_info(self) -> _CacheInfo: ...
+
+
+def _loaded_caches() -> list[_Cached]:
+    """The derived cache wrappers whose modules are already imported."""
+    caches: list[_Cached] = []
+    for module_name, names in _DERIVED_CACHE_CLEARERS:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        for name in names:
+            cached = getattr(module, name, None)
+            if cached is not None and hasattr(cached, "cache_info") and hasattr(cached, "cache_clear"):
+                caches.append(cast(_Cached, cached))
+    return caches
+
+
+def reset_walk_caches() -> None:
+    """One reset door: empty the parse/tree caches and every derived node cache."""
+    from scripts import walk_primitives as door
+
+    door.clear_tree_cache()
+    _NODES_BY_ROOT.clear()
+    _PARENTS_BY_ROOT.clear()
+    _NODES_BY_KIND.clear()
+    for cached in _loaded_caches():
+        cached.cache_clear()
+
+
+def _has_walk_cache_state() -> bool:
+    """Whether the walk caches hold anything right now."""
+    if _PARSE_CACHE or _NODES_BY_ROOT or _PARENTS_BY_ROOT or _NODES_BY_KIND:
+        return True
+    return any(cached.cache_info().currsize for cached in _loaded_caches())
+
+
+from crawlutron.runtime import process_state as _process_state
+
+_process_state.register(__name__, reset_walk_caches, _has_walk_cache_state)

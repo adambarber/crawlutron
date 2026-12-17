@@ -10,8 +10,14 @@ import configparser
 import pathlib
 from functools import cache
 
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, TESTS_DIR
-from tests.chokepoint_walks import app_offenders, canonical_tree, nodes_of, offender_at, trees_under
+from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR
+from tests.chokepoint_walks import (
+    app_offenders,
+    nodes_of,
+    offender_at,
+    tree_paths_under,
+    trees_under,
+)
 from tests.invariants._shared import assert_trees_clean
 from tests.membership_gate import (
     aliased_dynamic_pattern_re_offenders,
@@ -20,7 +26,7 @@ from tests.membership_gate import (
     swallowing_test_double_offenders,
 )
 
-_TESTS_HYGIENE_PATHS = tuple(path for path, _ in trees_under(TESTS_DIR))
+_TESTS_HYGIENE_PATHS = tree_paths_under(TESTS_DIR)
 from tests.rules import Bites, Registry, Rule
 
 # --------------------------------------------------------------------------- Collectible tests: a test pytest
@@ -343,15 +349,23 @@ def _scheduler_run_positional_names() -> tuple[str, ...]:
 
     Read from production, not typed: the count and names tell a double from an
     unrelated ``run``, and a hand-kept tuple stales when the signature grows."""
-    tree = canonical_tree(APP_ROOT / "transport" / "scheduler.py")
-    for node in nodes_of(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "run":
-            args = node.args
-            return tuple(a.arg for a in args.posonlyargs + args.args if a.arg not in {"self", "cls"})
-    raise AssertionError(
-        "(packages/core/src/crawlutron/transport/scheduler.py) no longer has a run(); the rule it "
-        "backs is unverifiable"
+    import inspect
+
+    from crawlutron.transport.scheduler import DomainScheduler
+
+    parameters = inspect.signature(DomainScheduler.run).parameters
+    names = tuple(
+        name
+        for name, parameter in parameters.items()
+        if name not in {"self", "cls"}
+        and parameter.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
     )
+    if not names:
+        raise AssertionError(
+            "(packages/core/src/crawlutron/transport/scheduler.py) no longer has a run(); the rule it "
+            "backs is unverifiable"
+        )
+    return names
 
 
 def _failed_result_binding_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:

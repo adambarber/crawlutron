@@ -10,10 +10,10 @@ import ast
 import pathlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from functools import cache
+from functools import lru_cache
 
 from scripts.git_files import run_git
-from tests._walk_primitives import nodes_of, parsed_source, python_bearing_roots
+from tests._walk_primitives import canonical_tree_from_source, nodes_of, python_bearing_roots
 from tests.chokepoint_paths import REPO_ROOT
 
 #: The suite's harness module: it is the thing that dispatches sleeps, not a test.
@@ -45,7 +45,14 @@ def _test_homes() -> tuple[pathlib.Path, ...]:
     return tuple(dict.fromkeys(homes))
 
 
-@cache
+@lru_cache(maxsize=4)
+def surface_paths() -> tuple[pathlib.Path, ...]:
+    """Every committed module path in each test home, enumerated without parsing."""
+    homes = tuple(home.relative_to(REPO_ROOT).as_posix() for home in _test_homes())
+    return tuple(REPO_ROOT / name for name, _blob in _index_entries(homes))
+
+
+@lru_cache(maxsize=4)
 def test_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """One shared read-only tree per COMMITTED module in every test home.
 
@@ -54,7 +61,8 @@ def test_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """
     homes = tuple(home.relative_to(REPO_ROOT).as_posix() for home in _test_homes())
     trees = tuple(
-        (path, parsed_source(source, str(path))) for path, source in _index_sources(_index_entries(homes))
+        (path, canonical_tree_from_source(path, source))
+        for path, source in _index_sources(_index_entries(homes))
     )
     if not trees:
         raise AssertionError("the timing surface enumerated no committed test modules: a vacuous pass")

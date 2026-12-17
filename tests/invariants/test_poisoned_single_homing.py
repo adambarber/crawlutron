@@ -6,11 +6,11 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import APP_ROOT
-from tests.chokepoint_walks import offender_at, trees_under
+from tests.chokepoint_walks import offender_at, tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule
 
 _STORAGE_DIR = APP_ROOT / "storage"
-_STORAGE_PATHS = tuple(path for path, _ in trees_under(_STORAGE_DIR))
+_STORAGE_PATHS = tree_paths_under(_STORAGE_DIR)
 _POISONED = "poisoned"
 
 

@@ -19,10 +19,12 @@ from tests import _walk_primitives as shim
 
 _MOVED = (
     "canonical_tree",
+    "canonical_tree_from_source",
     "clear_discovery_cache",
     "discovered_files",
     "parsed_source",
     "read_file_text",
+    "tree_paths_under",
     "trees_under",
 )
 
@@ -42,6 +44,7 @@ _DECLARED_SURFACE = (
     "TESTS_DIR",
     "TRANSPORT_DIR",
     "canonical_tree",
+    "canonical_tree_from_source",
     "discovered_files",
     "get_test_roots",
     "import_roots",
@@ -60,6 +63,7 @@ _DECLARED_SURFACE = (
     "scan_findings",
     "scan_roots",
     "scanned_files",
+    "tree_paths_under",
     "uv_workspace_members",
     "workspace_package_dirs",
     "workspace_project",

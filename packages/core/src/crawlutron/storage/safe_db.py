@@ -164,6 +164,11 @@ def _drop_state(conn: sqlite3.Connection) -> None:
         _CONN_STATE.pop(conn, None)
 
 
+def forget_connection_state(conn: sqlite3.Connection) -> None:
+    """Drop the stored transaction state for a connection that is now closed."""
+    _drop_state(conn)
+
+
 @contextmanager
 def txn_write(conn: sqlite3.Connection, *, owner: str = "") -> Generator[None]:
     """BEGIN IMMEDIATE, commit, roll back on failure; one write txn per thread."""
@@ -470,6 +475,7 @@ __all__ = [
     "allow_on_loop_read",
     "assert_data_version_stable",
     "assert_off_main_thread",
+    "forget_connection_state",
     "in_txn",
     "read_closed_as",
     "read_data_version",

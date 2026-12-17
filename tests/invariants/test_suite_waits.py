@@ -8,11 +8,11 @@ import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
-from tests.invariants._clock_family import dotted_name, from_imports, module_roots, suite_trees
+from tests.invariants._clock_family import dotted_name, from_imports, module_roots, suite_paths, suite_trees
 from tests.rules import Bites, Registry, Rule, Silent
 
 _TESTS_ROOT = REPO_ROOT / "tests"
-_SUITE_PATHS = tuple(path for path, _ in suite_trees())
+_SUITE_PATHS = suite_paths()
 
 #: The module whose ``wait`` waits forever without a deadline, and the member this rule bounds.
 _ASYNCIO = "asyncio"

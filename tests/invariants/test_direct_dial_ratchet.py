@@ -11,10 +11,16 @@ import pathlib
 
 import pytest
 
-from tests._walk_primitives import offender_at, parsed_source, python_bearing_roots, trees_under
+from tests._walk_primitives import (
+    offender_at,
+    parsed_source,
+    python_bearing_roots,
+    tree_paths_under,
+    trees_under,
+)
 from tests._walk_resolution import resolved_call_name, resolved_expr_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import app_trees, call_nodes
+from tests.chokepoint_walks import app_python_files, app_trees, call_nodes
 from tests.rules import Bites, Registry, Rule
 
 _SANCTIONED_APP = frozenset(
@@ -46,8 +52,8 @@ _SCRIPT_ROOTS: tuple[pathlib.Path, ...] = tuple(
 )
 assert _SCRIPT_ROOTS, "scripts scan root vanished: the direct-dial gate would walk nothing"
 
-_DIRECT_DIAL_SURFACE_PATHS = tuple(path for path, _ in app_trees()) + tuple(
-    path for root in _SCRIPT_ROOTS for path, _ in trees_under(root)
+_DIRECT_DIAL_SURFACE_PATHS = app_python_files() + tuple(
+    path for root in _SCRIPT_ROOTS for path in tree_paths_under(root)
 )
 
 

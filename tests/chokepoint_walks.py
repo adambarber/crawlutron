@@ -19,6 +19,7 @@ from tests._walk_membership import (
 from tests._walk_primitives import (
     attribute_call_on,
     canonical_tree,
+    canonical_tree_from_source,
     clear_discovery_cache,
     discovered_files,
     enclosing_function,
@@ -30,6 +31,7 @@ from tests._walk_primitives import (
     parent_map,
     parsed_source,
     read_file_text,
+    tree_paths_under,
     trees_under,
 )
 from tests._walk_readers import (
@@ -109,6 +111,7 @@ __all__ = [
     "calls_named_leaf",
     "calls_to_any",
     "canonical_tree",
+    "canonical_tree_from_source",
     "class_defs",
     "clear_discovery_cache",
     "comprehensions",
@@ -147,6 +150,7 @@ __all__ = [
     "string_argument",
     "string_literals",
     "subscript_reads",
+    "tree_paths_under",
     "trees_excluding",
     "trees_under",
     "try_blocks",

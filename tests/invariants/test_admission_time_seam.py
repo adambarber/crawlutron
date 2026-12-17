@@ -10,7 +10,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT
-from tests.chokepoint_walks import offender_at, trees_under
+from tests.chokepoint_walks import offender_at, tree_paths_under, trees_under
 from tests.invariants._clock_family import dotted_name, from_time_imports, module_roots
 from tests.rules import Bites, Registry, Rule, Silent
 
@@ -88,7 +88,7 @@ def _time_seam_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     return offenders
 
 
-_ADMISSION_PATHS = tuple(path for path, _ in trees_under(ADMISSION_ROOT))
+_ADMISSION_PATHS = tree_paths_under(ADMISSION_ROOT)
 
 
 ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP = Rule(

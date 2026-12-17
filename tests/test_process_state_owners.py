@@ -24,6 +24,7 @@ KNOWN = (
     "crawlutron.transport.cookie_jar",
     "crawlutron.transport.pooled_clients",
     "crawlutron.transport.pinned_dns",
+    "crawlutron.transport.robots",
     "crawlutron.transport.egress_proxy",
     "crawlutron.transport.egress_proxy_runtime",
     "crawlutron.transport.pooled_cffi",

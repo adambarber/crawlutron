@@ -23,7 +23,7 @@ from tests.invariants._clock_family import (
     from_imports,
     module_roots,
 )
-from tests.invariants._timing_surface import Clocks, assignments, scope
+from tests.invariants._timing_surface import Clocks, assignments, scope, surface_paths
 from tests.invariants._timing_surface import test_trees as _test_trees
 from tests.rules import Bites, Registry, Rule
 
@@ -31,7 +31,7 @@ from tests.rules import Bites, Registry, Rule
 # assertion has no sanctioned spelling anywhere in the suite.
 _ELAPSED = " asserts on elapsed time: hand the code a Timeline and assert the state it produced (#1608)"
 _TIMED = " decides on a timeout: await the observable it was waiting for, unconditionally (#1608)"
-_TIMING_SURFACE_PATHS = tuple(path for path, _ in _test_trees())
+_TIMING_SURFACE_PATHS = surface_paths()
 
 
 def _test_home_of(path: pathlib.Path) -> pathlib.Path:

@@ -7,12 +7,12 @@ import importlib.util
 from collections.abc import Iterable
 
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import nodes_of, offender_at, trees_under
+from tests.chokepoint_walks import nodes_of, offender_at, tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule, Silent
 
 _ORCHESTRATION = REPO_ROOT / "packages/core/src/crawlutron/orchestration"
 _SYNTHETIC = _ORCHESTRATION / "_synthetic.py"
-_ORCHESTRATION_PATHS = tuple(path for path, _ in trees_under(_ORCHESTRATION))
+_ORCHESTRATION_PATHS = tree_paths_under(_ORCHESTRATION)
 _ELSEWHERE = REPO_ROOT / "packages/crawlutron-admit/src/crawlutron_admit/gate.py"
 
 

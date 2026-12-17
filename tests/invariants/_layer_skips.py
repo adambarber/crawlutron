@@ -79,7 +79,6 @@ SKIP_UPWARD = frozenset(
 
 SKIP_MUTABLE = frozenset(
     {
-        "packages/core/src/crawlutron/transport/robots.py",
         # Its core adapter registers this cache's reset/probe pair on import.
         "packages/crawlutron-admit/src/crawlutron_admit/sensing/cgroup_sense.py",
     }

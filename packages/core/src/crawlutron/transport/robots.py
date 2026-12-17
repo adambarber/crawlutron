@@ -11,6 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 from crawlutron.models.http_fetcher import HttpFetcher
+from crawlutron.runtime import process_state
 from crawlutron.safety.bounded_ttl import BoundedTTLCache
 from crawlutron.transport.discovery_fetch import fetch_and_decode as default_fetch_and_decode
 from crawlutron.transport.fetch_helpers import single_flight
@@ -231,8 +232,32 @@ class _RobotsPatternCache:
                 table.popitem(last=False)
             return matcher
 
+    def clear(self) -> None:
+        """Drop every cached host table (process-state reset)."""
+        with self._lock:
+            self._hosts.clear()
+
+    def has_entries(self) -> bool:
+        """Whether any host table is cached right now."""
+        with self._lock:
+            return bool(self._hosts)
+
 
 _robots_pattern_cache = _RobotsPatternCache()
+
+
+def _reset() -> None:
+    """Clear the robots pattern cache and in-flight request table (test isolation)."""
+    _robots_pattern_cache.clear()
+    _inflight.clear()
+
+
+def _has() -> bool:
+    """Whether either robots process cache holds state."""
+    return _robots_pattern_cache.has_entries() or bool(_inflight)
+
+
+process_state.register(__name__, _reset, _has)
 
 
 def _compile_robots_pattern(pattern: str) -> RobotsMatcher:

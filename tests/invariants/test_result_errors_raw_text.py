@@ -5,11 +5,11 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests._error_door_trees import error_door_trees
+from tests._error_door_trees import error_door_paths, error_door_trees
 from tests.chokepoint_walks import named_calls_to_any, offender_at, resolved_expr_name
 from tests.rules import Bites, Registry, Rule
 
-_ERROR_DOOR_SURFACE_PATHS = tuple(path for path, _ in error_door_trees())
+_ERROR_DOOR_SURFACE_PATHS = error_door_paths()
 
 #: Every boundary construct that carries an ``error`` field onto the wire, not only the
 #: envelopes a strategy builds: both REST wire models sat outside it.

@@ -24,6 +24,7 @@ from crawlutron.storage.safe_db import (
 )
 from crawlutron.storage.sqlite_store import (
     bind_conn_lifecycle,
+    close_store_connection,
     connect_store,
     connection_data_version,
     process_lock,
@@ -189,9 +190,9 @@ class JobStore(_JobStoreQueries, JobReap, JobLease):
         # the reader shares: an undatable stamp is infinitely old, never fresh.
         self._conn.create_function("claim_stamp", 1, claim_stamp, deterministic=True)
         self.lock_key = store_lock_key(self.db_path, memory_name)
-        self._lock = process_lock(self.lock_key)
+        self._lock = process_lock(self.lock_key, hold=True)
         self._conn.row_factory = sqlite3.Row
-        self._lifecycle = bind_conn_lifecycle(self)
+        self._lifecycle = bind_conn_lifecycle(self, lock_key=self.lock_key)
         self._row_to_job_factory: Callable[..., CrawlJobState] | None = row_to_job
         self._container = container or _DEFAULT_CONTAINER
         self._accumulators = JobAccumulators(self._conn, host_policy=self._host_policy)
@@ -444,12 +445,8 @@ class JobStore(_JobStoreQueries, JobReap, JobLease):
     def close(self) -> None:
         """Close the connection, then detach the GC door that still holds it."""
         with self._lock:
-            try:
-                self._conn.close()
-            finally:
-                lifecycle, self._lifecycle = self._lifecycle, None
-                if lifecycle is not None:
-                    lifecycle.detach()
+            lifecycle, self._lifecycle = self._lifecycle, None
+            close_store_connection(self._conn, self.lock_key, lifecycle)
 
     def checkpoint(self) -> tuple[int, int, int]:
         """Truncate the WAL under the store's own lock; a busy checkpoint raises."""

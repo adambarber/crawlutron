@@ -5,19 +5,20 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests._error_door_trees import error_door_trees
+from tests._error_door_trees import error_door_paths, error_door_trees
 from tests.chokepoint_paths import APP_ROOT, REST_ROOT, TRANSPORT_DIR
 from tests.chokepoint_walks import (
     calls_named_leaf,
     dict_displays,
     offender_at,
     resolved_expr_name,
+    tree_paths_under,
     trees_excluding,
     try_blocks,
 )
 from tests.rules import Bites, Registry, Rule, Trips
 
-_ERROR_DOOR_SURFACE_PATHS = tuple(path for path, _ in error_door_trees())
+_ERROR_DOOR_SURFACE_PATHS = error_door_paths()
 
 # --------------------------------------------------------------------------- Error-envelope shape
 ENVELOPE_SANCTIONED = frozenset({"exceptions.py", "error_rendering.py"})  # the serializer home
@@ -91,7 +92,7 @@ def _scope_roots(roots: tuple[pathlib.Path, ...], *, exclude: frozenset[str]):
         yield from trees_excluding(root, *skip)
 
 
-_INV_B_SURFACE_PATHS = tuple(p for p, _ in _scope_roots(_INV_B_ROOTS, exclude=frozenset()))
+_INV_B_SURFACE_PATHS = tuple(path for root in _INV_B_ROOTS for path in tree_paths_under(root))
 
 
 # ----- INV-B: broad except must not map to a generic classification string
@@ -240,7 +241,7 @@ NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT = Rule(
 
 # ----- INV-D: untrusted-I/O wait loops carry an overall wall-clock deadline
 _INV_D_ROOTS = (REST_ROOT / "api", TRANSPORT_DIR, APP_ROOT / "extraction")
-_INV_D_SURFACE_PATHS = tuple(p for p, _ in _scope_roots(_INV_D_ROOTS, exclude=frozenset()))
+_INV_D_SURFACE_PATHS = tuple(path for root in _INV_D_ROOTS for path in tree_paths_under(root))
 _IO_DEADLINE_SANCTIONED: frozenset[str] = frozenset()
 
 

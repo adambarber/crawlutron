@@ -10,7 +10,8 @@ import fnmatch
 import hashlib
 import os
 import pathlib
-from functools import cache
+from collections import OrderedDict
+from functools import cache, lru_cache
 from typing import Literal, overload
 
 from scripts.git_files import run_git
@@ -146,8 +147,9 @@ def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -
 
 
 # One canonical AST per (path, source digest); keyed on content, never (mtime, size).
-# Rewrite preserving size/mtime re-parses from fresh bytes.
-_PARSE_CACHE: dict[tuple[str, str], tuple[ast.Module, dict[str, str]]] = {}
+# Rewrite preserving size/mtime re-parses from fresh bytes. Bounded LRU: oldest out.
+PARSE_CACHE_MAX_ENTRIES = 2048
+_PARSE_CACHE: OrderedDict[tuple[str, str], tuple[ast.Module, dict[str, str]]] = OrderedDict()
 
 # AST schema version - increment when AST structure expectations change
 _AST_SCHEMA_VERSION = "3.12"
@@ -158,21 +160,29 @@ def parsed_source(source: str, filename: str = "<module>") -> ast.Module:
     return ast.parse(source, filename=filename)
 
 
+def _canonical_from_source(path: pathlib.Path, source: str) -> tuple[ast.Module, dict[str, str]]:
+    """Parse once per (path, digest); metadata lives on the canonical tree."""
+    source_sha256 = hashlib.sha256(source.encode()).hexdigest()
+    key = (str(path), source_sha256)
+    cached = _PARSE_CACHE.get(key)
+    if cached is not None:
+        _PARSE_CACHE.move_to_end(key)
+        return cached
+    tree = parsed_source(source, str(path))
+    metadata = {"source_sha256": source_sha256, "ast_schema_version": _AST_SCHEMA_VERSION}
+    object.__setattr__(tree, "_cache_metadata", dict(metadata))
+    entry = (tree, metadata)
+    _PARSE_CACHE[key] = entry
+    while len(_PARSE_CACHE) > PARSE_CACHE_MAX_ENTRIES:
+        _PARSE_CACHE.popitem(last=False)
+    return entry
+
+
 def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, dict[str, str]]:
     """Parse once per (path, digest); metadata lives on the canonical tree."""
     if not path.is_file():
         raise FileNotFoundError(f"ast requested for a nonexistent source file: {path}")
-    source = path.read_text(encoding="utf-8")
-    source_sha256 = hashlib.sha256(source.encode()).hexdigest()
-    key = (str(path), source_sha256)
-    cached = _PARSE_CACHE.get(key)
-    if cached is None:
-        tree = parsed_source(source, str(path))
-        metadata = {"source_sha256": source_sha256, "ast_schema_version": _AST_SCHEMA_VERSION}
-        object.__setattr__(tree, "_cache_metadata", dict(metadata))
-        _PARSE_CACHE[key] = (tree, metadata)
-        cached = _PARSE_CACHE[key]
-    return cached
+    return _canonical_from_source(path, path.read_text(encoding="utf-8"))
 
 
 def canonical_tree(path: pathlib.Path) -> ast.Module:
@@ -180,9 +190,21 @@ def canonical_tree(path: pathlib.Path) -> ast.Module:
     return _canonical_pair(path)[0]
 
 
+def canonical_tree_from_source(path: pathlib.Path, source: str) -> ast.Module:
+    """The shared AST for committed source at `path`, through the canonical cache."""
+    return _canonical_from_source(path, source)[0]
+
+
 def _parsed_copy(path: pathlib.Path) -> ast.Module:
     """Private copy door for mutation-boundary tests; readers use canonical_tree."""
     return copy.deepcopy(canonical_tree(path))
+
+
+def tree_paths_under(directory: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Every module path under ``directory``, walking only -- no parse."""
+    if directory.is_file():
+        return (directory,)
+    return tuple(sorted(directory.rglob("*.py")))
 
 
 def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
@@ -193,14 +215,14 @@ def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module
     return _trees_under(directory)
 
 
-@cache
+@lru_cache(maxsize=64)
 def _trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     if directory.is_file():
         return ((directory, canonical_tree(directory)),)
-    return tuple((path, canonical_tree(path)) for path in sorted(directory.rglob("*.py")))
+    return tuple((path, canonical_tree(path)) for path in tree_paths_under(directory))
 
 
 def clear_tree_cache() -> None:
-    """Drop the walk memo: it is keyed on the directory, so a caller that changes a walked
-    tree mid-process must reset it or read the stale walk. Never load-bearing for a static tree."""
+    """Drop the walk and parse memos: a caller that changes a walked tree must reset both."""
     _trees_under.cache_clear()
+    _PARSE_CACHE.clear()

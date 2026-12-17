@@ -9,10 +9,10 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import ADMISSION_ROOT
-from tests.chokepoint_walks import offender_at, trees_under
+from tests.chokepoint_walks import offender_at, tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule
 
-_GAUGE_STATE_SURFACE_PATHS = tuple(path for path, _ in trees_under(ADMISSION_ROOT))
+_GAUGE_STATE_SURFACE_PATHS = tree_paths_under(ADMISSION_ROOT)
 
 _DEAD_NAME = "GaugeState"
 _RETIRED = (

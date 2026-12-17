@@ -14,13 +14,14 @@ from tests._walk_primitives import (
     enclosing_function,
     offender_at,
     parent_map,
+    tree_paths_under,
     trees_under,
 )
 from tests.chokepoint_paths import REPO_ROOT
 from tests.rules import Registry, Rule
 
 _ALLOW_ON_LOOP_READ_SURFACE_PATHS = tuple(
-    path for root in SCAN_ROOTS for path, _ in trees_under(REPO_ROOT / root)
+    path for root in SCAN_ROOTS for path in tree_paths_under(REPO_ROOT / root)
 )
 
 #: The one sanctioned caller: (file, enclosing function name) — never a line number.

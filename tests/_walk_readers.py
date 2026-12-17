@@ -2,7 +2,7 @@
 
 import ast
 from collections.abc import Iterable, Iterator
-from functools import cache
+from functools import lru_cache
 
 from tests._walk_primitives import _narrow, nodes_of
 
@@ -196,7 +196,7 @@ def local_nodes(node: ast.AST) -> Iterator[ast.AST]:
         yield from local_nodes(child)
 
 
-@cache
+@lru_cache(maxsize=2048)
 def local_subtree(node: ast.AST) -> tuple[ast.AST, ...]:
     """``local_nodes(node)`` as a cached tuple -- one walk per node, walked once.
 
@@ -205,7 +205,7 @@ def local_subtree(node: ast.AST) -> tuple[ast.AST, ...]:
     return tuple(local_nodes(node))
 
 
-@cache
+@lru_cache(maxsize=2048)
 def local_calls(node: ast.AST) -> tuple[ast.Call, ...]:
     """Every call in ``node``'s local subtree, walked once per node.
 

@@ -9,7 +9,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import from_imports, trees_under
+from tests.chokepoint_walks import from_imports, tree_paths_under, trees_under
 from tests.rules import Registry, Rule
 
 #: The one door every fetch double imports through.
@@ -43,7 +43,7 @@ FETCH_DOUBLE_NAMES = frozenset(
 )
 
 _TESTS_DIR = REPO_ROOT / "tests"
-_TESTS_DIR_PATHS = tuple(path for path, _ in trees_under(_TESTS_DIR))
+_TESTS_DIR_PATHS = tree_paths_under(_TESTS_DIR)
 
 
 def _fetch_double_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:

@@ -6,15 +6,22 @@ from collections.abc import Iterator
 from functools import lru_cache
 
 from tests._walk_primitives import _narrow
-from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import from_imports, offender_at, plain_imports, resolved_expr_name, trees_under
+from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, TESTS_DIR
+from tests.chokepoint_walks import (
+    from_imports,
+    offender_at,
+    plain_imports,
+    resolved_expr_name,
+    tree_paths_under,
+    trees_under,
+)
 from tests.invariants._cache_walk_probe import assert_second_call_skips_the_walk
 from tests.rules import Bites, Registry, Rule, Silent
 from tests.trees import test_tree_module_names as _test_tree_module_names
 from tests.trees import tree_under_tests as _tests_tree
 
-_VOCAB_PRIMITIVES_SURFACE_PATHS = tuple(path for path, _ in _tests_tree(exclude=frozenset()))
-_VOCAB_TOPIC_SURFACE_PATHS = tuple(path for path, _ in trees_under(APP_ROOT))
+_VOCAB_PRIMITIVES_SURFACE_PATHS = tree_paths_under(TESTS_DIR)
+_VOCAB_TOPIC_SURFACE_PATHS = tree_paths_under(APP_ROOT)
 
 # =========================================================================== NO PUBLIC PRIMITIVE IN THE
 # VOCABULARY LAYER MAY GO UNREFERENCED The suite has a convention rather than a registry for this: a leading

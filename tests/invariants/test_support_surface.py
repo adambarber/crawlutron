@@ -9,12 +9,12 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import TESTS_DIR, relative_posix
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under, trees_under
 from tests.invariants._shared import _private_from_import_names
 from tests.rules import Registry, Rule
 
 _TESTS_DIR = TESTS_DIR
-_TESTS_PATHS = tuple(path for path, _ in trees_under(_TESTS_DIR))
+_TESTS_PATHS = tree_paths_under(_TESTS_DIR)
 
 #: Admitted cross-test-private reaches, keyed by (importing file, private name).
 #: One admitted name does not silence a different name in the same file.

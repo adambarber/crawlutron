@@ -12,7 +12,7 @@ import pytest
 
 from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
-from tests.chokepoint_walks import canonical_tree, from_imports, trees_under
+from tests.chokepoint_walks import canonical_tree, from_imports, tree_paths_under, trees_under
 from tests.invariants._private_imports_walk import (
     _cross_module_reach_keys,
     _private_app_names,
@@ -45,7 +45,7 @@ PRIVATE_IMPORT_LEDGER = Rule(
         "seam, so the test needs a public door through the module's own surface"
     ),
     scope=lambda *, exclude: trees_under(_TESTS_DIR),
-    surface=tuple(path for path, _ in trees_under(_TESTS_DIR)),
+    surface=tree_paths_under(_TESTS_DIR),
     bite=lambda: (
         # An undeclared weld: the gate is the only thing standing between this and a test whose import is
         # invisible to a reviewer of the module it reaches.
@@ -204,7 +204,7 @@ SCRIPTS_PRIVATE_IMPORTS = Rule(
         "a public door for a caller outside its package"
     ),
     scope=lambda *, exclude: trees_under(_SCRIPTS_DIR),
-    surface=tuple(path for path, _ in trees_under(_SCRIPTS_DIR)),
+    surface=tree_paths_under(_SCRIPTS_DIR),
     bite=lambda: (
         "from crawlutron.safety.validation import _undeclared_script_probe\n",
         "import crawlutron.orchestration.engine as engine\n\ncall(engine._private_lift)\n",

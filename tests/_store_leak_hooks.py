@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 
 import pytest
 
@@ -19,10 +20,12 @@ from tests._store_leak_ledger import (
     _SITES,
     TeardownVerdict,
     live_sites_among,
+    prune_closed_connections,
 )
 
-_BEFORE = pytest.StashKey[dict[int, sqlite3.Connection]]()
+_BEFORE = pytest.StashKey[frozenset[int]]()
 _TESTS_RUN = pytest.StashKey[int]()
+_MISSING = object()
 _WORKER_RECORDS: dict[str, object] = {}
 LEAK_RECORD_KEY = "leak_sweep"
 
@@ -137,15 +140,15 @@ def ledger_snapshot() -> dict[int, sqlite3.Connection]:
 
 
 def assert_no_live_test_connections(
-    before: dict[int, sqlite3.Connection], nodeid: str, module_name: str
+    before: AbstractSet[int] | Mapping[int, object], nodeid: str, module_name: str
 ) -> None:
-    """Fail naming ``nodeid`` when its own module's code left a connection open.
+    """Fail naming ``nodeid`` when its module left a connection open; ``before`` is its id set.
 
-    A closed or absent entry is quiet, and a probe raising anything but
-    ProgrammingError is a crash surfaced as itself, never folded into a leak.
+    A closed entry is quiet; a probe raising anything but ProgrammingError is a crash.
     """
+    prior = set(before)
     with _LEDGER_LOCK:
-        opened = {cid: conn for cid, conn in _SESSION_LEDGER.items() if before.get(cid) is not conn}
+        opened = {cid: conn for cid, conn in _SESSION_LEDGER.items() if cid not in prior}
         owners = {cid: _OWNERS.get(cid, _NO_OWNER) for cid in opened}
         sites = {cid: _SITES.get(cid) for cid in opened}
     own = {cid: conn for cid, conn in opened.items() if owners[cid].caller_module == module_name}
@@ -158,7 +161,8 @@ def assert_no_live_test_connections(
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_setup(item):
-    item.stash[_BEFORE] = ledger_snapshot()
+    with _LEDGER_LOCK:
+        item.stash[_BEFORE] = frozenset(_SESSION_LEDGER)
     config = item.config
     config.stash[_TESTS_RUN] = config.stash.get(_TESTS_RUN, 0) + 1
     return (yield)
@@ -176,17 +180,22 @@ def combined_teardown_failure(
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_teardown(item):
     """Check after every teardown, keeping any failure the teardown already raised."""
-    before = item.stash.get(_BEFORE, None)
+    before = item.stash.get(_BEFORE, _MISSING)
     teardown_failure = check_failure = None
     try:
         result = yield
     except BaseException as exc:
         teardown_failure, result = exc, None
-    if before is not None:
-        try:
-            assert_no_live_test_connections(before, item.nodeid, item.module.__name__)
-        except AssertionError as exc:
-            check_failure = exc
+    try:
+        if before is not _MISSING:
+            try:
+                assert_no_live_test_connections(before, item.nodeid, item.module.__name__)
+            except AssertionError as exc:
+                check_failure = exc
+    finally:
+        if before is not _MISSING:
+            del item.stash[_BEFORE]
+        prune_closed_connections()
     failure = combined_teardown_failure(teardown_failure, check_failure)
     if failure is not None:
         raise failure

@@ -14,11 +14,11 @@ from crawlutron.runtime.cap_inventory import CAPS, LITERAL_CAP_RATCHET
 from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, SAFETY
 from tests._walk_primitives import canonical_tree, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule
 from utils.paths import member_src_roots
 
-_PRODUCTION_SURFACE_PATHS = tuple(path for root in member_src_roots() for path, _ in trees_under(root))
+_PRODUCTION_SURFACE_PATHS = tuple(path for root in member_src_roots() for path in tree_paths_under(root))
 
 #: A cap-shaped name: a MAX/MIN prefix or one of the ceiling/floor suffix families.
 _CAP_NAME = re.compile(

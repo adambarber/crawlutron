@@ -9,7 +9,7 @@ import ast
 import pathlib
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
-from functools import cache
+from functools import lru_cache
 
 from tests.chokepoint_walks import local_subtree, nodes_of, resolved_call_name
 from tests.invariants._shared import DefinitionNode, _module_definition_index, _relative_app_path
@@ -66,7 +66,7 @@ def _module_aware(detector):
     return wrapped
 
 
-@cache
+@lru_cache(maxsize=2048)
 def _tree_definitions(tree: ast.AST) -> dict[str, list[ast.AST]]:
     """Every function name in `tree` -> its definitions, built once per tree.
 

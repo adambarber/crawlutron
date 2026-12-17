@@ -435,7 +435,7 @@ def test_an_audit_write_failure_does_not_fail_a_rotate(tmp_path, caplog):
 
 def test_concurrent_rotations_chain_previous_hashes(tmp_path, monkeypatch):
     """Two concurrent rotations over one DB both land; both secrets verify."""
-    monkeypatch.setattr(_coord_store, "process_lock", lambda _key: threading.RLock())
+    monkeypatch.setattr(_coord_store, "process_lock", lambda _key, **_kwargs: threading.RLock())
 
     store_a = CallerKeyStore(tmp_path / "keys.db")
     store_b = CallerKeyStore(tmp_path / "keys.db")

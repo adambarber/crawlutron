@@ -6,7 +6,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import from_imports, trees_under
+from tests.chokepoint_walks import from_imports, tree_paths_under, trees_under
 from tests.rules import Registry, Rule
 
 #: The one door every engine-result builder imports through.
@@ -45,7 +45,7 @@ RESULT_BUILDER_NAMES = frozenset(
 )
 
 _TESTS_DIR = REPO_ROOT / "tests"
-_TESTS_DIR_PATHS = tuple(path for path, _ in trees_under(_TESTS_DIR))
+_TESTS_DIR_PATHS = tree_paths_under(_TESTS_DIR)
 
 
 def _imported_offender_names(

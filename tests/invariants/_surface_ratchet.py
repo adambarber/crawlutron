@@ -45,9 +45,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/deployment.py": (8, 1),
     "packages/core/src/crawlutron/deployment_errors.py": (9, 0),
     "packages/core/src/crawlutron/deployment_docker.py": (1, 1),
-    # RAISED to (10, 8) by #314/F2: connection_data_version is the one PRAGMA read
-    # chokepoint outside configure_store_connection, backing the table-trust digest.
-    "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
+    # #314/F2 connection_data_version; #2379 close_store_connection, the shared close door.
+    "packages/core/src/crawlutron/storage/sqlite_store.py": (12, 10),
     # robots_pattern_to_regex is public (#190); RobotsMatcher stays public as its return type;
     # #2005 raises to (14, 5) so purge_robots_cache homes here, not an engine alias.
     "packages/core/src/crawlutron/transport/robots.py": (14, 5),
@@ -413,9 +412,8 @@ DECLARED_SURFACE_RATCHET = {
     # RAISED (4,2) -> (5,3) by #1672: store_executor is the public door db_write
     # routes through, so store work never rides the default asyncio pool.
     "packages/core/src/crawlutron/storage/coordination_store.py": (5, 3),
-    # #1777: read_closed_as, the closed-store read door a teardown probe uses. #2136:
-    # stored_number, the one door for an untyped column; #2258 adds RowWriteRefused.
-    "packages/core/src/crawlutron/storage/safe_db.py": (19, 12),  # #1043 + read_txn_depth
+    # #1777/#2136/#2258/#1043 doors; #2379 adds the close-state drop door.
+    "packages/core/src/crawlutron/storage/safe_db.py": (20, 13),
     "packages/core/src/crawlutron/storage/coordination_throttle_store.py": (1, 1),
     "packages/core/src/crawlutron/storage/job_store.py": (2, 1),
     # #552: FrontierQueue is the live queue with an explicit content version, so

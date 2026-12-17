@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import pathlib
 from collections.abc import Iterator
-from functools import cache
+from functools import lru_cache
 
 from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import REPO_ROOT
@@ -172,14 +172,17 @@ def wall_read(node: ast.expr, wall: set[str]) -> bool:
     )
 
 
-@cache
+def suite_paths() -> tuple[pathlib.Path, ...]:
+    """Every committed-path module under tests/**, walked without parsing."""
+    return tuple(
+        path for path in sorted((REPO_ROOT / "tests").rglob("*.py")) if "__pycache__" not in path.parts
+    )
+
+
+@lru_cache(maxsize=4)
 def suite_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """One shared read-only tree per module under tests/**; derived once, read everywhere."""
-    return tuple(
-        (path, canonical_tree(path))
-        for path in sorted((REPO_ROOT / "tests").rglob("*.py"))
-        if "__pycache__" not in path.parts
-    )
+    return tuple((path, canonical_tree(path)) for path in suite_paths())
 
 
 def single_target_assigns(tree: ast.Module) -> Iterator[tuple[str, ast.Assign]]:

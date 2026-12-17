@@ -15,6 +15,7 @@ from tests._walk_primitives import (
     nodes_of,
     parent_map,
     python_bearing_roots,
+    tree_paths_under,
     trees_under,
 )
 from tests.chokepoint_paths import REPO_ROOT
@@ -92,7 +93,7 @@ def _scanned_modules(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pa
 
 
 #: What the rule claims: every module under a python-bearing root, test homes included.
-_SURFACE_PATHS = tuple(path for path, _ in _scanned_modules())
+_SURFACE_PATHS = tuple(path for root in python_bearing_roots() for path in tree_paths_under(REPO_ROOT / root))
 
 
 def _door_is_armed() -> None:

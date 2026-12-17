@@ -9,7 +9,7 @@ from scripts.module_graph import IMPORT_ROOTS, _runtime_imports, build_graph
 from tests._walk_primitives import offender_at
 from tests._walk_readers import call_nodes
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import canonical_tree, tree_paths_under
 from tests.invariants._layer_skips import (
     ALLOWED_SETTINGS as _ALLOWED_SETTINGS,
 )
@@ -58,35 +58,38 @@ def _layer_gate_graph() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     return build_graph()
 
 
-#: Enforce the vacuity kill-switch: build_graph raises when it walks nothing.
-_layer_gate_graph()
-
-#: Every walked module as (path, tree): the mechanical scope, never hand-typed.
-_WALKED: tuple[tuple[pathlib.Path, ast.Module], ...] = tuple(
-    (path, tree) for import_dir, _name in IMPORT_ROOTS for path, tree in trees_under(import_dir)
+#: Every walked module path: the mechanical scope, never hand-typed and never parsed at import.
+_WALKED_PATHS: tuple[pathlib.Path, ...] = tuple(
+    path for import_dir, _name in IMPORT_ROOTS for path in tree_paths_under(import_dir)
 )
 
 #: models/vocabulary subtrees for the upward-import rule.
 _MODELS_DIR = APP_ROOT / "models"
 _VOCAB_DIR = APP_ROOT / "vocabulary"
-_MODELS_VOCAB_TREES: tuple[tuple[pathlib.Path, ast.Module], ...] = tuple(
-    (path, tree) for directory in (_MODELS_DIR, _VOCAB_DIR) for path, tree in trees_under(directory)
+_MODELS_VOCAB_PATHS: tuple[pathlib.Path, ...] = tuple(
+    path for directory in (_MODELS_DIR, _VOCAB_DIR) for path in tree_paths_under(directory)
 )
 
-_LAYER_SURFACE_PATHS = tuple(path for path, _ in _WALKED)
-_MODELS_VOCAB_SURFACE_PATHS = tuple(path for path, _ in _MODELS_VOCAB_TREES)
+_LAYER_SURFACE_PATHS = _WALKED_PATHS
+_MODELS_VOCAB_SURFACE_PATHS = _MODELS_VOCAB_PATHS
 
 
-def _scope_for(trees: tuple[tuple[pathlib.Path, ast.Module], ...]):
+def _scope_for(paths: tuple[pathlib.Path, ...]):
     def scope(*, exclude: frozenset[str] = frozenset()):
         _ = exclude
-        return trees
+        return tuple((path, canonical_tree(path)) for path in paths)
 
     return scope
 
 
-_scope = _scope_for(_WALKED)
-_models_vocab_scope = _scope_for(_MODELS_VOCAB_TREES)
+_scope = _scope_for(_WALKED_PATHS)
+_models_vocab_scope = _scope_for(_MODELS_VOCAB_PATHS)
+
+
+def test_layer_gate_graph_is_built_and_nonempty() -> None:
+    """The vacuity kill-switch: build_graph runs inside a test and walks modules."""
+    modules, _importers = _layer_gate_graph()
+    assert modules, "the layer graph walked no module: the vacuity kill-switch is blind"
 
 
 def _rel(path: pathlib.Path) -> str:

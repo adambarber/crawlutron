@@ -13,10 +13,10 @@ from collections.abc import Iterable, Sequence
 from functools import cache
 from typing import Protocol
 
-from tests._error_door_trees import error_door_trees
+from tests._error_door_trees import error_door_paths
 from tests._walk_primitives import discovered_files, read_file_text, trees_under
 from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOTS, REPO_ROOT, TESTS_DIR
-from tests.chokepoint_walks import app_trees
+from tests.chokepoint_walks import app_trees, tree_paths_under
 from tests.rules import Registry, Rule
 
 INVARIANTS = REPO_ROOT / "tests" / "invariants"
@@ -28,22 +28,22 @@ META_REGISTRY = Registry(())
 #: each entry names the rule, its surface, and the written reason for narrowing.
 ADMITTED_NARROWING: dict[str, tuple[tuple[pathlib.Path, ...], str]] = {
     "fetch-fakes-come-from-the-sanctioned-builder": (
-        tuple(path for path, _ in trees_under(TESTS_DIR)),
+        tree_paths_under(TESTS_DIR),
         "the sanctioned fetch-double implementations are excluded from the walk; "
         "the rule governs the tests home minus those sanctioned files",
     ),
     "storage-reads-funnel-through-the-read-door": (
-        tuple(path for root in APP_ROOTS for path, _ in trees_under(root)),
+        tuple(path for root in APP_ROOTS for path in tree_paths_under(root)),
         "migrations and sanctioned wrappers are excluded from the read-door walk; "
         "the rule governs the app surface minus those sanctioned files",
     ),
     "no-hand-rolled-error-envelopes": (
-        tuple(path for path, _ in error_door_trees()),
+        error_door_paths(),
         "sanctioned envelope modules are excluded from the error-door walk; "
         "the rule governs the error-door surface minus those sanctioned files",
     ),
     "storage-writes-funnel-through-the-write-door": (
-        tuple(path for root in APP_ROOTS for path, _ in trees_under(root)),
+        tuple(path for root in APP_ROOTS for path in tree_paths_under(root)),
         "migrations and sanctioned wrappers are excluded from the write-door walk; "
         "the rule governs the app surface minus those sanctioned files",
     ),
@@ -154,6 +154,8 @@ def _dead_excludes_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
     """
     dead: list[str] = []
     for rule in _all_rules():
+        if not rule.excludes:
+            continue
         pre_trees = dict((rule.scope or app_trees)(exclude=frozenset()))
         for exclude in rule.excludes:
             matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]
@@ -162,6 +164,8 @@ def _dead_excludes_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
                 where = ", ".join(str(p.relative_to(REPO_ROOT)) for p, _ in matches) or "(no walked file)"
                 dead.append(f"{rule.name}: excludes row {exclude} suppresses nothing ({where})")
     for probe in extra:
+        if not probe.excludes:
+            continue
         pre_trees = dict((getattr(probe, "scope", None) or app_trees)(exclude=frozenset()))
         for exclude in probe.excludes:
             matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]

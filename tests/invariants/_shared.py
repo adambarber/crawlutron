@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import pathlib
 from collections.abc import Callable, Iterable
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from tests._walk_primitives import import_roots
@@ -321,7 +321,7 @@ def _module_definition_index(
     return _module_definition_index_cached(modules)
 
 
-@cache
+@lru_cache(maxsize=8)
 def _module_definition_index_cached(
     modules: tuple[tuple[pathlib.Path, ast.Module], ...],
 ) -> dict[str, list[tuple[pathlib.Path, ast.Module, DefinitionNode]]]:

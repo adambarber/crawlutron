@@ -144,6 +144,7 @@ class _RecordedConnection(sqlite3.Connection):
     def close(self) -> None:
         super().close()
         self.recorded_closed = True
+        _forget_connection(self)
 
 
 def _tracking_connect(*args, **kwargs):
@@ -291,10 +292,21 @@ def _forget_connection(conn: sqlite3.Connection) -> None:
     """Drop every session record of ``conn``: one door, so no table keeps a stale id."""
     cid = id(conn)
     with _LEDGER_LOCK:
+        _LEDGER.pop(cid, None)
         _SESSION_LEDGER.pop(cid, None)
         _SITES.pop(cid, None)
         _OWNERS.pop(cid, None)
         _STORE_REFS.pop(cid, None)
+
+
+def prune_closed_connections() -> int:
+    """Forget every session-tracked connection whose own close record says closed."""
+    with _LEDGER_LOCK:
+        tracked = list(_SESSION_LEDGER.values())
+    closed = [conn for conn in tracked if _recorded_closed(conn)]
+    for conn in closed:
+        _forget_connection(conn)
+    return len(closed)
 
 
 def close_app_factory_connections() -> None:
@@ -320,4 +332,9 @@ def close_app_factory_connections() -> None:
         _forget_connection(conn)
 
 
-__all__ = ["close_app_factory_connections", "live_ledgered_sites", "live_sites_among"]
+__all__ = [
+    "close_app_factory_connections",
+    "live_ledgered_sites",
+    "live_sites_among",
+    "prune_closed_connections",
+]

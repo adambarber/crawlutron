@@ -16,6 +16,7 @@ from tests.invariants._clock_family import (
     WALL_MEMBERS,
     from_imports,
     from_time_imports,
+    suite_paths,
     suite_trees,
     wall_read,
 )
@@ -24,7 +25,7 @@ from tests.rules import Bites, Registry, Rule, Silent
 _CLOCK_NAME_PATTERNS = ("*clock*", "frozen_*", "*_timeline*")
 
 _TEST_DEF_PREFIXES = ("test_", "Test")
-_SUITE_PATHS = tuple(path for path, _ in suite_trees())
+_SUITE_PATHS = suite_paths()
 
 
 def _is_test_named(name: str) -> bool:

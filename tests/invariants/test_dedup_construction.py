@@ -11,11 +11,11 @@ from tests.chokepoint_walks import (
     nodes_of,
     offender_at,
     offenders_over_functions,
+    tree_paths_under,
     trees_excluding,
-    trees_under,
 )
 
-_DEDUP_SURFACE_PATHS = tuple(path for path, _ in trees_under(TESTS_DIR))
+_DEDUP_SURFACE_PATHS = tree_paths_under(TESTS_DIR)
 from tests.rules import Bites, Registry, Rule
 
 # --------------------------------------------------------------------------- robots.txt scanning

@@ -1065,6 +1065,7 @@ graph LR
     storage_safe_db --> runtime_process_state
     storage_safe_db --> storage_read_door_registry
     storage_sqlite_store --> runtime_process_state
+    storage_sqlite_store --> storage_safe_db
     storage_sync_slots --> models_quota_count
     storage_sync_slots --> storage_ids
     storage_sync_slots --> storage_quota_terms
@@ -1464,6 +1465,7 @@ graph LR
     transport_results --> vocabulary_taxonomy
     transport_results --> normalized_url
     transport_robots --> models_http_fetcher
+    transport_robots --> runtime_process_state
     transport_robots --> safety_bounded_ttl
     transport_robots --> transport_discovery_fetch
     transport_robots --> transport_fetch_helpers

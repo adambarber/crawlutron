@@ -7,7 +7,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import TESTS_DIR
-from tests.chokepoint_walks import attribute_call_on, offender_at, trees_under
+from tests.chokepoint_walks import attribute_call_on, offender_at, tree_paths_under, trees_under
 from tests.invariants._clock_family import marker_spelled
 from tests.rules import Bites, Registry, Rule
 
@@ -150,7 +150,7 @@ def _test_sleep_offenders(fn, path: pathlib.Path, *, aliases: set[str], parent_c
     return offenders
 
 
-_MECHANISM_SLEEPS_TESTS_PATHS = tuple(path for path, _ in trees_under(TESTS_DIR))
+_MECHANISM_SLEEPS_TESTS_PATHS = tree_paths_under(TESTS_DIR)
 
 
 MECHANISM_SLEEPS_CARRY_THE_MARKER = Rule(

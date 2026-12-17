@@ -5,8 +5,8 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_paths import path_components
-from tests.chokepoint_walks import call_nodes, nodes_of, offender_at, resolved_expr_name
+from tests.chokepoint_paths import TESTS_DIR, path_components
+from tests.chokepoint_walks import call_nodes, nodes_of, offender_at, resolved_expr_name, tree_paths_under
 from tests.rules import Bites, Registry, Rule, Trips
 from tests.trees import tree_under_tests as tests_tree
 
@@ -17,7 +17,7 @@ def _tests_tree(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Mod
     return tests_tree(exclude=exclude)
 
 
-_TESTS_TREE_IMMUTABILITY_PATHS = tuple(path for path, _ in _tests_tree(exclude=frozenset()))
+_TESTS_TREE_IMMUTABILITY_PATHS = tree_paths_under(TESTS_DIR)
 
 
 # =========================================================================== NO TEST MAY MUTATE THE

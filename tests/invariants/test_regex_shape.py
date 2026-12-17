@@ -12,7 +12,7 @@ from tests._walk_primitives import offender_at
 from tests._walk_readers import call_nodes
 from tests._walk_resolution import resolved_call_name, string_argument
 from tests.chokepoint_paths import APP_ROOTS
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under, trees_under
 from tests.rules import Registry, Rule, Trips
 
 #: A simple bracketed character class [ ... ].
@@ -215,7 +215,7 @@ def _regex_shape_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     return out
 
 
-REGEX_SHAPE_SURFACE = tuple(path for root in APP_ROOTS for path, _ in trees_under(root))
+REGEX_SHAPE_SURFACE = tuple(path for root in APP_ROOTS for path in tree_paths_under(root))
 
 
 REGEX_SHAPE_RULE = Rule(

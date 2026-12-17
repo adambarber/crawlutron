@@ -11,12 +11,12 @@ import pathlib
 from collections.abc import Iterable
 
 from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule, Silent
 
 _SYNTHETIC = ADMISSION_ROOT / "_synthetic.py"
 _ELSEWHERE = APP_ROOT / "crawl" / "content_cache.py"
-_ADMISSION_PATHS = tuple(path for path, _ in trees_under(ADMISSION_ROOT))
+_ADMISSION_PATHS = tree_paths_under(ADMISSION_ROOT)
 
 
 def _crawlutron_import_offenders(tree: ast.Module, path: pathlib.Path) -> Iterable[str]:
