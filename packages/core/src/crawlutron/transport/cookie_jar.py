@@ -33,6 +33,7 @@ from crawlutron.transport.cookie_records import (
 )
 from crawlutron.transport.cookie_store import InMemoryCookieStore
 from crawlutron.transport.header_carrier import cookie_header_request
+from safe_url.address_class import AddressClass, classify
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.registrable_domain import is_public_suffix
 from safe_url.url_redaction import redact_urls_in_text
@@ -325,8 +326,8 @@ def _domain_matches(host: str, domain: str) -> bool:
 
 
 def _is_ip_host(host: str) -> bool:
-    """A dotted-numeric host is an IP address: suffix matching never applies."""
-    return "." in host and host.replace(".", "").isdigit()
+    """A dotted-numeric or IPv6 literal host is an IP address: no suffix matching."""
+    return classify(host) is not AddressClass.NOT_AN_ADDRESS
 
 
 def _default_path(url: NormalizedUrl) -> str:

@@ -111,7 +111,7 @@ class CrawlutronClient(_ClientBase):
     ) -> httpx.Response:
         client = await self._get_client()
 
-        async def send() -> httpx.Response:
+        async def send(_remaining: float | None = None) -> httpx.Response:
             try:
                 return await client.request(method, path, json=json)
             except httpx.HTTPError as error:
@@ -122,14 +122,15 @@ class CrawlutronClient(_ClientBase):
     async def _request_within(self, path: str, remaining: float) -> httpx.Response:
         """One GET bounded by the budget time still unspent."""
         client = await self._get_client()
+        budget = Budget(remaining, self._timing)
 
-        async def send() -> httpx.Response:
+        async def send(timeout: float | None = None) -> httpx.Response:
             try:
-                return await client.get(path, timeout=remaining)
+                return await client.get(path, timeout=timeout)
             except httpx.HTTPError as error:
                 raise self._transport_error(error) from error
 
-        return await self._retry_async(send, "GET")
+        return await self._retry_async(send, "GET", budget)
 
     async def crawl(self, payload: CrawlRequest) -> CrawlResponse:
         """Synchronous crawl door: returns the unified crawl response."""
@@ -319,19 +320,23 @@ class CrawlutronClientSync(_ClientBase):
             except httpx.HTTPError as error:
                 self._transport_failure(error)
 
-        return self._retry(send, self._timing.sleep, method)
+        def send_within(_remaining: float | None) -> httpx.Response:
+            return send()
+
+        return self._retry(send_within, self._timing.sleep, method)
 
     def _request_within(self, path: str, remaining: float) -> httpx.Response:
         """One GET bounded by the budget time still unspent."""
         client = self._get_client()
+        budget = Budget(remaining, self._timing)
 
-        def send() -> httpx.Response:
+        def send(timeout: float | None) -> httpx.Response:
             try:
-                return client.get(path, timeout=remaining)
+                return client.get(path, timeout=timeout)
             except httpx.HTTPError as error:
                 self._transport_failure(error)
 
-        return self._retry(send, self._timing.sleep, "GET")
+        return self._retry(send, self._timing.sleep, "GET", budget)
 
     def crawl(self, payload: CrawlRequest) -> CrawlResponse:
         response = self._request("POST", "/v1/crawl", json=payload_dict(payload))

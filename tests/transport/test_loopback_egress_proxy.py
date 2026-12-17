@@ -17,7 +17,14 @@ from crawlutron.transport.egress_proxy import (
 )
 from safe_url.host_policy import HostPolicy
 from tests._assertions import resolves_in_sequence
-from tests._egress_harness import CONNECT_LINE, PUBLIC_IP, dial_to, origin_server, running_proxy
+from tests._egress_harness import (
+    CONNECT_LINE,
+    PUBLIC_IP,
+    dial_to,
+    origin_server,
+    proxy_exchange,
+    running_proxy,
+)
 from tests._fetcher_factories import ParkedResolver
 from tests._host_assert import host_of
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, host_policy_for
@@ -28,17 +35,7 @@ CERT_BYTES = b"origin-cert=example.com\x03\x02\x01"
 
 async def _connect(port: int, first: bytes, then: bytes | None = None) -> bytes:
     """Open one proxy connection, send ``first``, optionally ``then``, read the answer."""
-    reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    try:
-        writer.write(first)
-        await writer.drain()
-        if then is not None:
-            await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
-            writer.write(then)
-            await writer.drain()
-        return await asyncio.wait_for(reader.read(), 5.0)
-    finally:
-        writer.close()
+    return await proxy_exchange(port, first, then)
 
 
 async def _answered(request: bytes) -> tuple[bytes, list[tuple[str, int]]]:

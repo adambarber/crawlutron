@@ -6,6 +6,8 @@ crawlable. Every dialed route is derived from the service's discovery record.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import httpx
 
 from crawlutron_cli.body import BodyTooLarge, ServiceBody, read_body
@@ -92,9 +94,9 @@ class CrawlClient:
     def result(self, request_id: str) -> ServiceBody:
         """Poll the stored result for ``request_id`` at the advertised door."""
         template = self.prove_contract().result_template
-        return self._get(template.format(request_id=request_id))
+        return self._get(template.format(request_id=quote(request_id, safe="")))
 
     def trace(self, request_id: str) -> ServiceBody:
         """Fetch the strategy trace for ``request_id`` at the advertised door."""
         template = self.prove_contract().trace_template
-        return self._get(template.format(request_id=request_id))
+        return self._get(template.format(request_id=quote(request_id, safe="")))

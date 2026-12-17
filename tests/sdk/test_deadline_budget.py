@@ -28,6 +28,49 @@ def _sync_client(harness: DeadlineHarness, handler) -> CrawlutronClientSync:
     )
 
 
+def _sync_throttled(retry_after: str, *, cost: float = 0.0) -> tuple[DeadlineHarness, CrawlutronClientSync]:
+    harness = DeadlineHarness()
+    return harness, _sync_client(harness, harness.throttled_handler(retry_after=retry_after, cost=cost))
+
+
+def _async_throttled(retry_after: str, *, cost: float = 0.0) -> tuple[DeadlineHarness, CrawlutronClient]:
+    harness = DeadlineHarness()
+    return harness, _async_client(harness, harness.throttled_handler(retry_after=retry_after, cost=cost))
+
+
+def _sync_retry_refusal(retry_after: str) -> tuple[DeadlineHarness, CrawlutronTransportError]:
+    harness, client = _sync_throttled(retry_after)
+    try:
+        with pytest.raises(CrawlutronTransportError) as caught:
+            client.wait_for("abc", max_wait=1.0, poll_interval=0.01)
+    finally:
+        client.close()
+    return harness, caught.value
+
+
+async def _async_retry_refusal(retry_after: str) -> tuple[DeadlineHarness, CrawlutronTransportError]:
+    harness, client = _async_throttled(retry_after)
+    try:
+        with pytest.raises(CrawlutronTransportError) as caught:
+            await client.wait_for("abc", max_wait=1.0, poll_interval=0.01)
+    finally:
+        await client.aclose()
+    return harness, caught.value
+
+
+def _assert_retry_exhausted(harness: DeadlineHarness, error: CrawlutronTransportError) -> None:
+    assert _REFUSAL in str(error)
+    assert harness.elapsed <= 1.0 + DeadlineHarness.EPSILON
+    assert harness.requested_sleeps == [pytest.approx(1.0)]
+    assert harness.requested_timeouts == [pytest.approx(1.0)]
+
+
+def _assert_retry_timeout_recomputed(harness: DeadlineHarness, response) -> None:
+    assert response.request_id == "abc"
+    assert harness.requested_sleeps == [pytest.approx(0.2)]
+    assert harness.requested_timeouts == [pytest.approx(1.0), pytest.approx(0.7)]
+
+
 class TestSyncDeadlineBinding:
     """The sync client's budget is a deadline, not a loop guard."""
 
@@ -137,6 +180,20 @@ class TestSyncDeadlineBinding:
         assert not isinstance(excinfo.value, TimeoutError)
         assert "within 0.01s" in str(excinfo.value)
 
+    def test_sync_retry_after_beyond_budget_is_clamped_and_not_resent(self):
+        """Mutant: unclamped retry sleep overshoots; a missing guard resends after expiry."""
+        harness, error = _sync_retry_refusal("30")
+        _assert_retry_exhausted(harness, error)
+
+    def test_sync_in_budget_retry_recomputes_the_per_attempt_timeout(self):
+        """Mutant: stale remaining grants the resend the original timeout."""
+        harness, client = _sync_throttled("0.2", cost=0.1)
+        try:
+            response = client.wait_for("abc", max_wait=1.0, poll_interval=0.0)
+        finally:
+            client.close()
+        _assert_retry_timeout_recomputed(harness, response)
+
 
 class TestAsyncDeadlineBinding:
     """The async client's budget is a deadline, not a loop guard."""
@@ -238,3 +295,19 @@ class TestAsyncDeadlineBinding:
 
         assert not isinstance(excinfo.value, TimeoutError)
         assert "within 0.01s" in str(excinfo.value)
+
+    @pytest.mark.asyncio
+    async def test_async_retry_after_beyond_budget_is_clamped_and_not_resent(self):
+        """Mutant: unclamped retry sleep overshoots; a missing guard resends after expiry."""
+        harness, error = await _async_retry_refusal("30")
+        _assert_retry_exhausted(harness, error)
+
+    @pytest.mark.asyncio
+    async def test_async_in_budget_retry_recomputes_the_per_attempt_timeout(self):
+        """Mutant: stale remaining grants the resend the original timeout."""
+        harness, client = _async_throttled("0.2", cost=0.1)
+        try:
+            response = await client.wait_for("abc", max_wait=1.0, poll_interval=0.0)
+        finally:
+            await client.aclose()
+        _assert_retry_timeout_recomputed(harness, response)

@@ -9,6 +9,7 @@ import httpx
 from crawlutron_sdk._deadline import Timing
 
 _ACCEPTED_BODY = {"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"}
+_ERROR_BODY = {"code": "busy", "message": "busy", "details": {}}
 _SUCCESS_BODY = {
     "request_id": "abc",
     "submitted_count": 1,
@@ -60,41 +61,52 @@ class DeadlineHarness:
         """Record a requested await and spend exactly that much fake time."""
         self.sleep(delay)
 
+    def _record_request(self, request: httpx.Request, *, cost: float) -> None:
+        """Record the granted read timeout, spend ``cost``, and fail an over-budget read."""
+        granted = granted_read_timeout(request)
+        self.requested_timeouts.append(granted)
+        if granted is not None and cost > granted:
+            self._now += granted
+            raise httpx.ReadTimeout("budget expired mid-fetch", request=request)
+        self._now += cost
+
+    def _scripted(
+        self,
+        states: list[int],
+        *,
+        cost: float = 0.0,
+        retry_after: str | None = None,
+        repeat_last: bool = False,
+    ) -> Callable[[httpx.Request], httpx.Response]:
+        """Answer each request with the next status, then 200 unless ``repeat_last``."""
+        pending = list(states)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self._record_request(request, cost=cost)
+            if pending:
+                status = pending.pop(0)
+            else:
+                status = states[-1] if repeat_last else 200
+            headers = {"Retry-After": retry_after} if retry_after and status == 503 else {}
+            body = _ACCEPTED_BODY if status == 202 else (_ERROR_BODY if status == 503 else _SUCCESS_BODY)
+            return httpx.Response(status, json=body, headers=headers)
+
+        return handler
+
     def poll_handler(
         self, *, cost: float = 0.0, status: int = 202
     ) -> Callable[[httpx.Request], httpx.Response]:
-        """A result endpoint that answers ``status`` after ``cost`` fake seconds.
+        """A result endpoint that answers ``status`` after ``cost`` fake seconds."""
+        return self._scripted([status], cost=cost, repeat_last=True)
 
-        A ``cost`` beyond the timeout the client granted fails the read, exactly
-        as a real socket does, and spends that whole granted window.
-        """
-        body = _ACCEPTED_BODY if status == 202 else _SUCCESS_BODY
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            granted = granted_read_timeout(request)
-            self.requested_timeouts.append(granted)
-            if granted is not None and cost > granted:
-                self._now += granted
-                raise httpx.ReadTimeout("budget expired mid-fetch", request=request)
-            self._now += cost
-            return httpx.Response(status, json=body)
-
-        return handler
+    def throttled_handler(
+        self, *, retry_after: str, cost: float = 0.0
+    ) -> Callable[[httpx.Request], httpx.Response]:
+        """Answer the first request 503 with Retry-After, then 200 success."""
+        return self._scripted([503, 200], cost=cost, retry_after=retry_after)
 
     def sequence_handler(
         self, states: list[int], *, cost: float = 0.0
     ) -> Callable[[httpx.Request], httpx.Response]:
         """Answer each poll with the next status in ``states``."""
-        pending = list(states)
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            granted = granted_read_timeout(request)
-            self.requested_timeouts.append(granted)
-            if granted is not None and cost > granted:
-                self._now += granted
-                raise httpx.ReadTimeout("budget expired mid-fetch", request=request)
-            self._now += cost
-            status = pending.pop(0) if pending else 200
-            return httpx.Response(status, json=_ACCEPTED_BODY if status == 202 else _SUCCESS_BODY)
-
-        return handler
+        return self._scripted(states, cost=cost)

@@ -358,7 +358,10 @@ async def _start_recursive_state(
         next_index=len(jobs),
         known=set(seed_identities),
     )
-    await _seed_recursive_frontier(run, state, state.frontier, seed_identities)
+    try:
+        await _seed_recursive_frontier(run, state, state.frontier, seed_identities)
+    except Exception:
+        logger.warning("sitemap_seed_failed")
     state.known |= seed_identities  # the sitemap seeds the seeding call added
     return state
 

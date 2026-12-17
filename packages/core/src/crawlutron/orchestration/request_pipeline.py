@@ -166,12 +166,9 @@ def _resolved_content_cache(state: PipelineState) -> ContentCache | None:
 
 async def _run_job(state: PipelineState, job: CrawlTask) -> tuple[int, EngineCrawlResult]:
     robots_sitemaps = (
-        []
-        if not state.respect_robots
-        else robots_policy.cached_sitemaps(
-            job.normalized_url,
-            policy=state.host_policy,
-        )
+        robots_policy.cached_sitemaps(job.normalized_url, policy=state.host_policy)
+        if state.respect_robots
+        else []
     )
     budget = state.policy.limits.total_url_budget_seconds
     try:
@@ -221,34 +218,47 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
     sitemap_url = admit_or_none(f"{job.normalized_url.origin}/sitemap.xml", policy=state.host_policy)
     if sitemap_url is None:
         return []
-    found = await fetch_sitemap_urls(
-        state.fetcher,
-        sitemap_url,
-        state.policy.limits.timeout_seconds,
-        host_policy=state.host_policy,
-    )
-    candidates = normalize_sitemap_candidates(
-        found,
-        scope=state.scope,
-        decisions=state.decisions,
-    )
-    fresh = (
-        await asyncio.to_thread(
-            state.dependencies.fresh_seeds,
-            candidates,
-            _resolved_content_cache(state),
-            state.policy,
-            settings=state.settings,
+    try:
+        found = await fetch_sitemap_urls(
+            state.fetcher,
+            sitemap_url,
+            state.policy.limits.timeout_seconds,
+            host_policy=state.host_policy,
         )
-        if candidates
-        else set()
-    )
+        candidates = normalize_sitemap_candidates(
+            found,
+            scope=state.scope,
+            decisions=state.decisions,
+        )
+        if candidates:
+            fresh = await asyncio.to_thread(
+                state.dependencies.fresh_seeds,
+                candidates,
+                _resolved_content_cache(state),
+                state.policy,
+                settings=state.settings,
+            )
+        else:
+            fresh = set()
+    except Exception:
+        _logger.warning("sitemap_seed_fetch_failed", extra={"job": job.index})
+        return []
     return [url for url, _lastmod in candidates if url not in fresh]
 
 
 async def _sitemap_seed_urls(state: PipelineState) -> list[NormalizedUrl]:
-    per_job = await asyncio.gather(*[_seeds_for_job(state, job) for job in state.jobs])
-    return [seed for seeds in per_job for seed in seeds]
+    per_job = await asyncio.gather(
+        *[_seeds_for_job(state, job) for job in state.jobs], return_exceptions=True
+    )
+    seeds: list[NormalizedUrl] = []
+    for result in per_job:
+        if isinstance(result, Exception):
+            _logger.warning("sitemap_seed_job_failed")
+        elif isinstance(result, BaseException):
+            raise result
+        else:
+            seeds.extend(result)
+    return seeds
 
 
 async def _worker(state: PipelineState, job: CrawlTask) -> EngineCrawlResult:

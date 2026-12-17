@@ -1231,6 +1231,7 @@ graph LR
     transport_cache --> runtime_process_state
     transport_cache --> transport_freshness
     transport_cache_control --> _time
+    transport_cffi_transport --> runtime_process_state
     transport_cffi_transport --> runtime_resource_lifecycle
     transport_cffi_transport --> safety_bounded_io
     transport_cffi_transport --> transport_http_client_pool
@@ -1289,6 +1290,7 @@ graph LR
     transport_cookie_jar --> transport_cookie_records
     transport_cookie_jar --> transport_cookie_store
     transport_cookie_jar --> transport_header_carrier
+    transport_cookie_jar --> address_class
     transport_cookie_jar --> normalized_url
     transport_cookie_jar --> registrable_domain
     transport_cookie_jar --> url_redaction

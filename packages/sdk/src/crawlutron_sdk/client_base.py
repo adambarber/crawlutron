@@ -6,11 +6,11 @@ from collections.abc import Awaitable, Callable
 from typing import Never, TypedDict, TypeVar
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ._client_support import json_body, retry_gate, retry_wait
 from ._deadline import Budget, Timing
-from .errors import CrawlutronTransportError, error_from_response
+from .errors import CrawlutronError, CrawlutronTransportError, error_from_response
 from .wire import DEFAULT_BASE_URL, DEFAULT_TIMEOUT_SECONDS, Endpoint
 
 _MAX_RETRIES = 3
@@ -77,7 +77,14 @@ class _ClientBase:
         """Validate one response body against ``model`` after status checking."""
         body = json_body(response)
         self._raise_for_status(response.status_code, body, accepted_if_pending=accepted_if_pending)
-        return model.model_validate(body)
+        try:
+            return model.model_validate(body)
+        except ValidationError:
+            raise CrawlutronError(
+                f"invalid {model.__name__} response with status {response.status_code}",
+                code="invalid_response",
+                status_code=response.status_code,
+            ) from None
 
     def _transport_error(self, error: httpx.HTTPError) -> CrawlutronTransportError:
         return CrawlutronTransportError(str(error), status_code=None)
@@ -101,26 +108,52 @@ class _ClientBase:
             return remaining
         return self._endpoint.timeout
 
+    def _remaining(self, budget: Budget | None) -> float | None:
+        """The timeout one send may spend, refusing an already spent budget."""
+        if budget is None:
+            return None
+        if budget.exhausted():
+            raise CrawlutronTransportError("retry budget exhausted", status_code=None)
+        return budget.remaining()
+
+    def _retry_delay(self, method: str, response: httpx.Response, budget: Budget | None) -> float | None:
+        """The bounded wait before a retry, or None when the answer is final."""
+        if not retry_gate(method, response):
+            return None
+        wait = retry_wait(response)
+        if budget is None:
+            return wait
+        return budget.cap(wait)
+
     def _retry(
-        self, send: Callable[[], httpx.Response], sleep: Callable[[float], None], method: str
+        self,
+        send: Callable[[float | None], httpx.Response],
+        sleep: Callable[[float], None],
+        method: str,
+        budget: Budget | None = None,
     ) -> httpx.Response:
         """Send once, re-sending a 429/503 answer only for an idempotent method."""
-        response = send()
+        response = send(self._remaining(budget))
         for _ in range(_MAX_RETRIES):
-            if not retry_gate(method, response):
+            delay = self._retry_delay(method, response, budget)
+            if delay is None:
                 return response
-            sleep(retry_wait(response))
-            response = send()
+            sleep(delay)
+            response = send(self._remaining(budget))
         return response
 
     async def _retry_async(
-        self, send: Callable[[], Awaitable[httpx.Response]], method: str
+        self,
+        send: Callable[[float | None], Awaitable[httpx.Response]],
+        method: str,
+        budget: Budget | None = None,
     ) -> httpx.Response:
         """The async twin of :meth:`_retry`, waiting without blocking the loop."""
-        response = await send()
+        response = await send(self._remaining(budget))
         for _ in range(_MAX_RETRIES):
-            if not retry_gate(method, response):
+            wait = self._retry_delay(method, response, budget)
+            if wait is None:
                 return response
-            await self._timing.async_sleep(retry_wait(response))
-            response = await send()
+            await self._timing.async_sleep(wait)
+            response = await send(self._remaining(budget))
         return response

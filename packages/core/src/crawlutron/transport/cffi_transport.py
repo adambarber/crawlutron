@@ -16,6 +16,7 @@ from typing import Protocol, cast
 from curl_cffi.requests.exceptions import RequestException
 from curl_cffi.requests.models import STREAM_END
 
+from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_lifecycle import record_declined_close
 from crawlutron.safety.bounded_io import BodyTooLarge, read_capped_async
 from crawlutron.transport import http_client_pool, pinned_transport, pooled_clients
@@ -66,8 +67,25 @@ async def _cffi_chunks(
         yield cast(bytes, chunk)
 
 
+_PENDING_CLOSES: set[asyncio.Task[None]] = set()
+
+
+def _reset() -> None:
+    """Drop the retained close tasks between process-state resets."""
+    _PENDING_CLOSES.clear()
+
+
+def _has() -> bool:
+    """Whether any released stream close task is still retained."""
+    return bool(_PENDING_CLOSES)
+
+
+process_state.register(__name__, _reset, _has)
+
+
 def _stream_close_failure_recorder(response: Closeable) -> Callable[[asyncio.Task[None]], None]:
     def record(task: asyncio.Task[None]) -> None:
+        _PENDING_CLOSES.discard(task)
         if not task.cancelled() and task.exception() is not None:
             record_declined_close("stream_close_failed", type(response).__name__)
 
@@ -85,6 +103,7 @@ def release_stream_noblock(response: Closeable) -> None:
         task = asyncio.ensure_future(aclose())
     except RuntimeError:  # no running loop (tests driving the helper raw)
         return
+    _PENDING_CLOSES.add(task)
     task.add_done_callback(_stream_close_failure_recorder(response))
 
 

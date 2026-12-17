@@ -118,3 +118,18 @@ def test_sync_get_retries_a_503_answer():
         client.close()
     assert ready.status == "ready"
     assert [request.method for request in seen] == ["GET", "GET"]
+
+
+def test_sync_get_retry_is_bounded_at_max_retries():
+    """Mutant: an unbounded sync retry loop sends more than the fixed retry budget."""
+    seen: list[httpx.Request] = []
+    client = CrawlutronClientSync(
+        transport=httpx.MockTransport(_scripted_handler([429] * 10, seen, _READY_BODY)),
+        base_url="http://test",
+    )
+    try:
+        with pytest.raises(CrawlutronTooManyRequestsError):
+            client.ready()
+    finally:
+        client.close()
+    assert len(seen) == 4

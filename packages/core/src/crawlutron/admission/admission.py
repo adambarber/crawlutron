@@ -297,12 +297,16 @@ async def fetch_job_sitemap_candidates(
             )
         )
 
-    await container.fetch(
-        url=sitemap_url.raw,
-        timeout_seconds=context.timeout_seconds,
-        op=_collect,
-        caller_timeout_seconds=context.timeout_seconds,
-    )
+    try:
+        await container.fetch(
+            url=sitemap_url.raw,
+            timeout_seconds=context.timeout_seconds,
+            op=_collect,
+            caller_timeout_seconds=context.timeout_seconds,
+        )
+    except Exception:
+        _logger.warning("sitemap_seed_fetch_failed")
+        return []
     return sorted({loc.raw for loc, _lastmod in found})
 
 

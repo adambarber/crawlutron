@@ -207,3 +207,18 @@ async def established_tunnel(
         yield reader, writer
     finally:
         writer.close()
+
+
+async def proxy_exchange(port: int, first: bytes, then: bytes | None = None) -> bytes:
+    """Open one proxy connection, send ``first``, optionally ``then``, read the answer."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        writer.write(first)
+        await writer.drain()
+        if then is not None:
+            await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
+            writer.write(then)
+            await writer.drain()
+        return await asyncio.wait_for(reader.read(), 5.0)
+    finally:
+        writer.close()

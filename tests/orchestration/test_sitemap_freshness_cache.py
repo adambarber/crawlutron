@@ -10,18 +10,13 @@ from dataclasses import replace
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.orchestration import request_pipeline as rp
-from crawlutron.orchestration.engine import fresh_seeds
-from crawlutron.orchestration.request_pipeline import PipelineDependencies, PipelineState
-from crawlutron.orchestration.resource_governor import resource_governor
-from crawlutron.storage import result_store
-from crawlutron.transport.cache import HttpCache
+from crawlutron.orchestration.request_pipeline import PipelineState
 from crawlutron.transport.content_cache import ContentCache
-from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from safe_url.normalized_url import NormalizedUrl
 from tests._fetch_doubles import FetcherDouble
-from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
+from tests._policy_factories import canonical
+from tests._sitemap_pipeline_harness import build_pipeline_state
 
 ROOT = canonical("http://site.example/")
 FRESH = canonical("http://site.example/fresh")
@@ -73,29 +68,13 @@ def _fetcher() -> FetcherDouble:
 def _state(tmp_path: pathlib.Path, *, content_cache_enabled: bool = True) -> PipelineState:
     """The production shape under probe: ``content_cache`` is None, the cache is a dependency."""
     cache = _SeedCache(tmp_path / "content-cache", FRESH, cached_at=1_800_000_000.0)
-    fetcher = _fetcher()
-    return PipelineState(
-        payload=CrawlRequest(url=ROOT.raw),
-        settings=_settings(content_cache_enabled=content_cache_enabled),
+    return build_pipeline_state(
+        payload_url=ROOT.raw,
         url_pairs=[(ROOT.raw, ROOT)],
         policy=_policy(),
-        fetcher=fetcher,
-        cffi=fetcher,
-        host_policy=UNRESTRICTED_HOST_POLICY,
-        shutdown_event=asyncio.Event(),
-        browser_worker=None,
-        cache=HttpCache(),
-        content_cache=None,
-        webhook_url=None,
-        spill_store=result_store.CrawlSpillStore(":memory:"),
-        dependencies=PipelineDependencies(
-            get_content_cache=lambda: cache,
-            fresh_seeds=fresh_seeds,
-            fetch_and_decode=None,
-            shared_http_cache=HttpCache(),
-            resource_gate=ResourceGate(memory_ratio=lambda: 0.0, cpu_ratio=lambda: 0.0),
-            resource_governor=resource_governor(),
-        ),
+        settings=_settings(content_cache_enabled=content_cache_enabled),
+        fetcher=_fetcher(),
+        content_cache=cache,
     )
 
 
