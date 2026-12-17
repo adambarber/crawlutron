@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pathlib
 import shutil
+import tempfile
 from collections.abc import Mapping
 
 from scripts.site import model, placement, render
@@ -17,14 +18,22 @@ from utils.paths import REPO_ROOT, file_bytes
 from utils.site_model import RenderRefusal, SiteRefusal
 
 OUTPUT = REPO_ROOT / "_site"
+OUTPUT_NAME = "_site"
+TEMP_ROOT = pathlib.Path(tempfile.gettempdir()).resolve()
 ASSET_ROOT = "site/assets"
 ASSET_PREFIX = "assets"
 MISSING_ASSET = "the site is missing an asset the template requires"
 UNCLASSIFIED_PAGE = "a page under site/ has no published ledger row"
 OUTPUT_COLLISION = "two built outputs claim the same path"
-REFUSAL_STATUS: Mapping[str, int] = {MISSING_ASSET: 3, UNCLASSIFIED_PAGE: 4, OUTPUT_COLLISION: 5}
+UNSAFE_OUTPUT = "the build refuses to replace an output outside the site root and not named _site"
+REFUSAL_STATUS: Mapping[str, int] = {
+    MISSING_ASSET: 3,
+    UNCLASSIFIED_PAGE: 4,
+    OUTPUT_COLLISION: 5,
+    UNSAFE_OUTPUT: 6,
+}
 STATUS_REFUSAL = 2
-STATUS_CRASH = 2
+STATUS_CRASH = 7
 
 
 def _classification(root: pathlib.Path) -> dict[str, str]:
@@ -72,8 +81,19 @@ def _collect(
     return sorted(files, key=lambda item: item[0])
 
 
+def _check_output(root: pathlib.Path, output: pathlib.Path) -> None:
+    """Refuse an output path the build may not replace: ``root/_site`` or a temp directory."""
+    resolved = output.resolve()
+    in_root = resolved.is_relative_to(root.resolve()) and resolved.name == OUTPUT_NAME
+    if not (in_root or resolved.is_relative_to(TEMP_ROOT.resolve())):
+        raise RenderRefusal(
+            UNSAFE_OUTPUT, f"{output}: choose {root}/{OUTPUT_NAME} or a directory under {TEMP_ROOT}"
+        )
+
+
 def build_site(root: pathlib.Path = REPO_ROOT, output: pathlib.Path = OUTPUT) -> tuple[str, ...]:
     """Render the registry into a fresh ``output`` and return every emitted relative path."""
+    _check_output(root, output)
     registry = model.load_registry(root)
     classified = _classification(root)
     files = _collect(root, registry, classified)
@@ -101,7 +121,7 @@ def main(argv: list[str]) -> int:
     except Exception as crash:
         print(f"{OUTPUT.name}: {type(crash).__name__}: {crash}")
         return STATUS_CRASH
-    print(f"built {len(emitted)} files into {OUTPUT.name}")
+    print(f"built {len(emitted)} files into {OUTPUT.name} under {render.BASE_PATH}")
     return 0
 
 

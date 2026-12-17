@@ -26,14 +26,16 @@ _THEME_SCRIPT = (
     "<script>try{var h=document.documentElement;"
     "if(localStorage.getItem('crawlutron.theme')==='light'){"
     "h.dataset.theme='light';h.style.colorScheme='light'}}catch(e){}"
+    "function sync(b){var l=h.dataset.theme==='light';"
+    "b.setAttribute('aria-pressed',l?'true':'false');"
+    "b.textContent=l?'Dark mode':'Light mode'}"
     "addEventListener('DOMContentLoaded',function(){"
-    "var b=document.getElementById('theme-toggle');"
-    "b.onclick=function(){var l=h.dataset.theme!=='light';"
+    "var b=document.getElementById('theme-toggle');if(!b)return;"
+    "sync(b);b.onclick=function(){var l=h.dataset.theme!=='light';"
     "if(l){h.dataset.theme='light';h.style.colorScheme='light'}"
     "else{h.removeAttribute('data-theme');h.style.colorScheme='dark'}"
     "try{localStorage[l?'setItem':'removeItem']('crawlutron.theme','light')}catch(e){}"
-    "b.setAttribute('aria-pressed',l?'true':'false');"
-    "b.textContent=l?'Dark mode':'Light mode'}})</script>"
+    "sync(b)}})</script>"
 )
 
 _TEMPLATE = Template(
@@ -105,10 +107,18 @@ def _label_table_cells(state: StateCore) -> None:
             column += 1
 
 
+def _demote_headings(state: StateCore) -> None:
+    """Shift every body heading down one level so the template page-head is the only H1."""
+    for token in state.tokens:
+        if token.type in {"heading_open", "heading_close"}:
+            token.tag = f"h{min(int(token.tag[1]) + 1, 6)}"
+
+
 def _markdown() -> MarkdownIt:
     """The one markdown parser: commonmark with raw HTML off, tables on, and heading ids."""
     parser = MarkdownIt("commonmark", {"html": False}).enable("table")
-    parser.use(anchors_plugin)
+    parser.use(anchors_plugin, max_level=6)
+    parser.core.ruler.before("anchor", "demote_headings", _demote_headings)
     parser.core.ruler.after("inline", "table_labels", _label_table_cells)
     return parser
 

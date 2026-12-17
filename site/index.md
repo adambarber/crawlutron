@@ -24,9 +24,9 @@ Only what a source of truth can produce:
 - An **explanation** page, like this one, states the reasoning once, so a reader does
   not have to reconstruct it from commit history.
 
-There is no HTML renderer yet, and this page does not pretend otherwise: the registry
-(`scripts.site.model`) is what reads `site/`, validates each page and orders it. Nothing
-outside `site/` reaches it, whatever a document claims about itself.
+Today the registry (`scripts.site.model`) reads `site/`, validates each page and orders it;
+`scripts.site.render` turns a page into HTML and `scripts.site.build` emits the site. Nothing
+outside `site/` reaches the registry, whatever a document claims about itself.
 
 The published root is `site/`, and it is the only root the registry reads. A document
 that lives anywhere else — `docs/` included — is not published, whatever it claims
