@@ -190,13 +190,20 @@ def still_executing(conn: sqlite3.Connection) -> bool:
     return True
 
 
+def _recorded_closed(conn: sqlite3.Connection) -> bool:
+    """Whether ``conn`` is a tracked connection whose own close record says closed."""
+    return isinstance(conn, _RecordedConnection) and conn.recorded_closed
+
+
 def live_sites_among(tracked: dict[int, sqlite3.Connection]) -> dict[int, str]:
     """Open-site attribution for those of ``tracked`` still executing, by id.
 
-    Reads each entry's own object, so identity comes from the ledger's strong
-    reference, never an id matched against unrelated gc objects.
+    A ledger of only recorded-closed connections returns empty without collecting;
+    any unclosed or unknown entry keeps the collect.
     """
     if not tracked:
+        return {}
+    if all(_recorded_closed(conn) for conn in tracked.values()):
         return {}
     gc.collect()
     with _LEDGER_LOCK:
