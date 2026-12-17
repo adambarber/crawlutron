@@ -13,6 +13,7 @@ from crawlutron.service.error_rendering import mask_urls_for_display, redact_url
 from .client import CrawlClientError
 from .contract import ContractMismatch
 from .exits import (
+    _EXIT_NO_BYTE_SINK,
     EXIT_PROTOCOL,
     EXIT_SERVER_OR_TRANSPORT,
     EXIT_SIGINT,
@@ -24,6 +25,7 @@ __all__ = [
     "echo_status",
     "parse_body",
     "redacted_line",
+    "report_bufferless_sink",
     "report_line",
     "write_bytes",
 ]
@@ -120,6 +122,12 @@ def report_line(payload: bytes) -> None:
         write_bytes(sys.stderr, payload, diagnostic=True)
     except (OSError, ValueError):
         return
+
+
+def report_bufferless_sink() -> int:
+    """Report a text-only stdout as one line; a traceback would read as a crash."""
+    report_line(b"crawlutron: cannot write service bytes: stdout has no byte buffer")
+    return _EXIT_NO_BYTE_SINK
 
 
 def redacted_line(message: str) -> bytes:

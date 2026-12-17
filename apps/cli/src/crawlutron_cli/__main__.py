@@ -12,7 +12,6 @@ import time
 
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.console import SafeArgumentParser
-from crawlutron.deployment import DEFAULT_BASE_URL as DEFAULT_BASE_URL
 from crawlutron.deployment import run_up
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 
@@ -38,6 +37,7 @@ from .output import (
     echo_status,
     parse_body,
     redacted_line,
+    report_bufferless_sink,
     report_line,
     write_bytes,
 )
@@ -54,9 +54,6 @@ __all__ = ["main"]
 
 DEFAULT_POLL_INTERVAL = 1.0
 DEFAULT_DEEP_CRAWL_BFS_DEPTH = 2
-
-#: The service body cannot be echoed: the sink has no byte buffer (stdout is text-only).
-_EXIT_NO_BYTE_SINK = 5
 
 _OUTPUT_FORMATS = ("json", "jsonl", "ndjson", "markdown", "csv")
 _DEEP_CRAWL_MODES = ("none", "bfs")
@@ -256,12 +253,6 @@ def _internal_error(exc: Exception) -> bytes:
     return redacted_line(f"crawlutron: internal error: {type(exc).__name__}: {exc}")
 
 
-def _report_bufferless_sink() -> int:
-    """Report a text-only stdout as one line; a traceback would read as a crash."""
-    report_line(b"crawlutron: cannot write service bytes: stdout has no byte buffer")
-    return _EXIT_NO_BYTE_SINK
-
-
 def _parsed_body(body: bytes) -> object | None:
     """The body's parsed JSON, or None when it does not parse; one parse per body."""
     return parse_body(body)
@@ -388,7 +379,7 @@ def run_crawl(
                 return EXIT_SUCCESS
             return _handle_sync(active, response, args)
     except _BufferlessSinkError:
-        return _report_bufferless_sink()
+        return report_bufferless_sink()
     except (ContractMismatch, CrawlClientError, KeyboardInterrupt) as exc:
         return client_failure_exit(exc)
     except Exception as exc:

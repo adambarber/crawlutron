@@ -329,9 +329,9 @@ def test_cli_console_script_declares_main():
 
 
 def test_cli_does_not_redeclare_default_base_url():
-    """http://127.0.0.1:8765 is declared once (deployment.py); the CLI imports it."""
-    path = REPO_ROOT / "apps" / "cli" / "src" / "crawlutron_cli" / "__main__.py"
+    """http://127.0.0.1:8765 is declared once (deployment.py); preflight.py imports it."""
+    path = REPO_ROOT / "apps" / "cli" / "src" / "crawlutron_cli" / "preflight.py"
     sources = discovered_files(path.parent, path.name, include_content=True)
     source = sources[path]
-    assert "DEFAULT_BASE_URL = " not in source, "__main__.py must not redeclare DEFAULT_BASE_URL"
+    assert "DEFAULT_BASE_URL = " not in source, "preflight.py must not redeclare DEFAULT_BASE_URL"
     assert "from crawlutron.deployment import DEFAULT_BASE_URL" in source

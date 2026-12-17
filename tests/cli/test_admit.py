@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 
 import httpx
 import pytest
@@ -50,6 +52,11 @@ BAD_200_BODIES = (
     b'{"admitted": true}',
     b'{"admitted": true, "checks": {"url": 1}}',
     b'{"admitted": true, "checks": {}, "classification": 7}',
+    b'{"admitted": true, "checks": {}, "check_states": 5}',
+    b'{"admitted": true, "checks": {}, "check_states": {"url": "maybe"}}',
+    b'{"admitted": true, "checks": {}, "check_states": {"url": "refused:HOST_DENIED"}}',
+    b'{"admitted": true, "checks": {}, "check_states": {"url": "pass\\n"}}',
+    b'{"admitted": true, "checks": {}, "check_states": []}',
 )
 
 
@@ -92,6 +99,25 @@ def test_golden_admit_verdict_is_printed_byte_for_byte(capsys):
     assert captured.err == ""
     assert _dials(record) == [("POST", "/v1/admit")]
     assert _payload(record) == {"url": URL}
+
+
+def test_verdict_without_check_states_is_still_printed(capsys):
+    """A pre-check_states service omits the field; the verdict is still forwarded unchanged."""
+    legacy = {key: value for key, value in ADMITTED.items() if key != "check_states"}
+    code = _run([URL], body=legacy)
+    out = capsys.readouterr().out
+    assert code == EXIT_SUCCESS
+    assert json.loads(out)["admitted"] is True
+
+
+def test_a_bufferless_stdout_reports_one_line_and_exits_five(monkeypatch, capsys):
+    """A 200 verdict echo on a text-only stdout is one stderr line and code 5, not a traceback."""
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    code = _run([URL])
+    captured = capsys.readouterr()
+    assert code == 5
+    assert captured.out == ""
+    assert captured.err == "crawlutron: cannot write service bytes: stdout has no byte buffer\n"
 
 
 def test_refused_verdict_still_exits_zero(capsys):

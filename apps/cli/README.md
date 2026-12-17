@@ -8,6 +8,7 @@ It is not a crawler: it never fetches a page, validates a target, or reads robot
 crawlutron https://example.com                    # one page, JSON to stdout
 crawlutron https://example.com --deep-crawl bfs   # recursive crawl, depth 2 unless --max-depth is given
 crawlutron up --image IMAGE --tag TAG             # start the service container, then crawl
+crawlutron admit https://example.com               # dry-run admission verdict, no crawl
 ```
 
 ## Install
@@ -52,6 +53,23 @@ and `--baseline-request-id ID` make the request a delta crawl, and `--trace` pri
 crawl trace after the result. `--trace` works on a blocking crawl or with `--wait`; with
 `--async` or `--webhook` alone there is no result to trace, so it is refused with exit `2`.
 
+## Asking the service to admit a URL first
+
+`crawlutron admit URL` sends the raw URL string to `POST /v1/admit` and prints the
+service's verdict: `admitted`, `classification`, `canonical_url`, `checks`, and
+`check_states`. The CLI validates nothing locally, so `ftp:` URLs and URLs carrying
+userinfo reach the service and come back as its own verdicts. `--check-robots` opts in
+to the one I/O arm (robots.txt); without it the robots check reports `not_run`.
+
+| You pass | The service receives |
+| --- | --- |
+| `admit URL` | `{"url": "URL"}` |
+| `admit URL --check-robots` | `{"url": "URL", "check_robots": true}` |
+
+A refused verdict (`"admitted": false`) is an answer, not a failure: the verdict still
+prints to stdout and exits `0`. A service 4xx exits `2`, an unreachable service exits `3`,
+and a 200 body that is not an admit verdict exits `4`.
+
 ## Waiting for a crawl
 
 A plain run blocks on one request (the client timeout is 300 seconds per request) and
@@ -75,7 +93,7 @@ table to stderr and exits `2`.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | success |
+| 0 | success, including an admit verdict (admitted or refused) printed to stdout |
 | 1 | the service reported partial results (`--exit-on partial`, or `--exit-on any` with a failed result); `--exit-on` defaults to `none`, so this needs the flag |
 | 2 | usage error, or a request the service rejected with a 4xx |
 | 3 | the service refused the request, timed out, or could not be reached |
@@ -96,6 +114,8 @@ results, so a script can tell the two apart.
   refused as a protocol error (exit `4`) instead of held in memory.
 - The report echo redacts URL spans, so a credential embedded in a URL never reaches the
   terminal.
+- `crawlutron admit` forwards the URL verbatim and never refuses a scheme or userinfo
+  locally; the service's verdict prints to stdout and exits `0`. A malformed 200 exits `4`.
 - `crawlutron up` needs an explicit `--tag` and a docker binary on `PATH` in docker mode; without
   Docker it starts the service natively, or `--no-docker` asks for that door. It never
   defaults an image version and never deploys `latest`.

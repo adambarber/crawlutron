@@ -11,8 +11,8 @@ import json
 import httpx
 import pytest
 
+from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron_cli.__main__ import (
-    DEFAULT_BASE_URL,
     EXIT_SUCCESS,
     run_crawl,
 )

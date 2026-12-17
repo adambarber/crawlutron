@@ -455,7 +455,8 @@ DECLARED_SURFACE_RATCHET = {
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     # #732: report line, redaction, status echo, parse, and failure handling shared by CLI doors.
-    "apps/cli/src/crawlutron_cli/output.py": (6, 6),
+    # #732 RAISED to (7, 7): report_bufferless_sink shared by the crawl and admit doors.
+    "apps/cli/src/crawlutron_cli/output.py": (7, 7),
     # #1543 Wave 2: service runtime contract and console script; #1925 RAISED to (8, 3):
     # resolve_workers; #2321 RAISED to (9, 4): resolve_port, the one legal-port rule.
     "apps/service/src/crawlutron_service/runtime.py": (9, 4),

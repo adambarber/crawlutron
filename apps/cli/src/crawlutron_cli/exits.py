@@ -18,5 +18,8 @@ EXIT_SERVER_OR_TRANSPORT = 3
 EXIT_PROTOCOL = 4
 EXIT_SIGINT = 130
 
+#: The service body cannot be echoed: stdout has no byte buffer (a text-only sink).
+_EXIT_NO_BYTE_SINK = 5
+
 #: An unexpected failure inside the CLI, kept apart from EXIT_PARTIAL (1).
 _EXIT_INTERNAL = 70

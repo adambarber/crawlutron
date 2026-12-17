@@ -200,6 +200,12 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
         _SERVED,
     ),
     _Needs(
+        "apps/cli/README.md",
+        "crawlutron admit https://example.com",
+        "live-service: forwards the URL to a running service's admit door",
+        _SERVED,
+    ),
+    _Needs(
         "apps/mcp/README.md",
         "CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 uvx --from crawlutron-mcp crawlutron-mcp",
         "network: uvx resolves and runs the published crawlutron-mcp package",

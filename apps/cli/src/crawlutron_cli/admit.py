@@ -20,10 +20,12 @@ from .exits import (
     EXIT_USAGE,
 )
 from .output import (
+    _BufferlessSinkError,
     client_failure_exit,
     echo_status,
     parse_body,
     redacted_line,
+    report_bufferless_sink,
     report_line,
     write_bytes,
 )
@@ -61,8 +63,24 @@ def _admit_payload(args: argparse.Namespace) -> dict[str, object]:
     return payload
 
 
+def _is_check_state(value: object) -> bool:
+    """True for one server tri-state: pass, not_run, or refused:<lower_snake>."""
+    if not isinstance(value, str):
+        return False
+    if value in ("pass", "not_run"):
+        return True
+    if not value.startswith("refused:"):
+        return False
+    reason = value[len("refused:") :]
+    return bool(reason) and all(char == "_" or "a" <= char <= "z" for char in reason)
+
+
 def _is_admit_verdict(data: object) -> bool:
-    """True only for a JSON admit verdict: a bool admitted, a checks map, string optionals."""
+    """True only for a JSON admit verdict: a bool admitted, a checks map, string optionals.
+
+    An older service omits ``check_states``; absence is tolerated and pinned by a row,
+    but when the field is present its values must match the server's closed tri-state.
+    """
     if not isinstance(data, dict) or not isinstance(data.get("admitted"), bool):
         return False
     checks = data.get("checks")
@@ -70,6 +88,12 @@ def _is_admit_verdict(data: object) -> bool:
         return False
     if not all(value is None or isinstance(value, str) for value in checks.values()):
         return False
+    if "check_states" in data:
+        states = data["check_states"]
+        if not isinstance(states, dict):
+            return False
+        if not all(_is_check_state(value) for value in states.values()):
+            return False
     optional_strings = (data.get("classification"), data.get("canonical_url"))
     return all(value is None or isinstance(value, str) for value in optional_strings)
 
@@ -97,6 +121,8 @@ def run_admit(argv: list[str], client: CrawlClient | None = None) -> int:
                 return EXIT_PROTOCOL
             write_bytes(sys.stdout, response.body)
             return EXIT_SUCCESS
+    except _BufferlessSinkError:
+        return report_bufferless_sink()
     except (ContractMismatch, CrawlClientError, KeyboardInterrupt) as exc:
         return client_failure_exit(exc)
     except Exception as exc:
