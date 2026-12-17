@@ -13,6 +13,7 @@ from functools import partial
 
 from crawlutron.config.published_env import record_published
 from crawlutron.runtime import process_state
+from safe_url.url_redaction import redacted_marker
 
 
 def parse_bool_value(raw: str | None, default: bool, *, env_name: str) -> bool:
@@ -29,11 +30,10 @@ def parse_bool_value(raw: str | None, default: bool, *, env_name: str) -> bool:
     if lowered in {"0", "false", "no", "off"}:
         return False
     logging.getLogger(__name__).warning(
-        "invalid_bool_env for %s: %r (using default %r)",
+        "invalid_bool_env for %s (using default %r)",
         env_name,
-        raw,
         default,
-        extra={"env_name": env_name, "env_value": raw, "fallback": default},
+        extra={"env_name": env_name, "env_value": redacted_marker(), "fallback": default},
     )
     return default
 
@@ -79,8 +79,8 @@ class EnvDecisionMemo:
         if decision:
             logging.getLogger(self._logger_name).warning(
                 self._warning,
-                raw,
-                extra={"env_name": self._env_name, "env_value": raw},
+                redacted_marker(),
+                extra={"env_name": self._env_name, "env_value": redacted_marker()},
             )
         return decision
 
@@ -128,7 +128,12 @@ def get_env_count(
     count = get_env_int(name, default, lo=lo)
     _HATCH_COUNTS[key] = count
     if count > lo:
-        logging.getLogger(logger_name).warning(warning, name, raw, extra={"env_name": name, "env_value": raw})
+        logging.getLogger(logger_name).warning(
+            warning,
+            name,
+            redacted_marker(),
+            extra={"env_name": name, "env_value": redacted_marker()},
+        )
     return count
 
 
@@ -218,7 +223,8 @@ def _mapping_number[T: (int, float)](
         value = parse(str(raw).strip())
     except (TypeError, ValueError, OverflowError):
         logging.getLogger(__name__).warning(
-            invalid_event, extra={"env_name": name, "env_value": raw, "fallback": fallback}
+            invalid_event,
+            extra={"env_name": name, "env_value": redacted_marker(), "fallback": fallback},
         )
         return fallback
     if validate is not None and validate_event is not None:
@@ -228,7 +234,7 @@ def _mapping_number[T: (int, float)](
                 validate_event,
                 extra={
                     "env_name": name,
-                    "env_value": raw,
+                    "env_value": redacted_marker(),
                     "env_range": (lo, hi),
                     "fallback": fallback,
                 },

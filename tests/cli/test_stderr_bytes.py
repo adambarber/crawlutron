@@ -27,7 +27,7 @@ DEFAULT_URL = "http://127.0.0.1/page"
 
 #: The documented exit-code table, pinned here as the CLI's contract: the numbers
 #: the app actually exits with are pinned by the tests that observe each outcome.
-DOCUMENTED_EXIT_CODES = frozenset({0, 1, 2, 3, 4, 5, 70, 130})
+DOCUMENTED_EXIT_CODES = frozenset({0, 1, 2, 3, 4, 5, 6, 70, 130})
 
 EXIT_NO_BYTE_SINK = 5
 EXIT_INTERNAL = 70
@@ -289,12 +289,14 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
         b"       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
         b"       crawlutron service up --image IMAGE --tag TAG\n"
         b"       crawlutron mcp [--base-url URL] [--api-key KEY]\n"
+        b"       crawlutron audit --json\n"
         b"A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
         b"anything else is a usage error.\n"
         b"exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
         b"       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
         b"       5 stdout cannot\n"
-        b"       carry service bytes, 70 internal error, 130 interrupted\n"
+        b"       carry service bytes, 6 audit configuration FAIL, 70 internal error,\n"
+        b"       130 interrupted\n"
     )
 
 

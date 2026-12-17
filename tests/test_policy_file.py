@@ -82,13 +82,13 @@ def test_a_yaml_name_is_refused_with_a_rename_remedy(tmp_path: Path, name: str) 
 
 
 def test_a_stale_schema_version_names_the_accepted_version_and_remedy(tmp_path: Path) -> None:
-    """The file validates its own schema_version; the model's constant is the accepted value."""
+    """The file validates its own schema_version; the declared value is never echoed."""
     refusal = _refusal(tmp_path, 'schema_version = "1999-01-01"\n')
     assert str(refusal).startswith("policy_file_schema_refusal:")
     assert refusal.key_path == "schema_version"
     assert refusal.accepted == (POLICY_SCHEMA_VERSION,)
     assert POLICY_SCHEMA_VERSION in str(refusal)
-    assert "1999-01-01" in str(refusal)
+    assert "1999-01-01" not in str(refusal)
 
 
 def test_a_missing_schema_version_carries_the_example_line(tmp_path: Path) -> None:

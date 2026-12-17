@@ -28,3 +28,10 @@ def write_policy(tmp_path: Path, text: str = VALID_POLICY, name: str = "policy.t
     path = tmp_path / name
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def use_policy(monkeypatch, tmp_path: Path, text: str = VALID_POLICY, name: str = "policy.toml") -> Path:
+    """Write a policy file and point CRAWLUTRON_POLICY_FILE at it for this test."""
+    path = write_policy(tmp_path, text, name)
+    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", str(path))
+    return path

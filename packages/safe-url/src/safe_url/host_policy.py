@@ -13,6 +13,7 @@ from safe_url.address_class import AddressClass, classify
 from safe_url.egress_context import EgressContext, default_egress_context
 from safe_url.host_canonical import punycode_host
 from safe_url.port_policy import PortPolicy
+from safe_url.url_redaction import redacted_marker
 
 
 def _normalize_policy_host(host: str) -> str:
@@ -124,18 +125,17 @@ def _parse_private_target_env(raw: str | None, *, env_name: str) -> bool:
     if lowered in {"0", "false", "no", "off"}:
         return False
     logging.getLogger("safe_url.host_policy").warning(
-        "invalid_bool_env for %s: %r (using default %r)",
+        "invalid_bool_env for %s (using default %r)",
         env_name,
-        raw,
         False,
-        extra={"env_name": env_name, "env_value": raw, "fallback": False},
+        extra={"env_name": env_name, "env_value": redacted_marker(), "fallback": False},
     )
     return False
 
 
-def _private_target_warning(raw: str | None, *, env_name: str) -> str:
+def _private_target_warning(*, env_name: str) -> str:
     return (
-        f"SSRF private-target guard DISABLED by {env_name}={raw!r}: "
+        f"SSRF private-target guard DISABLED by {env_name}: "
         "caller-supplied URLs may now reach private, loopback, and link-local "
         "addresses, including cloud metadata endpoints. Unset it, or set it to 0, "
         "outside local development."
@@ -159,8 +159,8 @@ def _decide_private_targets(context: EgressContext | None = None) -> bool:
         _PRIVATE_TARGET_CACHE[key] = decision
         if decision:
             logging.getLogger("safe_url.host_policy").warning(
-                _private_target_warning(raw, env_name=env_name),
-                extra={"env_name": env_name, "env_value": raw},
+                _private_target_warning(env_name=env_name),
+                extra={"env_name": env_name, "env_value": redacted_marker()},
             )
     return _PRIVATE_TARGET_CACHE[key]
 

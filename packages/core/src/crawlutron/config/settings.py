@@ -41,7 +41,7 @@ from crawlutron.vocabulary.limits import (
 )
 from crawlutron.vocabulary.log_levels import HONOURED_LOG_LEVELS
 from crawlutron.vocabulary.search_providers import SELECTABLE_PROVIDERS
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import redacted_marker
 
 #: The one prefix every knob shares: the environment census and the reader render agree by it.
 _KEY_PREFIX = ENV_KEY_PREFIX
@@ -321,12 +321,11 @@ def _setting_choice(source: Mapping[str, str], key: str, accepted: Iterable[str]
     if chosen in names:
         return chosen
     logging.getLogger(__name__).warning(
-        "invalid_setting_choice for %s: %r is not one of %s (using %r)",
+        "invalid_setting_choice for %s: not one of %s (using %r)",
         key,
-        raw,
         ", ".join(names),
         default,
-        extra={"env_name": key, "env_value": redact_urls_in_text(raw), "fallback": default},
+        extra={"env_name": key, "env_value": redacted_marker(), "fallback": default},
     )
     return default
 

@@ -50,6 +50,7 @@ graph LR
     admission_render_options --> vocabulary_limits
     config_env --> config_published_env
     config_env --> runtime_process_state
+    config_env --> url_redaction
     config_env_census --> config_env_reader_keys
     config_env_census --> config_published_env
     config_env_census --> runtime_process_state
@@ -90,6 +91,15 @@ graph LR
     deployment --> deployment_docker
     deployment --> deployment_errors
     deployment --> address_class
+    deployment_audit --> config_env
+    deployment_audit --> config_env_reader_keys
+    deployment_audit --> config_policy_file
+    deployment_audit --> config_settings_cache
+    deployment_audit --> safety_json_safe
+    deployment_audit --> transport_decompression
+    deployment_audit --> vocabulary_limits
+    deployment_audit --> host_policy
+    deployment_audit --> url_redaction
     deployment_docker --> deployment_errors
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
@@ -1493,7 +1503,9 @@ graph LR
     crawlutron_cli___main__ --> config_env_census
     crawlutron_cli___main__ --> console
     crawlutron_cli___main__ --> deployment
+    crawlutron_cli___main__ --> deployment_audit
     crawlutron_cli___main__ --> models_crawl_extraction_method
+    crawlutron_cli___main__ --> safety_json_safe
     crawlutron_cli___main__ --> crawlutron_mcp_app___main__
     admit --> console
     body --> httpx
@@ -2083,6 +2095,7 @@ graph LR
     host_policy --> host_canonical
     host_policy --> port_policy
     host_policy --> process_state
+    host_policy --> url_redaction
     normalized_url --> pydantic_core
     normalized_url --> host_canonical
     normalized_url --> host_policy

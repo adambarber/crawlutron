@@ -170,6 +170,11 @@ def accepted_field_names() -> frozenset[str]:
     return _ACCEPTED_FIELDS
 
 
+def process_hatches() -> Mapping[str, str]:
+    """The process hatch settings the policy file refuses, mapped to their env homes."""
+    return dict(_HATCHES)
+
+
 def refused_field_homes() -> dict[str, str]:
     """Settings fields the file refuses, each mapped to its conventional env home."""
     return {name: _env_name(name) for name in sorted(_SETTINGS_FIELDS - _ACCEPTED_FIELDS)}
@@ -365,7 +370,7 @@ def _validate_schema_version(path: pathlib.Path, raw: Mapping[str, object]) -> s
         raise _refusal(
             SCHEMA_REFUSAL,
             path,
-            f"stale schema_version {declared!r}: this build accepts {POLICY_SCHEMA_VERSION!r}; set {example}",
+            f"stale schema_version: this build accepts {POLICY_SCHEMA_VERSION!r}; set {example}",
             key_path="schema_version",
             accepted=(POLICY_SCHEMA_VERSION,),
             example=example,

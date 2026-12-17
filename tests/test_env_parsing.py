@@ -197,7 +197,7 @@ class TestDeploymentValuesAreRefusedNotClamped:
             CrawlerSettings.from_mapping({"CRAWLUTRON_DEFAULT_MAX_RETRIES": "9"})
         refused = [r for r in caplog.records if r.message == "operator_max_retries_out_of_range"]
         assert refused, "a refused deployment value must be visible at startup"
-        assert refused[0].env_value == "9"
+        assert refused[0].env_value == "[REDACTED]"
 
 
 class TestRetryAuthorityIsPerJob:

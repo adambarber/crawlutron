@@ -60,4 +60,4 @@ class TestChallengeWaitSecondsBounds:
             refused = [r for r in caplog.records if r.message == "challenge_wait_seconds_out_of_range"]
             assert refused, "a refused value must be visible at startup"
             assert refused[0].env_name == "CRAWLUTRON_CHALLENGE_WAIT_SECONDS"
-            assert refused[0].env_value == raw
+            assert refused[0].env_value == "[REDACTED]"

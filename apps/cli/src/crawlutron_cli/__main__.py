@@ -13,7 +13,9 @@ import time
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.console import SafeArgumentParser
 from crawlutron.deployment import run_up
+from crawlutron.deployment_audit import audit_report
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
+from crawlutron.safety.json_safe import dump_json
 
 from .admit import run_admit
 from .body import ServiceBody
@@ -55,6 +57,9 @@ __all__ = ["main"]
 DEFAULT_POLL_INTERVAL = 1.0
 DEFAULT_DEEP_CRAWL_BFS_DEPTH = 2
 
+#: Deployment audit verdict FAIL: the resolved configuration is not compliant.
+_EXIT_AUDIT_FAILED = 6
+
 _OUTPUT_FORMATS = ("json", "jsonl", "ndjson", "markdown", "csv")
 _DEEP_CRAWL_MODES = ("none", "bfs")
 _EXIT_ON_MODES = ("none", "partial", "any")
@@ -68,12 +73,14 @@ _HELP = (
     "       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
     "       crawlutron service up --image IMAGE --tag TAG\n"
     "       crawlutron mcp [--base-url URL] [--api-key KEY]\n"
+    "       crawlutron audit --json\n"
     "A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
     "anything else is a usage error.\n"
     "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
     "       service rejected (4xx), 3 service refused or unreachable, 4 protocol,\n"
     "       5 stdout cannot\n"
-    "       carry service bytes, 70 internal error, 130 interrupted\n"
+    "       carry service bytes, 6 audit configuration FAIL, 70 internal error,\n"
+    "       130 interrupted\n"
 )
 
 
@@ -429,6 +436,21 @@ def main(argv: list[str] | None = None) -> int:
         return run_admit(rest)
     if head == "crawl":
         return run_crawl(rest)
+    if head == "audit":
+        try:
+            if rest != ["--json"]:
+                _print_help()
+                return EXIT_USAGE
+            report = audit_report()
+            write_bytes(sys.stdout, dump_json(report).encode("utf-8"))
+        except _BufferlessSinkError:
+            return report_bufferless_sink()
+        except KeyboardInterrupt:
+            return EXIT_SIGINT
+        except Exception as exc:
+            report_line(_internal_error(exc))
+            return _EXIT_INTERNAL
+        return EXIT_SUCCESS if report["verdict"] == "PASS" else _EXIT_AUDIT_FAILED
     if head.startswith("-") or looks_like_url(head):
         # Flags belong to the crawl parser (--help, --exit-on, ...); a bare
         # token that parses as a URL is the documented convenience form.

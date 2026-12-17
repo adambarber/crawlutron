@@ -43,6 +43,18 @@ def test_an_unselectable_provider_falls_back_to_auto_and_names_the_set(caplog, m
     assert all(name in message for name in SELECTABLE_PROVIDERS), message
 
 
+def test_invalid_choice_never_logs_the_raw_value(caplog, monkeypatch):
+    """A secret-shaped value in an invalid choice knob must not reach a log record."""
+    secret = "sk-live-SECRET-ggg"
+    monkeypatch.setenv("CRAWLUTRON_SEARCH_PROVIDER", secret)
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        settings = CrawlerSettings.from_mapping()
+    assert settings.search_provider == "auto"
+    refusal = _refusals(caplog, "CRAWLUTRON_SEARCH_PROVIDER")[0]
+    assert secret not in refusal.getMessage()
+    assert secret not in str(refusal.__dict__)
+
+
 def test_an_unhonoured_log_level_falls_back_to_info_and_names_the_set(caplog, monkeypatch):
     """Kills a plain ``source.get``: ``verbose`` reaches the sink, which silently reads INFO."""
     monkeypatch.setenv("CRAWLUTRON_LOG_LEVEL", "verbose")

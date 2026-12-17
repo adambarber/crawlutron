@@ -24,7 +24,7 @@ _PEER = "10.0.0.9"
 _XFF = "x-forwarded-for"
 _ADMITTED = 200
 _REFUSED = 429
-_ENABLED = "hatch CRAWLUTRON_TEST_HATCH_COUNT_PROBE='2'"
+_ENABLED = "hatch CRAWLUTRON_TEST_HATCH_COUNT_PROBE='[REDACTED]'"
 
 
 @pytest.fixture(autouse=True)

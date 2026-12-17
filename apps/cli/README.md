@@ -86,6 +86,23 @@ The base URL resolves as `--base-url`, then `CRAWLUTRON_BASE_URL`, then
 `http://127.0.0.1:8765`; a base URL must be an `http` or `https` URL with a host. The key
 resolves as `--key`, then `CRAWLUTRON_API_KEY`; with neither, the request is anonymous.
 
+## Deployment audit
+
+`crawlutron audit --json` reads the resolved configuration (environment plus
+`CRAWLUTRON_POLICY_FILE` when set) and prints one JSON report: the operator roster, the
+configured policy file's path and SHA-256 (or a structured refusal), the private-target
+guard state, a masked settings projection, and per-knob plus structural check rows citing
+the invariant tests they project; every knob in the derived operator roster has a row. It
+checks configuration only, never live network posture, and the report is unsigned.
+
+```sh
+crawlutron audit --json                           # configuration-only report, exit 0 on PASS
+```
+
+The report exits `0` on a PASS verdict, `6` on a FAIL verdict such as
+`CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`, and `2` for usage errors. A missing or malformed
+policy file is reported as a structured refusal inside the JSON, never a traceback.
+
 ## Exit codes
 
 The exit code is the machine-readable verdict. `crawlutron` with no arguments prints this
@@ -99,6 +116,7 @@ table to stderr and exits `2`.
 | 3 | the service refused the request, timed out, or could not be reached |
 | 4 | protocol error: a 2xx body the CLI could not read as the contract says |
 | 5 | stdout cannot carry the service's bytes (a text-only sink has no byte buffer) |
+| 6 | `crawlutron audit --json` reported a FAIL verdict for the resolved configuration |
 | 70 | an unexpected failure inside the CLI, reported in one line |
 | 130 | interrupted (SIGINT) |
 

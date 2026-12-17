@@ -69,7 +69,7 @@ def test_unknown_token_that_is_not_a_url_is_a_usage_error_without_dialing(monkey
     code, stderr, requests = _refused(["keys"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == [], "a non-URL token must never reach the service"
-    assert "valid commands: crawl, admit, up, service, mcp" in stderr, stderr
+    assert "valid commands: crawl, admit, up, service, mcp, audit" in stderr, stderr
 
 
 def test_scheme_url_routes_to_crawl(monkeypatch):
@@ -133,7 +133,7 @@ def test_a_near_neighbor_of_mcp_names_mcp(monkeypatch, capsys):
     code, stderr, requests = _refused(["mc"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == []
-    assert "did you mean 'mcp'? valid commands: crawl, admit, up, service, mcp" in stderr, stderr
+    assert "did you mean 'mcp'? valid commands: crawl, admit, up, service, mcp, audit" in stderr, stderr
 
 
 def test_leading_flag_reaches_the_crawl_parser(monkeypatch, capsys):
@@ -148,7 +148,7 @@ def test_bare_token_with_no_match_names_the_valid_commands(monkeypatch, capsys):
     code, stderr, requests = _refused(["zzz"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == []
-    assert all(name in stderr for name in ("crawl", "up", "service", "mcp")), stderr
+    assert all(name in stderr for name in ("crawl", "up", "service", "mcp", "audit")), stderr
 
 
 def test_near_neighbor_names_the_closest_command(monkeypatch, capsys):
