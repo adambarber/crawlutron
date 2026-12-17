@@ -201,15 +201,13 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
     ),
     _Needs(
         "apps/mcp/README.md",
-        "CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 crawlutron-mcp",
-        "live-service: serves stdio when a service answers, refuses when none does",
-        _SERVED,
+        "CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 uvx --from crawlutron-mcp crawlutron-mcp",
+        "network: uvx resolves and runs the published crawlutron-mcp package",
     ),
     _Needs(
         "apps/mcp/README.md",
-        "crawlutron-mcp --base-url http://localhost:8765 --api-key KEY",
-        "live-service: serves stdio when a service answers, refuses when none does",
-        _SERVED,
+        "uvx --from crawlutron-mcp crawlutron-mcp --base-url http://localhost:8765 --api-key KEY",
+        "network: uvx resolves and runs the published crawlutron-mcp package",
     ),
     _Needs("apps/service/README.md", "crawlutron-service", "long-running: serves uvicorn"),
     _Needs(

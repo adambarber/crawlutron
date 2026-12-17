@@ -199,7 +199,7 @@ how to run it.
 | `crawlutron-sdk` | client SDK | [`packages/sdk/README.md`](packages/sdk/README.md) |
 | `crawlutron-api` | the service app | [`apps/service/README.md`](apps/service/README.md) |
 | `crawlutron-cli` | the command line (the `crawlutron` command) | [`apps/cli/README.md`](apps/cli/README.md) |
-| `crawlutron-mcp` | the MCP app | [`apps/mcp/README.md`](apps/mcp/README.md) |
+| `crawlutron-mcp` | the MCP app (stdio server; `uvx --from crawlutron-mcp crawlutron-mcp` or `crawlutron mcp`) | [`apps/mcp/README.md`](apps/mcp/README.md) |
 
 ## Endpoints
 

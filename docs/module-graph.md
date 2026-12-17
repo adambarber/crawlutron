@@ -1496,6 +1496,7 @@ graph LR
     crawlutron_cli___main__ --> models_crawl_extraction_method
     crawlutron_cli___main__ --> safety_json_safe
     crawlutron_cli___main__ --> service_error_rendering
+    crawlutron_cli___main__ --> crawlutron_mcp_app___main__
     body --> httpx
     crawlutron_cli_client --> body
     crawlutron_cli_client --> contract

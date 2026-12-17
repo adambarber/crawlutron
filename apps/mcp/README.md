@@ -11,28 +11,32 @@ unreachable, or speaking a different tool contract.
 # 1. Start the service first (needs docker; TAG is a released image tag, never `latest`).
 crawlutron up --tag TAG
 
-# 2. Launch the server against it: bash uses the env, an MCP host usually uses flags.
-CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 crawlutron-mcp
-crawlutron-mcp --base-url http://localhost:8765 --api-key KEY
+# 2. Launch the server against it with uvx: bash uses the env, an MCP host uses flags.
+CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 uvx --from crawlutron-mcp crawlutron-mcp
+uvx --from crawlutron-mcp crawlutron-mcp --base-url http://localhost:8765 --api-key KEY
 ```
+
+`crawlutron mcp` runs the same stdio server from an installed CLI, with the same
+`--base-url` and `--api-key` flags.
 
 ## Wire it into an MCP client
 
 An MCP host launches the server itself, so the config is a command and an argument list,
-not a shell line. This is the whole client-side setup:
+not a shell line. This is the whole client-side setup for Claude Desktop or Cursor:
 
 ```json
 {
   "mcpServers": {
     "crawlutron": {
-      "command": "/absolute/path/to/crawlutron/.venv/bin/crawlutron-mcp",
-      "args": ["--base-url", "http://127.0.0.1:8765"]
+      "command": "uvx",
+      "args": ["--from", "crawlutron-mcp", "crawlutron-mcp", "--base-url", "http://127.0.0.1:8765"]
     }
   }
 }
 ```
 
-Add `"--api-key", "KEY"` to `args` when the service issues keys; without it every call is
+The `--from crawlutron-mcp` source names the published app package, so uvx fetches the
+server directly without a separate install. Add `"--api-key", "KEY"` to `args` when the service issues keys; without it every call is
 anonymous and shares the default rate-limit bucket.
 
 ## Startup proves the contract, or refuses

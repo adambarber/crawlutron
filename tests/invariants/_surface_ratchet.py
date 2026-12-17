@@ -436,9 +436,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/transport/content_pipeline.py": (10, 7),
     "packages/core/src/crawlutron/transport/http_client_pool.py": (1, 1),
     "packages/core/src/crawlutron/transport/strategy_request.py": (1, 0),
-    # Issue #710: crawl CLI facade. Counts derived by running the gate, not
-    # predicted. #1947 keeps the sink code and error class private: 10/2 unchanged.
-    "apps/cli/src/crawlutron_cli/__main__.py": (10, 2),
+    # Issue #710: crawl CLI facade. Counts derived by running the gate, not predicted;
+    # #1947 kept the sink code and error class private; #731 raises to (11, 3): run_mcp.
+    "apps/cli/src/crawlutron_cli/__main__.py": (11, 3),
     # The dispatch rule: subcommand table and URL/usage deciders; host.tld shape stays private.
     # #2080 adds crawl_url; #2322 publishes url_advice so the CLI's top-level door imports a public name.
     "apps/cli/src/crawlutron_cli/dispatch.py": (6, 5),

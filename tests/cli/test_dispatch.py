@@ -69,7 +69,7 @@ def test_unknown_token_that_is_not_a_url_is_a_usage_error_without_dialing(monkey
     code, stderr, requests = _refused(["keys"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == [], "a non-URL token must never reach the service"
-    assert "valid commands: crawl, up, service" in stderr, stderr
+    assert "valid commands: crawl, up, service, mcp" in stderr, stderr
 
 
 def test_scheme_url_routes_to_crawl(monkeypatch):
@@ -97,6 +97,37 @@ def test_service_up_reaches_the_deployment_door(monkeypatch):
     assert _routed(["service", "up", "--tag", "1.2.3"], monkeypatch, "run_up") == [["--tag", "1.2.3"]]
 
 
+def test_mcp_delegates_the_remaining_args_to_the_mcp_app_main(monkeypatch):
+    """Mutant killed: dropping the rest, keeping the `mcp` word, or hardcoding a zero exit."""
+    import crawlutron_mcp_app.__main__ as mcp_app
+
+    calls: list[list[str]] = []
+
+    def record(argv: list[str]) -> int:
+        calls.append(list(argv))
+        return 7
+
+    monkeypatch.setattr(mcp_app, "main", record)
+    assert main(["mcp", "--base-url", "http://127.0.0.1:8765"]) == 7
+    assert main(["mcp"]) == 7
+    assert calls == [["--base-url", "http://127.0.0.1:8765"], []]
+
+
+def test_help_lists_the_mcp_subcommand_and_its_flags(capsys):
+    """The no-argv help echoes the `crawlutron mcp` usage line, flags included."""
+    assert main([]) == EXIT_USAGE
+    stderr = capsys.readouterr().err
+    assert "crawlutron mcp [--base-url URL] [--api-key KEY]" in stderr, stderr
+
+
+def test_a_near_neighbor_of_mcp_names_mcp(monkeypatch, capsys):
+    """`crawlutron mc` is a usage error: the valid-command echo lists mcp and suggests it."""
+    code, stderr, requests = _refused(["mc"], monkeypatch, capsys)
+    assert code == EXIT_USAGE
+    assert requests == []
+    assert "did you mean 'mcp'? valid commands: crawl, up, service, mcp" in stderr, stderr
+
+
 def test_leading_flag_reaches_the_crawl_parser(monkeypatch, capsys):
     """`crawlutron --help` is parsed by the crawl parser, not refused as a token."""
     code = main(["--help"])
@@ -109,7 +140,7 @@ def test_bare_token_with_no_match_names_the_valid_commands(monkeypatch, capsys):
     code, stderr, requests = _refused(["zzz"], monkeypatch, capsys)
     assert code == EXIT_USAGE
     assert requests == []
-    assert "crawl" in stderr and "up" in stderr and "service" in stderr, stderr
+    assert all(name in stderr for name in ("crawl", "up", "service", "mcp")), stderr
 
 
 def test_near_neighbor_names_the_closest_command(monkeypatch, capsys):

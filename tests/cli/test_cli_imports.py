@@ -45,13 +45,19 @@ def test_cli_package_has_no_admission_policy_or_ssrf_imports():
                         ), f"{path} imports {alias.name}"
 
 
-def test_cli_imports_no_crawlutron_mcp_symbol():
-    """The CLI must not depend on the MCP package.
-
-    Service bring-up (deployment.py) now lives in crawlutron.core, so the
-    CLI's __main__ sources no crawlutron_mcp symbol at module scope.
-    """
+def test_cli_delegates_to_the_mcp_app_entry_only():
+    """The CLI may call the MCP app's main door, never import the MCP library or app internals."""
     sources = discovered_files(REPO_ROOT, "apps/cli/src/crawlutron_cli/__main__.py", include_content=True)
     assert len(sources) == 1, f"expected exactly one cli __main__, found {sorted(sources)}"
     (path, text) = next(iter(sources.items()))
-    assert "crawlutron_mcp" not in text, f"{path} still references crawlutron_mcp"
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+    mcp_imports = {name for name in imported if name.startswith("crawlutron_mcp")}
+    assert mcp_imports <= {"crawlutron_mcp_app.__main__"}, (
+        f"{path} imports MCP internals: {sorted(mcp_imports)}"
+    )

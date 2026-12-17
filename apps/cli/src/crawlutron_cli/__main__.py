@@ -53,6 +53,7 @@ _HELP = (
     "       crawlutron crawl <url> [options]\n"
     "       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
     "       crawlutron service up --image IMAGE --tag TAG\n"
+    "       crawlutron mcp [--base-url URL] [--api-key KEY]\n"
     "A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
     "anything else is a usage error.\n"
     "exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
@@ -446,6 +447,13 @@ def _up(argv: list[str]) -> int:
         return EXIT_SIGINT
 
 
+def run_mcp(argv: list[str]) -> int:
+    """The mcp door: hand the remaining args to the MCP app's stdio entry point."""
+    import crawlutron_mcp_app.__main__ as mcp_entry
+
+    return mcp_entry.main(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point: parse argv and dispatch to a subcommand or the crawl door.
 
@@ -465,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
         return _up(rest[1:])
     if head == "up":
         return _up(rest)
+    if head == "mcp":
+        return run_mcp(rest)
     if head == "crawl":
         return run_crawl(rest)
     if head.startswith("-") or looks_like_url(head):

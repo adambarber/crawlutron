@@ -287,6 +287,7 @@ def test_the_help_text_is_pinned_word_for_word_on_the_error_stream(monkeypatch):
         b"       crawlutron crawl <url> [options]\n"
         b"       crawlutron up --image IMAGE --tag TAG [--no-docker] [--build]\n"
         b"       crawlutron service up --image IMAGE --tag TAG\n"
+        b"       crawlutron mcp [--base-url URL] [--api-key KEY]\n"
         b"A bare first token that parses as a URL (scheme or host.tld shape) crawls;\n"
         b"anything else is a usage error.\n"
         b"exit codes: 0 success, 1 partial results, 2 bad flags or a request the\n"
