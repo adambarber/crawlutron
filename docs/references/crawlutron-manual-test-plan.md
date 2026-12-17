@@ -146,8 +146,10 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 `classification_evidence[]`, `http_status`, `headers`, `content_type`, `extraction_method`,
 `diagnostics{}`, `discovered_link_count`, `discovered_links_truncated`, `discovered_links[]`,
 `next_page_url`, `chunks[]` (when `policy.chunking` requested and markdown exists),
-`chunks_truncated`, `chunks_next_offset` (nullable cap/resumption tail; `policy.chunking` is
-supported on `/v1/crawl` and `/v1/jobs`, and refused on `/v1/map`).
+`chunks_truncated`, `chunks_next_offset` (nullable tail; `chunks_truncated` reports the cap and
+`chunks_next_offset` is the code-point resume offset emitted for a future resume knob, not yet
+accepted on any request field; `policy.chunking` is supported on `/v1/crawl` and `/v1/jobs`, and
+refused on `/v1/map`).
 
 ### 6.1 Strategy coverage
 | TC | Strategy(s) | Expectation |

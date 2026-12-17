@@ -179,8 +179,9 @@ Persist these fields downstream for auditability and policy review:
   `MAX_CHUNKS_PER_PAGE` safety bound)
 - `chunks_truncated` (true when the chunk cap dropped sections, false when chunking ran untruncated,
   null when chunking was not requested or `markdown` was absent)
-- `chunks_next_offset` (code-point `markdown` offset where the next chunk page resumes when
-  `chunks_truncated` is true; null otherwise)
+- `chunks_next_offset` (code-point `markdown` offset where the next chunk page would resume when
+  `chunks_truncated` is true; emitted for a future resume knob and not yet accepted on any request
+  field; null otherwise)
 - `error`
 - `validators` (origin `etag` / `last_modified`; feed back via
   `CrawlRequest.validators` keyed by URL with `if_none_match` / `if_modified_since`

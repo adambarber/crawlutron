@@ -132,6 +132,7 @@ class UnifiedCrawlResult(BaseModel):
         int | None,
         Field(
             description="Code-point start offset into markdown where the next chunk page begins "
-            "when chunks_truncated is true; null otherwise.",
+            "when chunks_truncated is true; emitted for a future resume knob and not yet accepted "
+            "on any request field; null otherwise.",
         ),
     ] = None

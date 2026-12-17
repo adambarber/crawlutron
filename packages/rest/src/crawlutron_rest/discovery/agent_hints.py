@@ -157,8 +157,9 @@ GUIDANCE = [
     "heading_path, exact code-point char_offsets into markdown (Python str indices), and an approximate "
     f"token_count (whitespace+punctuation heuristic, no tokenizer dependency); capped at "
     f"{MAX_CHUNKS_PER_PAGE} chunks per result, with chunks_truncated and chunks_next_offset reporting "
-    "the cap for resumption. Keep Chonkie and other splitters downstream of extracted text rather than "
-    "part of retrieval strategy selection.",
+    "whether more chunks remain; chunks_next_offset is emitted for a future resume knob and is not "
+    "yet accepted on any request field. Keep Chonkie and other splitters downstream of extracted text "
+    "rather than part of retrieval strategy selection.",
 ]
 
 EXAMPLE_POLICIES: dict[str, ExamplePolicy] = {
