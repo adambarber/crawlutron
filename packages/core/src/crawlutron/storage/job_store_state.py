@@ -173,6 +173,10 @@ class CrawlJobState:
     # Single-shot fields (kind == SINGLE_SHOT): root_url holds the first URL (or
     # "" for batch); results holds the response model's own dump per entry.
     results: list[dict[str, JsonValue]] = field(default_factory=list)
+    # Runner live-delta mode: reload_state carries the persisted visited count and
+    # only unpersisted results/visited additions; a successful save clears them.
+    collections_delta: bool = False
+    visited_total: int = 0
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     error: str | None = None
@@ -191,6 +195,12 @@ class CrawlJobState:
                 return
             value = FrontierQueue(value)
         super().__setattr__(name, value)
+
+    def visited_count(self) -> int:
+        """Pages visited so far: persisted count plus unsaved delta additions."""
+        if self.collections_delta:
+            return self.visited_total + len(self.visited)
+        return len(self.visited)
 
     def frontier_extra(self) -> int:
         """Rows the ``frontier`` list does not carry: non-zero only for a head window.
@@ -256,6 +266,7 @@ class CrawlJobState:
             tier=tier,
         )
         job.visited_mark = len(job.visited)
+        job.visited_total = len(job.visited)
         job.frontier_mark = len(job.frontier)
         job.frontier_removed.extend(NormalizedUrl(raw, policy=host_policy) for raw in deduped)
         return job

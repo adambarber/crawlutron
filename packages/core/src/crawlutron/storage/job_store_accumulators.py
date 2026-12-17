@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import sqlite3
-from collections.abc import Generator
+from collections.abc import Generator, Iterable, Sequence
 from contextlib import contextmanager
 from itertools import islice
 from typing import TYPE_CHECKING
@@ -32,15 +32,13 @@ __all__ = ["JobAccumulators"]
 
 _logger = logging.getLogger(__name__)
 
-# Full-table read SQL per collection for the post-growth no-op tie-break
-# when stored full_digest is None (no prior load). Same item shape as live.
+# Full-table read SQL for the post-growth tie-break when full_digest is None (live item shape).
 _FRONTIER_SELECT = 'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos'
 #: A batch read takes the queue's head only; LIMIT -1 is SQLite's "no limit".
 _FRONTIER_WINDOW_SELECT = (
     'SELECT url, depth, priority FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos LIMIT ?'
 )
-#: The queue's true depth for a bounded gate: index-only, no payload decode.
-_FRONTIER_COUNT = 'SELECT count(*) AS n FROM "crawl_job_frontier" WHERE job_id = ?'
+_FRONTIER_COUNT = 'SELECT count(*) AS n FROM "crawl_job_frontier" WHERE job_id = ?'  # index-only
 _FRONTIER_INSERT = (
     'INSERT OR REPLACE INTO "crawl_job_frontier" (job_id, pos, url, depth, priority) VALUES (?, ?, ?, ?, ?)'
 )
@@ -49,6 +47,16 @@ _FULL_TABLE_SQL = {
     "visited": 'SELECT url FROM "crawl_job_visited" WHERE job_id = ?',
     "frontier": _FRONTIER_SELECT,
 }
+#: Table counts and membership probes keep accumulator proof O(1) memory.
+_COUNT_SQL = {
+    "results": 'SELECT count(*) AS n FROM "crawl_job_results" WHERE job_id = ?',
+    "visited": 'SELECT count(*) AS n FROM "crawl_job_visited" WHERE job_id = ?',
+    "frontier": _FRONTIER_COUNT,
+}
+_KNOWN_SQL = (
+    'SELECT url FROM "crawl_job_visited" WHERE job_id = ? AND url IN (SELECT value FROM json_each(?))',
+    'SELECT url FROM "crawl_job_frontier" WHERE job_id = ? AND url IN (SELECT value FROM json_each(?))',
+)
 
 
 def _digest_total(value: object) -> object:
@@ -97,7 +105,68 @@ def _remember_frontier(accumulators: JobAccumulators, job_id: str, identity: _Fr
         accumulators._saved_frontier[job_id] = identity
 
 
-class JobAccumulators:
+class _AccumulatorReads:
+    """SQL-side proof and occupancy reads mixed into the accumulator."""
+
+    _conn: sqlite3.Connection
+    _host_policy: HostPolicy
+    _digest_work_bytes: int
+
+    def _table_count(self, job_id: str, collection: str) -> int:
+        """Rows in one accumulator table, derived from SQL rather than held."""
+        with in_txn(self._conn):
+            row = self._conn.execute(_COUNT_SQL[collection], (job_id,)).fetchone()
+        return int(row["n"])
+
+    def collection_counts(self, job_id: str) -> tuple[int, int]:
+        """Persisted (visited, results) counts for a runner state-only read."""
+        with txn_read(self._conn, owner="job_store_accumulators.collection_counts"):
+            visited = self._conn.execute(_COUNT_SQL["visited"], (job_id,)).fetchone()
+            results = self._conn.execute(_COUNT_SQL["results"], (job_id,)).fetchone()
+        return int(visited["n"]), int(results["n"])
+
+    def known_among(self, job_id: str, urls: Iterable[str]) -> set[str]:
+        """Which of ``urls`` are already persisted as visited or queued."""
+        encoded = dump_json(sorted(set(urls)), separators=(",", ":"))
+        if encoded == "[]":
+            return set()
+        found: set[str] = set()
+        with txn_read(self._conn, owner="job_store_accumulators.known_among"):
+            for statement in _KNOWN_SQL:
+                rows = self._conn.execute(statement, (job_id, encoded)).fetchall()
+                found.update(row["url"] for row in rows)
+        return found
+
+    def occupied_count(self, job_id: str, extra_urls: Iterable[str]) -> int:
+        """Distinct occupied pages in SQL: visited, queued, plus live extras."""
+        encoded = dump_json(sorted(set(extra_urls)), separators=(",", ":"))
+        statement = (
+            "SELECT count(*) AS n FROM ("
+            'SELECT url FROM "crawl_job_visited" WHERE job_id = ? '
+            'UNION SELECT url FROM "crawl_job_frontier" WHERE job_id = ? '
+            "UNION SELECT value FROM json_each(?))"
+        )
+        with txn_read(self._conn, owner="job_store_accumulators.occupied_count"):
+            row = self._conn.execute(statement, (job_id, job_id, encoded)).fetchone()
+        return int(row["n"])
+
+    def _stream_table_digest(self, job_id: str, collection: str) -> str:
+        """Full-table digest streamed row by row: no decoded copy is retained."""
+        hasher = hashlib.sha256()
+        hasher.update(b'["l"')
+        with in_txn(self._conn):
+            cursor = self._conn.execute(_FULL_TABLE_SQL[collection], (job_id,))
+            for row in cursor:
+                item = _table_row_items(collection, row, self._host_policy)
+                encoded = dump_json(_digest_total(item), sort_keys=True).encode()
+                self._digest_work_bytes += len(encoded)
+                hasher.update(b", ")
+                hasher.update(encoded)
+        hasher.update(b"]")
+        return hasher.hexdigest()
+
+
+class JobAccumulators(_AccumulatorReads):
     """The growing part of a job: page history, visited set and frontier queue."""
 
     def __init__(self, conn: sqlite3.Connection, *, host_policy: HostPolicy) -> None:
@@ -106,9 +175,6 @@ class JobAccumulators:
         # Table-trust digests: (mark, tail_digest, full_digest); re-seeded on
         # data_version change so skips never ride stale memory.
         self._content_digest: dict[str, dict[str, tuple[int, str, str | None]]] = {}
-        self._seeded_version: dict[str, int] = {}
-        self._table_rows: dict[str, list] = {}
-        self._table_rows_job: str | None = None
         self._digest_work_bytes: int = 0
         # No-op proof: our post-commit data_version, plus the saved (len, tail) shape
         # for the append-only collections and the queue's (len, version, order) identity.
@@ -123,24 +189,22 @@ class JobAccumulators:
         """Record the version observed before our write (the no-op proof)."""
         self._own_version[job_id] = version
 
-    def _seed_table_truth(self, job_id: str) -> None:
-        """Re-read table content after a foreign commit; reads join the write txn.
-
-        Only the results table has a consumer (the append's prefix check), so
-        only it is read: three full table scans per save served one of them.
-        """
-        version = self._data_version()
-        if self._seeded_version.get(job_id) == version:
-            return
+    def _table_matches(
+        self, job_id: str, collection: str, items: Sequence[object], *, require_exact: bool
+    ) -> bool:
+        """Whether the table's rows match ``items`` in order (optionally exact)."""
         with in_txn(self._conn):
-            self._table_rows = {
-                "results": [
-                    _table_row_items("results", row, self._host_policy)
-                    for row in self._conn.execute(_FULL_TABLE_SQL["results"], (job_id,)).fetchall()
-                ]
-            }
-        self._table_rows_job = job_id
-        self._seeded_version[job_id] = version
+            cursor = self._conn.execute(_FULL_TABLE_SQL[collection], (job_id,))
+            for item in items:
+                row = cursor.fetchone()
+                if row is None:
+                    return False
+                stored = _table_row_items(collection, row, self._host_policy)
+                if self._digest(stored) != self._digest(item):
+                    return False
+            if require_exact:
+                return cursor.fetchone() is None
+        return True
 
     def _digest(self, payload) -> str:
         """A stable content identity for one persisted batch."""
@@ -164,17 +228,18 @@ class JobAccumulators:
         stored = self._stored(job_id, collection)
         return stored is not None and stored[0] == mark and stored[1] == tail_digest
 
-    def _content_full_matches(self, job_id: str, collection: str, full_digest: str) -> bool:
-        """Full-digest tie-break for the tail-empty ambiguity."""
+    def _content_full_matches(
+        self, job_id: str, collection: str, full_digest: str, *, expected_count: int | None = None
+    ) -> bool:
+        """Full-digest tie-break for the tail-empty ambiguity, streamed from SQL."""
         stored = self._stored(job_id, collection)
         if stored is None:
             return False
         if stored[2] is not None:
             return stored[2] == full_digest
-        with in_txn(self._conn):
-            rows = self._conn.execute(_FULL_TABLE_SQL[collection], (job_id,)).fetchall()
-        table_items = [_table_row_items(collection, row, self._host_policy) for row in rows]
-        return self._digest(table_items) == full_digest
+        if expected_count is not None and self._table_count(job_id, collection) != expected_count:
+            return False
+        return self._stream_table_digest(job_id, collection) == full_digest
 
     def _record_content(
         self,
@@ -253,14 +318,10 @@ class JobAccumulators:
     def _forget(self, job_id: str) -> None:
         """Drop every in-memory claim about one job: a cache miss is always correct."""
         self._content_digest.pop(job_id, None)
-        self._seeded_version.pop(job_id, None)
         self._saved_frontier.pop(job_id, None)
         self._own_version.pop(job_id, None)
         for key in [key for key in self._saved_shape if key[0] == job_id]:
             del self._saved_shape[key]
-        if self._table_rows_job == job_id:
-            self._table_rows = {}
-            self._table_rows_job = None
 
     @contextmanager
     def transaction(self, job: CrawlJobState) -> Generator[None, None, None]:
@@ -269,14 +330,25 @@ class JobAccumulators:
         A rolled-back attempt drops the no-op proof and restores the marks and the
         removal log it cleared, so a retry cannot read them as already sent.
         """
-        marks = (job.visited_mark, job.frontier_mark, list(job.frontier_removed), job.updated_at)
+        marks = (
+            job.visited_mark,
+            job.visited_total,
+            job.frontier_mark,
+            list(job.frontier_removed),
+            job.updated_at,
+        )
         was_clear = job.frontier_clear
         try:
             yield
         except BaseException:
             self._forget(job.job_id)
-            job.visited_mark, job.frontier_mark, job.updated_at = marks[0], marks[1], marks[3]
-            job.frontier_removed[:] = marks[2]
+            job.visited_mark, job.visited_total, job.frontier_mark, job.updated_at = (
+                marks[0],
+                marks[1],
+                marks[2],
+                marks[4],
+            )
+            job.frontier_removed[:] = marks[3]
             job.frontier_clear = was_clear
             raise
 
@@ -382,7 +454,7 @@ class JobAccumulators:
         elif mark == len(job.frontier):
             # Tail empty: no-op and same-length replacement share mark + tail.
             full_digest = self._digest([entry.to_dict() for entry in job.frontier])
-            if self._content_full_matches(job_id, "frontier", full_digest):
+            if self._content_full_matches(job_id, "frontier", full_digest, expected_count=len(job.frontier)):
                 # Content identical to the persisted table: nothing to write.
                 job.frontier_mark = len(job.frontier)
                 self._record_content(job_id, "frontier", len(job.frontier), self._digest([]), full_digest)

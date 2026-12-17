@@ -1,7 +1,4 @@
-"""The whole-site batch loop must not re-decode the accumulators it owns.
-
-#538: the loop's ``aload`` re-decoded the page history every batch, threw
-it away, then re-attached its own; now it reloads state-only."""
+"""#538/#2342: the runner reloads state-only; only a caller read-back reads history."""
 
 import asyncio
 
@@ -37,9 +34,10 @@ def _fresh_runner():
 
 
 async def test_batch_loop_never_reads_full_accumulators(job_store, monkeypatch):
-    """A multi-batch job drives with exactly one full-accumulator read.
+    """A multi-batch job makes no full-accumulator read until the caller reads back.
 
-    The claim's full read stays; the loop reloads state-only."""
+    The claim and every loop reload are state-only; only the final ``aload`` reads the
+    persisted page history."""
     pages = _BATCH * 4
     reached = spy_on_history_reads(monkeypatch)
     job_runner.install_execute_crawl(_chain_execute(pages))
@@ -61,8 +59,8 @@ async def test_batch_loop_never_reads_full_accumulators(job_store, monkeypatch):
     assert len(finished.results) == pages, (
         f"expected all {pages} results published, got {len(finished.results)}"
     )
-    # Two full reads: the claim and the read-back; create's re-seed reads via in_txn.
-    assert reached == ["read_visited", "read_results"] * 2, (
-        "the batch loop must not read full accumulators per batch: the only "
-        f"full reads are the claim and the read-back, got {reached}"
+    # One full read: the explicit read-back; the claim and loop never materialize history.
+    assert reached == ["read_visited", "read_results"], (
+        "the runner reached the full accumulators during the crawl: the only "
+        f"full reads are the caller's read-back, got {reached}"
     )

@@ -36,12 +36,14 @@ def pop_frontier(
     max_pages = job_max_pages(job.policy, job.tier)
     if job.in_flight:
         if max_pages > 0:
-            fixed_count = len(job.visited) + sum(1 for entry in job.in_flight if entry.url not in job.visited)
+            fixed_count = job.visited_count() + sum(
+                1 for entry in job.in_flight if entry.url not in job.visited
+            )
             if fixed_count > max_pages:
                 record_cap_overcommitted(job)
         return list(job.in_flight[:BATCH_SIZE])
     available = len(job.frontier)
-    capacity = remaining_page_capacity(len(job.visited), max_pages)
+    capacity = remaining_page_capacity(job.visited_count(), max_pages)
     if capacity is not None and capacity <= 0:
         if available:
             record_cap_truncated(job)

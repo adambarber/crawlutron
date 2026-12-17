@@ -659,6 +659,10 @@ graph LR
     service_job_frontier --> focus
     service_job_frontier --> models_crawl_request
     service_job_frontier --> storage_job_store
+    service_job_known --> admission_admission
+    service_job_known --> admission_admission_scope
+    service_job_known --> storage_job_store
+    service_job_known --> normalized_url
     service_job_lease_keeper --> service_job_lifecycle
     service_job_lease_keeper --> storage_safe_db
     service_job_lease_keeper --> task_scope
@@ -686,6 +690,7 @@ graph LR
     service_job_runner --> service_effects
     service_job_runner --> service_job_batch
     service_job_runner --> service_job_frontier
+    service_job_runner --> service_job_known
     service_job_runner --> service_job_lease_keeper
     service_job_runner --> service_job_lifecycle
     service_job_runner --> service_job_liveness

@@ -1,7 +1,4 @@
-"""Red-first probes for #548: main built the whole occupied set per batch twice -- unconditionally in
-``_pop_frontier`` and again in ``_absorb_batch``; both are killed by seeding ``known`` once in ``run_job``
-and threading it through the loop.
-"""
+"""#548/#2342: each batch gets one bounded known view from state plus store matches."""
 
 from __future__ import annotations
 
@@ -95,55 +92,78 @@ class _SpyExecuteCrawl:
         }
 
 
-def _loop_store(state: CrawlJobState) -> MagicMock:
-    """A stateful mock store that reflects runner mutations across reloads."""
-    current = state
+class _LoopStoreDouble:
+    """Stateful mock store behaviour, kept out of the builder for the length gate."""
 
-    async def aload(job_id: str):
-        return current
+    def __init__(self, state: CrawlJobState) -> None:
+        self.current = state
 
-    async def areload_state(job_id: str, *, frontier_limit: int | None = None):
-        # This double models a whole-queue read: it accepts the runner's window hint
-        # and answers with the full queue, so its state is never a head window.
+    async def aload(self, job_id: str) -> CrawlJobState:
+        return self.current
+
+    async def areload_state(self, job_id: str, *, frontier_limit: int | None = None):
         return replace(
-            current,
-            frontier=list(current.frontier),
-            in_flight=list(current.in_flight),
-            results=list(current.results),
-            visited=OrderedUrlSet(current.visited),
-            transient_retries=dict(current.transient_retries),
-            stats=dict(current.stats),
+            self.current,
+            frontier=list(self.current.frontier),
+            in_flight=list(self.current.in_flight),
+            results=list(self.current.results),
+            visited=OrderedUrlSet(self.current.visited),
+            transient_retries=dict(self.current.transient_retries),
+            stats=dict(self.current.stats),
         )
 
-    async def asave(job: CrawlJobState):
-        nonlocal current
-        current = job
+    async def aclaim_state(self, job_id: str) -> CrawlJobState:
+        return self.current
+
+    async def aknown_among(self, job_id: str, urls) -> set[str]:
+        wanted = set(urls)
+        found = {entry.url.raw for entry in self.current.frontier if entry.url.raw in wanted}
+        found.update(url.raw for url in self.current.visited if url.raw in wanted)
+        return found
+
+    async def aoccupied_count(self, job_id: str, extra_urls) -> int:
+        occupied = {entry.url.raw for entry in self.current.frontier}
+        occupied.update(entry.url.raw for entry in self.current.in_flight)
+        occupied.update(url.raw for url in self.current.visited)
+        occupied.update(extra_urls)
+        return len(occupied)
+
+    async def asave(self, job: CrawlJobState) -> bool:
+        self.current = job
         return True
 
-    async def aset_status(job_id, new, *, expected, **kwargs):
-        nonlocal current
-        current.status = new
+    async def aset_status(self, job_id, new, *, expected, **kwargs) -> bool:
+        self.current.status = new
         if kwargs.get("claimed_by") is not None and kwargs.get("claim_now") is not None:
-            current.claimed_by = kwargs["claimed_by"]
-            current.claimed_at = kwargs["claim_now"]
+            self.current.claimed_by = kwargs["claimed_by"]
+            self.current.claimed_at = kwargs["claim_now"]
         if kwargs.get("clear_claim"):
-            current.claimed_by = None
-            current.claimed_at = None
+            self.current.claimed_by = None
+            self.current.claimed_at = None
         return True
 
-    async def aclaim_running(job_id, claimed_by, *, now, claim_seconds=300.0):
-        nonlocal current
-        current.claimed_by = claimed_by
-        current.claimed_at = now
-        current.status = JobStatus.RUNNING
+    async def aclaim_running(self, job_id, claimed_by, *, now, claim_seconds=300.0) -> bool:
+        self.current.claimed_by = claimed_by
+        self.current.claimed_at = now
+        self.current.status = JobStatus.RUNNING
         return True
 
+
+def _loop_store(state: CrawlJobState) -> MagicMock:
+    """A stateful mock store that reflects runner mutations across reloads."""
+    double = _LoopStoreDouble(state)
     store = MagicMock(spec=JobStore)
-    store.aload = AsyncMock(side_effect=aload)
-    store.areload_state = AsyncMock(side_effect=areload_state)
-    store.asave = AsyncMock(side_effect=asave)
-    store.aset_status = AsyncMock(side_effect=aset_status)
-    store.aclaim_running = AsyncMock(side_effect=aclaim_running)
+    for name in (
+        "aload",
+        "areload_state",
+        "aclaim_state",
+        "aknown_among",
+        "aoccupied_count",
+        "asave",
+        "aset_status",
+        "aclaim_running",
+    ):
+        setattr(store, name, AsyncMock(side_effect=getattr(double, name)))
     store.arenew_job_claim = AsyncMock(return_value=True)
     store.ais_job_claim_fresh = AsyncMock(return_value=True)
     store.aretire_orphan_running = AsyncMock(return_value=True)
@@ -151,10 +171,8 @@ def _loop_store(state: CrawlJobState) -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_known_is_threaded_not_rebuilt_per_batch(tmp_path, monkeypatch):
-    """#548: admitted_page_identities is called ONCE (seeded before the loop)
-    and the loop threads its own known set. Main rebuilt it per batch (RED).
-    """
+async def test_known_view_is_built_once_per_batch_not_per_page(tmp_path, monkeypatch):
+    """#548/#2342: one bounded known view per batch, carrying the occupied count."""
     frontier_pages = 24
     state = _make_state(frontier_pages=frontier_pages)
 
@@ -167,14 +185,15 @@ async def test_known_is_threaded_not_rebuilt_per_batch(tmp_path, monkeypatch):
     executor = _SpyExecuteCrawl(*batch_results)
     job_runner.install_execute_crawl(executor)
 
-    admitted_calls: list[int] = []
-    original_admitted = job_runner.admitted_page_identities
+    known_calls: list[int] = []
+    original_known = job_runner.known_for_candidates
 
-    def counting_admitted(job, *, host_policy):
-        admitted_calls.append(1)
-        return original_admitted(job, host_policy=host_policy)
+    async def counting_known(*args, **kwargs):
+        known = await original_known(*args, **kwargs)
+        known_calls.append(known.occupied_count())
+        return known
 
-    monkeypatch.setattr(job_runner, "admitted_page_identities", counting_admitted)
+    monkeypatch.setattr(job_runner, "known_for_candidates", counting_known)
 
     try:
         await job_runner.run_job(
@@ -188,11 +207,11 @@ async def test_known_is_threaded_not_rebuilt_per_batch(tmp_path, monkeypatch):
 
     # The loop must actually have run to completion: three batches crawled.
     assert executor.call_count == 3, f"loop ran {executor.call_count} batches, expected 3"
-    assert len(state.visited) == frontier_pages
-    print(f"admitted_page_identities calls: {len(admitted_calls)}")
-    assert len(admitted_calls) <= 1, (
-        f"admitted_page_identities called {len(admitted_calls)} times "
-        f"(expected 1 seeded before the loop; main rebuilds it per batch)"
+    assert known_calls and all(count == frontier_pages for count in known_calls), (
+        f"occupied count drifted across batches: {known_calls}"
+    )
+    assert len(known_calls) == executor.call_count, (
+        f"known view built {len(known_calls)} times for {executor.call_count} batches"
     )
 
 

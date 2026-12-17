@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from crawlutron.admission.policy import PolicyLike, PolicyTier, read_policy
@@ -106,7 +107,66 @@ __all__ = [
 ]
 
 
-class JobStore(JobReap, JobLease):
+class _JobStoreQueries:
+    """The store's read and bounded-query seams, kept out of the class budget."""
+
+    _conn: sqlite3.Connection
+    _lock: threading.RLock
+    _accumulators: JobAccumulators
+    _host_policy: HostPolicy
+    tier: PolicyTier
+    _read_row: Callable[..., CrawlJobState | None]
+
+    def _read_collections(
+        self, row: sqlite3.Row, *, with_accumulators: bool, frontier_limit: int | None = None
+    ) -> CrawlJobState:
+        """Collections read under the lock; both loaders share this atomic hold."""
+        with self._lock:
+            visited = self._accumulators.read_visited(row["job_id"]) if with_accumulators else []
+            results = self._accumulators.read_results(row["job_id"]) if with_accumulators else []
+            counts = None if with_accumulators else self._accumulators.collection_counts(row["job_id"])
+            frontier, frontier_total = self._accumulators.read_frontier(row["job_id"], limit=frontier_limit)
+        job = row_to_state(
+            row,
+            visited=visited,
+            results=results,
+            frontier=frontier,
+            host_policy=self._host_policy,
+            tier=self.tier,
+        )
+        if frontier_total is not None:
+            job.frontier_windowed = True
+            job.frontier_total = frontier_total
+            # Captured once: the passes of one batch grow the list, and a
+            # per-pass recount would pin the bounded depth at this count.
+            job.frontier_offset = max(0, frontier_total - len(frontier))
+        if counts is not None:
+            job.collections_delta = True
+            job.visited_total = counts[0]
+        self._accumulators.remember_loaded_frontier(job)
+        return job
+
+    def _after_terminal(self, job_id: str) -> None:
+        self._accumulators._forget(job_id)
+
+    def _known_among(self, job_id: str, urls: Iterable[str]) -> set[str]:
+        with self._lock:
+            return self._accumulators.known_among(job_id, urls)
+
+    def _occupied_count(self, job_id: str, extra_urls: Iterable[str]) -> int:
+        with self._lock:
+            return self._accumulators.occupied_count(job_id, extra_urls)
+
+    def _claim_state(self, job_id: str) -> CrawlJobState | None:
+        """The claim's state-only read: row, counters and counts, no history."""
+        return self._read_row(job_id, with_accumulators=False, frontier_limit=0)
+
+    aknown_among = atwin(_known_among)
+    aoccupied_count = atwin(_occupied_count)
+    aclaim_state = atwin(_claim_state)
+
+
+class JobStore(_JobStoreQueries, JobReap, JobLease):
     def __init__(
         self,
         db_path: str | Path,
@@ -135,31 +195,6 @@ class JobStore(JobReap, JobLease):
         self._row_to_job_factory: Callable[..., CrawlJobState] | None = row_to_job
         self._container = container or _DEFAULT_CONTAINER
         self._accumulators = JobAccumulators(self._conn, host_policy=self._host_policy)
-
-    def _read_collections(
-        self, row: sqlite3.Row, *, with_accumulators: bool, frontier_limit: int | None = None
-    ) -> CrawlJobState:
-        """Collections read under the lock; both loaders share this atomic hold."""
-        with self._lock:
-            visited = self._accumulators.read_visited(row["job_id"]) if with_accumulators else []
-            results = self._accumulators.read_results(row["job_id"]) if with_accumulators else []
-            frontier, frontier_total = self._accumulators.read_frontier(row["job_id"], limit=frontier_limit)
-        job = row_to_state(
-            row,
-            visited=visited,
-            results=results,
-            frontier=frontier,
-            host_policy=self._host_policy,
-            tier=self.tier,
-        )
-        if frontier_total is not None:
-            job.frontier_windowed = True
-            job.frontier_total = frontier_total
-            # Captured once: the passes of one batch grow the list, and a
-            # per-pass recount would pin the bounded depth at this count.
-            job.frontier_offset = max(0, frontier_total - len(frontier))
-        self._accumulators.remember_loaded_frontier(job)
-        return job
 
     def _row_to_job(self, row: sqlite3.Row, *, with_accumulators: bool = True) -> CrawlJobState:
         """One row read through the declared record; the frontier always loads."""
@@ -223,7 +258,6 @@ class JobStore(JobReap, JobLease):
                     return False
                 if admission is not None:
                     admit_row(self._conn, admission, job.owner, job_id=job.job_id)
-                self._accumulators._seed_table_truth(job.job_id)
                 version = connection_data_version(self._conn)
                 job.updated_at = time.time()
                 applied = self._conn.execute(_UPSERT_JOB_ROW_SQL, _job_row_params(job)).rowcount == 1
@@ -236,6 +270,9 @@ class JobStore(JobReap, JobLease):
             # in-memory half of the row write, so a rollback leaves it untouched.
             if applied:
                 job.generation += 1
+                if job.collections_delta:
+                    job.results.clear()
+                    job.visited.clear()
             return applied
 
     def _may_write(self, job: CrawlJobState) -> bool:
@@ -265,19 +302,23 @@ class JobStore(JobReap, JobLease):
         require_owner: bool = False,
         claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
     ) -> bool:
-        return _lease.set_status(
-            self._conn,
-            self._lock,
-            job_id,
-            new,
-            expected=expected,
-            error=error,
-            claimed_by=claimed_by,
-            claim_now=claim_now,
-            claim_seconds=claim_seconds,
-            require_owner=require_owner,
-            clear_claim=clear_claim,
-        )
+        with self._lock:
+            applied = _lease.set_status(
+                self._conn,
+                self._lock,
+                job_id,
+                new,
+                expected=expected,
+                error=error,
+                claimed_by=claimed_by,
+                claim_now=claim_now,
+                claim_seconds=claim_seconds,
+                require_owner=require_owner,
+                clear_claim=clear_claim,
+            )
+            if applied and new in TERMINAL_STATUSES:
+                self._after_terminal(job_id)
+            return applied
 
     def load(self, job_id: str) -> CrawlJobState | None:
         return self._read_row(job_id, with_accumulators=True)

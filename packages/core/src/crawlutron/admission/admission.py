@@ -237,7 +237,9 @@ def _requeue_page_identities(
         identity = entry.url
         if identity in known:
             continue
-        capacity = remaining_page_capacity(len(known), max_pages)
+        counter = getattr(known, "occupied_count", None)
+        occupied = int(counter()) if callable(counter) else len(known)
+        capacity = remaining_page_capacity(occupied, max_pages)
         if capacity is not None and capacity <= 0:
             overcommitted += 1
         accepted.append(FrontierEntry(url=identity, depth=entry.depth, priority=entry.priority))

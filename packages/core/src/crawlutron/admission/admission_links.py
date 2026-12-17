@@ -66,6 +66,12 @@ class AdmissionOutcome:
     known_delta: frozenset[NormalizedUrl] = frozenset()
 
 
+def _known_size(known: set[NormalizedUrl]) -> int:
+    """Occupied count: a bounded known view reports its SQL count, a set its len."""
+    counter = getattr(known, "occupied_count", None)
+    return int(counter()) if callable(counter) else len(known)
+
+
 def _frontier_stop_reason(
     capacity: int | None, max_pages: int, frontier_depth: int
 ) -> tuple[bool, bool, bool]:
@@ -210,7 +216,7 @@ async def _admission_loop[T](
     candidates: Iterator[AdmittedLink],
 ) -> AdmissionOutcome:
     """Consume the candidate stream chunk by chunk; returns the run's outcome."""
-    current_occupied = len(pass_.known) + len(pass_.added)
+    current_occupied = _known_size(pass_.known) + len(pass_.added)
     accepted = 0
     cap_blocked = False
     cap_truncated = False

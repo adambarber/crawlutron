@@ -269,6 +269,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/rest/src/crawlutron_rest/api/identity_router.py": (5, 3),
     # #2218: the keeper for a job's whole life plus the one renewal door it shares.
     "packages/core/src/crawlutron/service/job_lease_keeper.py": (4, 3),
+    # #2342: the bounded occupied-set view and its per-tick store match door.
+    "packages/core/src/crawlutron/service/job_known.py": (2, 2),
     # #552 slice 0: the frontier-to-batch stack moved to job_frontier.py at the file ceiling.
     "packages/core/src/crawlutron/service/job_runner.py": (11, 9),
     # #1224 extraction: absorb_batch is the one public symbol + entry point.

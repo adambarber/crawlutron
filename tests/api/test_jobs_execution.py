@@ -418,21 +418,21 @@ class TestWholeSiteJobExecution:
             canonical("http://example.test/c"),
         }
 
-    async def test_batch_admission_derives_the_occupied_set_once_at_start(
+    async def test_batch_admission_builds_a_bounded_known_view_once_per_batch(
         self, client, job_store, monkeypatch
     ):
-        """#548: the occupied set is derived ONCE at loop start and threaded by
-        value (the reserved delta), not re-derived per batch."""
+        """#548/#2342: each batch gets one bounded known view, not a per-page rebuild."""
         import crawlutron.service.job_runner as job_runner_module
 
         calls: list[int] = []
-        real = job_runner_module.admitted_page_identities
+        real = job_runner_module.known_for_candidates
 
-        def counting(job, *, host_policy):
-            calls.append(len(job.frontier))
-            return real(job, host_policy=host_policy)
+        async def counting(*args, **kwargs):
+            known = await real(*args, **kwargs)
+            calls.append(len(known))
+            return known
 
-        monkeypatch.setattr(job_runner_module, "admitted_page_identities", counting)
+        monkeypatch.setattr(job_runner_module, "known_for_candidates", counting)
         job = await run_scripted_api_job(
             client,
             job_store,
@@ -440,7 +440,8 @@ class TestWholeSiteJobExecution:
             results=[engine_result(GRAPH_ROOT, "rendered", links=[GRAPH_CHILD, "http://example.test/c"])],
         )
         assert_settled(job, visited=[GRAPH_ROOT, GRAPH_CHILD, "http://example.test/c"], crawled=3)
-        assert len(calls) == 1  # once at loop start, then threaded via the known set
+        assert len(calls) == 2, f"expected one known view per batch (2), got {calls}"
+        assert max(calls) <= 2 * job_runner_module.BATCH_SIZE + 4, f"known view grew: {calls}"
 
     async def test_an_intra_batch_duplicate_is_deduped_against_the_first_admission(self, client, job_store):
         """#402: each entry's admission folds back (``known |= known_delta``), so the

@@ -6,6 +6,7 @@ table-trust seam stay in ``job_store_accumulators``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from itertools import islice
 from typing import TYPE_CHECKING
 
@@ -47,11 +48,51 @@ def _table_already_holds(
     accumulators: JobAccumulators, job_id: str, collection: str, items: list, full_digest: str
 ) -> bool:
     """True when the persisted table already holds exactly ``items``, and say so."""
-    if not accumulators._content_full_matches(job_id, collection, full_digest):
+    if not accumulators._content_full_matches(job_id, collection, full_digest, expected_count=len(items)):
         return False
     accumulators._record_content(job_id, collection, len(items), accumulators._digest([]), full_digest)
     _remember_shape(accumulators, job_id, collection, items)
     return True
+
+
+def _foreign_commit(accumulators: JobAccumulators, job_id: str) -> bool:
+    """True when a foreign commit moved the data_version since our last write."""
+    return accumulators._own_version.get(job_id) != accumulators._data_version()
+
+
+def _results_table_consistent(accumulators: JobAccumulators, job_id: str, results: Sequence[object]) -> bool:
+    """Whether the persisted table is an exact prefix of the live history."""
+    table_count = accumulators._table_count(job_id, "results")
+    if table_count == 0:
+        return True
+    if table_count > len(results):
+        return accumulators._table_matches(job_id, "results", results, require_exact=False)
+    return accumulators._table_matches(job_id, "results", results[:table_count], require_exact=True)
+
+
+def _delta_append_results(accumulators: JobAccumulators, job: CrawlJobState) -> None:
+    """Runner delta mode: append only this tick's pages at the table high-water."""
+    if not job.results:
+        return
+    persisted = _max_seq_plus_one(accumulators, job.job_id)
+    with in_txn(accumulators._conn):
+        accumulators._conn.executemany(
+            'INSERT OR IGNORE INTO "crawl_job_results" (job_id, seq, payload) VALUES (?, ?, ?)',
+            ((job.job_id, seq, _json(result)) for seq, result in enumerate(job.results, start=persisted)),
+        )
+
+
+def _delta_append_visited(accumulators: JobAccumulators, job: CrawlJobState) -> None:
+    """Runner delta mode: insert only the newly visited URLs and recount."""
+    if not job.visited:
+        return
+    with in_txn(accumulators._conn):
+        accumulators._conn.executemany(
+            'INSERT OR IGNORE INTO "crawl_job_visited" (job_id, url) VALUES (?, ?)',
+            ((job.job_id, url.raw) for url in job.visited),
+        )
+        job.visited_total = accumulators._table_count(job.job_id, "visited")
+    job.visited_mark = job.visited_total
 
 
 def _max_seq_plus_one(accumulators: JobAccumulators, job_id: str) -> int:
@@ -66,10 +107,13 @@ def _max_seq_plus_one(accumulators: JobAccumulators, job_id: str) -> int:
 def append_results(accumulators: JobAccumulators, job: CrawlJobState) -> None:
     """Insert only pages this batch added, keyed off the table's high-water mark."""
     job_id = job.job_id
+    if job.collections_delta:
+        _delta_append_results(accumulators, job)
+        return
     results = job.results
     if _unchanged_since_save(accumulators, job_id, "results", results):
         return
-    table = accumulators._table_rows.get("results", []) if accumulators._table_rows_job == job_id else []
+    foreign = _foreign_commit(accumulators, job_id)
     persisted = _max_seq_plus_one(accumulators, job_id)
     tail = results[persisted:]
     tail_digest = accumulators._digest(tail)
@@ -80,26 +124,22 @@ def append_results(accumulators: JobAccumulators, job: CrawlJobState) -> None:
             # No-op: the tail is already persisted. Keep the stored full digest.
             _remember_shape(accumulators, job_id, "results", results)
             return
+        if foreign and not _results_table_consistent(accumulators, job_id, results):
+            with in_txn(accumulators._conn):
+                accumulators._conn.execute('DELETE FROM "crawl_job_results" WHERE job_id = ?', (job_id,))
+            persisted = 0
     else:
         # Ambiguous: tail empty -- no-op and same-length replacement look
         # identical to mark + tail; whole-collection digest tie-breaks.
         full_digest = accumulators._digest(results)
         if _table_already_holds(accumulators, job_id, "results", results, full_digest):
             return
-        # Same-length replacement or shrink: fall through to resync below.
-    if table:
-        if len(table) > len(results):
-            # Peer appended rows: an unchanged save no-ops only when our
-            # history is an exact prefix of the table, so peer rows survive.
-            if accumulators._digest(results) == accumulators._digest(table[: len(results)]):
+        if foreign and accumulators._table_count(job_id, "results") > len(results):
+            # Peer appended rows: an unchanged save no-ops only when our history
+            # is an exact prefix of the table, so peer rows survive.
+            if accumulators._table_matches(job_id, "results", results, require_exact=False):
                 _remember_shape(accumulators, job_id, "results", results)
                 return
-        elif accumulators._digest(results[: len(table)]) != accumulators._digest(table):
-            # Table head differs from live head (out-of-band change): resync whole.
-            with in_txn(accumulators._conn):
-                accumulators._conn.execute('DELETE FROM "crawl_job_results" WHERE job_id = ?', (job_id,))
-            table = []
-            persisted = 0
     if persisted >= len(results):
         # Shrank or same-length replacement: resync so the table matches exactly.
         with in_txn(accumulators._conn):
@@ -117,6 +157,9 @@ def append_results(accumulators: JobAccumulators, job: CrawlJobState) -> None:
 def append_visited(accumulators: JobAccumulators, job: CrawlJobState) -> None:
     """Insert only the visited tail not yet sent, keyed off the visited_mark."""
     job_id = job.job_id
+    if job.collections_delta:
+        _delta_append_visited(accumulators, job)
+        return
     if _unchanged_since_save(accumulators, job_id, "visited", list(job.visited)):
         return
     mark = job.visited_mark

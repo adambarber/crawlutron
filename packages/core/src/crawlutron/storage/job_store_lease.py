@@ -155,7 +155,13 @@ class JobLease:
                AND (claimed_by IS NULL OR claim_stamp(claimed_at) < ?)
         """
         params = (new.value, now, error, job_id, JobStatus.RUNNING.value, stale_before)
-        return _execute(self._conn, self._lock, statement, params).rowcount == 1
+        applied = _execute(self._conn, self._lock, statement, params).rowcount == 1
+        if applied and new in TERMINAL_STATUSES:
+            self._after_terminal(job_id)
+        return applied
+
+    def _after_terminal(self, job_id: str) -> None:
+        """Hook for stores that cache per-job state; default is no cache."""
 
 
 def _status_with_claim(

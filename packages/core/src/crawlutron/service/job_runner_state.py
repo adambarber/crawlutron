@@ -21,7 +21,7 @@ async def load_and_claim(
     claim_seconds: float,
     shutdown_event: asyncio.Event,
 ) -> CrawlJobState | None:
-    job = await job_store.aload(job_id)
+    job = await job_store.aclaim_state(job_id)
     if job is None:
         return None
     restore = JobStatus.PAUSED if preclaimed else JobStatus.PENDING

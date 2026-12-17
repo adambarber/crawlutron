@@ -5,13 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import replace
 from typing import Final, cast
 
 from crawlutron.admission.admission import (
     JobAdmissionContext,
     admit_job_links,
-    admitted_page_identities,
     fetch_job_sitemap_candidates,
 )
 from crawlutron.config.settings import CrawlerSettings
@@ -28,6 +26,7 @@ from crawlutron.service.job_frontier import (
     job_engine_payload,
     pop_frontier,
 )
+from crawlutron.service.job_known import known_for_candidates
 from crawlutron.service.job_lease_keeper import LeaseKeeper, renew_claim
 from crawlutron.service.job_lifecycle import (
     cancel_all_tasks,
@@ -120,10 +119,11 @@ process_state.register(__name__, reset_execute_crawl, _has)
 
 
 async def _seed_job_sitemaps(
-    job: CrawlJobState, context: JobAdmissionContext, container: EffectContainer
+    job: CrawlJobState, context: JobAdmissionContext, container: EffectContainer, job_store: JobStore
 ) -> None:
     candidates = await fetch_job_sitemap_candidates(job.root_url, context, container)
-    outcome = await admit_job_links(job, candidates, source_depth=-1, context=context)
+    known = await known_for_candidates(job_store, job, candidates, context)
+    outcome = await admit_job_links(job, candidates, source_depth=-1, context=context, known=known)
     job.stats["total_discovered"] = job.stats.get("total_discovered", 0) + outcome.accepted
 
 
@@ -162,7 +162,6 @@ async def _run_batch(
     job: CrawlJobState,
     batch: Sequence[FrontierEntry],
     context: JobAdmissionContext,
-    known: set[NormalizedUrl],
     *,
     settings: CrawlerSettings,
     shutdown_event: asyncio.Event,
@@ -190,8 +189,10 @@ async def _run_batch(
     reloaded = await job_store.areload_state(job_id, frontier_limit=BATCH_SIZE)
     if reloaded is None or reloaded.claimed_by != token:
         return None
-    job = replace(reloaded, results=job.results, visited=job.visited, visited_mark=job.visited_mark)
+    job = reloaded
     resolved = _resolved_items(cast("Sequence[EngineCrawlResult]", claim.items), job.host_policy)
+    candidates = [link for item in resolved.values() for link in item.discovered_links]
+    known = await known_for_candidates(job_store, job, candidates, context)
     timed_out = claim.outcome is EffectOutcome.TIMED_OUT
     if job.status in {JobStatus.PAUSED, JobStatus.CANCELLED}:
         if job.in_flight:
@@ -217,7 +218,6 @@ async def _run_claimed_loop(
     container: EffectContainer,
     priority: Callable[[FrontierEntry], float] | None = None,
 ) -> None:
-    known = admitted_page_identities(job, host_policy=context.host_policy)
     while True:
         if await renew_claim(job_store, job_id, token) is False:
             return
@@ -226,7 +226,7 @@ async def _run_claimed_loop(
         state = await job_store.areload_state(job_id, frontier_limit=frontier_limit)
         if state is None:
             return
-        job = replace(state, results=job.results, visited=job.visited, visited_mark=job.visited_mark)
+        job = state
         if await should_stop(job, job_id, job_store, shutdown_event, claim_token=token):
             return
         # A caller-supplied ranker reorders the pop; None drains FIFO unchanged.
@@ -241,7 +241,6 @@ async def _run_claimed_loop(
             job,
             batch,
             context,
-            known,
             settings=settings,
             shutdown_event=shutdown_event,
             container=container,
@@ -274,10 +273,9 @@ async def _run_job_body(
         reloaded = await job_store.areload_state(job_id)
         if reloaded is None or reloaded.claimed_by != token:
             return
-        # The reload carries no accumulators, so keep this pass's: the reload is
-        # authoritative for the row (what the fence judges), never for the history.
-        job = replace(reloaded, results=job.results, visited=job.visited, visited_mark=job.visited_mark)
-        await _seed_job_sitemaps(job, context, container)
+        # The reload carries only counters and pending deltas; the tables are the history.
+        job = reloaded
+        await _seed_job_sitemaps(job, context, container, job_store)
         if not await job_store.asave(job):
             # A refusal from a fresh snapshot means the caller deleted the row
             # between the reload and this write.
