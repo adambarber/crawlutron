@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import pathlib
 import subprocess
+from types import ModuleType
 
 import pytest
 
@@ -25,9 +28,30 @@ INCIDENT_RECOVERY_SECONDS = 756
 #: #2123: the earliest member publish was 21:38:36Z, the job's first attempt never
 #: earlier than 21:45:30Z (29 sleeps before 21:50:20Z), so 22:02:56Z - 21:45:30Z.
 INCIDENT_FIRST_ATTEMPT_SECONDS = 1046
-#: pip-runtime reserve inside the job timeout — UNMEASURED: 300s over the 75 pip
-#: invocations the failure path makes (~4s each), excluding venv setup and imports.
-_PIP_RUNTIME_RESERVE_SECONDS = 300
+#: Headroom inside the job timeout for runner setup and command overhead beyond the
+#: bounded sleeps and every per-call deadline the failure path declares.
+_JOB_OVERHEAD_RESERVE_SECONDS = 300
+
+
+def _bounded_run_call_sites(module: ModuleType) -> list[ast.Call]:
+    """Every ``_run`` call in install_graph that is not a sleep, as AST call nodes."""
+    tree = ast.parse(inspect.getsource(module))
+    nodes = [candidate for candidate in ast.walk(tree) if isinstance(candidate, ast.Call)]
+    bounded: list[ast.Call] = []
+    for node in nodes:
+        if not (isinstance(node.func, ast.Name) and node.func.id == "_run"):
+            continue
+        command = node.args[0] if node.args else None
+        is_sleep = (
+            isinstance(command, ast.List)
+            and bool(command.elts)
+            and isinstance(command.elts[0], ast.Constant)
+            and command.elts[0].value == "sleep"
+        )
+        if not is_sleep:
+            bounded.append(node)
+    assert bounded, "install_graph declares no bounded _run call site"
+    return bounded
 
 
 def _install_graph_workflows() -> tuple[str, ...]:
@@ -199,17 +223,118 @@ class TestInstallGraph:
         assert not probe_dir.exists()
 
     @pytest.mark.parametrize("workflow", _install_graph_workflows())
-    def test_the_job_timeout_exceeds_the_script_sleep_budget(self, workflow: str) -> None:
-        """Both twins must outlast the declared sleeps plus an UNMEASURED pip-runtime reserve.
+    def test_the_job_timeout_covers_every_bounded_call_and_sleep(self, workflow: str) -> None:
+        """The worst failure path's bounded calls, sleeps and reserve fit the job timeout.
 
-        Mutant killed: DEP_WAIT_SLEEP_SECONDS raised past either job's timeout reds the comparison.
+        Mutant killed: dropping the per-attempt bound or moving any count, sleep or timeout past
+        the declared job timeout reds here, and dropping timeout= at any bounded call site reds.
         """
         module = load_script("install_graph")
         timeout_minutes = _install_graph_timeout(workflow_document(WORKFLOWS / workflow), workflow)
         sleeps = (module.INSTALL_ATTEMPTS - 1) * module.ATTEMPT_SLEEP_SECONDS * 2 + (
             module.DEP_WAIT_PROBES - 1
         ) * module.DEP_WAIT_SLEEP_SECONDS
-        assert sleeps + _PIP_RUNTIME_RESERVE_SECONDS < timeout_minutes * 60
+        bounded_calls = (
+            module.INSTALL_ATTEMPTS * 2 + module.DEP_WAIT_PROBES + 2 + len(member_import_names(REPO_ROOT))
+        )
+        assert module.INSTALL_CALL_TIMEOUT_SECONDS > 0
+        worst_case = sleeps + bounded_calls * module.INSTALL_CALL_TIMEOUT_SECONDS
+        assert worst_case + _JOB_OVERHEAD_RESERVE_SECONDS < timeout_minutes * 60
+        call_sites = _bounded_run_call_sites(module)
+        assert len(call_sites) == 5
+        for call in call_sites:
+            kwarg = next((keyword for keyword in call.keywords if keyword.arg == "timeout"), None)
+            assert kwarg is not None, f"install_graph.py:{call.lineno} bounded _run call omits timeout="
+            assert isinstance(kwarg.value, ast.Name) and kwarg.value.id == "INSTALL_CALL_TIMEOUT_SECONDS", (
+                f"install_graph.py:{call.lineno} bounded _run call must pass the declared timeout constant"
+            )
+
+    def test_the_install_attempt_passes_the_declared_timeout_to_the_door(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each install attempt hands its deadline to the shared door; dropping it reds here.
+
+        Mutant killed: an install call reverting to the unbounded door instead of passing its bound.
+        """
+        module = load_script("install_graph")
+        fake = FakeRun(returncode=1, stderr=NOT_FOUND)
+        monkeypatch.setattr(module, "_run", fake)
+
+        result = module._install_attempt(["pip", "install", "crawlutron==0.6.2"], "crawlutron", "0.6.2")
+
+        assert result.returncode == 1
+        assert fake.timeouts == [module.INSTALL_CALL_TIMEOUT_SECONDS]
+
+    def test_a_stalled_install_is_reported_naming_the_spec_and_the_window_continues(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """One stalled attempt names the spec and spends the next attempt inside the window.
+
+        Mutant killed: ending the window on the first timeout or reporting it without the spec.
+        """
+        module = load_script("install_graph")
+        installs = 0
+        timeouts: list[object] = []
+
+        def fake_subprocess_run(command, **kwargs):
+            nonlocal installs
+            deadline = kwargs.get("timeout")
+            if command[0] == "sleep":
+                return subprocess.CompletedProcess(command, 0, "", "")
+            timeouts.append(deadline)
+            installs += 1
+            if installs == 1:
+                raise subprocess.TimeoutExpired(
+                    command, deadline if isinstance(deadline, (int, float)) else 0.0
+                )
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+        monkeypatch.setattr(module, "INSTALL_ATTEMPTS", 3)
+
+        module._install_with_retry("/probe/bin/pip", "crawlutron", "0.6.2")
+
+        err = capsys.readouterr().err
+        assert installs == 2
+        assert "crawlutron==0.6.2" in err
+        assert "timed out" in err
+        assert timeouts == [module.INSTALL_CALL_TIMEOUT_SECONDS] * 2
+
+    def test_a_window_that_only_times_out_reports_a_timeout_not_broken_or_propagation(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """An exhausted all-timeout window names the spec and timeout class, never a missing spec.
+
+        Mutant killed: the timeout result falling into the broken-artifact message or the wait.
+        """
+        module = load_script("install_graph")
+        commands: list[list[str]] = []
+
+        def fake_subprocess_run(command, **kwargs):
+            commands.append(list(command))
+            if command[0] == "sleep":
+                return subprocess.CompletedProcess(command, 0, "", "")
+            deadline = kwargs.get("timeout")
+            raise subprocess.TimeoutExpired(command, deadline if isinstance(deadline, (int, float)) else 0.0)
+
+        monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+        monkeypatch.setattr(module, "INSTALL_ATTEMPTS", 2)
+
+        with pytest.raises(SystemExit) as exit_code:
+            module._install_with_retry("/probe/bin/pip", "crawlutron", "0.6.2")
+
+        assert exit_code.value.code == 3
+        err = capsys.readouterr().err
+        error_lines = [line for line in err.splitlines() if line.startswith("::error::")]
+        assert len(error_lines) == 1
+        expected_prefix = (
+            f"::error::crawlutron==0.6.2 install timed out after 2 attempts of "
+            f"{module.INSTALL_CALL_TIMEOUT_SECONDS}s each"
+        )
+        assert error_lines[0].startswith(expected_prefix)
+        assert "missing-distribution report" not in err
+        assert not any(command[:2] == ["/probe/bin/pip", "download"] for command in commands)
+        assert len([command for command in commands if "install" in command]) == 2
 
 
 class TestImportMembersDerivation:
@@ -322,7 +447,7 @@ class TestImportMembersDerivation:
         failing = roster[1]
         seen: list[str] = []
 
-        def selective_run(command, *, capture=True, check=False, env=None, input=None):
+        def selective_run(command, *, capture=True, check=False, env=None, input=None, timeout=None):
             name = command[2].removeprefix("import ")
             seen.append(name)
             code = 4 if name == failing else 0

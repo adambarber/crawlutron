@@ -17,7 +17,7 @@ def sequenced_run(*results: subprocess.CompletedProcess[str]):
     next_index = [0]
     commands: list[list[str]] = []
 
-    def run(command, *, capture=True, check=False, env=None, input=None):
+    def run(command, *, capture=True, check=False, env=None, input=None, timeout=None):
         commands.append(list(command))
         if command[0] == "sleep":
             return result_of(0)

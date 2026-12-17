@@ -1,5 +1,5 @@
 {
-  "count": 917,
+  "count": 915,
   "clones": {
     "packages/core/src/crawlutron/console.py | tests/invariants/_mask_corpus.py | 4d482c54451ea391": 1,
     "packages/core/src/crawlutron/search/endpoint.py | tests/search/test_search_quota_admission.py | ebf6bd30753c9f0c": 1,
@@ -416,8 +416,6 @@
     "tests/orchestration/test_watch_store.py | tests/orchestration/test_watch_store.py | 7e0c83981eeff9d8": 1,
     "tests/packaging_bites/test_script_target_gate.py | tests/release_bites/conftest.py | 428f8dfab602e90a": 1,
     "tests/packaging_bites/test_script_target_gate.py | tests/release_bites/conftest.py | 7302619932ea94b4": 1,
-    "tests/release/_fake_run.py | tests/release/test_image_multiarch.py | 0bd5553ebb48c793": 1,
-    "tests/release/_fake_run.py | tests/release/test_image_multiarch.py | 1c5015ccbffc32a2": 1,
     "tests/release/test_attestation_bundle.py | tests/release/test_release_artifacts.py | 8a24c464f5a7cffd": 1,
     "tests/release/test_build_assert_behavior.py | tests/release/test_build_assert_behavior.py | 027421c877f224df": 1,
     "tests/release/test_build_assert_behavior.py | tests/release/test_build_assert_behavior.py | 37ebaaa8a284dc72": 1,

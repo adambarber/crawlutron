@@ -52,9 +52,9 @@ jobs:
     needs: [released]
     if: ${{ needs.released.outputs.selected != '[]' }}
     runs-on: ubuntu-24.04
-    # Same budget as the release twin: the sleeps declared in
-    # scripts/release/install_graph.py plus an unmeasured reserve, pinned by that twin's row.
-    timeout-minutes: 30
+    # Same budget as the release twin: the bounded calls and sleeps declared in
+    # scripts/release/install_graph.py plus its reserve, pinned by that twin's row.
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:

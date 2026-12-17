@@ -12,10 +12,12 @@ import pytest
 from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
 from scripts.release import image_smoke
 from tests._walk_primitives import read_file_text
+from tests.release._fake_run import FakeRun
 from tests.release._script_loader import load_script
 
 PLATFORMS = ("linux/amd64", "linux/arm64")
 _VERSION = "0.5.2"
+_MISSING = object()
 
 
 class _Docker:
@@ -32,17 +34,11 @@ class _Docker:
         self.silent_render = silent_render
         self.version = _VERSION
         self.commands: list[list[str]] = []
+        self.timeouts: list[object] = []
 
-    def __call__(
-        self,
-        command: list[str],
-        *,
-        capture: bool = True,
-        check: bool = False,
-        env: dict[str, str] | None = None,
-        input: str | None = None,
-    ) -> subprocess.CompletedProcess[str]:
+    def __call__(self, command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         self.commands.append(list(command))
+        self.timeouts.append(kwargs.get("timeout", _MISSING))
         if command[:3] == ["docker", "buildx", "imagetools"]:
             return self._index(command)
         if command[1] in self.fail:
@@ -109,6 +105,26 @@ def _arrange(
 def test_the_declared_platform_inventory_is_pinned() -> None:
     """Both architectures are the declared inventory, so a dropped one reds here."""
     assert load_script("image").PLATFORMS == ("linux/amd64", "linux/arm64")
+
+
+def test_docker_build_push_and_exec_pass_none_to_the_door_explicitly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Long docker operations opt out of the default deadline by naming timeout=None.
+
+    Mutant killed: omitting timeout on a long docker call, which would inherit the short default.
+    """
+    docker = _Docker()
+    image, _ = _arrange(monkeypatch, tmp_path, docker)
+
+    assert image.main() == 0
+
+    long_calls = [
+        timeout
+        for command, timeout in zip(docker.commands, docker.timeouts, strict=True)
+        if command[1:3] in (["buildx", "build"], ["manifest", "push"]) or command[1] in ("push", "exec")
+    ]
+    assert long_calls and all(timeout is None for timeout in long_calls)
 
 
 def test_every_declared_platform_is_built_and_smoked_against_the_host(
@@ -427,3 +443,22 @@ class TestManifestPlatforms:
             manifest._arch_reference("ghcr.io/owner/crawlutron:0.5.2", "linux/arm64")
             == "ghcr.io/owner/crawlutron:0.5.2-arm64"
         )
+
+
+def test_sbom_generation_uses_the_shared_door_with_an_explicit_long_call_exemption(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """syft runs through _run with timeout=None instead of a second unbounded subprocess door.
+
+    Mutant killed: syft reverting to bare subprocess.run or inheriting the default deadline.
+    """
+    image = load_script("image")
+    monkeypatch.setattr(image.shutil, "which", lambda name: "/usr/bin/syft" if name == "syft" else None)
+    fake = FakeRun()
+    monkeypatch.setattr(image, "_run", fake)
+    path = tmp_path / "sbom.json"
+
+    image._generate_sbom("img", path)
+
+    assert fake.commands == [["/usr/bin/syft", "img", "-o", f"cyclonedx-json={path}"]]
+    assert fake.timeouts == [None]

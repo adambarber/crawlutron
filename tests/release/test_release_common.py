@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 
 import pytest
 
@@ -45,6 +46,57 @@ def test_failed_gh_upload_exits_four(
 
     assert refusal.value.code == 4
     assert "SBOM upload failed: denied" in capsys.readouterr().err
+
+
+def test_run_forwards_the_deadline_and_turns_a_stall_into_a_named_timeout_verdict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missed deadline is a non-zero result naming the command and deadline, not an exception.
+
+    Mutant killed: dropping timeout from subprocess.run, or letting TimeoutExpired escape.
+    """
+    common = load_script("_common")
+    seen: list[object] = []
+
+    def stalled(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        deadline = kwargs.get("timeout")
+        seen.append(deadline)
+        raise subprocess.TimeoutExpired(command, deadline if isinstance(deadline, (int, float)) else 0.0)
+
+    monkeypatch.setattr(common.subprocess, "run", stalled)
+
+    result = common._run(["pip", "install", "crawlutron==0.7.0"], timeout=30)
+
+    assert seen == [30]
+    assert result.returncode == common.TIMEOUT_RETURN_CODE
+    assert common.timed_out(result)
+    assert "pip install crawlutron==0.7.0" in result.stderr
+    assert "30s" in result.stderr
+
+
+def test_run_defaults_to_a_bounded_deadline_and_explicit_none_stays_unbounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The default call carries the declared bound; long docker calls may pass None explicitly.
+
+    Mutant killed: reverting the signature default to None, or refusing an explicit None.
+    """
+    common = load_script("_common")
+    seen: list[object] = []
+
+    def fast(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(common.subprocess, "run", fast)
+
+    default_result = common._run(["gh", "release", "view"])
+    long_result = common._run(["docker", "build", "."], timeout=None)
+
+    assert common.DEFAULT_RUN_TIMEOUT_SECONDS > 0
+    assert seen == [common.DEFAULT_RUN_TIMEOUT_SECONDS, None]
+    assert not common.timed_out(default_result)
+    assert not common.timed_out(long_result)
 
 
 def test_twine_pin_derives_from_manifest_and_matches_installed() -> None:

@@ -92,6 +92,7 @@ def _exec_python_probe(name: str, probe: str) -> tuple[int, str, str]:
             probe,
         ],
         capture=True,
+        timeout=None,
     )
     return result.returncode, result.stdout, result.stderr
 
@@ -164,7 +165,7 @@ def _check_browser_render(name: str) -> None:
     crashed launch and a successful render both finish non-zero-free otherwise.
     """
     probe = _stage_render_probe(name)
-    result = _run(["docker", "exec", name, "/app/.venv/bin/python", probe], capture=True)
+    result = _run(["docker", "exec", name, "/app/.venv/bin/python", probe], capture=True, timeout=None)
     if result.returncode != 0 or _RENDER_MARKER not in result.stdout:
         print(
             f"Smoke failed: the bundled browser did not render a page: {result.stderr}",

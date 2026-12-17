@@ -120,6 +120,7 @@ class TestPropagationWait:
         err = capsys.readouterr().err
         assert "crawlutron-mcp-sdk>=0.7.0" in err
         assert "propagation" in err
+        assert "timed out" not in err
         probes = [command for command in commands if command[:2] == ["pip", "download"]]
         assert len(probes) == module.DEP_WAIT_PROBES
 
@@ -257,7 +258,9 @@ class TestPropagationWait:
                 scratch.mkdir()
                 return str(scratch)
 
-        def fake_run(command: list[str], capture: bool = True) -> subprocess.CompletedProcess[str]:
+        def fake_run(
+            command: list[str], capture: bool = True, timeout: float | None = None
+        ) -> subprocess.CompletedProcess[str]:
             if command[:2] == ["pip", "download"]:
                 seen.append(pathlib.Path(command[command.index("-d") + 1]))
             return result_of(0)

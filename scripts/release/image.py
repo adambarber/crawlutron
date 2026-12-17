@@ -10,7 +10,6 @@ import json
 import os
 import pathlib
 import shutil
-import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 
@@ -151,6 +150,7 @@ def _build_image(image: str, platform: str) -> None:
             ".",
         ],
         capture=True,
+        timeout=None,
     )
     if build_result.returncode != 0:
         print(f"Docker build failed for {platform}: {build_result.stderr}", file=sys.stderr)
@@ -169,11 +169,10 @@ def _generate_sbom(image: str, path: pathlib.Path) -> None:
     if syft is None:
         print("syft is not installed; the workflow installs it before this script runs", file=sys.stderr)
         sys.exit(3)
-    result = subprocess.run(
+    result = _run(
         [syft, image, "-o", f"cyclonedx-json={path}"],
-        capture_output=True,
-        text=True,
-        check=False,
+        capture=True,
+        timeout=None,
     )
     if result.returncode != 0:
         print(f"SBOM generation failed: {result.stderr}", file=sys.stderr)
@@ -188,7 +187,7 @@ def _sbom_path(platform: str) -> pathlib.Path:
 
 def _push_image(image: str) -> None:
     """Push one per-platform image; a refusal aborts before any index exists."""
-    push_result = _run(["docker", "push", image], capture=True)
+    push_result = _run(["docker", "push", image], capture=True, timeout=None)
     if push_result.returncode != 0:
         print(f"Docker push failed: {push_result.stderr}", file=sys.stderr)
         sys.exit(4)
@@ -208,7 +207,7 @@ def _publish_manifest(reference: str, sources: Sequence[str]) -> None:
     if create.returncode != 0:
         print(f"Manifest create failed for {reference}: {create.stderr}", file=sys.stderr)
         sys.exit(4)
-    push = _run(["docker", "manifest", "push", "--purge", reference], capture=True)
+    push = _run(["docker", "manifest", "push", "--purge", reference], capture=True, timeout=None)
     if push.returncode != 0:
         print(f"Manifest push failed for {reference}: {push.stderr}", file=sys.stderr)
         sys.exit(4)

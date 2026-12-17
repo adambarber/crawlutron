@@ -13,13 +13,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from scripts.release._common import _require_env, _run
+from scripts.release._common import _require_env, _run, timed_out
 from utils.paths import REPO_ROOT, member_import_names
 
 #: One install window: this many attempts, sleeping between them.
-INSTALL_ATTEMPTS = 30
+INSTALL_ATTEMPTS = 15
 #: Seconds between install attempts inside one window.
-ATTEMPT_SLEEP_SECONDS = 10
+ATTEMPT_SLEEP_SECONDS = 20
+#: Seconds any install-graph command may run before ``_run`` returns a timeout verdict.
+INSTALL_CALL_TIMEOUT_SECONDS = 30
 #: How many times the wait re-probes a missing spec after a full window fails.
 #: The band row in tests/release/test_install_graph.py recomputes recovery from these.
 DEP_WAIT_PROBES = 14
@@ -43,6 +45,7 @@ def _create_venv(probe_dir: Path) -> tuple[str, str]:
     venv_result = _run(
         [sys.executable, "-m", "venv", str(probe_dir)],
         capture=True,
+        timeout=INSTALL_CALL_TIMEOUT_SECONDS,
     )
     if venv_result.returncode != 0:
         print(f"Venv creation failed: {venv_result.stderr}", file=sys.stderr)
@@ -70,15 +73,26 @@ def _one_line(text: str) -> str:
     return " | ".join(line.strip() for line in text.strip().splitlines() if line.strip())
 
 
+def _install_attempt(install: list[str], name: str, version: str) -> subprocess.CompletedProcess[str]:
+    """One bounded install attempt; a timeout names the spec and lets the window continue."""
+    result = _run(install, capture=True, timeout=INSTALL_CALL_TIMEOUT_SECONDS)
+    if timed_out(result):
+        print(
+            f"::warning::install of {name}=={version} timed out; retrying: {_one_line(result.stderr)}",
+            file=sys.stderr,
+        )
+    return result
+
+
 def _install_window(pip: str, name: str, version: str) -> subprocess.CompletedProcess[str]:
     """Run one install window; every attempt retries, the last one returns its report."""
     install = [pip, "install", "--quiet", "--no-cache-dir", f"{name}=={version}"]
-    result = _run(install, capture=True)
+    result = _install_attempt(install, name, version)
     for _ in range(INSTALL_ATTEMPTS - 1):
         if result.returncode == 0:
             return result
         _run(["sleep", str(ATTEMPT_SLEEP_SECONDS)], capture=True)
-        result = _run(install, capture=True)
+        result = _install_attempt(install, name, version)
     return result
 
 
@@ -105,6 +119,7 @@ def _probe_until_offered(pip: str, specs: tuple[str, ...], downloads: Path) -> t
         probe = _run(
             [pip, "download", "--no-deps", "--no-cache-dir", "-d", str(downloads), *specs],
             capture=True,
+            timeout=INSTALL_CALL_TIMEOUT_SECONDS,
         )
         if probe.returncode == 0:
             print(
@@ -131,10 +146,21 @@ def _fail_propagating(name: str, version: str, specs: tuple[str, ...]) -> None:
     sys.exit(3)
 
 
+def _fail_timed_out(name: str, version: str, result: subprocess.CompletedProcess[str]) -> None:
+    print(
+        f"::error::{name}=={version} install timed out after {INSTALL_ATTEMPTS} attempts "
+        f"of {INSTALL_CALL_TIMEOUT_SECONDS}s each; not a propagation delay: {_one_line(result.stderr)}",
+        file=sys.stderr,
+    )
+    sys.exit(3)
+
+
 def _install_with_retry(pip: str, name: str, version: str) -> None:
     result = _install_window(pip, name, version)
     if result.returncode == 0:
         return
+    if timed_out(result):
+        _fail_timed_out(name, version, result)
 
     specs = _pip_requirement_specs(result.stderr)
     if not specs:
@@ -158,6 +184,8 @@ def _install_with_retry(pip: str, name: str, version: str) -> None:
     final = _install_window(pip, name, version)
     if final.returncode == 0:
         return
+    if timed_out(final):
+        _fail_timed_out(name, version, final)
     still_missing = _pip_requirement_specs(final.stderr)
     if still_missing:
         _fail_propagating(name, version, still_missing)
@@ -170,7 +198,7 @@ def _install_with_retry(pip: str, name: str, version: str) -> None:
 
 
 def _pip_check(pip: str) -> None:
-    pip_check = _run([pip, "check"], capture=True)
+    pip_check = _run([pip, "check"], capture=True, timeout=INSTALL_CALL_TIMEOUT_SECONDS)
     if pip_check.returncode != 0:
         print(f"pip check failed: {_one_line(pip_check.stderr)}", file=sys.stderr)
         sys.exit(4)
@@ -182,6 +210,7 @@ def _import_members(python: str, base: Path = REPO_ROOT) -> None:
         import_result = _run(
             [python, "-c", f"import {pkg}"],
             capture=True,
+            timeout=INSTALL_CALL_TIMEOUT_SECONDS,
         )
         if import_result.returncode != 0:
             print(f"Import failed for {pkg}: {import_result.stderr}", file=sys.stderr)

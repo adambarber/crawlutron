@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -14,6 +15,13 @@ from scripts.git_files import run_git
 from utils.paths import REPO_ROOT
 
 UV = "uv"
+
+#: Default per-call deadline in seconds; long operations pass None or a longer bound explicitly.
+DEFAULT_RUN_TIMEOUT_SECONDS = 600
+#: Return code ``_run`` reports when a command exceeds its deadline.
+TIMEOUT_RETURN_CODE = 124
+#: Prefix ``_run`` puts on the stderr it synthesizes for a missed deadline.
+TIMEOUT_STDERR_PREFIX = "timed out after "
 
 #: The published image name every release surface names; one literal, one owner.
 IMAGE_NAME = "crawlutron"
@@ -38,17 +46,32 @@ def _run(
     env: dict[str, str] | None = None,
     input: str | None = None,
     cwd: Path | None = None,
+    timeout: float | None = DEFAULT_RUN_TIMEOUT_SECONDS,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command in the repo root, or in ``cwd`` when a caller replays a scratch copy."""
-    return subprocess.run(
-        cmd,
-        cwd=str(cwd or REPO_ROOT),
-        capture_output=capture,
-        text=True,
-        check=check,
-        env=env,
-        input=input,
-    )
+    """Run a command in the repo root or ``cwd``; a missed ``timeout`` is a named verdict."""
+    try:
+        return subprocess.run(
+            cmd,
+            cwd=str(cwd or REPO_ROOT),
+            capture_output=capture,
+            text=True,
+            check=check,
+            env=env,
+            input=input,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            cmd,
+            TIMEOUT_RETURN_CODE,
+            "",
+            f"{TIMEOUT_STDERR_PREFIX}{timeout}s: {shlex.join(cmd)}",
+        )
+
+
+def timed_out(result: subprocess.CompletedProcess[str]) -> bool:
+    """Whether ``_run`` synthesized this non-zero result from a missed deadline."""
+    return result.returncode == TIMEOUT_RETURN_CODE and result.stderr.startswith(TIMEOUT_STDERR_PREFIX)
 
 
 def _require_env(var: str) -> str:
