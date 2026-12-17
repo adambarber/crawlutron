@@ -17,6 +17,7 @@ from crawlutron.admission.occupied import OccupiedSet, occupied_size
 from crawlutron.admission.policy import PolicyLike, PolicyTier, discovery_flags, read_policy
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
+from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyRule
 from crawlutron.service.effects import EffectContainer
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, job_max_pages
 from crawlutron.transport.fetch_helpers import fetch_sitemap_urls
@@ -134,6 +135,7 @@ def normalize_sitemap_candidates(
     found: Iterable[tuple[NormalizedUrl, str | None]],
     *,
     scope: NormalizedUrl | None,
+    decisions: PolicyDecisionLog | None = None,
 ) -> list[tuple[NormalizedUrl, str | None]]:
     """Dedupe and scope-filter already-admitted sitemap candidates.
 
@@ -146,6 +148,8 @@ def normalize_sitemap_candidates(
         if loc in seen:
             continue
         if not scope_allows(scope, loc):
+            if decisions is not None:
+                decisions.record(loc.raw, PolicyRule.SCOPE)
             continue
         seen.add(loc)
         candidates.append((loc, lastmod))
@@ -189,6 +193,7 @@ async def admit_job_links(
     source_depth: int,
     context: JobAdmissionContext,
     known: set[NormalizedUrl] | OccupiedSet | None = None,
+    decisions: PolicyDecisionLog | None = None,
 ) -> AdmissionOutcome:
     """Admit ``links`` for ``job``; pass ``known`` to thread the occupied set by
     value -- ``None`` derives it from job state (the first admission)."""
@@ -214,6 +219,7 @@ async def admit_job_links(
         robots_timeout_seconds=context.timeout_seconds,
         # A windowed load carries the queue's head; the ceiling bounds the queue.
         frontier_extra=job.frontier_extra(),
+        decisions=decisions,
     )
     if outcome.cap_blocked:
         record_cap_truncated(job)

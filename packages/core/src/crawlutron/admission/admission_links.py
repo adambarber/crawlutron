@@ -18,9 +18,10 @@ from crawlutron.admission.admission_scope import (
     link_values,
 )
 from crawlutron.admission.occupied import OccupiedSet, occupied_size
+from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyRule
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.normalized_url import NormalizedUrl, admit_with_reason
 from safe_url.scope_match import scope_allows
 
 _logger = logging.getLogger(__name__)
@@ -122,6 +123,8 @@ class _AdmissionPass[T]:
     # Queue rows the ``frontier`` list does not carry: non-zero only when the
     # caller loaded a head window, so the ceiling bounds the real queue.
     frontier_extra: int = 0
+    # The crawl's decision accumulator; None when the caller records nothing.
+    decisions: PolicyDecisionLog | None = None
 
 
 def _collect_chunk(candidates: Iterator[AdmittedLink], chunk_limit: int) -> list[AdmittedLink]:
@@ -176,6 +179,8 @@ async def _admit_chunk[T](
             continue
         if not allowed:
             robots_blocked += 1
+            if pass_.decisions is not None:
+                pass_.decisions.robots_disallowed(candidate.normalized_url.raw)
             continue
         # ``added`` can grow inside the loop; two aliases within one chunk are caught here too.
         if candidate.normalized_url in known or candidate.normalized_url in added:
@@ -267,6 +272,7 @@ async def admit_discovered_links[T](
     robots_timeout_seconds: float,
     robots_deadline_slack_seconds: float = ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS,
     frontier_extra: int = 0,
+    decisions: PolicyDecisionLog | None = None,
 ) -> AdmissionOutcome:
     """Admit ``links`` against occupied set ``known``; returns the DELTA callers union into their own set."""
     if source_depth >= max_depth:
@@ -285,6 +291,7 @@ async def admit_discovered_links[T](
         robots_timeout_seconds=robots_timeout_seconds,
         robots_deadline_slack_seconds=robots_deadline_slack_seconds,
         frontier_extra=frontier_extra,
+        decisions=decisions,
     )
     candidates = iter(
         _candidate_stream(
@@ -329,9 +336,11 @@ def _candidate_stream[T](
         if values is None:
             continue
         normalized_raw, original = values
-        normalized = admit_or_none(normalized_raw, policy=host_policy)
+        normalized, reason = admit_with_reason(normalized_raw, policy=host_policy)
         if normalized is None:
             pass_.invalid_skipped += 1
+            if pass_.decisions is not None:
+                pass_.decisions.denial(normalized_raw, classification=reason)
             continue
         # No stream-level known check here: _admit_chunk is the single dedupe
         # site, so a pre-known duplicate is counted, never silently dropped.
@@ -340,6 +349,8 @@ def _candidate_stream[T](
         if not want_document_bodies and normalized.is_document_url:
             continue
         if not scope_allows(scope, normalized):
+            if pass_.decisions is not None:
+                pass_.decisions.record(normalized.raw, PolicyRule.SCOPE)
             continue
         yield AdmittedLink(
             original_url=original,

@@ -4,6 +4,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from crawlutron.models.policy_manifest import PolicyManifest
+
 
 class JobStatusResponse(BaseModel):
     """Status of a crawl job."""
@@ -50,3 +52,10 @@ class JobStatusResponse(BaseModel):
         "cap, while cap_overcommitted marks already-admitted in-flight work preserved beyond that cap.",
     )
     error: str | None = None
+    policy_manifest: Annotated[
+        PolicyManifest | None,
+        Field(
+            description="Bounded rule-level policy decisions accumulated by the job; "
+            "null on legacy rows and jobs that made none."
+        ),
+    ] = None

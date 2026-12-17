@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -105,10 +104,12 @@ async def test_timed_out_batch_marks_only_the_unresolved_url(job_store, monkeypa
     observed_bounds = []
 
     async def _timed_out(container, op, url, timeout, job_store, job_id, token):
+        from crawlutron.service.effects import CrawlClaimResult
+
         nonlocal calls
         calls += 1
         observed_bounds.append(timeout)
-        return SimpleNamespace(
+        return CrawlClaimResult(
             outcome=EffectOutcome.TIMED_OUT,
             items=(engine_result(fast_url, "rendered"),),
             still_owned=True,

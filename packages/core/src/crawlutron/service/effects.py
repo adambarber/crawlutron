@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, TypeVar, cast
 
+from crawlutron.models.policy_manifest import PolicyManifest
 from crawlutron.service.errors import DomainError
 from crawlutron.service.job_lease_keeper import renew_claim
 from crawlutron.storage.coordination_store import store_executor
@@ -53,6 +54,7 @@ class CrawlClaimResult:
     outcome: EffectOutcome
     items: tuple[object, ...]
     still_owned: bool
+    policy_manifest: PolicyManifest | None = None
 
 
 @dataclass(frozen=True)
@@ -282,7 +284,20 @@ async def run_crawl_with_claim(
     still_owned = await renew_claim(job_store, job_id, token) is not False
     first = cast("dict[str, object]", collected.items[0]) if collected.items else {}
     items = cast("list[object]", first.get("results", [])) if isinstance(first, dict) else []
-    return CrawlClaimResult(outcome=collected.outcome, items=tuple(items), still_owned=still_owned)
+    raw_manifest = first.get("policy_manifest") if isinstance(first, dict) else None
+    manifest = (
+        raw_manifest
+        if isinstance(raw_manifest, PolicyManifest)
+        else PolicyManifest.model_validate(raw_manifest)
+        if isinstance(raw_manifest, dict)
+        else None
+    )
+    return CrawlClaimResult(
+        outcome=collected.outcome,
+        items=tuple(items),
+        still_owned=still_owned,
+        policy_manifest=manifest,
+    )
 
 
 async def container_effect[EffectT](

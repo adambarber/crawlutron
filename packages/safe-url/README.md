@@ -44,7 +44,7 @@ admit_with_reason("ftp://x.test/", policy=policy)  # (None, 'unsupported_scheme'
 
 ## Refusals
 
-A refusal is a `ValueError` carrying one of ten literals, enumerated by
+A refusal is a `ValueError` carrying one of eleven literals, enumerated by
 `refusal_literals()`. Any other `ValueError` out of this package is a defect, not a
 refusal — match the literal.
 
@@ -56,7 +56,8 @@ refusal — match the literal.
 | `ipvfuture_refused` | The bracketed host is IPvFuture (`[v1.…]`), which has no address class. |
 | `userinfo_refused` | The URL carries `user:pass@`. Credentials live origin-scoped in policy, never in a URL. |
 | `invalid_port` | The destination is not an integer in 1–65535. |
-| `port_denied` | The destination is in the deny set (shell, mail, SMB, database, cache, admin defaults) or outside an exclusive allow list. |
+| `port_denied` | The destination is in the deny set (shell, mail, SMB, database, cache, admin defaults) or an operator deny list. |
+| `port_not_allowed` | The destination is outside an exclusive port allow list. |
 | `host_denied` | The host matches a deny pattern. |
 | `host_not_allowed` | The host matches no allow pattern. |
 | `private_network_target` | The host is loopback, private, link-local, or otherwise non-public, and the hatch is off. |

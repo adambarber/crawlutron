@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import NotRequired, TypedDict
 
 from crawlutron.models.crawl_result import CrawlResult, EngineCrawlResult
+from crawlutron.models.policy_manifest import PolicyManifest
 
 AnyResult = EngineCrawlResult | CrawlResult
 """Either result record, for the code that genuinely handles both.
@@ -32,6 +33,7 @@ class ProducerEnvelope(TypedDict):
     results: Sequence[EngineCrawlResult]
     webhook_url: NotRequired[str]
     delivery_failures: NotRequired[list[int]]
+    policy_manifest: NotRequired[PolicyManifest]
 
 
 class RenderEnvelope(TypedDict):
@@ -44,6 +46,7 @@ class RenderEnvelope(TypedDict):
     submitted_count: int
     policy_schema_version: str
     results: Sequence[CrawlResult]
+    policy_manifest: NotRequired[PolicyManifest]
 
 
 __all__ = [

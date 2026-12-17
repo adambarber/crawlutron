@@ -48,6 +48,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #314/F2 connection_data_version is the one PRAGMA read chokepoint outside
     # configure_store_connection; #2379's shared close door moved to _ConnLifecycle (11, 9).
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
+    # #734: the crawl pipeline's robots admission helpers, split off request_pipeline at the ceiling.
+    "packages/core/src/crawlutron/orchestration/crawl_robots.py": (2, 2),
     # robots_pattern_to_regex is public (#190); RobotsMatcher stays public as its return type;
     # #2005 raises to (14, 5) so purge_robots_cache homes here, not an engine alias.
     "packages/core/src/crawlutron/transport/robots.py": (14, 5),
@@ -366,9 +368,9 @@ DECLARED_SURFACE_RATCHET = {
     # #668: the shared process-meter skeleton the two throttles compose (the
     # jscpd logic gate's extraction, replacing two hand-copied ledger triples).
     "packages/core/src/crawlutron/service/settings_access.py": (2, 1),
-    # #1791: undispatched_result is the one row for a job admission never dispatched,
-    # shared by the recursive frontier and the sync batch so neither invents a verdict.
-    "packages/core/src/crawlutron/orchestration/admission_stall.py": (7, 5),
+    # #1791: undispatched_result is the one row for a job admission never dispatched;
+    # #734 shares spill_admission_stalled so neither path invents a verdict or a decision.
+    "packages/core/src/crawlutron/orchestration/admission_stall.py": (8, 6),
     "packages/core/src/crawlutron/orchestration/recursive.py": (7, 5),
     # The recursive crawl's data model split off at the 500-line ceiling; both
     # declared types are doors, and CrawlState carries the one entry-point method.

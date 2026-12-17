@@ -136,6 +136,9 @@ _ADD_COLUMN_SQL: dict[str, list[tuple[str, str, str]]] = {
     "0010_crawl_jobs_add_frontier_priority": [
         ("crawl_job_frontier", "priority", "priority REAL NOT NULL DEFAULT 0"),
     ],
+    "0011_crawl_jobs_add_policy_manifest": [
+        ("crawl_jobs", "policy_manifest", "policy_manifest TEXT"),
+    ],
     "0002_caller_keys_add_previous": [
         ("caller_keys", "previous_hash", "previous_hash TEXT"),
         ("caller_keys", "previous_rotated_at", "previous_rotated_at REAL"),

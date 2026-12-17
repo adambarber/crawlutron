@@ -66,6 +66,18 @@ def test_admit_or_none_boundary_matrix(candidate, policy, expect_admitted):
         assert result is None
 
 
+def test_resolve_with_reason_normalizes_a_urllib_parser_error_to_invalid_url():
+    """urljoin's foreign ValueError text never escapes as the manifest classification."""
+    from safe_url.normalized_url import refusal_literals
+
+    anchor = _admitted(INSIDE, policy=UNRESTRICTED)
+    resolved, reason = anchor.resolve_with_reason("http://[::1")
+    assert resolved is None
+    assert reason == "invalid_url"
+    assert reason in refusal_literals()
+    assert "Invalid IPv6" not in reason
+
+
 def test_resolve_defaults_to_the_anchor_policy():
     """resolve without a policy argument admits under this URL's own policy."""
     anchor = _admitted(INSIDE, policy=STRICT)

@@ -32,6 +32,22 @@ def _linked_engine() -> ScriptedExecute:
     return ScriptedExecute(scripts=scripts)
 
 
+def _spy_admit(real_admit, known_sizes):
+    async def spying_admit(job_state, links, *, source_depth, context, known=None, decisions=None):
+        if known is not None:
+            known_sizes.append(len(known))
+        return await real_admit(
+            job_state,
+            links,
+            source_depth=source_depth,
+            context=context,
+            known=known,
+            decisions=decisions,
+        )
+
+    return spying_admit
+
+
 async def test_live_runner_record_never_retains_page_history(job_store, monkeypatch):
     """RED on the retained full lists: every save sees cumulative results/visited."""
     pages = _pages()
@@ -54,12 +70,7 @@ async def test_live_runner_record_never_retains_page_history(job_store, monkeypa
     known_sizes: list[int] = []
     real_admit = job_batch.admit_job_links
 
-    async def spying_admit(job_state, links, *, source_depth, context, known=None):
-        if known is not None:
-            known_sizes.append(len(known))
-        return await real_admit(job_state, links, source_depth=source_depth, context=context, known=known)
-
-    monkeypatch.setattr(job_batch, "admit_job_links", spying_admit)
+    monkeypatch.setattr(job_batch, "admit_job_links", _spy_admit(real_admit, known_sizes))
     job_runner.reset_job_runner()
     job_runner.install_execute_crawl(_linked_engine())
     try:

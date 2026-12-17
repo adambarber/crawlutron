@@ -262,6 +262,36 @@ def test_a_non_list_frontier_reads_as_empty():
     assert (entries, dropped) == ([], [])
 
 
+# --------------------------------------------------------------------------- policy manifest
+
+
+@pytest.mark.parametrize(
+    ("corrupt", "warning"),
+    [
+        ("{not json", "job_store_column_corrupt"),
+        ("[1, 2]", "persisted_policy_manifest_corrupt"),
+        ('{"decisions": "bad"}', "persisted_policy_manifest_corrupt"),
+        ('{"decision_count": "bad"}', "persisted_policy_manifest_corrupt"),
+    ],
+    ids=["invalid-json", "non-object", "bad-decisions", "bad-decision-count"],
+)
+def test_a_corrupt_policy_manifest_column_reads_as_absent(tmp_path, caplog, corrupt, warning):
+    store, job = _store_and_job(tmp_path)
+    try:
+        loaded, warnings = _load_corrupt(store, job.job_id, caplog, "policy_manifest", corrupt)
+
+        assert loaded.policy_manifest is None
+        assert warnings == [warning]
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            status = store.status_row(job.job_id)
+        assert status is not None
+        assert status["policy_manifest"] is None
+        assert _warnings(caplog) == [warning]
+    finally:
+        store.close()
+
+
 # --------------------------------------------------------------------------- distinguish
 
 

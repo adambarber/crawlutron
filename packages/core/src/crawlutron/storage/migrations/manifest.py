@@ -74,6 +74,7 @@ CRAWL_JOBS_SCHEMA = TableSchema(
         ColumnSchema("claimed_by", "TEXT", False, None),
         ColumnSchema("claimed_at", "REAL", False, None),
         ColumnSchema("generation", "INTEGER", True, "0"),
+        ColumnSchema("policy_manifest", "TEXT", False, None),
     ),
     indexes=(
         # Listing leg: ORDER BY created_at DESC, job_id DESC walks this index
@@ -345,6 +346,7 @@ MIGRATION_SEQUENCES = {
         "0008_crawl_jobs_add_generation",
         "0009_crawl_jobs_add_indexes",
         "0010_crawl_jobs_add_frontier_priority",
+        "0011_crawl_jobs_add_policy_manifest",
     ),
     StoreSchema.RESULTS: ("0001_results_initial", "0002_results_add_owner"),
     StoreSchema.COORDINATION_COUNTERS: ("0001_coordination_counters_initial",),

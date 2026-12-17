@@ -13,6 +13,7 @@ from typing import TypedDict
 
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.json_value import JsonValue
+from crawlutron.models.policy_manifest import PolicyManifest
 from crawlutron.safety.json_safe import DepthRefused, ParseRefused, parse_stored_json
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
@@ -29,6 +30,7 @@ from .job_store_state import (
     CrawlJobRow,
     CrawlJobState,
     _normalized_stats,
+    _read_policy_manifest,
 )
 
 _logger = logging.getLogger(__name__)
@@ -58,6 +60,24 @@ def _stored_json[Stored](text: str, *, column: str, default: Stored) -> Stored:
     if isinstance(payload, type(default)):
         return payload
     return default
+
+
+def _stored_policy_manifest(text: str | None) -> dict[str, JsonValue] | None:
+    """A stored manifest document: corrupt or non-object text reads as absent, logged."""
+    if text is None:
+        return None
+    try:
+        payload = parse_stored_json(text)
+    except (ParseRefused, ValueError) as error:
+        _logger.warning(
+            "job_store_column_corrupt",
+            extra={"column": "policy_manifest", "reason": _refusal_reason(error)},
+        )
+        return None
+    if not isinstance(payload, dict):
+        _logger.warning("persisted_policy_manifest_corrupt")
+        return None
+    return payload
 
 
 def row_to_state(
@@ -105,6 +125,9 @@ def row_to_state(
             "claimed_by": row["claimed_by"] if "claimed_by" in row.keys() else None,
             "claimed_at": row["claimed_at"] if "claimed_at" in row.keys() else None,
             "generation": row["generation"] if "generation" in row.keys() else 0,
+            "policy_manifest": _stored_policy_manifest(row["policy_manifest"])
+            if "policy_manifest" in row.keys()
+            else None,
         },
         host_policy=host_policy,
         tier=tier,
@@ -201,6 +224,7 @@ def _merge_live_collections(
 # two cannot drift; counts are index probes in the statement, not per-row reads.
 JOB_STATUS_PROJECTION = """
     SELECT job_id, root_url, status, created_at, updated_at, stats, error, owner,
+           policy_manifest,
            COALESCE(kind, 'whole_site') AS kind,
            (SELECT count(*) FROM crawl_job_frontier f WHERE f.job_id = crawl_jobs.job_id) AS frontier_size,
            (SELECT count(*) FROM crawl_job_visited v WHERE v.job_id = crawl_jobs.job_id) AS visited_size,
@@ -244,6 +268,7 @@ class JobStatusView(TypedDict):
     cap_truncated: bool
     stats: dict[str, int]
     error: str | None
+    policy_manifest: PolicyManifest | None
 
 
 def status_row(row: sqlite3.Row) -> JobStatusView:
@@ -269,6 +294,7 @@ def status_row(row: sqlite3.Row) -> JobStatusView:
         if row["stats"]
         else {},
         "error": row["error"],
+        "policy_manifest": _read_policy_manifest(_stored_policy_manifest(row["policy_manifest"])),
     }
 
 

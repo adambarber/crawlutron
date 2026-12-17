@@ -116,12 +116,13 @@ async def fail_remaining_frontier(run: CrawlRun, frontier: deque[tuple[int, Craw
     """
     while frontier:
         _depth, job = frontier[0]
-        await _spill_admission_stalled(run, job, reason=None)
+        await spill_admission_stalled(run, job, reason=None)
         frontier.popleft()
 
 
-async def _spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: IdleReason | None) -> None:
+async def spill_admission_stalled(run: CrawlRun, job: CrawlTask, *, reason: IdleReason | None) -> None:
     """One never-dispatched job's result row: the stalled verdict plus who refused it."""
+    run.decisions.admission_stalled(job.normalized_url.raw)
     await spill_result(
         run.spill,
         run.request_id,
@@ -196,6 +197,7 @@ __all__ = [
     "NO_PROGRESS_STALL_SECONDS",
     "crawl_batches",
     "fail_remaining_frontier",
+    "spill_admission_stalled",
     "spill_result",
     "undispatched_result",
 ]

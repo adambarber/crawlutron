@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from crawlutron.admission.admission_scope import gather_deadline_bounded
+from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.admission.payload_helpers import checked_payload_urls
 from crawlutron.admission.render_options import resolve_render_options
 from crawlutron.config.settings import CrawlerSettings
@@ -18,6 +18,7 @@ from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_job import CrawlJob
 from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION
 from crawlutron.models.crawl_result import CrawlResult
+from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.models.render_request import RenderRequest
 from crawlutron.models.result_factory import terminal_crawl_result
 from crawlutron.models.taxonomy import Classification
@@ -72,21 +73,21 @@ async def _robots_allow_set(
     options: RenderOptions,
     settings: CrawlerSettings,
     host_policy: HostPolicy,
-) -> list[tuple[bool, RobotsRules]]:
-    """One robots-admission pass over the render batch: True where the origin
-    allows the target (or robots are not honored), and the loaded policy, so a
-    refusal is not reported as a forbidding policy.
+) -> list[tuple[bool, RobotsRules, bool]]:
+    """One robots-admission pass over the render batch: allowed flag, loaded
+    policy, and the degraded deadline flag ``gather_robots_decisions`` reports.
     """
     if not options.respect_robots:
-        return [(True, _ALLOWED_POLICY)] * len(urls)
+        return [(True, _ALLOWED_POLICY, False)] * len(urls)
     # An unresolved origin fails closed as refused: the law is never to continue
     # past an unresolved denial, and refused names that posture to the caller.
     _DENYING = RobotsRules([(False, "/")], [], None, RobotsSource.refused)
     # A chunk deadline is not a policy answer: it is reported unreachable (the
     # origin never answered), never as a denial the origin never made.
     _UNREACHABLE = RobotsRules([(False, "/")], [], None, RobotsSource.unreachable)
+    loaded_by_url: dict[NormalizedUrl, RobotsRules] = {}
 
-    async def one(url: NormalizedUrl) -> tuple[bool, RobotsRules]:
+    async def one(url: NormalizedUrl) -> bool:
         try:
             loaded = await _robots_policy.load_robots_rules(
                 url,
@@ -97,16 +98,20 @@ async def _robots_allow_set(
         except Exception:
             # One origin's robots fetch must not abort the batch: fail that URL
             # closed and let the rest of the admission set complete.
-            return False, _DENYING
-        return (_robots_policy.robots_allows(url, loaded.rules), loaded)
+            loaded_by_url[url] = _DENYING
+            return False
+        loaded_by_url[url] = loaded
+        return _robots_policy.robots_allows(url, loaded.rules)
 
-    values, _ = await gather_deadline_bounded(
+    decisions = await gather_robots_decisions(
         urls,
         one,
-        (False, _UNREACHABLE),
         timeout_seconds=float(options.timeout_seconds),
     )
-    return values
+    return [
+        (allowed, loaded_by_url.get(url, _UNREACHABLE), degraded)
+        for url, (allowed, _delay, degraded) in zip(urls, decisions, strict=True)
+    ]
 
 
 def _failed_render_result(job: CrawlJob, exc: Exception, *, submitted_url: str) -> CrawlResult:
@@ -142,7 +147,8 @@ async def render_request(
 
     robots_allowed = await _robots_allow_set(urls, options, active_settings, host_policy)
     jobs = _admitted_jobs(urls, robots_allowed, options, host_policy)
-    by_index = _terminal_robot_refusals(urls, robots_allowed, started)
+    decisions = PolicyDecisionLog()
+    by_index = _terminal_robot_refusals(urls, robots_allowed, started, decisions)
     worker_errors: dict[int, Exception] = {}
 
     await _run_render_batch(
@@ -156,7 +162,7 @@ async def render_request(
     )
     _fill_missing_results(by_index, worker_errors, urls, started)
 
-    return _render_envelope(by_index, submitted, urls)
+    return _render_envelope(by_index, submitted, urls, decisions)
 
 
 def _admitted_pairs(
@@ -178,7 +184,7 @@ def _admitted_pairs(
 
 def _admitted_jobs(
     urls: list[NormalizedUrl],
-    robots_allowed: list[tuple[bool, RobotsRules]],
+    robots_allowed: list[tuple[bool, RobotsRules, bool]],
     options: RenderOptions,
     host_policy: HostPolicy,
 ) -> list[CrawlJob]:
@@ -192,21 +198,43 @@ def _admitted_jobs(
 
 def _terminal_robot_refusals(
     urls: list[NormalizedUrl],
-    robots_allowed: list[tuple[bool, RobotsRules]],
+    robots_allowed: list[tuple[bool, RobotsRules, bool]],
     started: float,
+    decisions: PolicyDecisionLog,
 ) -> dict[int, CrawlResult]:
-    """Terminal robots_disallowed results for the slots admission skipped."""
+    """Terminal results for the slots robots admission skipped; a deadline
+    artifact is admission_stalled, never a robots denial nobody observed.
+    """
     by_index: dict[int, CrawlResult] = {}
+    elapsed_ms = int((time.monotonic() - started) * 1000)
     for index, url in enumerate(urls):
-        allowed, loaded = robots_allowed[index]
+        allowed, loaded, degraded = robots_allowed[index]
         if allowed:
             continue
+        if degraded:
+            decisions.admission_stalled(url.raw)
+            by_index[index] = terminal_crawl_result(
+                url=url,
+                status="failed",
+                classification=Classification.admission_stalled,
+                attempts=0,
+                elapsed_ms=elapsed_ms,
+                domain=url.origin,
+                error=loaded.source.error_code,
+                metadata={
+                    "retryable": True,
+                    "error_code": Classification.admission_stalled,
+                    "robots": {"allowed": False, "evaluation": loaded.source.value},
+                },
+            )
+            continue
+        decisions.robots_disallowed(url.raw)
         by_index[index] = terminal_crawl_result(
             url=url,
             status="skipped",
             classification=Classification.robots_disallowed,
             attempts=0,
-            elapsed_ms=int((time.monotonic() - started) * 1000),
+            elapsed_ms=elapsed_ms,
             domain=url.origin,
             error=loaded.source.error_code,
             metadata={
@@ -322,6 +350,7 @@ def _render_envelope(
     by_index: dict[int, CrawlResult],
     submitted: list[str],
     urls: list[NormalizedUrl],
+    decisions: PolicyDecisionLog,
 ) -> RenderEnvelope:
     """The wire envelope, every result stamped with its caller's submitted text."""
     ordered_results = [replace(by_index[index], original_url=submitted[index]) for index in range(len(urls))]
@@ -331,6 +360,7 @@ def _render_envelope(
         # Same envelope key as the engine crawl envelope, so one adapter reads
         # both producers; a per-endpoint substitution would be a second source.
         "policy_schema_version": POLICY_SCHEMA_VERSION,
+        "policy_manifest": decisions.manifest(),
         # The worker's own objects, never a serialization: no dict crosses a disk,
         # and the record's key set stays declared once, by the class it is.
         "results": list(ordered_results),

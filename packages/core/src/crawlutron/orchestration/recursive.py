@@ -14,12 +14,13 @@ from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.focus import select_priority_batch
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
+from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.orchestration.admission_stall import (
     AdmissionStallGuard,
     BatchStages,
     crawl_batches,
+    spill_admission_stalled,
     spill_result,
-    undispatched_result,
 )
 from crawlutron.orchestration.recursive_state import CrawlRun, CrawlState
 from crawlutron.orchestration.resource_governor import (
@@ -132,13 +133,7 @@ async def _robots_admitted_batch(
                 attempts=state.transient_requeues,
             ):
                 continue
-            await spill_result(
-                run.spill,
-                run.request_id,
-                job.index,
-                undispatched_result(job),
-                include_html=run.include_html,
-            )
+            await spill_admission_stalled(run, job, reason=None)
             continue
         if run.respect_robots and not allowed:
             await spill_result(
@@ -321,6 +316,7 @@ async def _expand_recursive_result(
         commit_crawl_delay=lambda domain, delay: run.scheduler.set_domain_min_delay(domain, delay),
         host_policy=run.host_policy,
         robots_timeout_seconds=run.robots_timeout_seconds,
+        decisions=run.decisions,
     )
     # The delta is the primary path: unioning it copies nothing whole.
     # The max-depth early return yields an empty delta, a no-op here.
@@ -393,6 +389,7 @@ async def run_recursive_crawl(
     host_policy: HostPolicy,
     robots_timeout_seconds: float = 30.0,
     stall_guard: AdmissionStallGuard | None = None,
+    decisions: PolicyDecisionLog | None = None,
 ) -> None:
     run = CrawlRun(
         scheduler=scheduler,
@@ -416,8 +413,19 @@ async def run_recursive_crawl(
         admission=admission or build_resource_governor(resource_gate),
         host_policy=host_policy,
         robots_timeout_seconds=robots_timeout_seconds,
+        decisions=decisions or PolicyDecisionLog(),
     )
     state = await _start_recursive_state(run, jobs)
+    await _drive_recursive(run, state, stall_guard, shutdown_event, max_pages)
+
+
+async def _drive_recursive(
+    run: CrawlRun,
+    state: CrawlState,
+    stall_guard: AdmissionStallGuard | None,
+    shutdown_event: asyncio.Event,
+    max_pages: int,
+) -> None:
     await crawl_batches(
         run,
         state,

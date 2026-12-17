@@ -12,13 +12,15 @@ from crawlutron.admission.admission import (
     admit_job_links,
     fetch_job_sitemap_candidates,
 )
+from crawlutron.admission.occupied import OccupiedSet
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.crawl_result import EngineCrawlResult
+from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.runtime import process_state
 from crawlutron.service.crawl_executor import execute_crawl as _real_execute_crawl
-from crawlutron.service.effects import EffectContainer, EffectOutcome, run_crawl_with_claim
+from crawlutron.service.effects import CrawlClaimResult, EffectContainer, EffectOutcome, run_crawl_with_claim
 from crawlutron.service.job_batch import absorb_batch
 from crawlutron.service.job_frontier import (
     BATCH_SIZE,
@@ -123,7 +125,13 @@ async def _seed_job_sitemaps(
 ) -> None:
     candidates = await fetch_job_sitemap_candidates(job.root_url, context, container)
     known = await known_for_candidates(job_store, job, candidates, context)
-    outcome = await admit_job_links(job, candidates, source_depth=-1, context=context, known=known)
+    decisions = PolicyDecisionLog.from_manifest(job.policy_manifest)
+    outcome = await admit_job_links(
+        job, candidates, source_depth=-1, context=context, known=known, decisions=decisions
+    )
+    manifest = decisions.manifest()
+    if manifest.decision_count:
+        job.policy_manifest = manifest
     job.stats["total_discovered"] = job.stats.get("total_discovered", 0) + outcome.accepted
 
 
@@ -156,6 +164,25 @@ async def _renew_claim_and_save(job_store: JobStore, job_id: str, token: str, jo
     if await renew_claim(job_store, job_id, token) is False:
         return False
     return await job_store.asave(job)
+
+
+async def _absorb_claim(
+    job: CrawlJobState,
+    batch: Sequence[FrontierEntry],
+    claim: CrawlClaimResult,
+    resolved: dict[NormalizedUrl, EngineCrawlResult],
+    context: JobAdmissionContext,
+    known: set[NormalizedUrl] | OccupiedSet,
+) -> None:
+    await absorb_batch(
+        job,
+        batch,
+        resolved,
+        context,
+        known,
+        timed_out=claim.outcome is EffectOutcome.TIMED_OUT,
+        claim_manifest=claim.policy_manifest,
+    )
 
 
 async def _run_batch(
@@ -193,15 +220,14 @@ async def _run_batch(
     resolved = _resolved_items(cast("Sequence[EngineCrawlResult]", claim.items), job.host_policy)
     candidates = [link for item in resolved.values() for link in item.discovered_links]
     known = await known_for_candidates(job_store, job, candidates, context)
-    timed_out = claim.outcome is EffectOutcome.TIMED_OUT
     if job.status in {JobStatus.PAUSED, JobStatus.CANCELLED}:
         if job.in_flight:
-            await absorb_batch(job, batch, resolved, context, known, timed_out=timed_out)
+            await _absorb_claim(job, batch, claim, resolved, context, known)
             await job_store.asave(job)
         return None
     if not claim.still_owned or job.status is not JobStatus.RUNNING:
         return None
-    await absorb_batch(job, batch, resolved, context, known, timed_out=timed_out)
+    await _absorb_claim(job, batch, claim, resolved, context, known)
     if not await _renew_claim_and_save(job_store, job_id, token, job):
         return None
     return job

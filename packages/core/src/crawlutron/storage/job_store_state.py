@@ -13,9 +13,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypedDict
 
+from pydantic import ValidationError
+
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.admission.policy import stored_policy as _stored_policy
 from crawlutron.models.crawl_policy import CrawlPolicy
+from crawlutron.models.policy_manifest import PolicyManifest
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.storage.safe_db import RowWriteRefused, txn_read
 from safe_url.host_policy import HostPolicy
@@ -120,6 +123,18 @@ class CrawlJobRow(TypedDict):
     claimed_by: str | None
     claimed_at: float | None
     generation: int
+    policy_manifest: dict[str, JsonValue] | None
+
+
+def _read_policy_manifest(value: object) -> PolicyManifest | None:
+    """Validate a persisted manifest; a corrupt column reads as absent, logged."""
+    if value is None:
+        return None
+    try:
+        return PolicyManifest.model_validate(value)
+    except ValidationError:
+        _logger.warning("persisted_policy_manifest_corrupt")
+        return None
 
 
 def _read_claim_fields(data: CrawlJobRow) -> tuple[str | None, float | None]:
@@ -181,6 +196,7 @@ class CrawlJobState:
     updated_at: float = field(default_factory=time.time)
     error: str | None = None
     stats: dict[str, int] = field(default_factory=_default_stats)
+    policy_manifest: PolicyManifest | None = None
     host_policy: HostPolicy = field(default_factory=HostPolicy.unrestricted, repr=False, compare=False)
     # Deployment tier held on the row: a job outlives its request, and a stored
     # policy that omitted a limit must resolve as the operator's, not the default.
@@ -262,6 +278,7 @@ class CrawlJobState:
             updated_at=_finite_float(data.get("updated_at", 0.0), field_name="updated_at", default=0.0),
             error=data.get("error") if isinstance(data.get("error"), str) else None,
             stats=_normalized_stats(data.get("stats", {})),
+            policy_manifest=_read_policy_manifest(data.get("policy_manifest")),
             host_policy=host_policy,
             tier=tier,
         )
@@ -278,8 +295,8 @@ _UPSERT_JOB_ROW_SQL = """
       INSERT INTO crawl_jobs (
           job_id, kind, root_url, policy, status, created_at, updated_at,
           error, stats, in_flight, transient_retries, owner, claimed_by, claimed_at,
-          generation
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          generation, policy_manifest
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(job_id) DO UPDATE SET
     kind=excluded.kind,
     root_url=excluded.root_url,
@@ -289,7 +306,8 @@ ON CONFLICT(job_id) DO UPDATE SET
     stats=excluded.stats,
     in_flight=excluded.in_flight,
     transient_retries=excluded.transient_retries,
-    generation=excluded.generation
+    generation=excluded.generation,
+    policy_manifest=excluded.policy_manifest
 WHERE deleted_at IS NULL AND crawl_jobs.generation + 1 = excluded.generation
 """
 
@@ -324,6 +342,7 @@ def _job_row_params(job: CrawlJobState) -> tuple[object, ...]:
         job.claimed_by,
         job.claimed_at,
         job.generation + 1,
+        _json(job.policy_manifest.model_dump(mode="json")) if job.policy_manifest is not None else None,
     )
 
 

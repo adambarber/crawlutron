@@ -8,11 +8,12 @@ from __future__ import annotations
 
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_result import EngineCrawlResult
+from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.site_map_response import SiteMapPayload
 from crawlutron.service.response_shaping import frontier_link_url
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.normalized_url import NormalizedUrl, admit_or_none, admit_with_reason
 
 
 def build_site_map(crawl_response: ProducerEnvelope, *, host_policy: HostPolicy) -> SiteMapPayload:
@@ -26,6 +27,7 @@ def build_site_map(crawl_response: ProducerEnvelope, *, host_policy: HostPolicy)
     diagnostics: CrawlDiagnostics = result.diagnostics if result is not None else {}
     robots = diagnostics.get("robots")
     discovery = diagnostics.get("discovery")
+    decisions = PolicyDecisionLog()
 
     root = (result.final_url or result.normalized_url) if result is not None else None
     if root is None and result is not None:
@@ -37,10 +39,16 @@ def build_site_map(crawl_response: ProducerEnvelope, *, host_policy: HostPolicy)
         normalizable rather than leak it raw."""
         if not u:
             return None
-        normalized = root.resolve(u) if root is not None else admit_or_none(u, policy=host_policy)
-        return normalized.raw if normalized is not None else None
+        if root is not None:
+            normalized, reason = root.resolve_with_reason(u)
+        else:
+            normalized, reason = admit_with_reason(u, policy=host_policy)
+        if normalized is None:
+            decisions.denial(u, classification=reason)
+            return None
+        return normalized.raw
 
-    links = _discovered_link_roots(result, root=root, host_policy=host_policy)
+    links = _discovered_link_roots(result, root=root, host_policy=host_policy, decisions=decisions)
     sitemaps = [n for u in (robots.get("sitemaps") or []) if (n := _normalize(u))] if robots else []
     sitemap_urls = (
         [n for u in (discovery.get("sitemap_urls") or []) if (n := _normalize(u))] if discovery else []
@@ -60,11 +68,16 @@ def build_site_map(crawl_response: ProducerEnvelope, *, host_policy: HostPolicy)
         "sitemaps": sorted(set(sitemaps + sitemap_urls)),
         "feeds": sorted(set(feeds)),
         "all_urls": all_urls,
+        "policy_manifest": decisions.manifest().model_dump(mode="json"),
     }
 
 
 def _discovered_link_roots(
-    result: EngineCrawlResult | None, *, root: NormalizedUrl | None, host_policy: HostPolicy
+    result: EngineCrawlResult | None,
+    *,
+    root: NormalizedUrl | None,
+    host_policy: HostPolicy,
+    decisions: PolicyDecisionLog,
 ) -> list[str]:
     """The discovered links, resolved against the crawl's own root."""
     links: list[str] = []
@@ -73,6 +86,7 @@ def _discovered_link_roots(
             link,
             policy=host_policy,
             resolve_against=root,
+            decisions=decisions,
         )
         if link_url is not None:
             links.append(link_url.raw)

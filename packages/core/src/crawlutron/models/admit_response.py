@@ -25,6 +25,7 @@ AdmitReason = Literal[
     "host_not_allowed",
     "private_network_target",
     "port_denied",
+    "port_not_allowed",
     "robots_disallowed",
 ]
 

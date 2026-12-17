@@ -8,6 +8,7 @@ graph LR
     admission_admission --> admission_policy
     admission_admission --> config_settings_cache
     admission_admission --> models_crawl_extraction_method
+    admission_admission --> models_policy_manifest
     admission_admission --> service_effects
     admission_admission --> storage_job_store
     admission_admission --> transport_fetch_helpers
@@ -19,6 +20,7 @@ graph LR
     admission_admission --> scope_match
     admission_admission_links --> admission_admission_scope
     admission_admission_links --> admission_occupied
+    admission_admission_links --> models_policy_manifest
     admission_admission_links --> vocabulary_limits
     admission_admission_links --> host_policy
     admission_admission_links --> normalized_url
@@ -265,6 +267,7 @@ graph LR
     models_job_list_request --> pydantic
     models_job_list_response --> models_job_status_response
     models_job_list_response --> pydantic
+    models_job_status_response --> models_policy_manifest
     models_job_status_response --> pydantic
     models_key_create_request --> models_quota_count
     models_key_create_request --> vocabulary_limits
@@ -289,6 +292,8 @@ graph LR
     models_page_trace --> models_strategy_attempt
     models_page_trace --> vocabulary_taxonomy
     models_page_trace --> pydantic
+    models_policy_manifest --> vocabulary_limits
+    models_policy_manifest --> pydantic
     models_policy_suggestions_request --> pydantic
     models_policy_suggestions_response --> models_host_policy_suggestion
     models_policy_suggestions_response --> pydantic
@@ -313,6 +318,7 @@ graph LR
     models_result_factory --> vocabulary_taxonomy
     models_result_factory --> normalized_url
     models_result_record --> models_crawl_result
+    models_result_record --> models_policy_manifest
     models_revoked_key --> pydantic
     models_robots_diagnostics --> models_json_value
     models_rotated_key --> pydantic
@@ -329,6 +335,7 @@ graph LR
     models_service_identity --> models_crawl_policy
     models_service_identity --> vocabulary_identity
     models_single_url_source_request --> pydantic
+    models_site_map_response --> models_policy_manifest
     models_site_map_response --> pydantic
     models_strategy_attempt --> models_crawl_status
     models_strategy_attempt --> models_crawl_strategy
@@ -337,7 +344,9 @@ graph LR
     models_taxonomy --> models_crawl_strategy_name
     models_taxonomy --> vocabulary_taxonomy
     models_trace_response --> models_page_trace
+    models_trace_response --> models_policy_manifest
     models_trace_response --> pydantic
+    models_unified_crawl_response --> models_policy_manifest
     models_unified_crawl_response --> models_unified_crawl_result
     models_unified_crawl_response --> pydantic
     models_unified_crawl_result --> models_classification_evidence
@@ -378,6 +387,12 @@ graph LR
     orchestration_admission_stall --> storage_result_store
     orchestration_admission_stall --> transport_results
     orchestration_admission_stall --> vocabulary_taxonomy
+    orchestration_crawl_robots --> models_crawl_result
+    orchestration_crawl_robots --> models_crawl_task
+    orchestration_crawl_robots --> models_taxonomy
+    orchestration_crawl_robots --> transport_results
+    orchestration_crawl_robots --> transport_robots
+    orchestration_crawl_robots --> normalized_url
     orchestration_engine --> _time
     orchestration_engine --> admission_payload_helpers
     orchestration_engine --> admission_policy
@@ -406,6 +421,7 @@ graph LR
     orchestration_recursive --> focus
     orchestration_recursive --> models_crawl_result
     orchestration_recursive --> models_crawl_task
+    orchestration_recursive --> models_policy_manifest
     orchestration_recursive --> orchestration_admission_stall
     orchestration_recursive --> orchestration_recursive_state
     orchestration_recursive --> orchestration_resource_governor
@@ -424,6 +440,7 @@ graph LR
     orchestration_recursive_state --> admission_admission_scope
     orchestration_recursive_state --> models_crawl_result
     orchestration_recursive_state --> models_crawl_task
+    orchestration_recursive_state --> models_policy_manifest
     orchestration_recursive_state --> orchestration_resource_governor
     orchestration_recursive_state --> storage_result_store
     orchestration_recursive_state --> transport_scheduler
@@ -441,8 +458,10 @@ graph LR
     orchestration_request_pipeline --> models_crawl_result
     orchestration_request_pipeline --> models_crawl_task
     orchestration_request_pipeline --> models_crawl_worker
+    orchestration_request_pipeline --> models_policy_manifest
     orchestration_request_pipeline --> models_taxonomy
     orchestration_request_pipeline --> orchestration_admission_stall
+    orchestration_request_pipeline --> orchestration_crawl_robots
     orchestration_request_pipeline --> orchestration_recursive
     orchestration_request_pipeline --> orchestration_resource_governor
     orchestration_request_pipeline --> orchestration_strategy_chain
@@ -621,6 +640,7 @@ graph LR
     service_crawl_executor --> vocabulary_taxonomy
     service_crawl_executor --> host_policy
     service_crawl_executor --> normalized_url
+    service_effects --> models_policy_manifest
     service_effects --> runtime_pressure_sizing
     service_effects --> service_errors
     service_effects --> service_job_lease_keeper
@@ -635,6 +655,7 @@ graph LR
     service_job_batch --> admission_occupied
     service_job_batch --> models_crawl_result
     service_job_batch --> models_crawl_status
+    service_job_batch --> models_policy_manifest
     service_job_batch --> models_unified_crawl_result
     service_job_batch --> service_response_shaping
     service_job_batch --> service_unified_shaping
@@ -693,9 +714,11 @@ graph LR
     service_job_recovery --> storage_safe_db
     service_job_recovery --> url_redaction
     service_job_runner --> admission_admission
+    service_job_runner --> admission_occupied
     service_job_runner --> config_settings
     service_job_runner --> models_crawl_request
     service_job_runner --> models_crawl_result
+    service_job_runner --> models_policy_manifest
     service_job_runner --> models_result_record
     service_job_runner --> runtime_process_state
     service_job_runner --> service_crawl_executor
@@ -766,6 +789,7 @@ graph LR
     service_render --> models_crawl_job
     service_render --> models_crawl_policy
     service_render --> models_crawl_result
+    service_render --> models_policy_manifest
     service_render --> models_render_request
     service_render --> models_result_factory
     service_render --> models_taxonomy
@@ -796,6 +820,7 @@ graph LR
     service_response_shaping --> models_crawl_result
     service_response_shaping --> models_crawl_status
     service_response_shaping --> models_discovered_link
+    service_response_shaping --> models_policy_manifest
     service_response_shaping --> models_result_record
     service_response_shaping --> models_unified_crawl_response
     service_response_shaping --> models_unified_crawl_result
@@ -815,6 +840,7 @@ graph LR
     service_settings_access --> config_settings
     service_site_map --> models_crawl_diagnostics
     service_site_map --> models_crawl_result
+    service_site_map --> models_policy_manifest
     service_site_map --> models_result_record
     service_site_map --> models_site_map_response
     service_site_map --> service_response_shaping
@@ -971,6 +997,7 @@ graph LR
     storage_job_store_list --> storage_safe_db
     storage_job_store_read --> admission_policy
     storage_job_store_read --> models_json_value
+    storage_job_store_read --> models_policy_manifest
     storage_job_store_read --> safety_json_safe
     storage_job_store_read --> normalized_url
     storage_job_store_read --> url_redaction
@@ -979,8 +1006,10 @@ graph LR
     storage_job_store_reap --> storage_safe_db
     storage_job_store_state --> admission_policy
     storage_job_store_state --> models_crawl_policy
+    storage_job_store_state --> models_policy_manifest
     storage_job_store_state --> safety_json_safe
     storage_job_store_state --> storage_safe_db
+    storage_job_store_state --> pydantic
     storage_job_store_state --> host_policy
     storage_job_store_state --> normalized_url
     storage_job_store_table_truth --> models_json_value
@@ -1041,6 +1070,7 @@ graph LR
     storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest
     storage_migrations_0009_crawl_jobs_add_indexes --> yoyo
     storage_migrations_0010_crawl_jobs_add_frontier_priority --> storage_migrations_ddl
+    storage_migrations_0011_crawl_jobs_add_policy_manifest --> storage_migrations_ddl
     storage_migrations___main__ --> storage_migrations_runner
     storage_migrations_ddl --> storage_migrations_manifest
     storage_migrations_ddl --> storage_migrations_runner

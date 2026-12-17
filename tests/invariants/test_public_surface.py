@@ -258,6 +258,7 @@ _COHESIVE_MODULES = frozenset(
         "crawl_worker.py",  # CrawlWorker = SyncCrawlWorker | AsyncCrawlWorker
         "fetch_envelope.py",  # SerializedResponse + its RetryDiagnostics
         "host_policy_suggestion.py",  # HostPolicySuggestion + CandidateRule
+        "policy_manifest.py",  # PolicyManifest + PolicyDecision + PolicyDecisionLog + PolicyRule
         "result_record.py",  # AnyResult union + Producer/RenderEnvelope
         "watch_state.py",  # WatchState + IntervalSeconds field helper
     }

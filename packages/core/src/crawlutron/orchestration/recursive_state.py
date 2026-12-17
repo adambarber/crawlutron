@@ -14,6 +14,7 @@ from crawlutron.admission.admission_links import AdmittedLink
 from crawlutron.admission.admission_scope import ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
+from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.orchestration.resource_governor import ResourceGovernor
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.scheduler import DomainScheduler
@@ -54,6 +55,7 @@ class CrawlRun:
     # Slack past that timeout before the chunk deadline fires; the recursive
     # path tunes it exactly as link admission does.
     robots_deadline_slack_seconds: float = ROBOTS_CHUNK_DEADLINE_SLACK_SECONDS
+    decisions: PolicyDecisionLog = field(default_factory=PolicyDecisionLog)
 
 
 @dataclass(slots=True)

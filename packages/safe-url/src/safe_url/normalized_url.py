@@ -96,6 +96,7 @@ _REFUSAL_LITERALS = frozenset(
         "host_not_allowed",
         "private_network_target",
         "port_denied",
+        "port_not_allowed",
     }
 )
 
@@ -362,19 +363,25 @@ class NormalizedUrl:
         """The egress posture this value was admitted under."""
         return self._policy
 
+    def resolve_with_reason(
+        self, reference: str | None, *, policy: HostPolicy | None = None
+    ) -> tuple[NormalizedUrl | None, str | None]:
+        """Join ``reference`` against this URL and admit it, returning the refusal reason as data."""
+        if not reference:
+            return None, "invalid_url"
+        if policy is None:
+            policy = self._policy
+        try:
+            return NormalizedUrl(urljoin(self._raw, reference), policy=policy), None
+        except ValueError as error:
+            return None, _refusal_literal(str(error))
+
     def resolve(self, reference: str | None, *, policy: HostPolicy | None = None) -> NormalizedUrl | None:
         """Join ``reference`` against this URL and admit it under ``policy``.
         Defaults to this URL's own policy; a caller's door passes its own policy so
         a stricter anchor never drops a link the caller admits. None on refusal.
         """
-        if not reference:
-            return None
-        if policy is None:
-            policy = self._policy
-        try:
-            return NormalizedUrl(urljoin(self._raw, reference), policy=policy)
-        except ValueError:
-            return None
+        return self.resolve_with_reason(reference, policy=policy)[0]
 
     def __str__(self) -> str:
         return self._raw

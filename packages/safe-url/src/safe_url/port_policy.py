@@ -59,5 +59,5 @@ class PortPolicy:
         if port in DEFAULT_DENIED_PORTS:
             return "port_denied"
         if self.allowed and port not in self.allowed:
-            return "port_denied"
+            return "port_not_allowed"
         return None

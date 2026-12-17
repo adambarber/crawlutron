@@ -67,7 +67,8 @@ _DEFAULT_CONTAINER = EffectContainer()
 
 _ROW_COLUMNS = (
     "SELECT job_id, kind, owner, root_url, policy, status, created_at, updated_at, error, "
-    "stats, in_flight, transient_retries, claimed_by, claimed_at, generation FROM crawl_jobs"
+    "stats, in_flight, transient_retries, claimed_by, claimed_at, generation, "
+    "policy_manifest FROM crawl_jobs"
 )
 
 

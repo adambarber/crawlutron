@@ -4,6 +4,8 @@ from typing import Annotated, TypedDict
 
 from pydantic import BaseModel, Field
 
+from crawlutron.models.policy_manifest import PolicyManifest
+
 
 class SiteMapPayload(TypedDict):
     """The raw site-map record, before pydantic validation."""
@@ -13,6 +15,7 @@ class SiteMapPayload(TypedDict):
     sitemaps: list[str]
     feeds: list[str]
     all_urls: list[str]
+    policy_manifest: dict[str, object]
 
 
 class SiteMapResponse(BaseModel):
@@ -36,3 +39,10 @@ class SiteMapResponse(BaseModel):
     all_urls: list[str] = Field(
         default_factory=list, description="De-duplicated union in stable encounter order."
     )
+    policy_manifest: Annotated[
+        PolicyManifest | None,
+        Field(
+            description="Bounded rule-level policy decisions recorded while assembling the map; "
+            "additive on legacy records."
+        ),
+    ] = None

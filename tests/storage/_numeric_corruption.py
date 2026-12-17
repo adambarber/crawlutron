@@ -50,6 +50,7 @@ _DECLARED_ROW: CrawlJobRow = {
     "claimed_by": None,
     "claimed_at": None,
     "generation": 0,
+    "policy_manifest": None,
 }
 
 

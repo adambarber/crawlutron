@@ -99,6 +99,13 @@ class CrawlResponse(BaseModel):
             "freshness-classified results are distinguishable from baseline-lost ones.",
         ),
     ] = None
+    policy_manifest: Annotated[
+        dict[str, object] | None,
+        Field(
+            description="Bounded rule-level policy decisions recorded during the crawl; "
+            "additive on legacy records."
+        ),
+    ] = None
 
 
 class CrawlAccepted(BaseModel):
@@ -142,6 +149,7 @@ class AdmitResponse(BaseModel):
             "host_not_allowed",
             "private_network_target",
             "port_denied",
+            "port_not_allowed",
             "robots_disallowed",
         ]
         | None,
@@ -175,6 +183,7 @@ class SiteMapResponse(BaseModel):
     sitemaps: list[str] = Field(default_factory=list)
     feeds: list[str] = Field(default_factory=list)
     all_urls: list[str] = Field(default_factory=list)
+    policy_manifest: dict[str, object] | None = None
 
 
 class RenderRequest(_UrlSource):
@@ -226,6 +235,7 @@ class JobStatusResponse(BaseModel):
     cap_truncated: bool = False
     stats: dict[str, int] = Field(default_factory=dict)
     error: Annotated[str | None, Field(default=None)] = None
+    policy_manifest: dict[str, object] | None = None
 
 
 class JobListResponse(BaseModel):

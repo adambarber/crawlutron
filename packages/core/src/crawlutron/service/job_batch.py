@@ -15,6 +15,7 @@ from crawlutron.admission.admission_links import AdmissionOutcome
 from crawlutron.admission.occupied import OccupiedSet
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_status import CrawlStatus
+from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyManifest
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
 from crawlutron.service.response_shaping import failed_unified_result
 from crawlutron.service.unified_shaping import abuild_unified_result
@@ -39,6 +40,7 @@ async def _entry_result(
     depth: int,
     context: JobAdmissionContext,
     known: set[NormalizedUrl] | OccupiedSet,
+    decisions: PolicyDecisionLog,
 ) -> int:
     if item is None:
         job.results.append(failed_unified_result(identity).model_dump())
@@ -57,7 +59,12 @@ async def _entry_result(
     failed = 1 if is_failure_status(unified.status) else 0
     try:
         admitted = await admit_job_links(
-            job, item.discovered_links, source_depth=depth, context=context, known=known
+            job,
+            item.discovered_links,
+            source_depth=depth,
+            context=context,
+            known=known,
+            decisions=decisions,
         )
     except Exception:
         url_attr = item.normalized_url.raw if item.normalized_url else "<unknown>"
@@ -76,9 +83,12 @@ async def absorb_batch(
     known: set[NormalizedUrl] | OccupiedSet,
     *,
     timed_out: bool = False,
+    claim_manifest: PolicyManifest | None = None,
 ) -> int:
     """Absorb one batch, keeping timeout failures out of the transient ladder."""
     failed = 0
+    decisions = PolicyDecisionLog.from_manifest(job.policy_manifest)
+    decisions.merge(claim_manifest)
     for entry in batch:
         identity = entry.url
         job.in_flight = [pending for pending in job.in_flight if pending.url != identity]
@@ -115,7 +125,10 @@ async def absorb_batch(
         job.transient_retries.pop(identity, None)
         job.visited.add(identity)
         known.add(identity)
-        failed += await _entry_result(job, identity, item, entry.depth, context, known)
+        failed += await _entry_result(job, identity, item, entry.depth, context, known, decisions)
+    manifest = decisions.manifest()
+    if manifest.decision_count:
+        job.policy_manifest = manifest
     job.stats["total_crawled"] = job.visited_count()
     if failed:
         job.stats["total_failed"] = job.stats.get("total_failed", 0) + failed

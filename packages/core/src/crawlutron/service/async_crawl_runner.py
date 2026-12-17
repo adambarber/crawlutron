@@ -309,6 +309,7 @@ async def _crawl_and_build_response(
             submitted_count=result.get("submitted_count"),
             policy_schema_version=result.get("policy_schema_version", ""),
             chunking=payload.policy.chunking,
+            policy_manifest=result.get("policy_manifest"),
         ),
         delta_context=delta_context,
     )
@@ -338,6 +339,7 @@ def _persist_unified_job_results(job, response_model: UnifiedCrawlResponse) -> N
     unified_results = response_model.results
     failed = sum(1 for item in unified_results if _failed(item))
     job.results = [response_payload]
+    job.policy_manifest = response_model.policy_manifest
     job.stats = {
         "total_crawled": len(unified_results),
         "total_failed": failed,

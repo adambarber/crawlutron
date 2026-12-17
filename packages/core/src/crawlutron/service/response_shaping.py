@@ -16,6 +16,7 @@ from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_status import CrawlStatus
 from crawlutron.models.discovered_link import DiscoveredLink
+from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyManifest
 from crawlutron.models.result_record import AnyResult, ProducerEnvelope, RenderEnvelope
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
@@ -26,7 +27,7 @@ from crawlutron.service.unified_shaping import (
 )
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.normalized_url import NormalizedUrl, admit_with_reason
 
 _logger = logging.getLogger(__name__)
 
@@ -42,17 +43,27 @@ def frontier_link_url(
     *,
     policy: HostPolicy,
     resolve_against: NormalizedUrl | None = None,
+    decisions: PolicyDecisionLog | None = None,
 ) -> NormalizedUrl | None:
     """The only link field eligible for frontier/visited use: the validated URL.
     Both admitted forms carry a normalized_url, so no nil check belongs here;
     this door only applies the caller's host policy -- never a raw-href fallback.
     """
     if isinstance(link, DiscoveredLink):
-        return admit_or_none(link.normalized_url, policy=policy)
-    raw = link["normalized_url"]
-    if resolve_against is None:
-        return admit_or_none(raw, policy=policy)
-    return resolve_against.resolve(raw, policy=policy)
+        if link.normalized_url.policy == policy:
+            return link.normalized_url
+        admitted, reason = admit_with_reason(str(link.normalized_url), policy=policy)
+        source_url = str(link.normalized_url)
+    else:
+        raw = link["normalized_url"]
+        source_url = raw
+        if resolve_against is None:
+            admitted, reason = admit_with_reason(raw, policy=policy)
+        else:
+            admitted, reason = resolve_against.resolve_with_reason(raw, policy=policy)
+    if admitted is None and decisions is not None:
+        decisions.denial(source_url, classification=reason)
+    return admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +79,7 @@ class EnvelopeOptions:
     submitted_count: int | None = None
     delta_context: DeltaContext | None = None
     chunking: CrawlChunkingConfig | None = None
+    policy_manifest: PolicyManifest | None = None
 
 
 def _removed_urls(shaped: list[UnifiedCrawlResult], delta_context: DeltaContext | None) -> tuple[str, ...]:
@@ -101,6 +113,7 @@ def _response_envelope(
         policy_schema_version=options.policy_schema_version,
         success=options.success,
         submitted_count=(result_count if options.submitted_count is None else options.submitted_count),
+        policy_manifest=options.policy_manifest,
         delta_summary=delta_summary_for(
             shaped,
             removed_urls=_removed_urls(shaped, options.delta_context),
@@ -264,6 +277,7 @@ def _envelope_options(result: ProducerEnvelope | RenderEnvelope) -> EnvelopeOpti
         request_id=result["request_id"],
         submitted_count=result["submitted_count"],
         policy_schema_version=result["policy_schema_version"],
+        policy_manifest=result.get("policy_manifest"),
     )
 
 

@@ -59,7 +59,7 @@ def test_an_operator_allow_list_is_exclusive_except_the_web_ports():
     policy = _policy(allowed_ports="8443")
     assert NormalizedUrl("https://public.example:8443/", policy=policy).raw == "https://public.example:8443/"
     assert NormalizedUrl("https://public.example/", policy=policy).raw == "https://public.example/"
-    with pytest.raises(ValueError, match="port_denied"):
+    with pytest.raises(ValueError, match="port_not_allowed"):
         NormalizedUrl("https://public.example:8080/", policy=policy)
 
 
@@ -98,7 +98,7 @@ def test_host_policy_from_settings_reads_the_operator_port_lists():
     policy = HostPolicy.from_settings(_OperatorSettings())
     assert policy.ports.allowed == frozenset({80, 443, 8443})
     assert NormalizedUrl("https://public.example:8443/", policy=policy).raw == "https://public.example:8443/"
-    with pytest.raises(ValueError, match="port_denied"):
+    with pytest.raises(ValueError, match="port_not_allowed"):
         NormalizedUrl("https://public.example:8080/", policy=policy)
 
 
@@ -120,8 +120,15 @@ def test_the_reason_door_names_the_port_refusal():
     assert reason == "port_denied"
 
 
-def test_the_refusal_vocabulary_publishes_port_denied():
+def test_the_refusal_vocabulary_publishes_port_denied_and_port_not_allowed():
     assert "port_denied" in refusal_literals()
+    assert "port_not_allowed" in refusal_literals()
+
+
+def test_the_reason_door_names_the_allow_list_miss():
+    url, reason = admit_with_reason("https://public.example:8080/", policy=_policy(allowed_ports="80,443"))
+    assert url is None
+    assert reason == "port_not_allowed"
 
 
 def test_a_port_hidden_in_userinfo_cannot_smuggle_a_denied_destination():

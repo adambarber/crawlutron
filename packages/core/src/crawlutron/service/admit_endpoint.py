@@ -51,6 +51,7 @@ _REASON_TABLE: dict[str, AdmitReason] = {
     "host_not_allowed": "host_not_allowed",
     "private_network_target": "private_network_target",
     "port_denied": "port_denied",
+    "port_not_allowed": "port_not_allowed",
     "robots_disallowed": "robots_disallowed",
 }
 

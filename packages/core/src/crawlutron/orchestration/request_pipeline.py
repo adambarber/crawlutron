@@ -19,8 +19,10 @@ from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.crawl_worker import CrawlWorker
+from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.models.taxonomy import Classification
 from crawlutron.orchestration.admission_stall import spill_result, undispatched_result
+from crawlutron.orchestration.crawl_robots import load_crawl_robots, robots_disallowed_result
 from crawlutron.orchestration.recursive import run_recursive_crawl
 from crawlutron.orchestration.resource_governor import ResourceGovernor
 from crawlutron.orchestration.strategy_chain import execute_crawl_chain
@@ -36,8 +38,8 @@ from crawlutron.transport import robots as robots_policy
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.content_cache import ContentCache
 from crawlutron.transport.fetch_helpers import fetch_sitemap_urls
-from crawlutron.transport.results import TerminalResult, engine_result_from_exception, skipped_engine_result
-from crawlutron.transport.robots import FetchAndDecode, RobotsRules
+from crawlutron.transport.results import engine_result_from_exception
+from crawlutron.transport.robots import FetchAndDecode
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
 from crawlutron_admit import AdmissionRefused, IdleReason
@@ -95,6 +97,7 @@ class PipelineState:
     request_id: str = ""
     spill: CrawlSpillStore | None = None
     delivery_failures: list[int] = field(default_factory=list)
+    decisions: PolicyDecisionLog = field(default_factory=PolicyDecisionLog)
 
 
 def build_jobs(state: PipelineState) -> list[CrawlTask]:
@@ -204,50 +207,15 @@ async def _run_job(state: PipelineState, job: CrawlTask) -> tuple[int, EngineCra
     return job.index, result
 
 
-async def _load_robots(state: PipelineState, target_url: NormalizedUrl) -> RobotsRules:
-    return await robots_policy.load_robots_rules(
-        target_url,
-        state.fetcher,
-        state.policy.limits.timeout_seconds,
-        fetch_and_decode=state.dependencies.fetch_and_decode,
-        policy=state.host_policy,
-    )
-
-
 async def _robots_allows(state: PipelineState, target_url: NormalizedUrl) -> bool:
-    loaded = await _load_robots(state, target_url)
+    loaded = await load_crawl_robots(state, target_url)
     return robots_policy.robots_allows(target_url, loaded.rules)
 
 
 async def _robots_delay(state: PipelineState, target_url: NormalizedUrl) -> float | None:
-    loaded = await _load_robots(state, target_url)
+    loaded = await load_crawl_robots(state, target_url)
     return loaded.crawl_delay
 
-
-async def _robots_disallowed(state: PipelineState, job: CrawlTask) -> EngineCrawlResult:
-    """The result for a URL the robots policy refused to admit.
-
-    The loaded policy says WHY: a forbidding policy, a refused one and an
-    unreachable one all deny, and the caller is told which.
-    """
-    loaded = await _load_robots(state, job.normalized_url)
-    return skipped_engine_result(
-        TerminalResult(
-            original_url=job.original_url,
-            normalized_url=job.normalized_url,
-            strategy=None,
-            classification=Classification.robots_disallowed,
-            error=loaded.source.error_code,
-            diagnostics={
-                "robots": {
-                    "allowed": False,
-                    "sitemaps": [],
-                    "evaluation": loaded.source.value,
-                    "truncated": loaded.truncated,
-                }
-            },
-        )
-    )
 
 
 async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[NormalizedUrl]:
@@ -263,6 +231,7 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
     candidates = normalize_sitemap_candidates(
         found,
         scope=state.scope,
+        decisions=state.decisions,
     )
     fresh = (
         await asyncio.to_thread(
@@ -329,6 +298,7 @@ async def _report_undispatched(
 ) -> None:
     """Report every page a batch never dispatched, naming what stopped it."""
     for job in remaining:
+        state.decisions.admission_stalled(job.normalized_url.raw)
         await _spill_one(state, job.index, undispatched_result(job, reason=reason))
 
 
@@ -409,10 +379,11 @@ async def _run_nonrecursive(state: PipelineState) -> None:
         if state.respect_robots and degraded:
             # A deadline artifact, never a robots denial: report it retryable and
             # do not re-fetch robots for a verdict nobody observed.
+            state.decisions.admission_stalled(job.normalized_url.raw)
             await _spill_one(state, job.index, undispatched_result(job))
             continue
         if state.respect_robots and not allowed:
-            await _spill_one(state, job.index, await _robots_disallowed(state, job))
+            await _spill_one(state, job.index, await robots_disallowed_result(state, job))
             continue
         if state.respect_robots and crawl_delay and crawl_delay > 0:
             scheduler.set_domain_min_delay(job.domain, crawl_delay)
@@ -430,7 +401,7 @@ async def _run_recursive(state: PipelineState) -> None:
         worker=lambda job: _worker(state, job),
         robots_allows=lambda url: _robots_allows(state, url),
         robots_crawl_delay=lambda url: _robots_delay(state, url),
-        robots_disallowed=lambda job: _robots_disallowed(state, job),
+        robots_disallowed=lambda job: robots_disallowed_result(state, job),
         sitemap_seeds=lambda: _sitemap_seed_urls(state),
         spill=state.spill,
         request_id=state.request_id,
@@ -448,6 +419,7 @@ async def _run_recursive(state: PipelineState) -> None:
         admission=admission,
         host_policy=state.host_policy,
         robots_timeout_seconds=state.policy.limits.timeout_seconds,
+        decisions=state.decisions,
     )
 
 
@@ -458,6 +430,7 @@ async def _response(state: PipelineState) -> ProducerEnvelope:
         "request_id": state.request_id,
         "submitted_count": len(state.url_pairs),
         "policy_schema_version": POLICY_SCHEMA_VERSION,
+        "policy_manifest": state.decisions.manifest(),
         "results": await state.spill.aload_ordered(state.request_id, policy=state.host_policy),
     }
     if state.delivery_failures:
