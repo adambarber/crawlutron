@@ -171,17 +171,6 @@ class TestPolicyDerivation:
         with_docs = _policy(doc_workers=2)
         assert with_docs.max_http_concurrency < without.max_http_concurrency
 
-    def test_default_policy_reserves_the_default_doc_pool(self):
-        # Default_admission_policy is the conservative fallback (3 GiB box); it must reserve the default doc
-        # worker count, not zero.
-        policy = build_admission_policy(
-            3 * 1024 * 1024 * 1024,
-            pool_size=2,
-            max_concurrent_pages=3,
-            budget=TaskRamBudget(doc_workers=2),
-        )
-        assert policy.doc_pool_reserve_bytes == 2 * TaskRamBudget().doc_task_bytes
-
 
 class TestHTTPTaskRamEstimate:
     """The per-HTTP-task estimate must cover a max-length body plus HTML

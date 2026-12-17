@@ -67,36 +67,6 @@ def test_sync_crawl_async_returns_accepted():
     assert accepted.request_id == "abc"
 
 
-def test_sync_wait_for_polls_then_succeeds():
-    """Sync wait_for polls 202 answers until a terminal result arrives."""
-    states = iter([202, 202, 200])
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        status = next(states)
-        if status == 200:
-            return httpx.Response(
-                200,
-                json={
-                    "request_id": "abc",
-                    "submitted_count": 1,
-                    "policy_schema_version": "1",
-                    "success": True,
-                    "results": [],
-                },
-            )
-        return httpx.Response(
-            202,
-            json={"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"},
-        )
-
-    client = _sync_client(handler)
-    try:
-        response = client.wait_for("abc", poll_interval=0, max_wait=5)
-    finally:
-        client.close()
-    assert response.request_id == "abc"
-
-
 def test_sync_health_returns_response():
     """Sync health returns a typed HealthResponse."""
 

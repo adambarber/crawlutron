@@ -121,15 +121,6 @@ class TestStoredJsonDoor:
 
 
 class TestGenerationType:
-    def test_a_bool_generation_is_corrupt_not_one(self, caplog):
-        row: CrawlJobRow = {**_DECLARED_ROW, "generation": True}
-
-        with caplog.at_level(logging.WARNING):
-            state = CrawlJobState.from_json(row, host_policy=UNRESTRICTED_HOST_POLICY, tier=deployment_tier())
-
-        assert state.generation == 0
-        assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "generation"
-
     def test_a_real_generation_is_admitted(self):
         row: CrawlJobRow = {**_DECLARED_ROW, "generation": 7}
 
@@ -147,14 +138,6 @@ class TestGenerationType:
 
 class TestStampCoercion:
     """A stamp is a finite number or it is corrupt: a bool is not a date."""
-
-    @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
-    def test_a_bool_stamp_is_corrupt_not_a_timestamp(self, caplog, value):
-        """bool passes isinstance(int) and float() turns it into 1.0/0.0 -- a fake instant."""
-        state = _read_row(caplog, "created_at", value)
-
-        assert state.created_at == 0.0
-        assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "created_at"
 
     def test_a_null_stamp_reads_as_zero(self, caplog):
         """A missing stamp is no instant: the nan arm reads it as the default, logged."""

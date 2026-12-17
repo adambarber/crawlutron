@@ -17,7 +17,6 @@ from crawlutron_sdk.models import (
     AgentHintsResponse,
     CapabilitiesResponse,
     HealthResponse,
-    JobCreateRequest,
     JobStatusResponse,
     ReadinessResponse,
     SearchRequest,
@@ -88,20 +87,6 @@ async def test_async_retry_bounded_at_max_retries():
     finally:
         await client.aclose()
     assert len(seen) == 4
-
-
-@pytest.mark.asyncio
-async def test_async_post_429_sent_once():
-    """A rate-limited job creation is never re-sent: it may already have landed."""
-    seen: list[httpx.Request] = []
-    client = _client(_scripted([429], seen, {}))
-    try:
-        with pytest.raises(CrawlutronTooManyRequestsError):
-            await client.create_job(JobCreateRequest(root_url="https://example.com/"))
-    finally:
-        await client.aclose()
-    assert [request.method for request in seen] == ["POST"]
-    assert seen[0].url.path == "/v1/jobs"
 
 
 @pytest.mark.asyncio

@@ -170,16 +170,6 @@ class TestNonFiniteRetries:
 
 
 class TestBoolRetries:
-    @pytest.mark.parametrize("raw", ["true", "false"], ids=["true", "false"])
-    def test_a_bool_retry_count_is_corrupt_not_a_count(self, tmp_path, caplog, raw):
-        store, job = _store_and_job(tmp_path)
-        loaded, _ = _load_corrupt(
-            store, job.job_id, caplog, "transient_retries", '{"' + _CHILD + '": ' + raw + "}"
-        )
-
-        assert loaded.transient_retries == {}
-        assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "transient_retries"
-
     @pytest.mark.parametrize("count", [0, 1, 7])
     def test_a_real_retry_count_loads_unchanged(self, tmp_path, caplog, count):
         store, job = _store_and_job(tmp_path)

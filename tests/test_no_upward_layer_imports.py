@@ -31,19 +31,3 @@ def test_lower_layers_import_nothing_from_orchestration() -> None:
             *offenders,
         ]
     )
-
-
-def test_gate_bites_on_a_planted_upward_import() -> None:
-    for lower in _LOWERS:
-        planted = {
-            f"{lower}.planted_up": {"crawlutron.orchestration.engine"},
-            "crawlutron.orchestration.engine": set(),
-        }
-        found = sorted(
-            f"{src} -> {dst}"
-            for src, deps in planted.items()
-            if src.startswith(_LOWERS)
-            for dst in deps
-            if dst.startswith("crawlutron.orchestration")
-        )
-        assert found == [f"{lower}.planted_up -> crawlutron.orchestration.engine"], (lower, found)

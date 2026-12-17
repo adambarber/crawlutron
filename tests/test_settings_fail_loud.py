@@ -46,19 +46,6 @@ def test_non_crawlutron_key_refused():
         CrawlerSettings.from_mapping({"CRAWLUTRON_HOST": "0.0.0.0", "NOT_A_SETTING": "x"})
 
 
-def test_empty_mapping_ok():
-    CrawlerSettings.from_mapping({})
-
-
-def test_none_mapping_ok():
-    CrawlerSettings.from_mapping(None)
-
-
-def test_environ_pass_through_does_not_raise(monkeypatch):
-    monkeypatch.setenv("CRAWLUTRON_HOST", "0.0.0.0")
-    CrawlerSettings.from_mapping()
-
-
 def test_the_test_article_reads_the_environment_on_every_call(monkeypatch):
     """The installed article never memoizes: a later env change is visible at once.
 

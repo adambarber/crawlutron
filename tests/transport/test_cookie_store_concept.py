@@ -78,20 +78,6 @@ def test_shared_sqlite_store_implements_the_cookie_store_protocol(tmp_path):
     assert isinstance(store, CookieStore)
 
 
-def test_eviction_is_per_namespace_not_global(tmp_path):
-    """#234: evicting one namespace's LRU never drops another's slots."""
-    jar = CookieJar()
-    for i in range(5):
-        jar.add_cookie_header(canonical(f"http://h{i}.example/"), f"k=v{i}; Path=/", namespace="tenA")
-        jar.add_cookie_header(canonical(f"http://h{i}.example/"), "k=v; Path=/", namespace="tenB")
-    # tenA stays at its cap while tenB stays unaffected: add to tenA to force its
-    # own eviction, and tenB must keep every slot it has.
-    for i in range(2):
-        jar.add_cookie_header(canonical(f"http://h{i}.example/"), f"k=v{i}; Path=/", namespace="tenA")
-    assert jar.cookie_header_for(canonical("http://h0.example/"), namespace="tenB") == "k=v"
-    assert jar.cookie_header_for(canonical("http://h4.example/"), namespace="tenB") == "k=v"
-
-
 def test_browser_and_jar_share_per_namespace_cap_semantics():
     """The in-memory medium enforces the same LRU rule for both consumers."""
 

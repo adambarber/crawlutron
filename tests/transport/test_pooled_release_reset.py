@@ -342,6 +342,5 @@ def test_clear_pending_client_closes_empties_the_queue():
 
 def test_process_state_registration_is_exhaustive():
     assert OWNER in process_state.registered_owners()
-    assert process_state.owner_has_state(OWNER) in (True, False)
     _reset_release_state()
     assert not _pending()

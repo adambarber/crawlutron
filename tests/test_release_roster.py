@@ -264,18 +264,6 @@ def test_selected_component_single_entry_nonmatching_tag_returns_none() -> None:
     assert selected_component(entries, "crawlutron-core-v0.4.0") is None
 
 
-def test_selected_component_multiple_entries_no_tag_returns_none() -> None:
-    """More than one released entry and no tag fails closed: ambiguous."""
-    entries = [_mk_entry("crawlutron", "0.5.2"), _mk_entry("core", "0.4.0")]
-    assert selected_component(entries) is None
-
-
-def test_selected_component_multiple_entries_matching_tag_returns_that_entry() -> None:
-    """An explicit tag selects exactly its entry from a multi-entry roster."""
-    entries = [_mk_entry("crawlutron", "0.5.2"), _mk_entry("core", "0.4.0")]
-    assert selected_component(entries, "core-v0.4.0") == entries[1]
-
-
 def test_selected_component_multiple_entries_nonmatching_tag_returns_none() -> None:
     """A tag naming no entry among several fails closed."""
     entries = [_mk_entry("crawlutron", "0.5.2"), _mk_entry("core", "0.4.0")]

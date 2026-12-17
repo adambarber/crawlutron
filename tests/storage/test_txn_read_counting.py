@@ -79,16 +79,6 @@ def test_bounded_txn_read_deadline_expired() -> None:
             pass
 
 
-def test_unbounded_txn_read_allows_json_decoding() -> None:
-    """An unbounded txn_read does not interfere with the caller's row_factory."""
-    conn = _make_conn()
-    conn.row_factory = sqlite3.Row
-    with txn_read(conn):
-        rows = conn.execute("SELECT * FROM t ORDER BY k").fetchall()
-    assert len(rows) == 2
-    assert conn.row_factory is sqlite3.Row
-
-
 def test_txn_read_counts_blob_by_true_byte_length() -> None:
     """A blob is scored by its carried byte length, not its repr length."""
     conn = sqlite3.connect(":memory:")

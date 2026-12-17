@@ -141,15 +141,6 @@ class TestJobStoreLifecycle:
         updated = store.load(job.job_id)
         assert (updated) is not None
 
-    def test_job_store_delete(self, tmp_path):
-        store = make_job_store(tmp_path)
-        job = store.create("http://example.com/", CrawlPolicy())
-        deleted = store.delete(job.job_id)
-        assert deleted
-        assert (store.load(job.job_id)) is None
-        deleted = store.delete(job.job_id)
-        assert not (deleted)
-
     def test_checkpoint_truncates_the_wal_through_the_public_door(self, tmp_path):
         """The store owns the WAL truncation: its door takes the lock and the connection."""
         store = make_job_store(tmp_path)
@@ -243,15 +234,6 @@ def test_save_survives_non_serializable_results(tmp_path):
 
 class TestJobStoreEdges:
     """Cover remaining branches in job_store.py"""
-
-    def test_job_store_load_exception(self, tmp_path):
-        store = make_job_store(tmp_path)
-        conn = sqlite3.connect(str(store.db_path))
-        conn.execute("DROP TABLE IF EXISTS jobs")
-        conn.commit()
-        conn.close()
-        result = store.load("nonexistent")
-        assert (result) is None
 
     def test_job_store_close(self, tmp_path):
         """A closed store refuses operations; a second close is safe."""

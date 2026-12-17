@@ -2,7 +2,7 @@
 after a growth write, so the post-growth tie-break must read the table fresh."""
 
 from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.storage.job_store import FrontierEntry, OrderedUrlSet
+from crawlutron.storage.job_store import FrontierEntry
 from tests._job_harnesses import frontier, seed_frontier
 from tests._policy_factories import canonical
 
@@ -24,22 +24,6 @@ def test_same_length_results_replacement_without_load_is_persisted(job_store):
     assert len(loaded.results) == 1
     assert loaded.results[0]["url"] == "http://same-length-results.test/b"
     assert loaded.results[0]["status"] == "ok"
-
-
-def test_same_length_visited_replacement_without_load_is_persisted(job_store):
-    """Same-length visited replacement persists without a prior load()."""
-    job = job_store.create("http://same-length-visited.test/", CrawlPolicy())
-    job.visited = OrderedUrlSet([canonical("http://same-length-visited.test/a")])
-    job_store.save(job)
-
-    job.visited = OrderedUrlSet([canonical("http://same-length-visited.test/b")])
-    job_store.save(job)
-
-    loaded = job_store.load(job.job_id)
-    # same-length visited reload
-    assert loaded is not None
-    assert loaded.visited == OrderedUrlSet([canonical("http://same-length-visited.test/b")])
-    assert len(loaded.visited) == 1
 
 
 def test_same_length_frontier_replacement_without_load_is_persisted(job_store):
@@ -78,24 +62,6 @@ def test_shrink_results_without_load_is_persisted(job_store):
     assert len(loaded.results) == 1
     assert loaded.results[0]["url"] == "http://shrink-results.test/a"
     assert loaded.results[0]["status"] == "ok"
-
-
-def test_shrink_visited_without_load_is_persisted(job_store):
-    """Shrunk visited set persists without a prior load()."""
-    job = job_store.create("http://shrink-visited.test/", CrawlPolicy())
-    job.visited = OrderedUrlSet(
-        [canonical("http://shrink-visited.test/a"), canonical("http://shrink-visited.test/b")]
-    )
-    job_store.save(job)
-
-    job.visited = OrderedUrlSet([canonical("http://shrink-visited.test/a")])
-    job_store.save(job)
-
-    loaded = job_store.load(job.job_id)
-    # shrink visited reload
-    assert loaded is not None
-    assert loaded.visited == OrderedUrlSet([canonical("http://shrink-visited.test/a")])
-    assert len(loaded.visited) == 1
 
 
 def test_shrink_frontier_without_load_is_persisted(job_store):

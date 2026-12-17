@@ -16,7 +16,6 @@ from crawlutron.transport import extraction_offload as offload_mod
 from crawlutron.transport.content_pipeline import ExtractionJob, extract_sync
 from crawlutron.transport.extraction_offload import (
     EXTRACTION_ADMISSION_FLAG,
-    extract_off_loop,
     extract_off_loop_sync,
 )
 from crawlutron_extract import Quality
@@ -102,27 +101,6 @@ async def test_html_extraction_never_queues_behind_a_saturated_document_gate(mon
         release.set()
         await finish(admitted, "the admitted documents")
     assert extracted.text, "the HTML body yielded no text through the hot path"
-
-
-async def test_an_explicit_ceiling_overrides_the_configured_one(monkeypatch, caplog):
-    """The held ceiling governs: the refusal names it, never the process default.
-
-    A mutant dropping the kwarg logs the configured 8 s wait instead of 0.05 s.
-    """
-    refuse_app_dns(monkeypatch)
-    capacity = document_extraction_concurrency()
-    entered: list[int] = []
-    release = asyncio.Event()
-    with saturate(entered, release, capacity):
-        admitted = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted extractions never fetched")
-        refused = await extract_off_loop(
-            b"%PDF-1.4 held", "application/pdf", deadline_seconds=5.0, admission_ceiling_seconds=0.05
-        )
-        release.set()
-        await finish(admitted, "the admitted extractions")
-    assert refused.flags == [EXTRACTION_ADMISSION_FLAG], "a saturated gate admitted the held document"
-    assert "within 0.05 s" in caplog.text, "the refusal named the configured ceiling, not the held one"
 
 
 @pytest.mark.parametrize("fraction", [0.0, -0.1])

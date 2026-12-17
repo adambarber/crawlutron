@@ -20,7 +20,3 @@ def _key(namespace: str) -> str:
 def test_different_namespaces_yield_different_keys() -> None:
     assert _key("tenant-a") != _key("tenant-b")
     assert _key("tenant-a") == _key("tenant-a")
-
-
-def test_default_namespace_keys_stay_stable() -> None:
-    assert _key("") == _key("")

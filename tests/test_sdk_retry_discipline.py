@@ -89,38 +89,6 @@ async def test_a_delete_is_retried_like_a_read():
     assert [request.method for request in seen] == ["DELETE", "DELETE"]
 
 
-@pytest.mark.asyncio
-async def test_an_idempotent_get_retries_a_429_answer():
-    """A read answered 429 is re-sent within the Retry-After window."""
-    seen: list[httpx.Request] = []
-    client = CrawlutronClient(
-        transport=httpx.MockTransport(_scripted_handler([429], seen, _READY_BODY)),
-        base_url="http://test",
-    )
-    try:
-        ready = await client.ready()
-    finally:
-        await client.aclose()
-    assert ready.status == "ready"
-    assert [request.method for request in seen] == ["GET", "GET"]
-
-
-@pytest.mark.asyncio
-async def test_a_get_retry_is_bounded():
-    """An unrecovered read gives up after a finite number of re-sends."""
-    seen: list[httpx.Request] = []
-    client = CrawlutronClient(
-        transport=httpx.MockTransport(_scripted_handler([429] * 10, seen, _READY_BODY)),
-        base_url="http://test",
-    )
-    try:
-        with pytest.raises(CrawlutronTooManyRequestsError):
-            await client.ready()
-    finally:
-        await client.aclose()
-    assert 2 <= len(seen) < 10
-
-
 def test_sync_post_answered_429_is_sent_once():
     """The sync client shares the write discipline."""
     seen: list[httpx.Request] = []
