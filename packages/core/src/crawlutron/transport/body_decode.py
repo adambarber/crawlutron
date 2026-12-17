@@ -23,7 +23,24 @@ try:
 except ImportError:
     _charset_from_bytes = None
 
-_CHARSET_RE = compile_bounded(r"(?i)charset=([^;]+)")
+_CHARSET_KEY = "charset="
+
+
+def _declared_charset(content_type: str) -> str | None:
+    """Linear case-insensitive scan for the retired ``(?i)charset=([^;]+)`` match."""
+    key_len = len(_CHARSET_KEY)
+    for index, char in enumerate(content_type):
+        if char not in "cC" or content_type[index : index + key_len].casefold() != _CHARSET_KEY:
+            continue
+        value_start = index + key_len
+        if value_start >= len(content_type):
+            continue
+        value_end = content_type.find(";", value_start)
+        if value_end == -1:
+            value_end = len(content_type)
+        if value_end > value_start:
+            return content_type[value_start:value_end]
+    return None
 
 
 def decode_body(body: bytes | bytearray | memoryview, content_type: str | None) -> str:
@@ -36,9 +53,9 @@ def decode_body(body: bytes | bytearray | memoryview, content_type: str | None) 
 
     charset = "utf-8"
     if content_type:
-        match = match_bounded(_CHARSET_RE, content_type)
-        if match:
-            charset = match.group(1).strip()
+        declared = _declared_charset(content_type)
+        if declared is not None:
+            charset = declared.strip()
 
     # Fast path: strict decode with the declared (or default UTF-8) charset.
     try:

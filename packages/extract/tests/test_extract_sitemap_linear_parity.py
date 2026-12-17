@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
 from crawlutron_extract import ExtractLimits, extract_sitemap_locs
+from safe_url.safe_regex import RegexTimeout
 from tests._assertions import install_bounded_door_guard
 
 
@@ -33,6 +36,27 @@ def test_dtd_or_entity_still_refused_without_bounded_regex(monkeypatch):
     assert extract_sitemap_locs('<?xml version="1.0"?><!ENTITY x "y"><urlset/>') == ([], [])
     assert extract_sitemap_locs("<urlset><url><loc>http://example.com/a</loc></url></urlset>")[0]
     assert calls == [], f"bounded regex door was called: {calls}"
+
+
+def test_bounded_door_guard_catches_alias_planted_in_real_sibling_module(monkeypatch):
+    """The guard scans loaded project modules: an alias in _html_common reds the sitemap door."""
+    import crawlutron_extract._html_common as html_common
+    import crawlutron_extract.sitemap as sitemap
+    import safe_url.safe_regex as safe_regex
+
+    pattern = safe_regex.compile_bounded("<loc>")
+    monkeypatch.setitem(vars(html_common), "bounded_door_alias", safe_regex.match_bounded)
+    original_resolve = html_common.resolve_or_admit
+
+    def resolve_with_alias(raw, base, policy):
+        vars(html_common)["bounded_door_alias"](pattern, raw)
+        return original_resolve(raw, base, policy)
+
+    monkeypatch.setattr(sitemap, "resolve_or_admit", resolve_with_alias)
+    calls = install_bounded_door_guard(monkeypatch)
+    with pytest.raises(RegexTimeout):
+        extract_sitemap_locs("<urlset><url><loc>http://example.com/a</loc></url></urlset>")
+    assert calls, "planted alias in _html_common stayed green"
 
 
 def _identities(xml: str) -> tuple[list[str], list[str]]:

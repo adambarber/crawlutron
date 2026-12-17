@@ -6,11 +6,13 @@ import inspect
 import json
 from collections.abc import Iterable
 from contextlib import contextmanager
+from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 from crawlutron.models.json_value import JsonValue
+from tests.chokepoint_paths import REPO_ROOT
 
 
 def set_optional_env(monkeypatch, name: str, value: str | None) -> None:
@@ -191,19 +193,10 @@ async def poll_until(predicate, *, timeout: float = 10.0, interval: float = 0.1,
     return True
 
 
-#: Modules that scan a sitemap or admit its locs: the bounded door must stay unreachable here.
-_SITEMAP_PATH_MODULES = (
-    "crawlutron.transport.fetch_helpers",
-    "crawlutron_extract.sitemap",
-    "safe_url.sitemap_tags",
-    "safe_url.normalized_url",
-)
-
-
 def install_bounded_door_guard(
     monkeypatch, *, extra_modules: Iterable[ModuleType] = ()
 ) -> list[tuple[tuple[object, ...], dict[str, object]]]:
-    """Replace every bounded-regex door entry and sitemap-path alias with a raiser."""
+    """Replace every bounded-regex door entry and loaded project alias with a raiser."""
     import sys
 
     from safe_url import safe_regex
@@ -215,7 +208,18 @@ def install_bounded_door_guard(
         raise safe_regex.RegexTimeout("injected: static sitemap scan reached the bounded-regex door")
 
     original_ids = {id(safe_regex.match_bounded), id(safe_regex.compile_bounded)}
-    modules: list[ModuleType] = [sys.modules[name] for name in _SITEMAP_PATH_MODULES if name in sys.modules]
+    repo_root = REPO_ROOT.resolve()
+    modules: list[ModuleType] = []
+    for candidate in list(sys.modules.values()):
+        file = getattr(candidate, "__file__", None)
+        if not isinstance(file, str):
+            continue
+        try:
+            path = Path(file).resolve()
+        except OSError:
+            continue
+        if path.is_relative_to(repo_root):
+            modules.append(candidate)
     modules.extend(extra_modules)
     aliases: list[tuple[ModuleType, str]] = []
     for module in modules:
