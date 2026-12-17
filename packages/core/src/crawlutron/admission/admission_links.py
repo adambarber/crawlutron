@@ -17,6 +17,7 @@ from crawlutron.admission.admission_scope import (
     gather_robots_decisions,
     link_values,
 )
+from crawlutron.admission.occupied import OccupiedSet, occupied_size
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
@@ -66,12 +67,6 @@ class AdmissionOutcome:
     known_delta: frozenset[NormalizedUrl] = frozenset()
 
 
-def _known_size(known: set[NormalizedUrl]) -> int:
-    """Occupied count: a bounded known view reports its SQL count, a set its len."""
-    counter = getattr(known, "occupied_count", None)
-    return int(counter()) if callable(counter) else len(known)
-
-
 def _frontier_stop_reason(
     capacity: int | None, max_pages: int, frontier_depth: int
 ) -> tuple[bool, bool, bool]:
@@ -112,7 +107,7 @@ class _AdmissionPass[T]:
     robots_crawl_delay: RobotsCrawlDelay | None
     commit_crawl_delay: CommitCrawlDelay
     max_pages: int
-    known: set[NormalizedUrl]
+    known: set[NormalizedUrl] | OccupiedSet
     added: set[NormalizedUrl]
     frontier: MutableSequence[T]
     make_entry: Callable[[AdmittedLink], T]
@@ -216,7 +211,7 @@ async def _admission_loop[T](
     candidates: Iterator[AdmittedLink],
 ) -> AdmissionOutcome:
     """Consume the candidate stream chunk by chunk; returns the run's outcome."""
-    current_occupied = _known_size(pass_.known) + len(pass_.added)
+    current_occupied = occupied_size(pass_.known) + len(pass_.added)
     accepted = 0
     cap_blocked = False
     cap_truncated = False
@@ -259,7 +254,7 @@ async def admit_discovered_links[T](
     source_depth: int,
     max_depth: int,
     max_pages: int,
-    known: set[NormalizedUrl],
+    known: set[NormalizedUrl] | OccupiedSet,
     frontier: MutableSequence[T],
     make_entry: Callable[[AdmittedLink], T],
     scope: NormalizedUrl | None,
@@ -323,7 +318,7 @@ def _candidate_stream[T](
     links: Iterable[LinkCandidate],
     *,
     next_depth: int,
-    known: set[NormalizedUrl],
+    known: set[NormalizedUrl] | OccupiedSet,
     scope: NormalizedUrl | None,
     want_document_bodies: bool,
     host_policy: HostPolicy,

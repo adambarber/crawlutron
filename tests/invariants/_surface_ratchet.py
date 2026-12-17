@@ -11,6 +11,8 @@ __all__ = ["DECLARED_SURFACE_RATCHET", "OWNER_PUBLIC_SURFACE_RATCHET"]
 # Values are (declared public symbols, executable entry points).
 OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/admission/admission.py": (9, 9),
+    # #2342: the occupied-set protocol and its one size helper shared by admission paths.
+    "packages/core/src/crawlutron/admission/occupied.py": (2, 2),
     # gather_deadline_bounded is public (#323): render admission reuses the crawl-path gather.
     # LOWERED (13,6) -> (4,2): scope/robots utilities moved to admission_scope.py (#788).
     "packages/core/src/crawlutron/admission/admission_links.py": (4, 2),
@@ -270,6 +272,7 @@ DECLARED_SURFACE_RATCHET = {
     # #2218: the keeper for a job's whole life plus the one renewal door it shares.
     "packages/core/src/crawlutron/service/job_lease_keeper.py": (4, 3),
     # #2342: the bounded occupied-set view and its per-tick store match door.
+    "packages/core/src/crawlutron/storage/job_digest.py": (2, 2),
     "packages/core/src/crawlutron/service/job_known.py": (2, 2),
     # #552 slice 0: the frontier-to-batch stack moved to job_frontier.py at the file ceiling.
     "packages/core/src/crawlutron/service/job_runner.py": (11, 9),

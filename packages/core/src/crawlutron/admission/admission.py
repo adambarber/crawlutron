@@ -13,6 +13,7 @@ from crawlutron.admission.admission_links import (
     remaining_page_capacity,
 )
 from crawlutron.admission.admission_scope import LinkCandidate
+from crawlutron.admission.occupied import OccupiedSet, occupied_size
 from crawlutron.admission.policy import PolicyLike, PolicyTier, discovery_flags, read_policy
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
@@ -187,7 +188,7 @@ async def admit_job_links(
     *,
     source_depth: int,
     context: JobAdmissionContext,
-    known: set[NormalizedUrl] | None = None,
+    known: set[NormalizedUrl] | OccupiedSet | None = None,
 ) -> AdmissionOutcome:
     """Admit ``links`` for ``job``; pass ``known`` to thread the occupied set by
     value -- ``None`` derives it from job state (the first admission)."""
@@ -223,7 +224,7 @@ async def admit_job_links(
 
 def _requeue_page_identities(
     job: CrawlJobState,
-    known: set[NormalizedUrl],
+    known: set[NormalizedUrl] | OccupiedSet,
     candidates: Iterable[FrontierEntry],
 ) -> tuple[list[FrontierEntry], int]:
     """Re-admit already-admitted entries, counting how far past the cap they
@@ -237,9 +238,7 @@ def _requeue_page_identities(
         identity = entry.url
         if identity in known:
             continue
-        counter = getattr(known, "occupied_count", None)
-        occupied = int(counter()) if callable(counter) else len(known)
-        capacity = remaining_page_capacity(occupied, max_pages)
+        capacity = remaining_page_capacity(occupied_size(known), max_pages)
         if capacity is not None and capacity <= 0:
             overcommitted += 1
         accepted.append(FrontierEntry(url=identity, depth=entry.depth, priority=entry.priority))
@@ -251,7 +250,7 @@ def requeue_admitted_pages(
     job: CrawlJobState,
     entries: Iterable[FrontierEntry],
     context: JobAdmissionContext,
-    known: set[NormalizedUrl] | None = None,
+    known: set[NormalizedUrl] | OccupiedSet | None = None,
 ) -> AdmissionOutcome:
     """Re-admit already-admitted identities onto the frontier.
 

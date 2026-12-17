@@ -21,6 +21,7 @@ from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
 from safe_url.url_redaction import redact_urls_in_text
 
+from .job_digest import digest_total, frame_digest
 from .job_store_append import append_results, append_visited
 from .job_store_collections import FrontierEntryDict, FrontierQueue, _entry_priority
 from .job_store_table_truth import _stored_frontier_item, _stored_object, _table_row_items
@@ -57,33 +58,6 @@ _KNOWN_SQL = (
     'SELECT url FROM "crawl_job_visited" WHERE job_id = ? AND url IN (SELECT value FROM json_each(?))',
     'SELECT url FROM "crawl_job_frontier" WHERE job_id = ? AND url IN (SELECT value FROM json_each(?))',
 )
-
-
-def _digest_total(value: object) -> object:
-    """The digest's input projection: every node carries its type, so it is injective.
-
-    Stored bytes are parsed by the JSON door, which refuses non-finite numbers.
-    Scalars render as one tagged text; a container as a tagged list.
-    """
-    if value is None:
-        return "n"
-    if isinstance(value, bool):
-        return "b1" if value else "b0"
-    if isinstance(value, int):
-        return f"i{value}"
-    if isinstance(value, float):
-        return f"f{value!r}"
-    if isinstance(value, str):
-        return f"s{value}"
-    if isinstance(value, dict):
-        # Sort by repr: a total, deterministic order across mixed key types
-        # (a str key beside a container key has no common comparison).
-        pairs = [(_digest_total(key), _digest_total(item)) for key, item in value.items()]
-        pairs.sort(key=repr)
-        return ["d", *pairs]
-    if isinstance(value, (list, tuple)):
-        return ["l", *(_digest_total(item) for item in value)]
-    return f"s{value!r}"
 
 
 #: A queue's saved identity: length, content version, and prefix order.
@@ -150,20 +124,18 @@ class _AccumulatorReads:
             row = self._conn.execute(statement, (job_id, job_id, encoded)).fetchone()
         return int(row["n"])
 
+    def _encoded_item(self, item: object) -> bytes:
+        encoded = dump_json(digest_total(item), sort_keys=True).encode()
+        self._digest_work_bytes += len(encoded)
+        return encoded
+
     def _stream_table_digest(self, job_id: str, collection: str) -> str:
         """Full-table digest streamed row by row: no decoded copy is retained."""
-        hasher = hashlib.sha256()
-        hasher.update(b'["l"')
         with in_txn(self._conn):
             cursor = self._conn.execute(_FULL_TABLE_SQL[collection], (job_id,))
-            for row in cursor:
-                item = _table_row_items(collection, row, self._host_policy)
-                encoded = dump_json(_digest_total(item), sort_keys=True).encode()
-                self._digest_work_bytes += len(encoded)
-                hasher.update(b", ")
-                hasher.update(encoded)
-        hasher.update(b"]")
-        return hasher.hexdigest()
+            return frame_digest(
+                self._encoded_item(_table_row_items(collection, row, self._host_policy)) for row in cursor
+            )
 
 
 class JobAccumulators(_AccumulatorReads):
@@ -208,9 +180,7 @@ class JobAccumulators(_AccumulatorReads):
 
     def _digest(self, payload) -> str:
         """A stable content identity for one persisted batch."""
-        encoded = dump_json(_digest_total(payload), sort_keys=True).encode()
-        self._digest_work_bytes += len(encoded)
-        return hashlib.sha256(encoded).hexdigest()
+        return hashlib.sha256(self._encoded_item(payload)).hexdigest()
 
     def digest_work_bytes(self) -> int:
         """Bytes fed to _digest since construction (test hook for the O(batch) pin)."""

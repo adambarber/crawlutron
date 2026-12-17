@@ -12,6 +12,7 @@ from crawlutron.admission.admission import (
     requeue_admitted_pages,
 )
 from crawlutron.admission.admission_links import AdmissionOutcome
+from crawlutron.admission.occupied import OccupiedSet
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_status import CrawlStatus
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
@@ -37,7 +38,7 @@ async def _entry_result(
     item: EngineCrawlResult | None,
     depth: int,
     context: JobAdmissionContext,
-    known: set[NormalizedUrl],
+    known: set[NormalizedUrl] | OccupiedSet,
 ) -> int:
     if item is None:
         job.results.append(failed_unified_result(identity).model_dump())
@@ -72,7 +73,7 @@ async def absorb_batch(
     batch: Sequence[FrontierEntry],
     resolved: dict[NormalizedUrl, EngineCrawlResult],
     context: JobAdmissionContext,
-    known: set[NormalizedUrl],
+    known: set[NormalizedUrl] | OccupiedSet,
     *,
     timed_out: bool = False,
 ) -> int:

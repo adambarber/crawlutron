@@ -16,6 +16,7 @@ from crawlutron.models.taxonomy import Classification
 from crawlutron.service import job_runner
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus, JobStore
 from crawlutron.storage.job_store_collections import JobKind, OrderedUrlSet
+from crawlutron.storage.safe_db import allow_on_loop
 from safe_url.normalized_url import NormalizedUrl
 from tests._policy_factories import canonical
 
@@ -97,6 +98,7 @@ class _LoopStoreDouble:
 
     def __init__(self, state: CrawlJobState) -> None:
         self.current = state
+        self.persisted_visited = {url.raw for url in state.visited}
 
     async def aload(self, job_id: str) -> CrawlJobState:
         return self.current
@@ -106,8 +108,11 @@ class _LoopStoreDouble:
             self.current,
             frontier=list(self.current.frontier),
             in_flight=list(self.current.in_flight),
-            results=list(self.current.results),
-            visited=OrderedUrlSet(self.current.visited),
+            results=[],
+            visited=OrderedUrlSet(),
+            visited_mark=0,
+            collections_delta=True,
+            visited_total=len(self.persisted_visited),
             transient_retries=dict(self.current.transient_retries),
             stats=dict(self.current.stats),
         )
@@ -118,7 +123,7 @@ class _LoopStoreDouble:
     async def aknown_among(self, job_id: str, urls) -> set[str]:
         wanted = set(urls)
         found = {entry.url.raw for entry in self.current.frontier if entry.url.raw in wanted}
-        found.update(url.raw for url in self.current.visited if url.raw in wanted)
+        found.update(url for url in self.persisted_visited if url in wanted)
         return found
 
     async def aoccupied_count(self, job_id: str, extra_urls) -> int:
@@ -126,9 +131,14 @@ class _LoopStoreDouble:
         occupied.update(entry.url.raw for entry in self.current.in_flight)
         occupied.update(url.raw for url in self.current.visited)
         occupied.update(extra_urls)
-        return len(occupied)
+        return len(occupied | self.persisted_visited)
 
     async def asave(self, job: CrawlJobState) -> bool:
+        if job.collections_delta:
+            self.persisted_visited.update(url.raw for url in job.visited)
+            job.visited_total = len(self.persisted_visited)
+            job.results.clear()
+            job.visited.clear()
         self.current = job
         return True
 
@@ -168,6 +178,30 @@ def _loop_store(state: CrawlJobState) -> MagicMock:
     store.ais_job_claim_fresh = AsyncMock(return_value=True)
     store.aretire_orphan_running = AsyncMock(return_value=True)
     return store
+
+
+@pytest.mark.asyncio
+async def test_loop_store_double_reload_matches_real_state_only_shape(job_store):
+    root = canonical("https://example.com/root")
+    seen = canonical("https://example.com/seen")
+    with allow_on_loop():
+        job = job_store.create(root.raw, CrawlPolicy())
+        job.frontier = [FrontierEntry(root, 0)]
+        job.visited = OrderedUrlSet([seen])
+        job.results = [{"url": seen.raw, "status": "success"}]
+        assert job_store.save(job) is True
+    persisted = await job_store.aload(job.job_id)
+    assert persisted is not None
+    real = await job_store.areload_state(job.job_id)
+    assert real is not None
+    mocked = await _LoopStoreDouble(persisted).areload_state(job.job_id)
+    assert (mocked.collections_delta, mocked.visited_total) == (
+        real.collections_delta,
+        real.visited_total,
+    )
+    assert mocked.results == [] == real.results
+    assert list(mocked.visited) == [] == list(real.visited)
+    assert [entry.url for entry in mocked.frontier] == [entry.url for entry in real.frontier]
 
 
 @pytest.mark.asyncio

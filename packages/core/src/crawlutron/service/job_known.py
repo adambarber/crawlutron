@@ -15,31 +15,39 @@ from safe_url.normalized_url import NormalizedUrl
 __all__ = ["KnownIdentities", "known_for_candidates"]
 
 
-class KnownIdentities(set[NormalizedUrl]):
-    """A per-tick membership set plus the true occupied count from SQL."""
+class KnownIdentities:
+    """A bounded membership view plus the true occupied count from SQL."""
 
     def __init__(self, items: Iterable[NormalizedUrl], occupied: int) -> None:
-        super().__init__(items)
+        self._members = set(items)
         self._occupied = occupied
+
+    def __contains__(self, identity: object) -> bool:
+        return identity in self._members
+
+    def __len__(self) -> int:
+        return len(self._members)
+
+    def __bool__(self) -> bool:
+        return bool(self._members)
 
     def occupied_count(self) -> int:
         """Distinct occupied pages: visited, queued and in-flight."""
         return self._occupied
 
     def add(self, url: NormalizedUrl) -> None:
-        if url not in self:
-            super().add(url)
+        if url not in self._members:
+            self._members.add(url)
             self._occupied += 1
 
     def discard(self, url: object) -> None:
-        if isinstance(url, NormalizedUrl) and url in self:
-            super().discard(url)
+        if url in self._members:
+            self._members.discard(url)
             self._occupied -= 1
 
-    def update(self, *others: Iterable[NormalizedUrl]) -> None:
-        for other in others:
-            for url in other:
-                self.add(url)
+    def update(self, urls: Iterable[NormalizedUrl]) -> None:
+        for url in urls:
+            self.add(url)
 
 
 async def known_for_candidates(
