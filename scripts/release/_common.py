@@ -225,6 +225,12 @@ def _tags_at(root: Path = REPO_ROOT, target: str = "HEAD") -> frozenset[str]:
     return frozenset(listing.decode().split())
 
 
+def _git_rev_parse(target: str, root: Path) -> str | None:
+    """The commit a ref names in ``root``, or None when it cannot be resolved."""
+    resolved = run_git("rev-parse", target, root=root)
+    return resolved.decode().strip() if resolved is not None else None
+
+
 def commit_at(head_sha: str, root: Path) -> str:
     """Resolve ``head_sha`` to a commit in ``root``; a name that is not one is refused."""
     resolved = run_git("rev-parse", "--verify", "--quiet", f"{head_sha}^{{commit}}", root=root)

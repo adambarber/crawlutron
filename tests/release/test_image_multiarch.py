@@ -76,6 +76,7 @@ class _Docker:
 def _wire_docker(monkeypatch: pytest.MonkeyPatch, image: ModuleType, docker: _Docker) -> None:
     """Point the image and smoke modules at one docker double with a stub env."""
     monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
+    monkeypatch.setattr(image, "_assert_checkout_matches_tag", lambda *args, **kwargs: None)
     monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
     monkeypatch.setattr(image, "_run", docker)
     # image.py imports the smoke functions from the real module, so the double

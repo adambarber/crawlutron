@@ -15,6 +15,12 @@ on:
   push:
     branches: [main]   # tag pushes enter through release.yml, never here
   workflow_call:
+    inputs:
+      tag:
+        description: Released tag to test (leave empty for this commit)
+        required: false
+        type: string
+        default: ""
     # Forwarded explicitly by each caller; the image job's Docker Hub login reads them.
     secrets:
       DOCKERHUB_USERNAME:
@@ -51,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -99,6 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -113,6 +121,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -127,6 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -141,6 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -155,6 +166,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -169,6 +181,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -187,6 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -201,6 +215,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -225,6 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           # The one place the battery needs history: the policy-schema gate in
           # tests/test_policy_schema_invariant.py reads `git log` over the commits
           # that touched crawl_policy.py, and a shallow clone makes it pass over
@@ -306,6 +322,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -353,6 +370,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -513,6 +531,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           # Full history: this job runs the suite through the shared door, and the
           # policy-schema gate in tests/test_policy_schema_invariant.py walks `git log`
           # and refuses a shallow clone rather than passing over zero commits.
@@ -556,6 +575,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           # Full history: the door is judged as reaching pytest on every trigger, and
           # the policy-schema gate walks `git log` and refuses a shallow clone rather
           # than passing over nothing.
@@ -597,6 +617,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -625,6 +646,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
@@ -641,6 +663,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -655,6 +678,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -669,6 +693,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -685,6 +710,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -706,6 +732,7 @@ jobs:
       - name: Checkout trusted tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
@@ -833,6 +860,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.sha }}
           fetch-depth: 1
           fetch-tags: false
           persist-credentials: false

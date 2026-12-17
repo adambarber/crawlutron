@@ -99,7 +99,7 @@ class TestImage:
         )
         assert "pull_request event: no registry login" in result.stdout
         assert "GITHUB_ACTOR environment variable is required" not in result.stderr
-        assert "Docker build failed" in result.stderr
+        assert "peels to" in result.stderr
 
     def test_version_with_plus_sign_uses_dash_in_image_tag(self) -> None:
         """A local-version plus becomes a dash in the OCI tag."""
@@ -447,6 +447,7 @@ def test_main_builds_and_smokes_every_declared_platform(tmp_path, monkeypatch) -
 
     tags = image._image_tags("0.5.2", "owner")
 
+    monkeypatch.setattr(image, "_assert_checkout_matches_tag", lambda *_: None)
     monkeypatch.setattr(image, "_docker_login", lambda *_: None)
     monkeypatch.setattr(image, "_build_image", lambda ref, platform: built.append((ref, platform)))
     monkeypatch.setattr(image, "_smoke_image", lambda name, ref, version: smoked.append(ref))

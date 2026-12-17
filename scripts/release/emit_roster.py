@@ -12,17 +12,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-from scripts.git_files import run_git
-from scripts.release._common import _require_env, released, roster, selected_component
+from scripts.release._common import _git_rev_parse, _require_env, released, roster, selected_component
 from utils.paths import REPO_ROOT
 
 TAG_TREE_MISMATCH = "release tag does not point at HEAD: refusing to emit roster"
-
-
-def _git_rev_parse(target: str, root: Path) -> str | None:
-    """The commit a ref names in ``root``, or None when it cannot be resolved."""
-    resolved = run_git("rev-parse", target, root=root)
-    return resolved.decode().strip() if resolved is not None else None
 
 
 def _roster_entries(root: Path, tag: str | None, release_tag: str | None) -> list[dict[str, str]]:

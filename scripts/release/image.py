@@ -30,6 +30,7 @@ from scripts.release._common import (
     IMAGE_NAME as _IMAGE_NAME,
 )
 from scripts.release._common import (
+    _git_rev_parse,
     _require_env,
     _run,
     is_stable_semver,
@@ -104,6 +105,26 @@ def _validate_env() -> tuple[str, str]:
     _require_env("DOCKERHUB_USERNAME")
     _require_env("DOCKERHUB_TOKEN")
     return native_version, repository_owner
+
+
+def _assert_checkout_matches_tag(native_version: str, root: pathlib.Path | None = None) -> None:
+    """Refuse unless HEAD is the release tag's peeled commit, printing both SHAs."""
+    tag = f"{_IMAGE_NAME}-v{native_version}"
+    repository_root = REPO_ROOT if root is None else root
+    tagged = _git_rev_parse(f"{tag}^{{commit}}", repository_root)
+    checkout = _git_rev_parse("HEAD", repository_root)
+    if tagged is None:
+        print(
+            f"release tag {tag} does not resolve in this checkout (HEAD {checkout or 'unresolvable'})",
+            file=sys.stderr,
+        )
+        sys.exit(4)
+    if checkout is None:
+        print(f"checkout HEAD does not resolve (tag {tag} peels to {tagged})", file=sys.stderr)
+        sys.exit(4)
+    if tagged != checkout:
+        print(f"tag {tag} peels to {tagged}, checkout is {checkout}", file=sys.stderr)
+        sys.exit(4)
 
 
 def _docker_login(repository_owner: str) -> None:
@@ -309,6 +330,7 @@ def main() -> int:
     local = {platform: _local_image(native_version, platform) for platform in PLATFORMS}
 
     _docker_login(repository_owner)
+    _assert_checkout_matches_tag(native_version)
     for platform in PLATFORMS:
         _build_image(local[platform], platform)
     for platform in PLATFORMS:
