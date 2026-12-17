@@ -37,8 +37,11 @@ class MetricsStore:
         self._binding_generation = 0
         #: One dict for every counter and label; a counter is added in one place, store-attached or not.
         self._local: dict[str, float] = {}
-        #: One write lock serializes the local RMW and caller check-then-insert across threads.
+        #: One write lock serializes the local RMW and binding publish across threads.
         self._write_lock = threading.RLock()
+        #: Serializes cold caller-series admission (source read + cap check + insert)
+        #: so the series cap stays exact without making the loop wait on a store read.
+        self._series_lock = threading.Lock()
         #: (prefix, caller_id) -> admitted series; __overflow__ fold decisions are remembered.
         self._known_series: dict[tuple[str, str], str] = {}
         self.resource_memory_utilization: float = 0.0
@@ -68,7 +71,8 @@ class MetricsStore:
     def _source(self) -> dict[str, float]:
         store = self._counters
         if store is None:
-            return self._local
+            with self._write_lock:
+                return dict(self._local)
         return store.snapshot()
 
     def _labelled(self, source: dict[str, float], prefix: str) -> dict[str, float]:
@@ -117,12 +121,22 @@ class MetricsStore:
             search_caller_counts=self._labelled(source, _SEARCH_CALLER_PREFIX),
         )
 
-    def _record_caller_series(self, prefix: str, caller_id: str) -> None:
-        """Caller series under the cap: hit is a fast path with no store read;
-        misses consult the store once and remember the fold-or-mint decision."""
+    def _try_record_warm_caller(self, prefix: str, caller_id: str) -> bool:
+        """Record an empty or warm caller tally inline; False means a cold miss."""
         if not caller_id:
+            return True
+        series = self._known_series.get((prefix, caller_id))
+        if series is None:
+            return False
+        self._add(prefix + series, 1)
+        return True
+
+    def _record_caller_series(self, prefix: str, caller_id: str) -> None:
+        """Caller series under the cap: a warm entry is read inline; a miss reads
+        the store once under the series lock and remembers the fold-or-mint decision."""
+        if self._try_record_warm_caller(prefix, caller_id):
             return
-        with self._write_lock:
+        with self._series_lock:
             series = self._known_series.get((prefix, caller_id))
             if series is None:
                 series = self._caller_series(self._source(), prefix, caller_id)
@@ -131,6 +145,12 @@ class MetricsStore:
                 if series != _OVERFLOW_SERIES:
                     self._known_series[(prefix, caller_id)] = series
             self._add(prefix + series, 1)
+
+    async def _observe_caller(self, prefix: str, caller_id: str) -> None:
+        """Record one caller tally: empty and warm ids stay on the loop; only a miss hops."""
+        if self._try_record_warm_caller(prefix, caller_id):
+            return
+        await asyncio.to_thread(self._record_caller_series, prefix, caller_id)
 
     def admitted_series_count(self) -> int:
         """Caller series admitted under their own names (never overflow); bounded by the series cap."""
@@ -162,7 +182,7 @@ class MetricsStore:
         caller_id: str = "",
     ) -> None:
         self._add("crawl_requests_total", 1)
-        await asyncio.to_thread(self._record_caller_series, _CALLER_PREFIX, caller_id)
+        await self._observe_caller(_CALLER_PREFIX, caller_id)
         if accepted:
             self._add("crawl_requests_accepted_total", 1)
         if results:
@@ -198,7 +218,7 @@ class MetricsStore:
         self._add("search_errors_total", errors)
         if provider:
             self._add(_PROVIDER_PREFIX + provider, results)
-        await asyncio.to_thread(self._record_caller_series, _SEARCH_CALLER_PREFIX, caller_id)
+        await self._observe_caller(_SEARCH_CALLER_PREFIX, caller_id)
         self._add("search_total_elapsed_ms", elapsed_ms)
         store = self._counters
         if store is not None:
@@ -260,15 +280,16 @@ class MetricsStore:
 
         The swap is not a teardown: the displaced store's close belongs to its owner.
         """
-        with self._write_lock:
-            previous = self._counters
-            if previous is None:
-                carried = self._local
-                self._local = {}
-            else:
-                carried = {}
-            generation = self._publish_binding(counters)
-            self._known_series.clear()
+        with self._series_lock:
+            with self._write_lock:
+                previous = self._counters
+                if previous is None:
+                    carried = self._local
+                    self._local = {}
+                else:
+                    carried = {}
+                generation = self._publish_binding(counters)
+                self._known_series.clear()
         if previous is not None:
             try:
                 await previous.aflush()
@@ -290,7 +311,7 @@ class MetricsStore:
 
     def reset(self) -> None:
         """Zero every counter and gauge; clear the admitted-series cache."""
-        with self._write_lock:
+        with self._series_lock, self._write_lock:
             self._known_series.clear()
         if self._counters is not None:
             try:

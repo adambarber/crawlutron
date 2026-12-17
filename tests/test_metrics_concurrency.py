@@ -17,6 +17,10 @@ from crawlutron.runtime.metrics import MetricsStore
 from crawlutron.storage.coordination_counters import CoordinationCounters
 from crawlutron.storage.migrations import migrate_store
 from crawlutron.storage.migrations.manifest import StoreSchema
+from crawlutron_admit import Count, Duration
+from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+from tests._assertions import install_to_thread_spy
+from tests._clocks import await_until
 from tests._thread_fanout import run_thread_fanout, run_threads
 
 THREADS = 10
@@ -404,3 +408,77 @@ async def test_concurrent_exposition_never_sees_a_changing_dict() -> None:
         assert record.crawl_requests_total == sum(record.caller_counts.values()), record
     finally:
         sys.setswitchinterval(previous)
+
+
+async def test_repeat_admitted_caller_skips_the_thread_hop(make_counters, monkeypatch) -> None:
+    """A warm caller series is read inline on the loop; only a cold miss pays the hop."""
+    store = MetricsStore(counters=make_counters())
+    await store.observe_crawl(caller_id="warm")
+    seen = install_to_thread_spy(monkeypatch)
+    await store.observe_crawl(caller_id="warm")
+    assert "_record_caller_series" not in seen
+    assert (await store.snapshot()).caller_counts == {"warm": 2.0}
+
+
+async def test_empty_caller_crawl_needs_no_thread_hop(monkeypatch) -> None:
+    """An empty caller id is rejected inline, before any off-loop work."""
+    store = MetricsStore()
+    seen = install_to_thread_spy(monkeypatch)
+    await store.observe_crawl(errors=1, caller_id="")
+    assert seen == []
+    record = await store.snapshot()
+    assert (record.crawl_requests_total, record.crawl_errors_total) == (1.0, 1.0)
+
+
+async def test_repeat_search_caller_skips_the_thread_hop(make_counters, monkeypatch) -> None:
+    """The search family uses the same inline warm-cache read as crawl."""
+    store = MetricsStore(counters=make_counters())
+    await store.observe_search(provider="tavily", caller_id="warm")
+    seen = install_to_thread_spy(monkeypatch)
+    await store.observe_search(provider="tavily", caller_id="warm")
+    assert "_record_caller_series" not in seen
+    assert (await store.snapshot()).search_caller_counts == {"warm": 2.0}
+
+
+class _BlockingSourceMetrics(MetricsStore):
+    """A metrics store whose caller-series source read parks until released."""
+
+    def __init__(self, counters) -> None:
+        super().__init__(counters=counters)
+        self.source_entered = threading.Event()
+        self.source_release = threading.Event()
+
+    def _source(self) -> dict[str, float]:
+        self.source_entered.set()
+        assert self.source_release.wait(timeout=5), "the blocked source read was never released"
+        return super()._source()
+
+
+class _RecordingPending(CoordinationCounters):
+    """A counters store recording every counter name added to its pending batch."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.added: list[str] = []
+        super().__init__(db_path)
+
+    def add_pending(self, name: str, delta: float = 1.0) -> None:
+        self.added.append(name)
+        super().add_pending(name, delta)
+
+
+async def test_blocked_cold_source_read_does_not_stall_the_loop(make_counters) -> None:
+    """A cold _source() parked off the write lock leaves the loop's own _add free."""
+    counters = make_counters(_RecordingPending)
+    store = _BlockingSourceMetrics(counters)
+    registry = NamedRegistry("process:metrics", Count(1), Duration(0.25))
+    async with TaskScope.process(registry=registry, grace=Grace(0.1)) as scope:
+        cold = (await scope.spawn(lambda: store.observe_crawl(caller_id="cold"))).task
+        try:
+            await await_until(store.source_entered.is_set, "the cold source read never parked")
+            assert not store.write_lock_held(), "the cold _source() read holds the write lock"
+            store._add("loop_probe_total", 1.0)
+            assert "loop_probe_total" in counters.added, "the loop's _add waited behind the source read"
+        finally:
+            store.source_release.set()
+            await cold
+    assert (await store.snapshot()).caller_counts == {"cold": 1.0}
