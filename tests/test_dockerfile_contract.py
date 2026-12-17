@@ -23,6 +23,7 @@ from tests._image_contract import (
 )
 from tests._walk_primitives import workspace_package_dirs
 from tests.release._script_loader import load_script
+from tests.workflows._model import workflow as modelled_workflow
 
 
 def _strings(value: object) -> list[str]:
@@ -435,7 +436,10 @@ def test_packaging_authenticates_only_to_pull_and_never_pushes() -> None:
         )
 
 
-@pytest.mark.parametrize(("workflow", "job"), [("ci.yml", "packaging"), ("release.yml", "ci")])
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [("ci.yml", "packaging"), ("release.yml", "ci"), ("release-please.yml", "ci")],
+)
 def test_every_reusable_call_that_reaches_packaging_forwards_secrets(workflow: str, job: str) -> None:
     """A reusable call drops secrets unless it passes them, so the login would fail on empty inputs."""
     jobs = workflow_document(workflow).get("jobs")
@@ -447,6 +451,21 @@ def test_every_reusable_call_that_reaches_packaging_forwards_secrets(workflow: s
     for name in ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"):
         expected = "${{ secrets." + name + " }}"
         assert passed.get(name) == expected, f"{workflow}'s {job} call must forward {name}"
+
+
+@pytest.mark.parametrize("callee", ["ci", "packaging"])
+def test_every_reusable_workflow_declares_the_docker_hub_secrets(callee: str) -> None:
+    """A caller forwarding a secret the callee never declares is a workflow-dispatch error."""
+    called = modelled_workflow(callee).on_.get("workflow_call")
+    assert isinstance(called, dict), f"{callee}.yml is not a reusable workflow"
+    declared = called.get("secrets")
+    assert isinstance(declared, dict), f"{callee}.yml's workflow_call must declare the Docker Hub secrets"
+    for name in ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"):
+        assert name in declared, f"{callee}.yml's workflow_call does not declare {name}"
+        spec = declared[name]
+        assert isinstance(spec, dict) and spec.get("required") is False, (
+            f"{callee}.yml's {name} secret must be declared required: false"
+        )
 
 
 def test_default_build_target_is_the_reload_free_runtime() -> None:
