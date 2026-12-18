@@ -130,30 +130,27 @@ class MetadataCollector:
             self._json_ld_parts = []
             self._json_ld_len = 0
             self._json_ld_block_capped = False
-            if block:
-                if capped:
-                    self._store_json_ld(block)
-                else:
-                    try:
-                        parse_json(block, expected=(dict, list))  # validate only; enforce JSON-LD root shape
-                    except ValueError:
-                        pass
-                    else:
-                        self._store_json_ld(block)
+            if capped:
+                self._metadata_capped = True
+                return
+            if not block:
+                return
+            try:
+                parse_json(block, expected=(dict, list))  # validate only; enforce JSON-LD root shape
+            except ValueError:
+                pass
+            else:
+                self._store_json_ld(block)
 
     def _store_json_ld(self, block: str) -> None:
-        """Append one JSON-LD block within the shared metadata character budget."""
+        """Append one complete validated JSON-LD block within the shared character budget."""
         separator = 1 if self._json_ld else 0
         allowed = self._limits.max_text_chars - self._json_ld_total - separator
-        if allowed <= 0:
+        if allowed <= 0 or len(block) > allowed:
             self._metadata_capped = True
             return
-        if len(block) > allowed:
-            block = block[:allowed]
-            self._metadata_capped = True
-        if block:
-            self._json_ld.append(block)
-            self._json_ld_total += separator + len(block)
+        self._json_ld.append(block)
+        self._json_ld_total += separator + len(block)
 
     def _resolve(self, href: str, policy: HostPolicy) -> str | None:
         if not href:
@@ -162,39 +159,53 @@ class MetadataCollector:
         return resolved._raw if resolved is not None else None
 
     def _handle_link(self, attrs: dict[str, str]) -> None:
-        href = self._bounded_attr(attrs.get("href") or "")
-        if not href:
-            return
         rel = (attrs.get("rel") or "").lower()
-        if "canonical" in rel and self._canonical is None:
-            self._canonical = href
-        if any(token in rel for token in _REL_FAVICON) and self._favicon is None:
-            self._favicon = href
-        hreflang = self._bounded_attr((attrs.get("hreflang") or "").strip())
-        if hreflang and self._hreflang is None:
-            self._hreflang = hreflang
+        raw_href = attrs.get("href") or ""
+        raw_hreflang = (attrs.get("hreflang") or "").strip()
+        needs_canonical = "canonical" in rel and self._canonical is None
+        needs_favicon = any(token in rel for token in _REL_FAVICON) and self._favicon is None
+        needs_hreflang = bool(raw_hreflang) and self._hreflang is None
+        if not (needs_canonical or needs_favicon or needs_hreflang):
+            return
+        if needs_canonical or needs_favicon:
+            href = self._bounded_attr(raw_href)
+            if href:
+                if needs_canonical:
+                    self._canonical = href
+                if needs_favicon:
+                    self._favicon = href
+        if needs_hreflang:
+            hreflang = self._bounded_attr(raw_hreflang)
+            if hreflang:
+                self._hreflang = hreflang
 
     def _handle_meta(self, attrs: dict[str, str]) -> None:
-        content = self._bounded_attr(attrs.get("content") or "")
-        if not content:
-            return
         name = (attrs.get("name") or attrs.get("property") or "").lower().strip()
         if not name:
             return
         mapped = _OG_NAMES.get(name) or _TWITTER_NAMES.get(name)
         if mapped is not None:
-            self._values.setdefault(mapped, content)
-            return
-        if name == "description":
-            self._values.setdefault("description", content)
-        elif name == "author":
-            self._values.setdefault("author", content)
-        elif name == "charset":
-            self._values.setdefault("charset", content)
+            if mapped in self._values:
+                return
+            key: str | None = mapped
+        elif name in {"description", "author", "charset"}:
+            if name in self._values:
+                return
+            key = name
         elif name == "lang":
             # <html lang> takes precedence; resolved in result().
-            if self._meta_lang is None:
-                self._meta_lang = content
+            if self._meta_lang is not None:
+                return
+            key = None
+        else:
+            return
+        content = self._bounded_attr(attrs.get("content") or "")
+        if not content:
+            return
+        if key is None:
+            self._meta_lang = content
+        else:
+            self._values[key] = content
 
     def merge_metadata(self, metadata: dict[str, str]) -> None:
         self._values.update(metadata)

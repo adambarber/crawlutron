@@ -14,18 +14,46 @@ def _schema(*fields: FieldSpec) -> Schema:
     return Schema(record=".record", fields=fields)
 
 
-def test_schema_text_fields_are_capped_and_flag_text_capped_once():
-    """Kills: returning raw node.get_text() from a schema TEXT field."""
+def _two_json_ld(first: str, second: str) -> bytes:
+    return (
+        f'<script type="application/ld+json">{first}</script>'
+        f'<script type="application/ld+json">{second}</script>'
+    ).encode()
+
+
+def test_schema_text_fields_share_one_bounded_value_budget():
+    """Kills: per-field cap copies retaining max_fields_per_record copies past one budget."""
     fields = tuple(FieldSpec(name=f"f{index}", selector=".body") for index in range(10))
     html = "<div class='record'><div class='body'>" + "x" * 500_000 + "</div></div>"
     result = extract_records(html, _schema(*fields), limits=ExtractLimits(max_text_chars=100))
-    assert all(result.records[0][f"f{index}"] == "x" * 100 for index in range(10))
+    assert len(result.records) == 1
+    assert result.records[0]["f0"] == "x" * 100
+    total = sum(len(value) for value in result.records[0].values() if isinstance(value, str))
+    assert total == 100
     assert result.flags.count("text_capped") == 1
+    assert result.flags.count("fields_truncated") == 1
     assert result.truncated is True
     default = extract_records(html, _schema(*fields))
-    assert all(default.records[0][f"f{index}"] == "x" * 100_000 for index in range(10))
-    assert "text_capped" in default.flags
+    assert len(default.records) == 1
+    assert default.records[0]["f0"] == "x" * 100_000
+    default_total = sum(len(value) for value in default.records[0].values() if isinstance(value, str))
+    assert default_total == 100_000
+    assert "fields_truncated" in default.flags
     assert default.truncated is True
+
+
+def test_schema_shared_budget_exact_is_unflagged():
+    """Quiet row: fields summing exactly to the shared budget are whole and unflagged."""
+    limits = ExtractLimits(max_text_chars=10)
+    schema = _schema(FieldSpec("a", ".a"), FieldSpec("b", ".b"))
+    result = extract_records(
+        "<div class='record'><span class='a'>abcde</span><span class='b'>fghij</span></div>",
+        schema,
+        limits=limits,
+    )
+    assert result.records == ({"a": "abcde", "b": "fghij"},)
+    assert result.flags == []
+    assert result.truncated is False
 
 
 def test_schema_text_exact_cap_is_unflagged_and_over_cap_flags():
@@ -50,10 +78,7 @@ def test_schema_attr_fields_are_capped_and_flag_attr_capped():
     """Kills: returning a raw schema ATTR value past max_attr_chars."""
     attr = "y" * 500_000
     html = f"<div class='record' data-v='{attr}'></div>"
-    fields = tuple(
-        FieldSpec(name=f"f{index}", selector=".record", kind=FieldKind.ATTR, attribute="data-v")
-        for index in range(10)
-    )
+    fields = tuple(FieldSpec(f"f{i}", ".record", FieldKind.ATTR, "data-v") for i in range(10))
     result = extract_records(html, _schema(*fields))
     assert all(result.records[0][f"f{index}"] == "y" * 1000 for index in range(10))
     assert result.flags.count("attr_capped") == 1
@@ -121,12 +146,12 @@ def test_metadata_description_amplification_is_bounded():
 
 
 def test_metadata_json_ld_is_capped_with_metadata_capped_flag():
-    """Kills: accumulating unbounded JSON-LD script chunks and emitting them verbatim."""
+    """Kills: storing a capped/truncated JSON-LD block or its unvalidated prefix."""
     payload = '{"headline":"' + "j" * 200 + '"}'
     html = f'<script type="application/ld+json">{payload}</script>'.encode()
     limits = ExtractLimits(max_text_chars=20)
     result = extract(html, "text/html", limits=limits)
-    assert result.metadata["json_ld"] == payload[:20]
+    assert "json_ld" not in result.metadata
     assert "metadata_capped" in result.flags
     assert result.truncated is True
     exact = extract(html, "text/html", limits=ExtractLimits(max_text_chars=len(payload)))
@@ -135,20 +160,60 @@ def test_metadata_json_ld_is_capped_with_metadata_capped_flag():
     assert exact.truncated is False
 
 
+def test_metadata_json_ld_malformed_large_block_is_dropped_and_flagged():
+    """Kills: the capped JSON-LD arm skipping validation for a malformed large block."""
+    malformed = '{"headline":"' + "j" * 200
+    html = f'<script type="application/ld+json">{malformed}</script>'.encode()
+    result = extract(html, "text/html", limits=ExtractLimits(max_text_chars=20))
+    assert "json_ld" not in result.metadata
+    assert "metadata_capped" in result.flags
+    assert result.truncated is True
+
+
+def test_metadata_json_ld_valid_large_block_is_dropped_per_contract():
+    """Kills: storing a valid JSON-LD block larger than max_text_chars as a truncated prefix."""
+    payload = '{"headline":"' + "j" * 150_000 + '"}'
+    html = f'<script type="application/ld+json">{payload}</script>'.encode()
+    result = extract(html, "text/html")
+    assert "json_ld" not in result.metadata
+    assert "metadata_capped" in result.flags
+    assert result.truncated is True
+
+
 def test_metadata_json_ld_blocks_share_one_total_budget():
     """Kills: per-block caps that join multiple blocks past max_text_chars."""
     first = '{"a":"' + "a" * 10 + '"}'
     second = '{"b":"' + "b" * 10 + '"}'
-    html = (
-        f'<script type="application/ld+json">{first}</script>'
-        f'<script type="application/ld+json">{second}</script>'
-    ).encode()
     limits = ExtractLimits(max_text_chars=len(first) + 1 + 5)
-    result = extract(html, "text/html", limits=limits)
-    assert result.metadata["json_ld"] == first + "\n" + second[:5]
-    assert len(result.metadata["json_ld"]) == limits.max_text_chars
+    result = extract(_two_json_ld(first, second), "text/html", limits=limits)
+    assert result.metadata["json_ld"] == first
     assert "metadata_capped" in result.flags
     assert result.truncated is True
+
+
+def test_metadata_json_ld_exhausted_shared_budget_drops_later_block():
+    """Kills: admitting a later JSON-LD block once the shared budget is already spent."""
+    first = '{"a":"' + "a" * 10 + '"}'
+    second = '{"b":"' + "b" * 10 + '"}'
+    html = _two_json_ld(first, second)
+    result = extract(html, "text/html", limits=ExtractLimits(max_text_chars=len(first)))
+    assert result.metadata["json_ld"] == first
+    assert "metadata_capped" in result.flags
+    assert result.truncated is True
+
+
+def test_metadata_irrelevant_large_attrs_are_not_capped_or_flagged():
+    """Quiet row: uncaptured viewport/robots/stylesheet attrs do not trip metadata_capped."""
+    html = (
+        b'<meta name="viewport" content="' + b"v" * 5000 + b'">'
+        b'<meta name="robots" content="' + b"r" * 5000 + b'">'
+        b'<link rel="stylesheet" href="/' + b"s" * 5000 + b'">'
+        b"<p>x</p>"
+    )
+    result = extract(html, "text/html")
+    assert "viewport" not in result.metadata and "robots" not in result.metadata
+    assert "metadata_capped" not in result.flags
+    assert result.truncated is False
 
 
 def test_cap_zero_link_sets_both_cap_flags():

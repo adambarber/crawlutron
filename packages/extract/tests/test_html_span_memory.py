@@ -343,3 +343,111 @@ def test_schema_markdown_field_is_capped_with_flag():
     assert result.records[0]["body"] == "q" * 10
     assert "markdown_capped" in result.flags
     assert result.truncated is True
+
+
+def test_many_colspan_tables_stay_bounded_and_flag_table_capped():
+    """50 tables x 1000 rows of colspan=100 must charge expanded grid slots while collecting."""
+    table = "<table>" + ('<tr><td colspan="100"></td></tr>' * 1000) + "</table>"
+    html = (table * 50).encode()
+    peak, result = _peak_of(lambda: extract(html, "text/html"))
+    assert "table_capped" in result.flags
+    assert result.truncated is True
+    assert peak < 12_000_000, f"50 colspan tables peaked at {peak} bytes"
+    total_slots = sum(len(row) for table_grid in result.tables for row in table_grid)
+    assert total_slots <= ExtractLimits().max_table_chars
+
+
+def test_colspan_replication_charges_expanded_grid_budget():
+    """Kills: charging only source cell length once while replicating across colspan slots."""
+    limits = ExtractLimits(max_table_chars=50, max_table_cell_chars=10)
+    html = b'<table><tr><td colspan="10">xxxxxx</td></tr></table>'
+    result = extract(html, "text/html", limits=limits)
+    assert "table_capped" in result.flags
+    assert result.truncated is True
+    assert result.tables == [[["xxxxx"] * 10]]
+    assert sum(len(row) for row in result.tables[0]) <= limits.max_table_chars
+
+
+def test_rowspan_carries_charge_expanded_grid_budget():
+    """Kills: rowspan carries copied into later rows without charging the slot budget."""
+    limits = ExtractLimits(max_table_chars=12, max_table_cell_chars=10)
+    html = b'<table><tr><td rowspan="5">abc</td></tr><tr></tr><tr></tr><tr></tr><tr></tr></table>'
+    result = extract(html, "text/html", limits=limits)
+    assert "table_capped" in result.flags
+    assert result.truncated is True
+    total = sum(len(cell) for table_grid in result.tables for row in table_grid for cell in row)
+    assert total <= limits.max_table_chars
+
+
+def _multiplicity_peaks(html: str, fields: tuple[FieldSpec, ...], limits=None):
+    """Measure one-field baseline and max_fields schema extraction peaks."""
+    one = Schema(record=".record", fields=(fields[0],))
+    many = Schema(record=".record", fields=fields)
+    if limits is None:
+        baseline_peak, _baseline = _peak_of(lambda: extract_records(html, one))
+        peak, result = _peak_of(lambda: extract_records(html, many))
+    else:
+        baseline_peak, _baseline = _peak_of(lambda: extract_records(html, one, limits=limits))
+        peak, result = _peak_of(lambda: extract_records(html, many, limits=limits))
+    return baseline_peak, peak, result
+
+
+def _retained_chars(result) -> int:
+    """Total characters retained in string-valued schema fields."""
+    return sum(len(value) for record in result.records for value in record.values() if isinstance(value, str))
+
+
+def _assert_multiplicity(
+    result, peak: int, baseline_peak: int, flag: str, limit: int, bound: int, delta: int
+) -> None:
+    assert _retained_chars(result) <= limit
+    assert "fields_truncated" in result.flags
+    assert flag in result.flags
+    assert peak < bound, f"multiplicity peaked at {peak} bytes"
+    assert peak < baseline_peak + delta, f"baseline {baseline_peak}, multiplicity {peak}"
+
+
+def test_schema_multiplicity_is_bounded_by_shared_value_budget():
+    """100 fields over 10 records must not multiply retained copies across the shared budget."""
+    html = "".join(
+        "<div class='record'><div class='body'>" + "x" * 100_000 + "</div></div>" for _ in range(10)
+    )
+    fields = tuple(FieldSpec(name=f"f{index}", selector=".body") for index in range(100))
+    baseline_peak, peak, result = _multiplicity_peaks(html, fields)
+    _assert_multiplicity(
+        result, peak, baseline_peak, "text_capped", ExtractLimits().max_text_chars, 8_000_000, 2_000_000
+    )
+    assert result.truncated is True
+
+
+def test_schema_attr_multiplicity_retains_within_shared_budget():
+    """100 ATTR fields over records must retain at most the shared value budget."""
+    attr = "y" * 100_000
+    html = "".join(f"<div class='record' data-v='{attr}'></div>" for _ in range(10))
+    fields = tuple(
+        FieldSpec(name=f"f{index}", selector=".record", kind=FieldKind.ATTR, attribute="data-v")
+        for index in range(100)
+    )
+    limits = ExtractLimits(max_text_chars=5_000, max_attr_chars=1_000)
+    baseline_peak, peak, result = _multiplicity_peaks(html, fields, limits)
+    _assert_multiplicity(
+        result, peak, baseline_peak, "attr_capped", limits.max_text_chars, 8_000_000, 2_000_000
+    )
+
+
+def test_schema_markdown_multiplicity_is_bounded_by_shared_budget():
+    """Repeated MARKDOWN fields must not retain per-field 200k markdown copies past the budget."""
+    html = "<div class='record'><div class='body'>" + "q" * 500_000 + "</div></div>"
+    fields = tuple(
+        FieldSpec(name=f"f{index}", selector=".body", kind=FieldKind.MARKDOWN) for index in range(10)
+    )
+    baseline_peak, peak, result = _multiplicity_peaks(html, fields)
+    _assert_multiplicity(
+        result,
+        peak,
+        baseline_peak,
+        "markdown_capped",
+        ExtractLimits().max_text_chars,
+        8_000_000,
+        3_000_000,
+    )

@@ -8,6 +8,58 @@ from __future__ import annotations
 from crawlutron_extract.limits import CappedText, ExtractLimits
 
 
+def _push_table_markdown(parts: list[str], piece: str, state: list[int], capped: list[bool]) -> None:
+    """Append markdown piece within remaining budget, setting capped on overflow."""
+    if not piece or capped[0]:
+        return
+    remaining = state[0]
+    if len(piece) > remaining:
+        if remaining:
+            parts.append(piece[:remaining])
+            state[0] = 0
+        capped[0] = True
+        return
+    parts.append(piece)
+    state[0] = remaining - len(piece)
+
+
+def _emit_table(
+    parts: list[str],
+    table: list[list[str]],
+    has_header: bool,
+    state: list[int],
+    capped: list[bool],
+) -> None:
+    """Emit one table's markdown, returning immediately once the budget caps."""
+
+    def emit(piece: str) -> bool:
+        _push_table_markdown(parts, piece, state, capped)
+        return not capped[0]
+
+    if capped[0]:
+        return
+    for ri, row in enumerate(table):
+        if not emit("| "):
+            return
+        for index, cell in enumerate(row):
+            if index and not emit(" | "):
+                return
+            if not emit(cell):
+                return
+        if not emit(" |"):
+            return
+        if ri == 0 and has_header:
+            if not emit("|"):
+                return
+            for index in range(len(row)):
+                if index and not emit("|"):
+                    return
+                if not emit("---"):
+                    return
+            if not emit("|"):
+                return
+
+
 class TableCollector:
     """Collects tables during one pass."""
 
@@ -32,6 +84,7 @@ class TableCollector:
         self._table_cols_capped = False
         self._rows_capped = False
         self._total_chars = 0
+        self._budget_exhausted = False
         self._markdown_capped = False
         self._rowspan_pending: dict[tuple[int, int], tuple[int, str, int, int]] = {}
         self._occupied: dict[int, set[int]] = {}
@@ -177,13 +230,24 @@ class TableCollector:
             self._truncated = True
         return colspan, rowspan
 
-    def _budget_cell(self, cell_text: str) -> str | None:
-        allowed = self._limits.max_table_chars - self._total_chars
-        if len(cell_text) <= allowed:
+    def _budget_cell(self, cell_text: str, colspan: int) -> str | None:
+        """Charge every expanded grid slot (at least one char each) for one placed cell."""
+        if self._budget_exhausted:
+            return None
+        remaining = self._limits.max_table_chars - self._total_chars
+        cost = max(1, len(cell_text)) * colspan
+        if cost <= remaining:
+            self._total_chars += cost
             return cell_text
         self._table_capped = True
         self._truncated = True
-        return cell_text[:allowed] if allowed > 0 else None
+        self._budget_exhausted = True
+        per_slot = remaining // colspan
+        if per_slot <= 0:
+            return None
+        placed = cell_text[:per_slot]
+        self._total_chars += max(1, len(placed)) * colspan
+        return placed
 
     def _write_cell(
         self,
@@ -195,7 +259,6 @@ class TableCollector:
         rowspan: int,
     ) -> None:
         row_idx = self._current_row_idx
-        self._total_chars += len(cell_text)
         while len(row) < col + colspan:
             row.append("")
         for col_offset in range(colspan):
@@ -221,6 +284,8 @@ class TableCollector:
         if cell.capped:
             self._table_cell_capped = True
             self._truncated = True
+        if self._budget_exhausted:
+            return
         cell_text = cell.result()
         row = self._current_row
         col = self._free_column(self._current_row_idx)
@@ -229,7 +294,7 @@ class TableCollector:
             self._truncated = True
             return
         colspan, rowspan = self._resolve_span(col, colspan, rowspan)
-        capped_text = self._budget_cell(cell_text)
+        capped_text = self._budget_cell(cell_text, colspan)
         if capped_text is None:
             return
         self._write_cell(row, capped_text, kind, col, colspan, rowspan)
@@ -237,8 +302,10 @@ class TableCollector:
     def _apply_rowspan_spans(self) -> None:
         """Fill pending rowspan cells into the row about to be closed.
 
-        Carries text across the full spanned width and decrements active spans; exhausted carries drop.
+        Carries text across the full spanned width, charging every carried slot.
         """
+        if self._budget_exhausted:
+            return
         if self._current_row is None or self._current_table is None:
             return
         row_idx = self._current_row_idx
@@ -246,6 +313,15 @@ class TableCollector:
         for (r, c), (remaining, text, span_cols, end_row) in self._rowspan_pending.items():
             if r < row_idx and remaining > 0:
                 width = min(span_cols, self._limits.max_table_cols - c)
+                cost = max(1, len(text)) * width
+                available = self._limits.max_table_chars - self._total_chars
+                if cost > available:
+                    self._table_capped = True
+                    self._truncated = True
+                    self._budget_exhausted = True
+                    self._rowspan_pending = {}
+                    return
+                self._total_chars += cost
                 while len(self._current_row) < c + width:
                     self._current_row.append("")
                 for col_offset in range(width):
@@ -255,47 +331,6 @@ class TableCollector:
             elif remaining > 0:
                 pending[(r, c)] = (remaining, text, span_cols, end_row)
         self._rowspan_pending = pending
-
-    def _push_table_markdown(
-        self, parts: list[str], piece: str, state: list[int], capped: list[bool]
-    ) -> None:
-        if not piece or capped[0]:
-            return
-        remaining = state[0]
-        if len(piece) > remaining:
-            if remaining:
-                parts.append(piece[:remaining])
-                state[0] = 0
-            capped[0] = True
-            return
-        parts.append(piece)
-        state[0] = remaining - len(piece)
-
-    def _emit_table(
-        self,
-        parts: list[str],
-        table: list[list[str]],
-        has_header: bool,
-        state: list[int],
-        capped: list[bool],
-    ) -> None:
-        def push(piece: str) -> None:
-            self._push_table_markdown(parts, piece, state, capped)
-
-        for ri, row in enumerate(table):
-            push("| ")
-            for index, cell in enumerate(row):
-                if index:
-                    push(" | ")
-                push(cell)
-            push(" |")
-            if ri == 0 and has_header:
-                push("|")
-                for index in range(len(row)):
-                    if index:
-                        push("|")
-                    push("---")
-                push("|")
 
     def result(self) -> tuple[list[list[list[str]]], list[bool], int, bool]:
         flags: int = 0
@@ -325,6 +360,8 @@ class TableCollector:
         state = [limit]
         capped = [False]
         for index, table in enumerate(self._tables):
-            self._emit_table(parts, table, self._table_headers[index], state, capped)
+            _emit_table(parts, table, self._table_headers[index], state, capped)
+            if capped[0]:
+                break
         self._markdown_capped = capped[0]
         return "".join(parts)

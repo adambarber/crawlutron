@@ -152,11 +152,18 @@ result = extract_records(html_bytes, schema, url="https://example.com/", limits=
 
 `FieldKind.LINK` resolves and admits each `href` through `crawlutron-safe-url`; refused
 links are dropped. `NUMBER`/`INTEGER` coerce text; a missing required field sets
-`schema_required_missing`. Output is bounded by `max_records` and `max_fields_per_record`;
+`schema_required_missing`. Output is bounded by `max_records`, `max_fields_per_record`, and one
+extraction-wide value-character budget of `max_text_chars` shared by every retained field value;
 `TEXT` fields are capped at `max_text_chars` (`text_capped`), `MARKDOWN` at
-`max_markdown_chars` (`markdown_capped`), and `ATTR` at `max_attr_chars` (`attr_capped`),
-with any cap setting `truncated`. `metadata.description` and other metadata attributes are
-capped at `max_attr_chars` and JSON-LD at `max_text_chars`, setting `metadata_capped` when cut.
+`max_markdown_chars` (`markdown_capped`), and `ATTR` at `max_attr_chars` (`attr_capped`). Each
+retained value charges its length to the shared budget; once it is exhausted the remaining values
+are dropped, `fields_truncated` is set, and the cut kind's cap flag is recorded, with any cap
+setting `truncated`. `metadata.description` and other surfaced metadata attributes are capped at
+`max_attr_chars`, and JSON-LD at `max_text_chars`, setting `metadata_capped` when cut. A JSON-LD
+block that hits the per-block or shared cap is dropped rather than stored truncated; complete
+blocks are validated and malformed ones are dropped (service shaping also drops malformed JSON-LD).
+Uncaptured attributes such as `viewport`, `robots` and stylesheet links are ignored before capping,
+so they never set `metadata_capped`.
 
 ## CSS subset (closed — refused outside)
 
@@ -209,7 +216,7 @@ table below lists the size caps.
 
 | Limit | Default | Meaning |
 |---|---|---|
-| `max_text_chars` | 100,000 | cap on extracted `text` |
+| `max_text_chars` | 100,000 | cap on extracted `text`, and shared schema value-character budget |
 | `max_markdown_chars` | 200,000 | cap on extracted `markdown` |
 | `max_links` | 1,000 | cap on admitted links |
 | `max_frames` | 100 | cap on frames |
@@ -218,7 +225,7 @@ table below lists the size caps.
 | `max_table_rows` | 1,000 | rows per table |
 | `max_table_cols` | 100 | columns per table |
 | `max_table_cell_chars` | 10,000 | characters kept per table cell |
-| `max_table_chars` | 200,000 | total table cell characters across all tables |
+| `max_table_chars` | 200,000 | expanded table grid characters across all tables (colspan/rowspan slots charge at least one char each) |
 | `max_input_bytes` | 50,000,000 | refuse input larger than this (50 MB) |
 | `max_dom_nodes` | 50,000 | DOM node cap (HTML/schema path) |
 | `max_dom_depth` | 50 | depth ceiling for both openers: `DOMBuilder`'s node stack (`html_dom.py`) and the streaming pass's open start-tag frames (unclosed siblings count, no implied end tags) |
@@ -232,6 +239,11 @@ table below lists the size caps.
 | `max_pdf_pages` | 1,000 | pages analysed per PDF, on both tiers |
 | `max_pdf_page_chars` | 50,000 | characters walked per page on the tier-2 layout pass |
 | `max_pdf_inflated_bytes` | 10,000,000 | cumulative inflated bytes, PDF streams |
+
+`max_table_cell_chars` and `max_table_chars` are output-contract bounds, like `max_text_chars`
+and `max_markdown_chars`, not host-resource knobs: memory/CPU sensing can decide worker width but
+cannot decide how many characters a caller's table result may carry, so they stay declared contract
+limits (#2321).
 
 `RICH_TEXT_FLOOR = 200` (`crawlutron_extract.limits`) is the minimum body-text length for
 `quality="high"` (it also requires a main-content element and a non-lossy decode).
@@ -262,7 +274,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | Flag | Meaning |
 |---|---|
 | `<container>_unsupported` | the container subtype has no extraction path; result is empty |
-| `attr_capped` | a schema `ATTR` field hit `max_attr_chars` |
+| `attr_capped` | a schema `ATTR` field hit `max_attr_chars` or the shared value budget |
 | `charset_lossy` | text had to be lossily re-encoded |
 | `corrupt_container` | the container, or a member the reader opens, is damaged or unreadable |
 | `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
@@ -270,7 +282,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `dom_cap` | a selected extraction's DOM hit the caps; the match and the report are cut |
 | `dom_depth_refused` | an HTML start tag past `max_dom_depth` was refused; its suppression still applies |
 | `fields_capped` | a form hit `max_fields_per_record` |
-| `fields_truncated` | a schema record hit `max_fields_per_record` |
+| `fields_truncated` | a schema record hit `max_fields_per_record` or the shared value budget |
 | `form_value_withheld` | a control's value was dropped because its type or name marks it a secret |
 | `format_refused` | the content type has no extraction path |
 | `forms_capped` | forms past `max_forms` were dropped |
@@ -285,8 +297,8 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `jsonl_format` | input was accepted as one-JSON-per-line |
 | `jsonl_parse_error` | a JSONL line could not be parsed |
 | `links_refused` | one or more links were refused by the URL policy |
-| `markdown_capped` | `markdown` hit `max_markdown_chars` |
-| `metadata_capped` | a metadata attribute hit `max_attr_chars` or JSON-LD hit `max_text_chars` |
+| `markdown_capped` | `markdown` hit `max_markdown_chars`, or a schema `MARKDOWN` field hit that cap/value budget |
+| `metadata_capped` | a surfaced metadata attribute hit `max_attr_chars`, or JSON-LD hit `max_text_chars` and was dropped |
 | `nested_table_flattened` | a nested table was flattened into the enclosing cell |
 | `pdf_deadline_exceeded` | the document deadline stopped the PDF sweep; output is truncated |
 | `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
@@ -307,12 +319,12 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `selector_invalid` | a selector was outside the supported CSS/XPath subset |
 | `selector_no_match` | a valid selector resolved against the DOM and matched nothing |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
-| `table_capped` | total table cell characters hit `max_table_chars` |
+| `table_capped` | expanded table grid characters/slots hit `max_table_chars` |
 | `table_cell_capped` | a table cell hit `max_table_cell_chars` |
 | `table_cols_capped` | columns past `max_table_cols` were dropped |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |
 | `table_rows_capped` | rows past `max_table_rows` were dropped |
-| `text_capped` | `text` or a schema `TEXT` field hit `max_text_chars` |
+| `text_capped` | `text` or a schema `TEXT` field hit `max_text_chars` or the shared value budget |
 | `title_capped` | `metadata.title` hit `max_text_chars` |
 | `xml_dtd_refused` | DOCTYPE or entity markup was refused |
 | `xml_input_capped` | XML text exceeded `max_input_bytes` |
