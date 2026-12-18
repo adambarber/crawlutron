@@ -217,7 +217,6 @@ async def _robots_delay(state: PipelineState, target_url: NormalizedUrl) -> floa
     return loaded.crawl_delay
 
 
-
 async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[NormalizedUrl]:
     sitemap_url = admit_or_none(f"{job.normalized_url.origin}/sitemap.xml", policy=state.host_policy)
     if sitemap_url is None:
