@@ -368,6 +368,7 @@ __all__ = [
     "parking_clock",
     "recorder",
     "scripted_sleep",
+    "stall_clock",
     "stalled_loop_clock",
     "stepped_clock",
 ]

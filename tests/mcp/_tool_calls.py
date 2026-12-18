@@ -44,6 +44,7 @@ __all__ = [
     "ToolStructured",
     "anonymous_tool_call",
     "issue_key",
+    "service_refusal_text",
     "tool_call",
     "tool_error_text",
     "tool_structured",
