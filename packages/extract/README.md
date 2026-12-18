@@ -213,6 +213,8 @@ table below lists the size caps.
 | `max_tables` | 50 | cap on tables |
 | `max_table_rows` | 1,000 | rows per table |
 | `max_table_cols` | 100 | columns per table |
+| `max_table_cell_chars` | 10,000 | characters kept per table cell |
+| `max_table_chars` | 200,000 | total table cell characters across all tables |
 | `max_input_bytes` | 50,000,000 | refuse input larger than this (50 MB) |
 | `max_dom_nodes` | 50,000 | DOM node cap (HTML/schema path) |
 | `max_dom_depth` | 50 | depth ceiling for both openers: `DOMBuilder`'s node stack (`html_dom.py`) and the streaming pass's open start-tag frames (unclosed siblings count, no implied end tags) |
@@ -299,9 +301,12 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `selector_invalid` | a selector was outside the supported CSS/XPath subset |
 | `selector_no_match` | a valid selector resolved against the DOM and matched nothing |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
+| `table_capped` | total table cell characters hit `max_table_chars` |
+| `table_cell_capped` | a table cell hit `max_table_cell_chars` |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |
 | `table_rows_capped` | rows past `max_table_rows` were dropped |
 | `text_capped` | `text` hit `max_text_chars` |
+| `title_capped` | `metadata.title` hit `max_text_chars` |
 | `xml_dtd_refused` | DOCTYPE or entity markup was refused |
 | `xml_input_capped` | XML text exceeded `max_input_bytes` |
 | `xml_parse_error` | markup failed the strict XML parse |

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.json_door import parse_json
+from crawlutron_extract.limits import CappedText, ExtractLimits
 from safe_url import HostPolicy, NormalizedUrl
 from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_url
@@ -49,8 +50,9 @@ class MetadataCollector:
     ``base_url`` is the document's resolution base, refreshed on ``<base href>``.
     """
 
-    def __init__(self, base_url: NormalizedUrl | None = None) -> None:
+    def __init__(self, base_url: NormalizedUrl | None = None, limits: ExtractLimits | None = None) -> None:
         self.base_url = base_url
+        self._limits = ExtractLimits() if limits is None else limits
         self._values: dict[str, str] = {}
         self._html_lang: str | None = None
         self._meta_lang: str | None = None
@@ -60,8 +62,12 @@ class MetadataCollector:
         self._hreflang: str | None = None
         self._canonical: str | None = None
         self._favicon: str | None = None
-        self._title_parts: list[str] = []
+        self._title = CappedText(self._limits.max_text_chars)
         self._in_title = False
+
+    @property
+    def title_capped(self) -> bool:
+        return self._title.capped
 
     def set_base_url(self, base_url: NormalizedUrl | None) -> None:
         self.base_url = base_url
@@ -84,7 +90,7 @@ class MetadataCollector:
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
-            self._title_parts.append(data)
+            self._title.append(data)
         elif self._in_json_ld:
             self._json_ld_parts.append(data)
 
@@ -170,7 +176,7 @@ class MetadataCollector:
             metadata["json_ld"] = self._json_ld[0]
         elif len(self._json_ld) > 1:
             metadata["json_ld"] = "\n".join(self._json_ld)
-        title = " ".join("".join(self._title_parts).split())
+        title = self._title.result()
         if title:
             metadata["title"] = title
         return {

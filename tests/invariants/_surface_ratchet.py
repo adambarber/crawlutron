@@ -148,8 +148,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
     # #1137: crawlutron-extract leaf package, stdlib-only, __all__-declared; #1940:
-    # cap_attr is the one attr capper; #1671: depth_exceeded the one ceiling.
-    "packages/extract/src/crawlutron_extract/limits.py": (7, 5),
+    # cap_attr is the one attr capper; #1671 depth_exceeded; #2423 CappedText sink.
+    "packages/extract/src/crawlutron_extract/limits.py": (8, 6),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
     # #2093: notes_member_name resolves a slide's notes part through its OPC relationship.

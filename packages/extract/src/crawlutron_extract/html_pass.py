@@ -106,14 +106,14 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 self._base_url = admit_or_none(base_url, policy=policy)
             except ValueError:
                 pass
-        self._meta = MetadataCollector(self._base_url)
+        self._meta = MetadataCollector(self._base_url, limits)
         self._links = LinkCollector(limits, policy)
         self._links.set_base_url(self._base_url)
         self._tables = TableCollector(limits)
         self._nested_tables: list = []
         self._nested_flags: list[str] = []
         self._forms_frames = FormFrameCollector(limits)
-        self._text = TextSink(self._links)
+        self._text = TextSink(self._links, limits)
         self._srcdoc_depth = _srcdoc_depth
         self._srcdoc_refused = False
         self._depth_refused = False
@@ -364,6 +364,12 @@ class _HTMLExtractor(html_parser.HTMLParser):
             flags.append("nested_table_flattened")
         if table_flags & 2:
             flags.append("table_grid_degraded")
+        if table_flags & 16:
+            flags.append("table_rows_capped")
+        if table_flags & 4:
+            flags.append("table_cell_capped")
+        if table_flags & 8:
+            flags.append("table_capped")
         flags.extend(flag for flag in self._nested_flags if flag not in flags)
         return flags
 
@@ -380,6 +386,11 @@ class _HTMLExtractor(html_parser.HTMLParser):
         forms_capped = self._forms_frames.forms_capped
         fields_capped = self._forms_frames.fields_capped
         frames_capped = self._forms_frames.frames_capped
+        remaining_markdown = max(0, self._limits.max_markdown_chars - len(markdown))
+        markdown = markdown + self._tables.markdown(remaining_markdown)
+        markdown_capped = self._text.markdown_capped or self._tables.markdown_capped
+        text_capped = self._text.text_capped
+        title_capped = self._meta.title_capped
         truncated = (
             self._truncated
             or self._srcdoc_refused
@@ -388,19 +399,20 @@ class _HTMLExtractor(html_parser.HTMLParser):
             or forms_capped
             or fields_capped
             or frames_capped
+            or text_capped
+            or markdown_capped
+            or title_capped
         )
-        markdown = markdown + self._tables.markdown()
         flags = self._flags(forms_capped, fields_capped, frames_capped, table_flags)
-        if len(text) > self._limits.max_text_chars:
-            text = text[: self._limits.max_text_chars]
-            truncated = True
-        if len(markdown) > self._limits.max_markdown_chars:
-            markdown = markdown[: self._limits.max_markdown_chars]
-            truncated = True
+        if text_capped and "text_capped" not in flags:
+            flags.append("text_capped")
+        if markdown_capped and "markdown_capped" not in flags:
             flags.append("markdown_capped")
+        if title_capped and "title_capped" not in flags:
+            flags.append("title_capped")
         return {
             "text": text,
-            "markdown": markdown[: self._limits.max_markdown_chars],
+            "markdown": markdown,
             "metadata": metadata,
             "links": links,
             "frames": frames,

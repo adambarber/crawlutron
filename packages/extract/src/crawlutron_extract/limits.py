@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 __all__ = [
+    "CappedText",
     "ExtractLimits",
     "RICH_TEXT_FLOOR",
     "apply_caps",
@@ -58,6 +59,8 @@ class ExtractLimits:
     max_tables: int = 50
     max_table_rows: int = 1_000
     max_table_cols: int = 100
+    max_table_cell_chars: int = 10_000
+    max_table_chars: int = 200_000
     max_input_bytes: int = 50_000_000
     max_dom_nodes: int = 50_000
     # Depth ceiling for both openers: DOMBuilder's node stack and the streaming pass (#1671).
@@ -92,6 +95,45 @@ def cap_attr(value: str, limits: ExtractLimits) -> str:
     an attribute past the documented ceiling.
     """
     return value[: limits.max_attr_chars] if len(value) > limits.max_attr_chars else value
+
+
+class CappedText:
+    """Streams collapsed text into a capped buffer with exact split-join semantics."""
+
+    def __init__(self, cap: int) -> None:
+        self._cap = cap
+        self._parts: list[str] = []
+        self._length = 0
+        self._last_ws = False
+        self._has_token = False
+        self.capped = False
+
+    def append(self, text: str) -> None:
+        if self.capped or not text:
+            return
+        tokens = text.split()
+        if not tokens:
+            self._last_ws = True
+            return
+        separator = self._last_ws or text[0].isspace()
+        for index, token in enumerate(tokens):
+            if self._has_token and (index > 0 or separator):
+                token = " " + token
+            remaining = self._cap - self._length
+            if len(token) > remaining:
+                if remaining > 0:
+                    self._parts.append(token[:remaining])
+                    self._length += remaining
+                self.capped = True
+                self._has_token = True
+                return
+            self._parts.append(token)
+            self._length += len(token)
+            self._has_token = True
+        self._last_ws = text[-1].isspace()
+
+    def result(self) -> str:
+        return "".join(self._parts)
 
 
 def apply_caps(

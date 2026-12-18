@@ -1,11 +1,11 @@
-"""Table collection: header rows, caption, colspan/rowspan degradation.
+"""Table collection: header rows, colspan/rowspan degradation.
 
 Nested tables flatten into the enclosing cell; colspan/rowspan degrade the grid.
 """
 
 from __future__ import annotations
 
-from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.limits import CappedText, ExtractLimits
 
 
 class TableCollector:
@@ -17,26 +17,23 @@ class TableCollector:
         self._table_headers: list[bool] = []
         self._current_table: list[list[str]] | None = None
         self._current_row: list[str] | None = None
-        self._current_cell: list[str] | None = None
+        self._current_cell: CappedText | None = None
         self._current_cell_kind: str | None = None
         self._current_row_header = False
         self._table_first_row_header = False
         self._colspan = 1
         self._rowspan = 1
         self._in_table = 0
-        self._nested_table_refused = False
         self._nested_table_flattened = False
-        self._caption_parts: list[str] = []
-        self._in_caption = False
         self._truncated = False
         self._table_grid_degraded = False
-        self._md_parts: list[str] = []
-        # Pending rowspan carries: {(row_idx, col_idx): (remaining, text)}
-        self._rowspan_pending: dict[tuple[int, int], tuple[int, str]] = {}
-        # Columns occupied on each row by an active rowspan from an earlier row.
+        self._table_cell_capped = False
+        self._table_capped = False
+        self._rows_capped = False
+        self._total_chars = 0
+        self._markdown_capped = False
+        self._rowspan_pending: dict[tuple[int, int], tuple[int, str, int, int]] = {}
         self._occupied: dict[int, set[int]] = {}
-        # Absolute row index of the row currently being built (increments once per
-        # <tr>, independent of truncation, so columns never leak across rows).
         self._row_seq = 0
         self._current_row_idx = 0
 
@@ -44,18 +41,27 @@ class TableCollector:
     def in_table(self) -> int:
         return self._in_table
 
+    @property
+    def markdown_capped(self) -> bool:
+        return self._markdown_capped
+
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "table":
             self._start_table()
         elif tag == "tr":
             if self._in_table == 1:
+                self._prune_stale()
                 self._current_row = []
                 self._current_row_idx = self._row_seq
                 self._row_seq += 1
         elif tag in ("td", "th"):
             if self._in_table == 1:
-                self._current_cell = []
-                self._current_cell_kind = tag
+                if self._rows_room():
+                    self._current_cell = CappedText(self._limits.max_table_cell_chars)
+                    self._current_cell_kind = tag
+                else:
+                    self._current_cell = None
+                    self._current_cell_kind = None
             try:
                 declared_colspan = int(attrs.get("colspan", "1") or "1")
             except ValueError:
@@ -68,8 +74,6 @@ class TableCollector:
             self._rowspan = min(max(1, declared_rowspan), self._limits.max_table_rows)
             if self._colspan > 1 or self._rowspan > 1:
                 self._table_grid_degraded = True
-        elif tag == "caption":
-            self._in_caption = True
 
     def handle_data(self, data: str) -> None:
         if self._in_table < 1 or self._current_cell is None:
@@ -83,12 +87,12 @@ class TableCollector:
             self._close_row()
         elif tag in ("td", "th"):
             self._close_cell()
-        elif tag == "caption":
-            self._in_caption = False
+
+    def _rows_room(self) -> bool:
+        return self._current_table is not None and len(self._current_table) < self._limits.max_table_rows
 
     def _start_table(self) -> None:
         if self._in_table > 0:
-            # Nested table: flatten into the enclosing cell instead of refusing.
             self._nested_table_flattened = True
             self._in_table += 1
             return
@@ -98,110 +102,190 @@ class TableCollector:
         self._in_table = 1
         self._current_table = []
         self._table_first_row_header = False
-        self._caption_parts = []
+        self._occupied = {}
+        self._rowspan_pending = {}
+        self._row_seq = 0
+        self._current_row_idx = 0
 
     def _close_table(self) -> None:
         if self._in_table <= 0 or self._current_table is None:
             return
         self._in_table -= 1
-        # Only the outermost table close finalizes the table; a nested table
-        # close just pops the nesting depth and leaves the outer table intact.
         if self._in_table == 0:
             if self._current_table:
                 self._tables.append(self._current_table)
                 self._table_headers.append(self._table_first_row_header)
-                self._render_table_markdown(self._current_table, self._table_first_row_header)
             self._current_table = None
+
+    def _prune_stale(self) -> None:
+        """Drop bookings and rowspan carries whose rows are already settled."""
+        self._occupied = {row: cols for row, cols in self._occupied.items() if row >= self._row_seq}
+        self._rowspan_pending = {
+            key: value
+            for key, value in self._rowspan_pending.items()
+            if value[0] > 0 and self._row_seq < value[3]
+        }
 
     def _close_row(self) -> None:
         if self._in_table != 1 or self._current_table is None or self._current_row is None:
             return
         if len(self._current_table) >= self._limits.max_table_rows:
             self._truncated = True
+            self._rows_capped = True
             self._current_row = None
+            self._current_row_header = False
             return
-        # Apply pending rowspans to this row before appending.
         self._apply_rowspan_spans()
         self._current_table.append(self._current_row)
         if self._current_row_header and len(self._current_table) == 1:
             self._table_first_row_header = True
         self._current_row = None
         self._current_row_header = False
-        # Decrement rowspan counters after appending the row.
-        self._decrement_rowspan()
+
+    def _occupies(self, row_idx: int, col: int) -> bool:
+        if col in self._occupied.get(row_idx, ()):
+            return True
+        return any(
+            start < row_idx < end and start_col <= col < start_col + span_cols
+            for (start, start_col), (remaining, _text, span_cols, end) in self._rowspan_pending.items()
+            if remaining > 0
+        )
+
+    def _free_column(self, row_idx: int) -> int:
+        col = 0
+        while col < self._limits.max_table_cols and self._occupies(row_idx, col):
+            col += 1
+        return col
+
+    def _resolve_span(self, col: int, colspan: int, rowspan: int) -> tuple[int, int]:
+        available = self._limits.max_table_cols - col
+        if colspan > available:
+            colspan = available
+            self._table_grid_degraded = True
+            self._truncated = True
+        remaining_rows = self._limits.max_table_rows - self._current_row_idx
+        if rowspan > remaining_rows:
+            rowspan = max(1, remaining_rows)
+            self._table_grid_degraded = True
+            self._truncated = True
+        return colspan, rowspan
+
+    def _budget_cell(self, cell_text: str) -> str | None:
+        allowed = self._limits.max_table_chars - self._total_chars
+        if len(cell_text) <= allowed:
+            return cell_text
+        self._table_capped = True
+        self._truncated = True
+        return cell_text[:allowed] if allowed > 0 else None
+
+    def _write_cell(
+        self,
+        row: list[str],
+        cell_text: str,
+        kind: str | None,
+        col: int,
+        colspan: int,
+        rowspan: int,
+    ) -> None:
+        row_idx = self._current_row_idx
+        self._total_chars += len(cell_text)
+        while len(row) < col + colspan:
+            row.append("")
+        for col_offset in range(colspan):
+            row[col + col_offset] = cell_text
+        self._occupied.setdefault(row_idx, set()).update(range(col, col + colspan))
+        if kind == "th":
+            self._current_row_header = True
+        if rowspan > 1:
+            self._table_grid_degraded = True
+            self._rowspan_pending[(row_idx, col)] = (rowspan - 1, cell_text, colspan, row_idx + rowspan)
 
     def _close_cell(self) -> None:
         if self._in_table != 1 or self._current_row is None or self._current_cell is None:
             return
-        if len(self._current_row) >= self._limits.max_table_cols:
-            self._truncated = True
-            self._current_cell = None
-            self._current_cell_kind = None
-            return
-        cell_text = " ".join("".join(self._current_cell).split())
-        if self._current_cell_kind == "th":
-            self._current_row_header = True
-        colspan = max(1, self._colspan)
-        rowspan = max(1, self._rowspan)
-        # Place the cell at the first column not occupied by an active rowspan
-        # carried down from an earlier row (keeps the grid rectangular).
-        row_idx = self._current_row_idx
-        occupied = self._occupied.get(row_idx, set())
-        col = 0
-        while col in occupied:
-            col += 1
-        while len(self._current_row) <= col + colspan - 1:
-            self._current_row.append("")
-        for col_offset in range(colspan):
-            self._current_row[col + col_offset] = cell_text
-        for col_offset in range(colspan):
-            self._occupied.setdefault(row_idx, set()).add(col + col_offset)
-        if rowspan > 1:
-            self._table_grid_degraded = True
-            for target in range(row_idx + 1, row_idx + rowspan):
-                self._occupied.setdefault(target, set()).update(range(col, col + colspan))
-            self._rowspan_pending[(row_idx, col)] = (rowspan - 1, cell_text)
+        cell = self._current_cell
+        kind = self._current_cell_kind
         self._current_cell = None
         self._current_cell_kind = None
+        colspan = max(1, self._colspan)
+        rowspan = max(1, self._rowspan)
         self._colspan = 1
         self._rowspan = 1
+        if cell.capped:
+            self._table_cell_capped = True
+            self._truncated = True
+        cell_text = cell.result()
+        row = self._current_row
+        col = self._free_column(self._current_row_idx)
+        if col >= self._limits.max_table_cols:
+            self._truncated = True
+            return
+        colspan, rowspan = self._resolve_span(col, colspan, rowspan)
+        capped_text = self._budget_cell(cell_text)
+        if capped_text is None:
+            return
+        self._write_cell(row, capped_text, kind, col, colspan, rowspan)
 
     def _apply_rowspan_spans(self) -> None:
         """Fill pending rowspan cells into the row about to be closed.
 
         Carries text down spanned rows; exhausted carries are dropped.
         """
-        if not self._current_row:
-            return
-        if self._current_table is None:
+        if not self._current_row or self._current_table is None:
             return
         row_idx = len(self._current_table)
-        pending: dict[tuple[int, int], tuple[int, str]] = {}
-        for (r, c), (remaining, text) in self._rowspan_pending.items():
+        pending: dict[tuple[int, int], tuple[int, str, int, int]] = {}
+        for (r, c), (remaining, text, span_cols, end_row) in self._rowspan_pending.items():
             if r < row_idx and remaining > 0:
-                # Due on this row: carry the text down into column c.
                 while len(self._current_row) <= c:
                     self._current_row.append("")
                 self._current_row[c] = text
                 if remaining - 1 > 0:
-                    pending[(r, c)] = (remaining - 1, text)
-                # else exhausted: drop it.
+                    pending[(r, c)] = (remaining - 1, text, span_cols, end_row)
             elif remaining > 0:
-                # Not due yet (same row) or still has rows left; keep it.
-                pending[(r, c)] = (remaining, text)
-            # else exhausted: drop it.
+                pending[(r, c)] = (remaining, text, span_cols, end_row)
         self._rowspan_pending = pending
 
-    def _decrement_rowspan(self) -> None:
-        """Rowspan counters are consumed at apply time; kept as a no-op hook."""
+    def _push_table_markdown(
+        self, parts: list[str], piece: str, state: list[int], capped: list[bool]
+    ) -> None:
+        if not piece or capped[0]:
+            return
+        remaining = state[0]
+        if len(piece) > remaining:
+            if remaining:
+                parts.append(piece[:remaining])
+                state[0] = 0
+            capped[0] = True
+            return
+        parts.append(piece)
+        state[0] = remaining - len(piece)
 
-    def _render_table_markdown(self, table: list[list[str]], has_header: bool) -> None:
-        if self._caption_parts:
-            self._md_parts.append(" ".join("".join(self._caption_parts).split()))
+    def _emit_table(
+        self,
+        parts: list[str],
+        table: list[list[str]],
+        has_header: bool,
+        state: list[int],
+        capped: list[bool],
+    ) -> None:
+        def push(piece: str) -> None:
+            self._push_table_markdown(parts, piece, state, capped)
+
         for ri, row in enumerate(table):
-            self._md_parts.append(f"| {' | '.join(row)} |")
+            push("| ")
+            for index, cell in enumerate(row):
+                if index:
+                    push(" | ")
+                push(cell)
+            push(" |")
             if ri == 0 and has_header:
-                self._md_parts.append("|" + "|".join("---" for _ in row) + "|")
+                push("|")
+                for index in range(len(row)):
+                    if index:
+                        push("|")
+                    push("---")
+                push("|")
 
     def result(self) -> tuple[list[list[list[str]]], list[bool], int, bool]:
         flags: int = 0
@@ -209,7 +293,21 @@ class TableCollector:
             flags |= 1
         if self._table_grid_degraded:
             flags |= 2
+        if self._table_cell_capped:
+            flags |= 4
+        if self._table_capped:
+            flags |= 8
+        if self._rows_capped:
+            flags |= 16
         return self._tables, self._table_headers, flags, self._truncated
 
-    def markdown(self) -> str:
-        return "".join(self._md_parts)
+    def markdown(self, budget: int | None = None) -> str:
+        """Render collected tables as markdown within ``budget`` characters."""
+        limit = self._limits.max_markdown_chars if budget is None else max(0, budget)
+        parts: list[str] = []
+        state = [limit]
+        capped = [False]
+        for index, table in enumerate(self._tables):
+            self._emit_table(parts, table, self._table_headers[index], state, capped)
+        self._markdown_capped = capped[0]
+        return "".join(parts)

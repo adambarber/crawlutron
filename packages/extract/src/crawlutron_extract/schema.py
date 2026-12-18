@@ -120,12 +120,14 @@ def _extract_field_value(
     field: FieldSpec,
     base_url: str | None,
     policy: HostPolicy,
+    limits: ExtractLimits,
+    cap_flags: list[str],
 ) -> object | None:
     """Extract a single field value from a matched node."""
     if field.kind == FieldKind.TEXT:
         return node.get_text()
     elif field.kind == FieldKind.MARKDOWN:
-        return render_markdown(node)
+        return render_markdown(node, limits, cap_flags)
     elif field.kind == FieldKind.ATTR:
         value = node.get_attribute(field.attribute)
         if value is None:
@@ -175,6 +177,7 @@ def _extract_fields(
     limits: ExtractLimits,
     document_base: str | None,
     policy: HostPolicy,
+    cap_flags: list[str],
 ) -> tuple[dict, int, bool, bool]:
     """Extract one record's fields; returns (record, fields_added, fields_truncated, required_missing)."""
     record: dict = {}
@@ -195,7 +198,7 @@ def _extract_fields(
             fields_truncated = True
         values: list = []
         for node in target_nodes[: limits.max_fields_per_record]:
-            value = _extract_field_value(node, field, document_base, policy)
+            value = _extract_field_value(node, field, document_base, policy, limits, cap_flags)
             if value is not None:
                 values.append(value)
         if values:
@@ -216,6 +219,7 @@ def _collect_records(
     limits: ExtractLimits,
     field_selector_chains: list[list[_Chain]],
     fields: tuple[FieldSpec, ...],
+    cap_flags: list[str],
 ) -> tuple[list, bool, bool, bool]:
     """Collect extraction records across record nodes."""
     records: list = []
@@ -227,7 +231,7 @@ def _collect_records(
             records_truncated = True
             break
         record, fields_added, truncated, req_missing = _extract_fields(
-            record_node, fields, field_selector_chains, limits, document_base, policy
+            record_node, fields, field_selector_chains, limits, document_base, policy, cap_flags
         )
         fields_truncated = fields_truncated or truncated
         schema_required_missing = schema_required_missing or req_missing
@@ -274,8 +278,9 @@ def extract_records(
     policy = HostPolicy.unrestricted()
     base_href = _find_base_href(dom)
     document_base = _resolve_url(url, base_href, HostPolicy.unrestricted()) if base_href else url
+    cap_flags: list[str] = []
     records, records_truncated, fields_truncated, schema_required_missing = _collect_records(
-        record_nodes, policy, document_base, limits, field_selector_chains, schema.fields
+        record_nodes, policy, document_base, limits, field_selector_chains, schema.fields, cap_flags
     )
     quality = Quality.MEDIUM if records else Quality.LOW
     flags: list = []
@@ -287,10 +292,11 @@ def extract_records(
         flags.append("records_truncated")
     if fields_truncated:
         flags.append("fields_truncated")
+    flags.extend(cap_flags)
     return Extraction(
         quality=quality,
         flags=flags,
-        truncated=records_truncated or fields_truncated,
+        truncated=records_truncated or fields_truncated or bool(cap_flags),
         records=tuple(records),
         metadata={"content_type": "text/html", "url": url} if url else {"content_type": "text/html"},
     )

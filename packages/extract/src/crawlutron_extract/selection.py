@@ -141,14 +141,20 @@ def extract_selected(
     nodes = _outermost(_match(dom, selectors, chains))
     if not nodes:
         return _refusal(SELECTION_NO_MATCH_FLAG, metadata)
-    rendered = [render_both(node, is_boilerplate) for node in nodes]
+    rendered = []
+    cap_flags: list[str] = []
+    for node in nodes:
+        rendered.append(render_both(node, is_boilerplate, limits=limits, flags=cap_flags))
     flags: list[str] = []
     text, truncated = apply_caps(" ".join(part for part, _md in rendered).strip(), limits, flags)
+    flags.extend(flag for flag in cap_flags if flag not in flags)
     markdown = "\n\n".join(md for _text, md in rendered)
     if len(markdown) > limits.max_markdown_chars:
         markdown = markdown[: limits.max_markdown_chars]
         truncated = True
-        flags.append(SELECTION_MARKDOWN_CAPPED_FLAG)
+        if SELECTION_MARKDOWN_CAPPED_FLAG not in flags:
+            flags.append(SELECTION_MARKDOWN_CAPPED_FLAG)
+    truncated = truncated or bool(cap_flags)
     if value_withheld:
         # The delivered pass reports its own withholding; a selection over the same
         # tree must report the same omission, or the narrowed report looks cleaner.
