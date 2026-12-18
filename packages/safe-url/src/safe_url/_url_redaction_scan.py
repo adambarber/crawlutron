@@ -171,17 +171,13 @@ def _first_secret_pair_name(decoded: str, *, sink: NameSink, check: _Check = Non
 
 
 def _is_closed_envelope_suffix(rest: str) -> bool:
-    """Whether ``rest`` after the mask is only closing JSON/HTML envelope bytes."""
+    """Whether ``rest`` after the mask is only closing JSON envelope bytes."""
     if not rest:
         return True
     if not _ends_a_pair_value(rest[0]) or "=" in rest:
         return False
     tail = rest[1:]
-    if not tail:
-        return True
-    if all(char in _CLOSED_ENVELOPE_CHARS for char in tail):
-        return True
-    return tail.startswith(">") and tail.endswith(">") and tail.count("<") == 1 and "</" in tail
+    return not tail or all(char in _CLOSED_ENVELOPE_CHARS for char in tail)
 
 
 def _value_is_already_masked(value: str, skip_value: str) -> bool:
@@ -224,6 +220,47 @@ def _first_unmasked_secret_pair_name(
         if _secret_check(name, sink=sink, check=check) and not _value_is_already_masked(value, skip_value):
             return name
     return None
+
+
+def _has_open_marker_tail(text: str, marker: str) -> bool:
+    """Whether a masked marker occurrence is followed by a non-envelope tail."""
+    start = 0
+    while (found := text.find(marker, start)) >= 0:
+        prefix = text[:found]
+        rest = text[found + len(marker) :]
+        if rest and not _allowed_after_marker(prefix, rest):
+            return True
+        start = found + len(marker)
+    return False
+
+
+def _allowed_after_marker(prefix: str, rest: str) -> bool:
+    """Whether bytes after a mask are envelope, URL punctuation, or a next pair."""
+    head = rest[0]
+    if head.isspace() or head in "/&#?":
+        return True
+    if head == ";":
+        body = rest[1:].split("#", 1)[0]
+        return "=" in body and not body.startswith("=")
+    if head == "@":
+        return not prefix or prefix.endswith("://") or prefix.endswith("//")
+    return _is_closed_envelope_suffix(rest)
+
+
+def _log_safe(text: str) -> str:
+    """Escape controls so a redacted value can never forge a log line (#1414)."""
+    flat = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    return "".join(_escaped(ch) for ch in flat)
+
+
+def _escaped(ch: str) -> str:
+    """One character: C0, DEL, C1 and U+2028/U+2029 become visible escapes."""
+    code = ord(ch)
+    if code < 32 or code == 127 or 0x80 <= code <= 0x9F:
+        return f"\\x{code:02x}"
+    if code in (0x2028, 0x2029):
+        return f"\\u{code:04x}"
+    return ch
 
 
 def _nested_pairs(decoded: str) -> Iterator[tuple[str, str]]:

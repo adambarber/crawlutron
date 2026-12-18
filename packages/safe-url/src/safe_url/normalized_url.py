@@ -13,7 +13,7 @@ from safe_url.host_canonical import idna_host
 from safe_url.host_policy import HostPolicy, host_egress_reason, host_policy_reason
 from safe_url.port_policy import PORT_SPACE
 from safe_url.registrable_domain import registrable_domain
-from safe_url.url_redaction import redact_url, redacted_marker, secret_query_parameter
+from safe_url.url_redaction import redact_url, redacted_marker
 
 #: Tracking/ad/social-feed infrastructure: recorded as links, never enqueued; apex
 #: or any subdomain. Dotted-suffix tuple so ``endswith`` is one C-level call.
@@ -152,10 +152,6 @@ def _parse_query_pairs(query: str) -> list[tuple[str, str, str]]:
             continue
         if has_malformed_percent(raw_name) or has_malformed_percent(raw_value):
             rendered = field
-        elif not equals and value == "":
-            rendered = quote_plus(name, safe="")
-            if secret_query_parameter(name) is not None:
-                rendered += "="
         else:
             rendered = urlencode([(name, value)], doseq=True)
         pairs.append((name, value, rendered.replace(encoded_marker, marker)))

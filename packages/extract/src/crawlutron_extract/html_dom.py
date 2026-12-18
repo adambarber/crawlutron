@@ -192,11 +192,14 @@ def _redact_secret_subtrees(root: DOMNode) -> bool:
             withheld = True
         if node.tag in ("iframe", "frame"):
             for attribute in ("src", "srcdoc"):
-                if attribute in node.attrs:
-                    node.attrs[attribute] = mask_urls_for_display(
-                        node.attrs[attribute],
-                        keep_fragment=True,
-                    )
+                if attribute not in node.attrs:
+                    continue
+                strict = attribute != "srcdoc"
+                node.attrs[attribute] = mask_urls_for_display(
+                    node.attrs[attribute],
+                    keep_fragment=True,
+                    strict_tokens=strict,
+                )
     return withheld
 
 

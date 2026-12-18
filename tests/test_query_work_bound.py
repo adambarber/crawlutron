@@ -102,9 +102,9 @@ def test_blank_fields_count_toward_the_field_cap() -> None:
 
 
 def test_hostile_query_work_never_reaches_the_parser(monkeypatch) -> None:
-    """Kills mutant: the unbounded 400 KB parse. The caps refuse the hostile shape
-    before any parse runs, so the parser sees it zero times while the same door
-    still parses an in-cap query exactly once."""
+    """Kills mutant: the unbounded 400 KB parse on a hostile query."""
+    # White-box seam justification (#2386): no public call counter exists for the
+    # query budget, so the parser entry is counted in memory at the public query door.
     query = "&".join(["a=1"] * 100_000)
     assert len(query) > QUERY_CHAR_CAP
     parsed: list[str] = []
@@ -119,3 +119,10 @@ def test_hostile_query_work_never_reaches_the_parser(monkeypatch) -> None:
     assert parsed == [], f"the hostile query reached the parser {len(parsed)} time(s)"
     assert _admit("a=1").query == "a=1"
     assert parsed == ["a=1"], f"the in-cap query was parsed {len(parsed)} time(s), not once"
+
+
+def test_valueless_query_canonicalization_keeps_base_trailing_equals() -> None:
+    """Pins the base URL-encoder identity for valueless params (?flag -> ?flag=)."""
+    assert _admit("flag").raw == "http://example.com/p?flag="
+    assert _admit("flag").query == "flag="
+    assert _admit("%2Fmode%3Dgrid").raw == "http://example.com/p?%2Fmode%3Dgrid="

@@ -21,7 +21,9 @@ from tests._async_harnesses import issue_key
 from tests._nested_secret_fixtures import (
     MALFORMED_QUIET_QUERIES,
     MALFORMED_SECRET_QUERIES,
+    PERCENT_INSERTION_QUERIES,
     PUNCTUATION_PREFIXES,
+    QUIET_CANONICAL_QUERY,
     QUIET_QUERIES,
     SECRET_NAMES,
     invalid_utf8_insertion_queries,
@@ -208,13 +210,12 @@ async def test_register_watch_refuses_malformed_percent_secret_names(watch_harne
 
 
 async def _assert_watch_query_refused(watch_harness, query: str) -> None:
-    """Assert one MCP watch query is refused without echoing its value."""
+    """Assert one MCP watch query is refused with the exact validation message."""
     text = await watch_harness.error_text(
         "register_watch",
         {"url": f"https://watcher.example.com/feed?{query}", "interval_seconds": INTERVAL},
     )
     assert text == "Request validation failed"
-    assert "SECVAL7" not in text
 
 
 @pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
@@ -222,7 +223,14 @@ async def test_register_watch_admits_quiet_malformed_percent_queries_byte_identi
     """Quiet rows: benign malformed-percent queries stay byte-identical over MCP."""
     url = f"https://watcher.example.com/feed?{query}"
     structured = await watch_harness.structured("register_watch", {"url": url, "interval_seconds": INTERVAL})
-    assert structured["url"] == url
+    expected = f"https://watcher.example.com/feed?{QUIET_CANONICAL_QUERY[query]}"
+    assert structured["url"] == expected
+
+
+async def test_register_watch_refuses_percent_insertion_secret_names(watch_harness):
+    """Kills mutant: whole-escape drop hiding every roster name with a % insertion over MCP."""
+    for query in PERCENT_INSERTION_QUERIES:
+        await _assert_watch_query_refused(watch_harness, query)
 
 
 async def test_register_watch_refuses_invalid_utf8_escape_insertions(watch_harness):

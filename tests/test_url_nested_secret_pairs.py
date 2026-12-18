@@ -23,8 +23,11 @@ from tests._nested_secret_fixtures import (
     MALFORMED_SECRET_QUERIES,
     MASKED_VALUE_TAILS,
     NESTED_SECRET_SHAPES,
+    PERCENT_INSERTION_QUERIES,
     PUNCTUATION_LEAK_CASES,
+    QUIET_CANONICAL_QUERY,
     QUIET_QUERIES,
+    expected_secret_name,
     punctuation_leak_queries,
 )
 
@@ -257,15 +260,15 @@ def test_over_cap_free_text_token_fails_closed_through_shared_parser():
 def test_normalized_url_malformed_percent_secret_names_stay_masked_at_every_door(query):
     """Kills mutant: parse_qsl replacement corrupting malformed UTF-8 secret names (#2386)."""
     from crawlutron.models.watch_state import WatchState
-    from crawlutron.models.webhook_target import WebhookTarget
 
     raw_url = NormalizedUrl(f"https://e.test/p?{query}", policy=HostPolicy.unrestricted()).raw
     assert raw_url == f"https://e.test/p?{query}"
+    redacted_query = query[: -len("SECVAL7")] + "[REDACTED]"
+    expected_url = f"https://e.test/p?{redacted_query}"
     for sink in _SINKS:
-        redacted = redact_url(raw_url, sink=sink)
-        assert "SECVAL7" not in redacted, (query, sink, redacted)
-    assert "SECVAL7" not in redact_urls_in_text(raw_url)
-    assert "SECVAL7" not in mask_urls_for_display(raw_url)
+        assert redact_url(raw_url, sink=sink) == expected_url, (query, sink)
+    assert redact_urls_in_text(raw_url) == expected_url
+    assert mask_urls_for_display(raw_url) == expected_url
     watch = WatchState(
         watch_id="w1",
         url=raw_url,
@@ -274,22 +277,30 @@ def test_normalized_url_malformed_percent_secret_names_stay_masked_at_every_door
         created_at=0.0,
         updated_at=0.0,
     )
-    assert "SECVAL7" not in watch.redacted_url()
-    assert "SECVAL7" not in repr(watch)
-    target = WebhookTarget(
-        target=NormalizedUrl(f"https://e.test/hook?{query}", policy=HostPolicy.unrestricted())
+    assert watch.redacted_url() == expected_url
+    assert repr(watch) == repr(
+        WatchState(
+            watch_id="w1",
+            url=expected_url,
+            interval_seconds=60,
+            next_check_at=1.0,
+            created_at=0.0,
+            updated_at=0.0,
+        )
     )
-    assert "SECVAL7" not in target.redacted()
-    assert "SECVAL7" not in str(target) and "SECVAL7" not in repr(target)
-    with pytest.raises(ValueError, match="credential-shaped vocabulary"):
-        WebhookTarget.admit(f"https://e.test/hook?{query}", host_policy=HostPolicy.unrestricted())
+    expected_secret = expected_secret_name(query)
+    assert secret_query_parameter(query) == expected_secret
+    expected_target = f"https://e.test/[REDACTED]?{redacted_query}"
+    _assert_webhook_refused(query, expected_secret, expected_target)
 
 
 @pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
 def test_normalized_url_quiet_malformed_queries_stay_byte_identical(query):
     """Quiet rows: benign malformed-percent queries admit and redact byte-identically."""
     url = f"https://e.test/p?{query}"
-    assert NormalizedUrl(url, policy=HostPolicy.unrestricted()).raw == url
+    assert NormalizedUrl(url, policy=HostPolicy.unrestricted()).raw == (
+        f"https://e.test/p?{QUIET_CANONICAL_QUERY[query]}"
+    )
     _assert_quiet_at_redaction_doors(url, query)
 
 
@@ -299,24 +310,33 @@ def test_already_masked_value_with_tail_fails_closed_at_every_redaction_door(tai
     path = f"/p/token=[REDACTED]{tail}SECVAL7"
     url = f"https://e.test{path}"
     for sink in _SINKS:
-        redacted = redact_url(url, sink=sink)
-        assert "SECVAL7" not in redacted, (tail, sink, redacted)
-        assert redact_url(redacted, sink=sink) == redacted, (tail, sink, redacted)
+        assert redact_url(url, sink=sink) == "https://e.test/[REDACTED]"
+        assert redact_url("https://e.test/[REDACTED]", sink=sink) == "https://e.test/[REDACTED]"
     fragment = f"https://e.test/p#token=[REDACTED]{tail}SECVAL7"
+    fragment_expected = (
+        "https://e.test/p#[REDACTED]"
+        if tail in {";", "}", ">", '"', "'", "|", "`", "{", "\\", "^"}
+        else "https://e.test/p#token=[REDACTED]"
+    )
     for sink in _SINKS:
-        redacted = redact_url(fragment, keep_fragment=True, sink=sink)
-        assert "SECVAL7" not in redacted, (tail, sink, redacted)
-        assert redact_url(redacted, keep_fragment=True, sink=sink) == redacted
+        assert redact_url(fragment, keep_fragment=True, sink=sink) == fragment_expected
     unparseable = f"https://[bad/token=[REDACTED]{tail}SECVAL7"
     for sink in _SINKS:
-        redacted = redact_url(unparseable, sink=sink)
-        assert "SECVAL7" not in redacted, (tail, sink, redacted)
-    assert "SECVAL7" not in redact_urls_in_text(url)
-    assert "SECVAL7" not in mask_urls_for_display(url)
-    assert "SECVAL7" not in redact_urls_in_text(f"logged {path} here")
-    assert "SECVAL7" not in mask_urls_for_display(f"logged {path} here")
-    assert "SECVAL7" not in redact_urls_in_text(unparseable)
-    assert "SECVAL7" not in mask_urls_for_display(unparseable)
+        assert redact_url(unparseable, sink=sink) == "https://[bad/[REDACTED]"
+    assert redact_urls_in_text(path) == "[REDACTED]"
+    assert mask_urls_for_display(path) == "[REDACTED]"
+    text_url_expected = (
+        "[REDACTED]" if tail in {"}", '"', "'", "|", "`", "{", "\\", "^"} else "https://e.test/[REDACTED]"
+    )
+    assert redact_urls_in_text(url) == text_url_expected
+    assert mask_urls_for_display(url) == text_url_expected
+    assert redact_urls_in_text(f"logged {path} here") == "logged [REDACTED] here"
+    assert mask_urls_for_display(f"logged {path} here") == "logged [REDACTED] here"
+    unparseable_expected = (
+        "[REDACTED]" if tail in {"}", '"', "'", "|", "`", "{", "\\", "^"} else "https://[bad/[REDACTED]"
+    )
+    assert redact_urls_in_text(unparseable) == unparseable_expected
+    assert mask_urls_for_display(unparseable) == unparseable_expected
 
 
 @pytest.mark.parametrize("escape", INVALID_UTF8_ESCAPES)
@@ -329,29 +349,81 @@ def test_invalid_utf8_escape_insertion_cannot_hide_any_roster_secret(escape):
             f"{name[:middle]}{escape}{name[middle:]}=SECVAL7",
         ):
             url = f"https://e.test/p?{query}"
+            raw_name = query.rsplit("=", 1)[0]
+            expected_url = f"https://e.test/p?{raw_name}=[REDACTED]"
             raw_url = NormalizedUrl(url, policy=HostPolicy.unrestricted()).raw
             assert raw_url == url, (name, escape, query, raw_url)
-            assert secret_query_parameter(query) is not None, (name, escape, query)
+            assert secret_query_parameter(query) == raw_name, (name, escape, query)
             for sink in _SINKS:
-                redacted = redact_url(raw_url, sink=sink)
-                assert "SECVAL7" not in redacted, (name, escape, query, sink, redacted)
-            assert "SECVAL7" not in redact_urls_in_text(raw_url), (name, escape, query)
-            assert "SECVAL7" not in mask_urls_for_display(raw_url), (name, escape, query)
+                assert redact_url(raw_url, sink=sink) == expected_url, (name, escape, query, sink)
+            assert redact_urls_in_text(raw_url) == expected_url, (name, escape, query)
+            assert mask_urls_for_display(raw_url) == expected_url, (name, escape, query)
+
+
+def test_percent_insertion_matrix_masks_both_sinks_admission_and_projections():
+    """Kills mutant malformed-variant-drop-percent-off across every roster insertion (#2386)."""
+    for query in PERCENT_INSERTION_QUERIES:
+        raw_name = query.rsplit("=", 1)[0]
+        expected_url = f"https://e.test/p?{raw_name}=[REDACTED]"
+        assert secret_query_parameter(query) == raw_name
+        for sink in _SINKS:
+            assert redact_url(f"https://e.test/p?{query}", sink=sink) == expected_url, (query, sink)
+        assert redact_urls_in_text(f"https://e.test/p?{query}") == expected_url, query
+        assert mask_urls_for_display(f"https://e.test/p?{query}") == expected_url, query
+        expected_target = f"https://e.test/[REDACTED]?{raw_name}=[REDACTED]"
+        _assert_webhook_refused(query, raw_name, expected_target)
+
+
+def _assert_webhook_refused(query: str, expected_secret: str, expected_target: str) -> None:
+    """Assert WebhookTarget projections and exact refusal message for one query."""
+    from crawlutron.models.webhook_target import WebhookTarget
+
+    target = WebhookTarget(
+        target=NormalizedUrl(f"https://e.test/hook?{query}", policy=HostPolicy.unrestricted())
+    )
+    assert target.redacted() == expected_target
+    assert str(target) == expected_target
+    assert repr(target) == f"WebhookTarget({expected_target!r})"
+    with pytest.raises(ValueError) as caught:
+        WebhookTarget.admit(f"https://e.test/hook?{query}", host_policy=HostPolicy.unrestricted())
+    assert str(caught.value) == (
+        f"webhook URL query parameter {expected_secret!r} carries credential-shaped vocabulary"
+        " and is refused; webhook auth is policy credentials, never URL params"
+    )
 
 
 @pytest.mark.parametrize(
-    "envelope",
+    ("envelope", "log_expected", "display_expected"),
     [
-        '{"error":"cannot reach https://h/?token=SECVAL7"}',
-        '"https://h/?token=SECVAL7", done',
-        '{"a":"//u:p@h/x?token=SECVAL7"}',
-        '<a href="https://e.test/p?token=SECVAL7">x</a>',
-        "<p>line one</p>\n<a href='https://e.test/x?token=SECVAL7'>l</a>",
+        (
+            '{"error":"cannot reach https://h/?token=SECVAL7"}',
+            '{"error":"cannot reach https://h/?token=[REDACTED]"}',
+            '{"error":"cannot reach https://h/?token=[REDACTED]"}',
+        ),
+        (
+            '"https://h/?token=SECVAL7", done',
+            '"https://h/?token=[REDACTED]", done',
+            '"https://h/?token=[REDACTED]", done',
+        ),
+        (
+            '{"a":"//u:p@h/x?token=SECVAL7"}',
+            '{"a":"//[REDACTED]@h/x?token=[REDACTED]"}',
+            '{"a":"//[REDACTED]@h/x?token=[REDACTED]"}',
+        ),
+        ('<a href="https://e.test/p?token=SECVAL7">x</a>', "<a [REDACTED]", "<a [REDACTED]"),
+        (
+            "<p>line one</p>\n<a href='https://e.test/x?token=SECVAL7'>l</a>",
+            "<p>line one</p>\\n<a [REDACTED]",
+            "<p>line one</p>\n<a [REDACTED]",
+        ),
     ],
 )
-def test_html_and_json_envelopes_mask_and_stay_idempotent(envelope):
-    """Quiet idempotence rows: already-masked values keep their closing envelope bytes."""
-    for door in (redact_urls_in_text, mask_urls_for_display):
+def test_html_and_json_envelopes_mask_and_stay_idempotent(envelope, log_expected, display_expected):
+    """Exact envelope rows: benign JSON survives; content-bearing HTML fail-closes idempotently."""
+    for door, expected in (
+        (redact_urls_in_text, log_expected),
+        (mask_urls_for_display, display_expected),
+    ):
         once = door(envelope)
-        assert "SECVAL7" not in once, (door, once)
-        assert door(once) == once, (door, once)
+        assert once == expected, (door, once)
+        assert door(once) == expected, (door, once)

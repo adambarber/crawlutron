@@ -79,12 +79,27 @@ def malformed_insertion_queries(name: str) -> tuple[str, ...]:
 
 
 def invalid_utf8_insertion_queries() -> tuple[str, ...]:
-    """Every invalid-UTF-8 insertion query for the named credential rows."""
-    return tuple(
-        query
-        for name in ("card_number", "cardnumber", "api_key")
-        for query in malformed_insertion_queries(name)
-    )
+    """Every invalid-UTF-8 insertion query for all roster names (bare leading/mid-name)."""
+    return tuple(query for name in sorted(SECRET_NAME_ROSTER) for query in malformed_insertion_queries(name))
+
+
+#: Every roster name with ``%`` inserted at every position, bare and x-prefixed (#2386).
+PERCENT_INSERTION_QUERIES = tuple(
+    f"{prefix}{name[:position]}%{name[position:]}=SECVAL7"
+    for name in sorted(SECRET_NAME_ROSTER)
+    for position in range(len(name) + 1)
+    for prefix in ("", "x")
+)
+
+#: Canonical query text for the quiet malformed rows (base valueless gets ``=``).
+QUIET_CANONICAL_QUERY = {"%zzmode=grid": "%zzmode=grid", "%2Fmode%3Dgrid": "%2Fmode%3Dgrid="}
+
+
+def expected_secret_name(query: str) -> str:
+    """The exact parameter name a malformed-secret query refusal names."""
+    if query.startswith("x%"):
+        return query.rsplit("=", 1)[0]
+    return query.split("=", 1)[1].rsplit("=", 1)[0]
 
 
 #: Raw and percent-encoded delimiters after an already-masked value (#2386).
@@ -110,6 +125,18 @@ MASKED_VALUE_TAILS = (
     "%3B",
     "%2C",
     "%5C",
+)
+
+#: Closing-tag HTML suffix attacks after a masked value (#2386).
+CLOSING_TAG_SUFFIXES = (
+    '">SECVAL7</a>',
+    '">SECVAL7</b>',
+    '">SECVAL7</script>',
+    ">>SECVAL7</a>",
+    ">>SECVAL7</b>",
+    ">>SECVAL7</script>",
+    "'>SECVAL7</a>",
+    "'>SECVAL7</b>",
 )
 
 #: Shapes whose re-redaction used to drift or inject a new URL delimiter.

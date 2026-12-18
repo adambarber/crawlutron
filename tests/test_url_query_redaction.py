@@ -182,6 +182,8 @@ def test_a_long_matrix_path_scans_linearly_and_masks_only_the_secret_pair():
 @pytest.mark.parametrize("unit", [";mode=grid", "p%3Bmode%3Dgrid"])
 def test_a_long_matrix_path_pair_checks_scale_linearly(monkeypatch, unit):
     """Deterministic operation count: observes parser work on raw and encoded input."""
+    # White-box seam justification (#2386): substitutes the public secret-name opinion door
+    # with a counting wrapper and compares exact counts across two public-URL lengths.
     calls = 0
     real = secret_name_opinion.is_secret_name
 

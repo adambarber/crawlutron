@@ -122,17 +122,19 @@ def name_segments(name: str) -> tuple[str, ...]:
 
 
 def _malformed_percent_variants(name: str) -> tuple[str, ...]:
-    """Separator and dropped spellings of malformed percent escapes in ``name``."""
+    """Spellings of malformed percent escapes in ``name``: separator, whole-drop, percent-drop."""
     if "%" not in name:
         return ()
     separated: list[str] = []
     dropped: list[str] = []
+    percent_dropped: list[str] = []
     found = False
     index = 0
     while index < len(name):
         if name[index] != "%":
             separated.append(name[index])
             dropped.append(name[index])
+            percent_dropped.append(name[index])
             index += 1
             continue
         decoded = escaped_utf8_char(name, index)
@@ -140,14 +142,18 @@ def _malformed_percent_variants(name: str) -> tuple[str, ...]:
             token = name[index : index + decoded[1]]
             separated.append(token)
             dropped.append(token)
+            percent_dropped.append(token)
             index += decoded[1]
             continue
         found = True
+        span = 3 if percent_byte(name, index) is not None else 1
+        token = name[index : index + span]
         separated.append("_")
-        index += 3 if percent_byte(name, index) is not None else 1
+        percent_dropped.append(token[1:])
+        index += span
     if not found:
         return ()
-    return ("".join(separated), "".join(dropped))
+    return ("".join(separated), "".join(dropped), "".join(percent_dropped))
 
 
 def _is_secret_text(name: str, *, sink: NameSink) -> bool:
@@ -166,11 +172,18 @@ def _is_secret_text(name: str, *, sink: NameSink) -> bool:
     return False
 
 
+def _contains_roster_word(text: str) -> bool:
+    """Whether a malformed-escape spelling conservatively contains a roster name."""
+    joined = "_".join(name_segments(text))
+    return any(entry in joined for entry in SECRET_NAME_ROSTER)
+
+
 def is_secret_name(name: str, *, sink: NameSink) -> bool:
     """Whether ``name`` denotes a secret when read by ``sink``.
 
     Segment-exact for data; the substring vocabulary widens the answer for logs.
     """
-    return any(
-        _is_secret_text(candidate, sink=sink) for candidate in (name, *_malformed_percent_variants(name))
-    )
+    variants = _malformed_percent_variants(name)
+    if any(_is_secret_text(candidate, sink=sink) for candidate in (name, *variants)):
+        return True
+    return any(_contains_roster_word(candidate) for candidate in variants)

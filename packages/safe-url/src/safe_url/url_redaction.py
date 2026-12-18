@@ -191,28 +191,13 @@ def redact_url(
     if keep_fragment and parts.fragment:
         masked_fragment = _mask_pairs_in_text("&" + parts.fragment, sink=sink)
         fragment = f"#{masked_fragment.removeprefix('&')}"
-    return f"{parts.scheme}://{netloc}{path}{suffix}{fragment}"
-
-
-def _log_safe(text: str) -> str:
-    """Escape controls so a redacted value can never forge a log line (#1414)."""
-    flat = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
-    return "".join(_escaped(ch) for ch in flat)
-
-
-def _escaped(ch: str) -> str:
-    """One character: C0, DEL, C1 and U+2028/U+2029 become visible escapes."""
-    code = ord(ch)
-    if code < 32 or code == 127 or 0x80 <= code <= 0x9F:
-        return f"\\x{code:02x}"
-    if code in (0x2028, 0x2029):
-        return f"\\u{code:04x}"
-    return ch
+    rendered = f"{parts.scheme}://{netloc}{path}{suffix}{fragment}"
+    if _scan._has_open_marker_tail(rendered, _REDACTED):
+        return f"{parts.scheme}://{netloc}/[REDACTED]"
+    return rendered
 
 
 _PAIR_MARKERS = frozenset("?&#;")  # a fragment's pairs are pairs too (`#token=x`)
-
-#: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
 
 
 def _ends_a_pair_name(char: str) -> bool:
@@ -255,11 +240,16 @@ def _scan_pairs_in_text(text: str, *, sink: NameSink, depth: int) -> str:
     return "".join(pieces)
 
 
+def _has_open_marker_tail(text: str, marker: str) -> bool:
+    """Whether a ``[REDACTED]`` occurrence is followed by a non-envelope tail."""
+    return _scan._has_open_marker_tail(text, marker)
+
+
 def _masked_pair_token(token: str, *, sink: NameSink, depth: int) -> str:
     """One whitespace-delimited token masked, failing closed on hidden encoded secrets."""
     masked = _scan_pairs_in_text(token, sink=sink, depth=depth)
     decoded, stable = _decoded_for_detection(masked, plus=False)
-    if not stable:
+    if not stable or _has_open_marker_tail(decoded, _REDACTED):
         return _REDACTED
     if _first_unmasked_secret_pair_name(decoded, sink=sink, skip_value=_REDACTED) is not None:
         return _REDACTED
@@ -371,30 +361,48 @@ def redact_urls_in_text(text: str, *, mask_path: bool = False, keep_fragment: bo
     One linear scan rewrites only URL spans: a ``scheme://`` run, or a schemeless
     ``//authority`` that carries userinfo; the sink is LOG by construction.
     """
-    return _log_safe(_masked_text(text, mask_path=mask_path, keep_fragment=keep_fragment, sink=NameSink.LOG))
+    return _scan._log_safe(
+        _masked_text(text, mask_path=mask_path, keep_fragment=keep_fragment, sink=NameSink.LOG)
+    )
 
 
-def mask_urls_for_display(text: str, *, keep_fragment: bool = False) -> str:
+def mask_urls_for_display(text: str, *, keep_fragment: bool = False, strict_tokens: bool = True) -> str:
     """Every URL's safe form in CALLER-VISIBLE text -- never for logs (#1995).
 
     Controls survive verbatim so a caller's field round-trips unchanged, and the sink is
     CALLER_VISIBLE by construction: a log line calls :func:`redact_urls_in_text` instead.
     """
-    return _masked_text(text, mask_path=False, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE)
+    return _masked_text(
+        text,
+        mask_path=False,
+        keep_fragment=keep_fragment,
+        sink=NameSink.CALLER_VISIBLE,
+        strict_tokens=strict_tokens,
+    )
 
 
-def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
+def _masked_text(
+    text: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink, strict_tokens: bool = True
+) -> str:
     """The masking scan both doors run: URL spans replaced, controls left as they are."""
     pieces: list[str] = []
+    non_url: list[str] = []
     pos = 0
     length = len(text)
     while pos < length:
         run_end = _scheme_run_end(text, pos)
         relative = _starts_protocol_relative(text, pos)
         if not relative and (run_end == pos or text[run_end : run_end + 3] != "://" or run_end + 3 >= length):
-            pieces.append(text[pos:run_end] or text[pos])
+            chunk = text[pos:run_end] or text[pos]
+            if strict_tokens:
+                pieces.append(chunk)
+            else:
+                non_url.append(chunk)
             pos = max(run_end, pos + 1)
             continue
+        if non_url:
+            pieces.append(_mask_pairs_in_text("".join(non_url), sink=sink))
+            non_url = []
         end = pos + 2 if relative else run_end + 3
         while end < length and not _span_must_stop(text, end):
             end += 1
@@ -406,7 +414,11 @@ def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameS
         else:
             pieces.append(redact_url(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end
-    return _mask_pairs_in_text("".join(pieces), sink=sink)
+    if strict_tokens:
+        return _mask_pairs_in_text("".join(pieces), sink=sink)
+    if non_url:
+        pieces.append(_mask_pairs_in_text("".join(non_url), sink=sink))
+    return "".join(pieces)
 
 
 def _nested_parameter_name(

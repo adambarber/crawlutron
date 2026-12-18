@@ -88,7 +88,7 @@ def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
     """The sub-document a frame row may carry: masked, or the marker when it withheld."""
     if "form_value_withheld" in flags:
         return redacted_marker()
-    return mask_urls_for_display(srcdoc, keep_fragment=True)
+    return mask_urls_for_display(srcdoc, keep_fragment=True, strict_tokens=False)
 
 
 def _run_nested(extractor, srcdoc: str) -> _HtmlResult:

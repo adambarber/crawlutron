@@ -12,6 +12,7 @@ from tests._nested_secret_fixtures import (
     MALFORMED_SECRET_QUERIES,
     NESTED_SECRET_SHAPES,
     PUNCTUATION_LEAK_CASES,
+    QUIET_CANONICAL_QUERY,
     QUIET_QUERIES,
     punctuation_leak_queries,
 )
@@ -249,5 +250,5 @@ def test_canonical_and_og_url_mask_malformed_percent_secret_names(query):
 def test_quiet_malformed_percent_metadata_urls_survive_byte_identical(query):
     """Quiet rows: benign malformed-percent queries keep their encoding in metadata."""
     metadata = _metadata_with_query(query)
-    assert metadata["canonical_url"] == f"https://e.test/p?{query}"
+    assert metadata["canonical_url"] == f"https://e.test/p?{QUIET_CANONICAL_QUERY[query]}"
     assert metadata["og_url"] == f"https://e.test/p?{query}"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import mask_urls_for_display
+from safe_url.url_redaction import mask_urls_for_display, redacted_marker
 
 #: URL-named attributes the package reads as carriers: href (links, meta, schema
 #: LINK), src (markdown images, frames), action (forms).
@@ -45,4 +45,7 @@ def caller_visible_normalized(url: NormalizedUrl, *, policy: HostPolicy) -> Norm
     masked = caller_visible_url(url.raw)
     if masked == url.raw:
         return url
-    return NormalizedUrl(masked, policy=policy)
+    try:
+        return NormalizedUrl(masked, policy=policy)
+    except ValueError:
+        return NormalizedUrl(f"{url.origin}/{redacted_marker()}", policy=policy)

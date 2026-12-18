@@ -13,9 +13,12 @@ from tests._assertions import block_private_targets
 from tests._nested_secret_fixtures import (
     MALFORMED_QUIET_QUERIES,
     MALFORMED_SECRET_QUERIES,
+    PERCENT_INSERTION_QUERIES,
     PUNCTUATION_PREFIXES,
+    QUIET_CANONICAL_QUERY,
     QUIET_QUERIES,
     SECRET_NAMES,
+    expected_secret_name,
     invalid_utf8_insertion_queries,
     punctuation_leak_queries,
 )
@@ -40,6 +43,22 @@ async def _post_query(watch_store, query: str) -> tuple[str, Response]:
     """Register one watch whose feed URL carries ``query``, returning the URL and response."""
     url = f"https://watcher.example.com/feed?{query}"
     return url, await _register(watch_store, url=url, interval_seconds=INTERVAL)
+
+
+def _watch_refusal_body(secret: str) -> dict[str, object]:
+    """Exact wire refusal body for a credential-shaped watch query parameter."""
+    return {
+        "code": "validation_error",
+        "message": "Request validation failed",
+        "details": {
+            "errors": [
+                {
+                    "msg": f"watch URL query parameter {secret!r} carries credential-shaped "
+                    "vocabulary and is refused"
+                }
+            ]
+        },
+    }
 
 
 async def _assert_quiet_query_admitted(watch_store, query: str) -> str:
@@ -377,8 +396,8 @@ async def test_a_watch_url_with_quiet_punctuation_prefix_is_admitted(watch_store
 async def test_a_watch_url_with_malformed_percent_secret_name_is_refused(watch_store, query):
     """Kills mutant: NormalizedUrl replacement corrupting the raw refusal check (#2386)."""
     _url, response = await _post_query(watch_store, query)
-    assert response.status_code == 422, response.text
-    assert "SECVAL7" not in response.text
+    expected_secret = expected_secret_name(query)
+    assert response.json() == _watch_refusal_body(expected_secret)
     assert await watch_store.alist_watches() == []
     fragment = await _register(
         watch_store,
@@ -386,23 +405,46 @@ async def test_a_watch_url_with_malformed_percent_secret_name_is_refused(watch_s
         interval_seconds=INTERVAL,
     )
     assert fragment.status_code == 201, fragment.text
-    assert "SECVAL7" not in fragment.text
+    assert fragment.json()["url"] == "https://watcher.example.com/feed"
 
 
 @pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
 async def test_a_watch_url_with_quiet_malformed_percent_query_is_byte_identical(watch_store, query):
     """Quiet rows: benign malformed-percent queries stay byte-identical on admission."""
-    url, response = await _post_query(watch_store, query)
+    _url, response = await _post_query(watch_store, query)
     assert response.status_code == 201, response.text
-    assert response.json()["url"] == url
+    assert response.json()["url"] == f"https://watcher.example.com/feed?{QUIET_CANONICAL_QUERY[query]}"
 
 
-async def test_a_watch_url_with_invalid_utf8_escape_insertions_is_refused(watch_store):
+async def _assert_watch_queries_refused(watch_store, queries, monkeypatch) -> None:
+    """Assert every query is refused with the exact body, all in one client session."""
+    monkeypatch.setenv("CRAWLUTRON_TRUSTED_PROXY_HOPS", "1")
+    async with watch_client(watch_store) as client:
+        for index, query in enumerate(queries):
+            raw_name = query.rsplit("=", 1)[0]
+            response = await client.post(
+                "/v1/watches",
+                json={"url": f"https://watcher.example.com/feed?{query}", "interval_seconds": INTERVAL},
+                headers={"x-forwarded-for": f"198.51.100.{201 + index % 20}"},
+            )
+            assert response.json() == _watch_refusal_body(raw_name)
+
+
+def _query_chunks(queries: tuple[str, ...], size: int = 120) -> tuple[tuple[str, ...], ...]:
+    """Split one matrix into per-test chunks so no single test exceeds a few seconds."""
+    return tuple(queries[index : index + size] for index in range(0, len(queries), size))
+
+
+@pytest.mark.parametrize("queries", _query_chunks(PERCENT_INSERTION_QUERIES))
+async def test_a_watch_url_with_percent_insertion_secret_names_is_refused(watch_store, monkeypatch, queries):
+    """Kills mutant: whole-escape drop hiding every roster name with a % insertion (#2386)."""
+    await _assert_watch_queries_refused(watch_store, queries, monkeypatch)
+
+
+@pytest.mark.parametrize("queries", _query_chunks(invalid_utf8_insertion_queries()))
+async def test_a_watch_url_with_invalid_utf8_escape_insertions_is_refused(watch_store, monkeypatch, queries):
     """Kills mutant: watch raw refusal missing invalid escapes inserted mid-name or leading."""
-    for query in invalid_utf8_insertion_queries():
-        _url, response = await _post_query(watch_store, query)
-        assert response.status_code == 422, (query, response.text)
-        assert "SECVAL7" not in response.text
+    await _assert_watch_queries_refused(watch_store, queries, monkeypatch)
 
 
 async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):
