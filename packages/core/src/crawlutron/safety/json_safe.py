@@ -47,74 +47,55 @@ def _finite_number(token: str) -> JsonValue:
     return value
 
 
-def _refuse_unpaired_surrogates(value: object) -> None:
-    """Refuse any decoded string UTF-8 cannot encode: an unpaired surrogate escape."""
-    stack: list[object] = [value]
+def _validate_payload(payload: JsonValue, max_depth: int, depth_message: str) -> None:
+    """One stack walk: root container is depth 1, scalars are 0, surrogates refused."""
+    stack: list[tuple[object, int]] = [(payload, 0)]
     while stack:
-        item = stack.pop()
-        if isinstance(item, str):
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            depth += 1
+        if depth > max_depth:
+            raise DepthRefused(depth_message)
+        if isinstance(item, dict):
+            for key, nested in cast(dict[object, object], item).items():
+                stack.append((nested, depth))
+                stack.append((key, depth))
+        elif isinstance(item, list):
+            for nested in cast(list[object], item):
+                stack.append((nested, depth))
+        elif isinstance(item, str) and not item.isascii():
             try:
                 item.encode("utf-8")
             except UnicodeEncodeError as error:
                 raise ParseRefused("JSON payload carries an unpaired surrogate") from error
-        elif isinstance(item, dict):
-            for key, nested in cast(dict[object, object], item).items():
-                stack.append(key)
-                stack.append(nested)
-        elif isinstance(item, list):
-            stack.extend(cast(list[object], item))
-
-
-def _json_depth(text: str) -> int:
-    """Maximum container-nesting depth, ignoring brackets inside strings."""
-    depth = 0
-    max_depth = 0
-    in_string = False
-    escape = False
-    for char in text:
-        if escape:
-            escape = False
-            continue
-        if in_string:
-            if char == "\\":
-                escape = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
-            in_string = True
-            continue
-        if char in "{[":
-            depth += 1
-            if depth > max_depth:
-                max_depth = depth
-        elif char in "}]":
-            depth -= 1
-    return max_depth
 
 
 def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: int) -> JsonValue:
     """Admit-or-refuse JSON door: cap bytes, bound depth, enforce type, refuse."""
     if not isinstance(text, str):
         raise ParseRefused("JSON input must be str, not bytes")
-    try:
-        encoded = text.encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise ParseRefused("JSON payload carries an unpaired surrogate") from error
-    if len(encoded) > MAX_JSON_INPUT_BYTES:
-        raise ParseRefused("JSON payload exceeds byte cap")
-    if _json_depth(text) > max_depth:
-        raise DepthRefused("JSON depth exceeds max_depth")
+    if text.isascii():
+        if len(text) > MAX_JSON_INPUT_BYTES:
+            raise ParseRefused("JSON payload exceeds byte cap")
+    else:
+        try:
+            encoded = text.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ParseRefused("JSON payload carries an unpaired surrogate") from error
+        if len(encoded) > MAX_JSON_INPUT_BYTES:
+            raise ParseRefused("JSON payload exceeds byte cap")
     try:
         decoder = json.JSONDecoder(parse_constant=_finite_number, parse_float=_finite_number)
         payload: JsonValue = decoder.decode(text)
+    except RecursionError as error:
+        raise DepthRefused("JSON depth exceeds max_depth") from error
     except json.JSONDecodeError as error:
         raise ParseRefused("JSON payload is not valid JSON") from error
     except ValueError as error:
         # CPython's int/str digit cap raises plain ValueError, not JSONDecodeError.
         # ParseRefused is not a ValueError, so a legitimate refusal never lands here.
         raise ParseRefused("JSON payload is not valid JSON") from error
-    _refuse_unpaired_surrogates(payload)
+    _validate_payload(payload, max_depth, "JSON depth exceeds max_depth")
     if not isinstance(payload, expected):
         raise ParseRefused(f"JSON payload is not a {_expected_name(expected)}")
     return payload
@@ -124,17 +105,15 @@ def parse_stored_json(text: object) -> JsonValue:
     """A stored JSON column: the numeric hook, depth as a refusal, str only.
 
     Nothing at the write edge enforces the stored shape, so the door refuses a
-    nested document before the parser's stack decides, and a BLOB by its type.
+    nested document after decode, and a BLOB by its type.
     """
     if not isinstance(text, str):
         raise ParseRefused("JSON input must be str, not bytes")
-    if _json_depth(text) > _MAX_STORED_JSON_DEPTH:
-        raise DepthRefused(f"stored JSON depth exceeds {_MAX_STORED_JSON_DEPTH}")
     try:
         payload: JsonValue = json.loads(text, parse_constant=_finite_number, parse_float=_finite_number)
     except RecursionError as error:
         raise DepthRefused("JSON depth exceeds the parser's stack") from error
-    _refuse_unpaired_surrogates(payload)
+    _validate_payload(payload, _MAX_STORED_JSON_DEPTH, f"stored JSON depth exceeds {_MAX_STORED_JSON_DEPTH}")
     return payload
 
 
