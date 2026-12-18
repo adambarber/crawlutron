@@ -159,8 +159,10 @@ class MetadataCollector:
         return resolved._raw if resolved is not None else None
 
     def _handle_link(self, attrs: dict[str, str]) -> None:
-        rel = (attrs.get("rel") or "").lower()
         raw_href = attrs.get("href") or ""
+        if not raw_href:
+            return
+        rel = (attrs.get("rel") or "").lower()
         raw_hreflang = (attrs.get("hreflang") or "").strip()
         needs_canonical = "canonical" in rel and self._canonical is None
         needs_favicon = any(token in rel for token in _REL_FAVICON) and self._favicon is None

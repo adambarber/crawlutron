@@ -13,7 +13,7 @@ from crawlutron_extract.html_forms_frames import FormFrameCollector
 from crawlutron_extract.html_links import LinkCollector
 from crawlutron_extract.html_meta import MetadataCollector
 from crawlutron_extract.html_refused import RefusedFrames
-from crawlutron_extract.html_tables import TableCollector
+from crawlutron_extract.html_tables import TableBudget, TableCollector
 from crawlutron_extract.html_text import TextSink
 from crawlutron_extract.limits import ExtractLimits, depth_exceeded
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
@@ -90,7 +90,7 @@ def _carried_srcdoc(srcdoc: str, flags: list[str]) -> str:
 
 
 class _HTMLExtractor(html_parser.HTMLParser):
-    def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0) -> None:
+    def __init__(self, limits, base_url=None, policy=None, _srcdoc_depth=0, _table_budget=None) -> None:
         super().__init__(convert_charrefs=True)
         self._limits = limits
         self._open_by_tag: dict[str, list[dict]] = {}
@@ -109,7 +109,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
         self._meta = MetadataCollector(self._base_url, limits)
         self._links = LinkCollector(limits, policy)
         self._links.set_base_url(self._base_url)
-        self._tables = TableCollector(limits)
+        self._table_budget = TableBudget(limits.max_table_chars) if _table_budget is None else _table_budget
+        self._tables = TableCollector(limits, self._table_budget)
         self._nested_tables: list = []
         self._nested_flags: list[str] = []
         self._forms_frames = FormFrameCollector(limits)
@@ -198,6 +199,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 base_url=self._base_url._raw if self._base_url is not None else None,
                 policy=self._policy,
                 _srcdoc_depth=self._srcdoc_depth,
+                _table_budget=self._table_budget,
             )
             nested.feed(srcdoc)
             nested.close()
@@ -319,12 +321,6 @@ class _HTMLExtractor(html_parser.HTMLParser):
                 break
         return closed
 
-    def _end_secret_body(self) -> None:
-        """Close any suppression still open at document end, and set the flag that reports it."""
-        if self._secret_text_depth:
-            self._secret_text_unclosed = True
-        self._secret_text_depth = 0
-
     def handle_data(self, data) -> None:
         if self._secret_text_depth:
             return
@@ -376,7 +372,9 @@ class _HTMLExtractor(html_parser.HTMLParser):
         return flags
 
     def result(self) -> _HtmlResult:
-        self._end_secret_body()
+        if self._secret_text_depth:
+            self._secret_text_unclosed = True
+        self._secret_text_depth = 0
         text, markdown = self._text.result()
         tables, _, table_flags, tables_truncated = self._tables.result()
         tables = tables + self._nested_tables

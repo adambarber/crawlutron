@@ -8,6 +8,21 @@ from __future__ import annotations
 from crawlutron_extract.limits import CappedText, ExtractLimits
 
 
+class TableBudget:
+    """One expanded table-grid character budget shared across nested srcdoc frames."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.used = 0
+        self.exhausted = False
+        self.capped = False
+
+    @property
+    def remaining(self) -> int:
+        """Characters still available in the shared table grid budget."""
+        return max(0, self.limit - self.used)
+
+
 def _push_table_markdown(parts: list[str], piece: str, state: list[int], capped: list[bool]) -> None:
     """Append markdown piece within remaining budget, setting capped on overflow."""
     if not piece or capped[0]:
@@ -36,8 +51,6 @@ def _emit_table(
         _push_table_markdown(parts, piece, state, capped)
         return not capped[0]
 
-    if capped[0]:
-        return
     for ri, row in enumerate(table):
         if not emit("| "):
             return
@@ -63,8 +76,9 @@ def _emit_table(
 class TableCollector:
     """Collects tables during one pass."""
 
-    def __init__(self, limits: ExtractLimits) -> None:
+    def __init__(self, limits: ExtractLimits, budget: TableBudget | None = None) -> None:
         self._limits = limits
+        self._grid = TableBudget(limits.max_table_chars) if budget is None else budget
         self._tables: list[list[list[str]]] = []
         self._table_headers: list[bool] = []
         self._current_table: list[list[str]] | None = None
@@ -80,11 +94,8 @@ class TableCollector:
         self._truncated = False
         self._table_grid_degraded = False
         self._table_cell_capped = False
-        self._table_capped = False
         self._table_cols_capped = False
         self._rows_capped = False
-        self._total_chars = 0
-        self._budget_exhausted = False
         self._markdown_capped = False
         self._rowspan_pending: dict[tuple[int, int], tuple[int, str, int, int]] = {}
         self._occupied: dict[int, set[int]] = {}
@@ -166,14 +177,27 @@ class TableCollector:
             return
         self._in_table -= 1
         if self._in_table == 0:
-            if self._current_table:
-                width = max(len(row) for row in self._current_table)
-                for row in self._current_table:
-                    if len(row) < width:
-                        row.extend([""] * (width - len(row)))
-                self._tables.append(self._current_table)
-                self._table_headers.append(self._table_first_row_header)
+            self._pad_and_store_table()
             self._current_table = None
+
+    def _pad_and_store_table(self) -> None:
+        """Pad ragged rows to the table width, charging every added slot."""
+        if not self._current_table:
+            return
+        width = max(len(row) for row in self._current_table)
+        missing = sum(width - len(row) for row in self._current_table)
+        if missing:
+            if self._grid.exhausted or missing > self._grid.remaining:
+                self._truncated = True
+                self._grid.capped = True
+                self._grid.exhausted = True
+                return
+            self._grid.used += missing
+            for row in self._current_table:
+                if len(row) < width:
+                    row.extend([""] * (width - len(row)))
+        self._tables.append(self._current_table)
+        self._table_headers.append(self._table_first_row_header)
 
     def _prune_stale(self) -> None:
         """Drop bookings and rowspan carries whose rows are already settled."""
@@ -223,7 +247,7 @@ class TableCollector:
             self._table_cols_capped = True
             self._table_grid_degraded = True
             self._truncated = True
-        remaining_rows = self._limits.max_table_rows - self._current_row_idx
+        remaining_rows = self._limits.max_table_rows - len(self._current_table or ())
         if rowspan > remaining_rows:
             rowspan = max(1, remaining_rows)
             self._table_grid_degraded = True
@@ -232,21 +256,19 @@ class TableCollector:
 
     def _budget_cell(self, cell_text: str, colspan: int) -> str | None:
         """Charge every expanded grid slot (at least one char each) for one placed cell."""
-        if self._budget_exhausted:
-            return None
-        remaining = self._limits.max_table_chars - self._total_chars
+        remaining = self._grid.remaining
         cost = max(1, len(cell_text)) * colspan
         if cost <= remaining:
-            self._total_chars += cost
+            self._grid.used += cost
             return cell_text
-        self._table_capped = True
         self._truncated = True
-        self._budget_exhausted = True
+        self._grid.capped = True
+        self._grid.exhausted = True
         per_slot = remaining // colspan
         if per_slot <= 0:
             return None
         placed = cell_text[:per_slot]
-        self._total_chars += max(1, len(placed)) * colspan
+        self._grid.used += max(1, len(placed)) * colspan
         return placed
 
     def _write_cell(
@@ -284,7 +306,7 @@ class TableCollector:
         if cell.capped:
             self._table_cell_capped = True
             self._truncated = True
-        if self._budget_exhausted:
+        if self._grid.exhausted:
             return
         cell_text = cell.result()
         row = self._current_row
@@ -304,7 +326,7 @@ class TableCollector:
 
         Carries text across the full spanned width, charging every carried slot.
         """
-        if self._budget_exhausted:
+        if self._grid.exhausted:
             return
         if self._current_row is None or self._current_table is None:
             return
@@ -314,14 +336,13 @@ class TableCollector:
             if r < row_idx and remaining > 0:
                 width = min(span_cols, self._limits.max_table_cols - c)
                 cost = max(1, len(text)) * width
-                available = self._limits.max_table_chars - self._total_chars
-                if cost > available:
-                    self._table_capped = True
+                if cost > self._grid.remaining:
                     self._truncated = True
-                    self._budget_exhausted = True
+                    self._grid.capped = True
+                    self._grid.exhausted = True
                     self._rowspan_pending = {}
                     return
-                self._total_chars += cost
+                self._grid.used += cost
                 while len(self._current_row) < c + width:
                     self._current_row.append("")
                 for col_offset in range(width):
@@ -340,13 +361,13 @@ class TableCollector:
             flags |= 2
         if self._table_cell_capped:
             flags |= 4
-        if self._table_capped:
+        if self._grid.capped:
             flags |= 8
         if self._rows_capped:
             flags |= 16
         if self._table_cols_capped:
             flags |= 32
-        return self._tables, self._table_headers, flags, self._truncated
+        return self._tables, self._table_headers, flags, self._truncated or self._grid.capped
 
     @property
     def markdown_capped(self) -> bool:

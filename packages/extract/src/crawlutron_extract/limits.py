@@ -115,21 +115,20 @@ class CappedText:
         if not tokens:
             self._last_ws = True
             return
-        separator = self._last_ws or text[0].isspace()
-        for index, token in enumerate(tokens):
-            if self._has_token and (index > 0 or separator):
-                token = " " + token
-            remaining = self._cap - self._length
-            if len(token) > remaining:
-                if remaining > 0:
-                    self._parts.append(token[:remaining])
-                    self._length += remaining
-                self.capped = True
-                self._has_token = True
-                return
-            self._parts.append(token)
-            self._length += len(token)
+        piece = " ".join(tokens)
+        if self._has_token and (self._last_ws or text[0].isspace()):
+            piece = " " + piece
+        remaining = self._cap - self._length
+        if len(piece) > remaining:
+            if remaining > 0:
+                self._parts.append(piece[:remaining])
+                self._length += remaining
+            self.capped = True
             self._has_token = True
+            return
+        self._parts.append(piece)
+        self._length += len(piece)
+        self._has_token = True
         self._last_ws = text[-1].isspace()
 
     def result(self) -> str:

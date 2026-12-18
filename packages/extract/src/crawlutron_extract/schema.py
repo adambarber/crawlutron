@@ -26,7 +26,7 @@ from crawlutron_extract.url_carrier import (
     URL_ATTRIBUTES,
     caller_visible_url,
 )
-from safe_url import HostPolicy, admit_or_none
+from safe_url import HostPolicy
 from safe_url.url_redaction import mask_urls_for_display
 
 #: One parsed selector chain, taken from the parser so the two cannot drift.
@@ -128,48 +128,36 @@ class _ValueBudget:
         """Whether a value was cut or dropped by budget exhaustion."""
         return self.exhausted
 
-    def allow(self, flag: str | None, cap_flags: list[str]) -> bool:
-        """Admit a value only while budget remains; mark exhaustion once."""
-        if self.exhausted:
-            return False
-        if self.remaining > 0:
+    def _spend(self, cost: int, flag: str | None, cap_flags: list[str]) -> bool:
+        """Reserve cost characters; mark exhaustion and record the flag on overflow."""
+        if cost <= self.remaining:
+            self.remaining -= cost
             return True
+        self.remaining = 0
         self.exhausted = True
-        self._flag(flag, cap_flags)
-        return False
-
-    def charge(self, value: str, flag: str | None, cap_flags: list[str]) -> str | None:
-        """Retain ``value`` within remaining characters, charging its length."""
-        if not value:
-            return value
-        if not self.allow(flag, cap_flags):
-            return None
-        if len(value) > self.remaining:
-            value = value[: self.remaining]
-            self.remaining = 0
-            self.exhausted = True
-            self._flag(flag, cap_flags)
-            return value
-        self.remaining -= len(value)
-        return value
-
-    def charge_length(self, length: int, flag: str | None, cap_flags: list[str]) -> bool:
-        """Charge a non-string retained value's textual length to the budget."""
-        if length <= 0:
-            return True
-        if not self.allow(flag, cap_flags):
-            return False
-        if length > self.remaining:
-            self.remaining = 0
-            self.exhausted = True
-            self._flag(flag, cap_flags)
-            return False
-        self.remaining -= length
-        return True
-
-    def _flag(self, flag: str | None, cap_flags: list[str]) -> None:
         if flag is not None and flag not in cap_flags:
             cap_flags.append(flag)
+        return False
+
+    def charge(
+        self,
+        value: str,
+        flag: str | None,
+        cap_flags: list[str],
+        *,
+        whole: bool = False,
+    ) -> str | None:
+        """Charge and retain a value; whole kinds drop instead of slicing on overflow."""
+        available = self.remaining
+        if self._spend(max(1, len(value)), flag, cap_flags):
+            return value
+        if whole or available <= 0:
+            return None
+        return value[:available]
+
+    def charge_whole(self, length: int, flag: str | None, cap_flags: list[str]) -> bool:
+        """Charge a non-string value whole; overflow drops it."""
+        return self._spend(max(1, length), flag, cap_flags)
 
 
 def _budget_flag(kind: FieldKind) -> str | None:
@@ -195,8 +183,6 @@ def _attr_field_value(
     value = node.get_attribute(field.attribute)
     if value is None:
         return None
-    if not budget.allow(flag, cap_flags):
-        return None
     if field.attribute in URL_ATTRIBUTES:
         value = caller_visible_url(value)
     elif field.attribute in DOCUMENT_ATTRIBUTES:
@@ -221,15 +207,10 @@ def _link_field_value(
     href = node.get_attribute(field.attribute or "href")
     if href is None:
         return None
-    if not budget.allow(flag, cap_flags):
-        return None
-    resolved = _resolve_url(base_url, href, HostPolicy.unrestricted())
+    resolved = _resolve_url(base_url, href, policy)
     if resolved is None:
         return None
-    admitted = admit_or_none(resolved, policy=policy)
-    if admitted is None:
-        return None
-    return budget.charge(caller_visible_url(str(admitted)), flag, cap_flags)
+    return budget.charge(caller_visible_url(resolved), flag, cap_flags, whole=True)
 
 
 def _extract_field_value(
@@ -244,32 +225,24 @@ def _extract_field_value(
     """Extract a single field value from a matched node within the shared budget."""
     flag = _budget_flag(field.kind)
     if field.kind == FieldKind.TEXT:
-        if not budget.allow(flag, cap_flags):
-            return None
         value, _truncated = apply_caps(node.get_text(), limits, cap_flags)
         return budget.charge(value, flag, cap_flags)
     elif field.kind == FieldKind.MARKDOWN:
-        if not budget.allow(flag, cap_flags):
-            return None
         return budget.charge(render_markdown(node, limits, cap_flags), flag, cap_flags)
     elif field.kind == FieldKind.ATTR:
         return _attr_field_value(node, field, limits, budget, flag, cap_flags)
     elif field.kind == FieldKind.LINK:
         return _link_field_value(node, field, base_url, policy, budget, flag, cap_flags)
     elif field.kind == FieldKind.NUMBER:
-        if budget.is_exhausted():
-            return None
         number = _coerce_number(node.get_text())
         if number is None:
             return None
-        return number if budget.charge_length(len(str(number)), flag, cap_flags) else None
+        return number if budget.charge_whole(len(str(number)), flag, cap_flags) else None
     elif field.kind == FieldKind.INTEGER:
-        if budget.is_exhausted():
-            return None
         integer = _coerce_integer(node.get_text())
         if integer is None:
             return None
-        return integer if budget.charge_length(len(str(integer)), flag, cap_flags) else None
+        return integer if budget.charge_whole(len(str(integer)), flag, cap_flags) else None
     assert_never(field.kind)
 
 
@@ -309,9 +282,6 @@ def _extract_fields(
         if fields_added >= limits.max_fields_per_record:
             fields_truncated = True
             break
-        if budget.is_exhausted():
-            fields_truncated = True
-            break
         matches = find_all_any(record_node, field_selector_chains[field_idx])
         if not matches:
             if field.required:
@@ -322,14 +292,11 @@ def _extract_fields(
             fields_truncated = True
         values: list = []
         for node in target_nodes[: limits.max_fields_per_record]:
-            if budget.is_exhausted():
-                fields_truncated = True
-                break
             value = _extract_field_value(node, field, document_base, policy, limits, budget, cap_flags)
             if value is not None:
                 values.append(value)
-        if budget.is_exhausted():
-            fields_truncated = True
+            if budget.is_exhausted():
+                break
         if values:
             if field.many:
                 record[field.name] = tuple(values)
@@ -362,9 +329,6 @@ def _collect_records(
     for record_node in record_nodes:
         if len(records) >= limits.max_records:
             records_truncated = True
-            break
-        if budget.is_exhausted():
-            fields_truncated = True
             break
         record, fields_added, truncated, req_missing = _extract_fields(
             record_node, fields, field_selector_chains, limits, document_base, policy, budget, cap_flags

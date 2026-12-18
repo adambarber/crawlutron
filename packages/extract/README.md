@@ -113,6 +113,10 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 **`ExtractLimits`** (frozen dataclass) — every cap applied to an extraction; see
 "Limits and defaults" below. `DEFAULT_LIMITS` is the module-level instance.
 
+**`CappedText`** (`crawlutron_extract.limits`) — public streaming cap sink over
+whitespace-collapsed text: `append(text)` collapses whitespace runs to single spaces up to
+`cap`, `result()` returns the retained prefix, and `capped` is the sticky overflow flag.
+
 **Schema types** (`crawlutron_extract.schema`):
 * `FieldSpec(name, selector, kind=FieldKind.TEXT, attribute=None, required=False, many=False)`
 * `FieldKind` — `TEXT`, `MARKDOWN`, `ATTR`, `LINK`, `NUMBER`, `INTEGER`
@@ -156,9 +160,12 @@ links are dropped. `NUMBER`/`INTEGER` coerce text; a missing required field sets
 extraction-wide value-character budget of `max_text_chars` shared by every retained field value;
 `TEXT` fields are capped at `max_text_chars` (`text_capped`), `MARKDOWN` at
 `max_markdown_chars` (`markdown_capped`), and `ATTR` at `max_attr_chars` (`attr_capped`). Each
-retained value charges its length to the shared budget; once it is exhausted the remaining values
-are dropped, `fields_truncated` is set, and the cut kind's cap flag is recorded, with any cap
-setting `truncated`. `metadata.description` and other surfaced metadata attributes are capped at
+retained value charges at least one character (empty strings included) to the shared budget;
+once it is exhausted the remaining values are dropped, `fields_truncated` is set, and the cut
+kind's cap flag is recorded (`text_capped` for `TEXT` and for a whole `LINK` dropped by the
+budget; `NUMBER`/`INTEGER` are admitted whole or dropped with only `fields_truncated`), with any
+cap setting `truncated`; a `LINK` value is never sliced mid-URL. `metadata.description` and other
+surfaced metadata attributes are capped at
 `max_attr_chars`, and JSON-LD at `max_text_chars`, setting `metadata_capped` when cut. A JSON-LD
 block that hits the per-block or shared cap is dropped rather than stored truncated; complete
 blocks are validated and malformed ones are dropped (service shaping also drops malformed JSON-LD).
@@ -282,7 +289,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `dom_cap` | a selected extraction's DOM hit the caps; the match and the report are cut |
 | `dom_depth_refused` | an HTML start tag past `max_dom_depth` was refused; its suppression still applies |
 | `fields_capped` | a form hit `max_fields_per_record` |
-| `fields_truncated` | a schema record hit `max_fields_per_record` or the shared value budget |
+| `fields_truncated` | a schema record hit `max_fields_per_record` or the shared value budget (including whole-dropped `NUMBER`/`INTEGER` values) |
 | `form_value_withheld` | a control's value was dropped because its type or name marks it a secret |
 | `format_refused` | the content type has no extraction path |
 | `forms_capped` | forms past `max_forms` were dropped |
@@ -319,12 +326,12 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `selector_invalid` | a selector was outside the supported CSS/XPath subset |
 | `selector_no_match` | a valid selector resolved against the DOM and matched nothing |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
-| `table_capped` | expanded table grid characters/slots hit `max_table_chars` |
+| `table_capped` | expanded table grid characters/slots hit `max_table_chars` (including ragged-row padding and shared nested srcdoc budgets) |
 | `table_cell_capped` | a table cell hit `max_table_cell_chars` |
 | `table_cols_capped` | columns past `max_table_cols` were dropped |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |
 | `table_rows_capped` | rows past `max_table_rows` were dropped |
-| `text_capped` | `text` or a schema `TEXT` field hit `max_text_chars` or the shared value budget |
+| `text_capped` | `text` or a schema `TEXT` field hit `max_text_chars` or the shared value budget, or a schema `LINK` field was dropped whole by that budget |
 | `title_capped` | `metadata.title` hit `max_text_chars` |
 | `xml_dtd_refused` | DOCTYPE or entity markup was refused |
 | `xml_input_capped` | XML text exceeded `max_input_bytes` |

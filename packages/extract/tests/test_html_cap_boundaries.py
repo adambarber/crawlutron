@@ -266,3 +266,172 @@ def test_text_sink_result_has_no_title_branch():
     sink.handle_endtag("title")
     assert sink.result() == ("Title", "Title")
     assert not hasattr(sink, "title_capped")
+
+
+def test_ragged_row_padding_over_budget_drops_table_and_flags():
+    """Kills: padding a ragged final row past the remaining table grid budget."""
+    limits = ExtractLimits(max_table_chars=6)
+    html = b"<table><tr><td>abcd</td><td>e</td></tr><tr><td>f</td></tr></table>"
+    result = extract(html, "text/html", limits=limits)
+    assert result.tables == []
+    assert "table_capped" in result.flags
+    assert result.truncated is True
+
+
+def test_empty_rows_do_not_charge_span_row_budget():
+    """Kills: empty <tr> rows shifting _resolve_span into false degradation."""
+    html = b"<table>" + b"<tr></tr>" * 1001 + b"<tr><td>x</td></tr></table>"
+    result = extract(html, "text/html")
+    assert result.tables == [[["x"]]]
+    assert result.flags == []
+    assert result.truncated is False
+
+
+def test_empty_rows_do_not_clamp_or_drop_rowspans():
+    """Kills: empty-row offsets clamping a valid rowspan and flagging truncation."""
+    rows = b"<tr></tr>" * 1001
+    html = b"<table>" + rows + b'<tr><td rowspan="2">x</td></tr><tr><td>y</td></tr></table>'
+    result = extract(html, "text/html", limits=ExtractLimits(max_table_rows=3))
+    assert result.tables == [[["x", ""], ["x", "y"]]]
+    assert "table_rows_capped" not in result.flags
+    assert result.truncated is False
+
+
+def test_header_table_markdown_every_cut_is_exact_and_flags():
+    """Kills: header/row markdown emission overshooting a cut or missing a cap flag."""
+    html = b"<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>"
+    whole = extract(html, "text/html")
+    assert len(whole.markdown) > 0
+    for cut in range(len(whole.markdown)):
+        result = extract(html, "text/html", limits=ExtractLimits(max_markdown_chars=cut))
+        assert result.markdown == whole.markdown[:cut], cut
+        assert "markdown_capped" in result.flags, cut
+        assert result.truncated is True, cut
+    exact = extract(html, "text/html", limits=ExtractLimits(max_markdown_chars=len(whole.markdown)))
+    assert exact.markdown == whole.markdown and exact.flags == []
+    assert not exact.truncated
+
+
+def test_schema_empty_values_charge_at_least_one_budget_unit():
+    """Kills: retaining empty string values without charging the shared budget."""
+    limits = ExtractLimits(max_text_chars=2)
+    schema = _schema(FieldSpec("e", ".e", many=True))
+    html = "<div class='record'>" + "<i class='e'></i>" * 4 + "</div>"
+    result = extract_records(html, schema, limits=limits)
+    assert result.records == ({"e": ("", "")},)
+    assert result.flags.count("text_capped") == 1
+    assert "fields_truncated" in result.flags
+    assert result.truncated is True
+
+
+def test_schema_link_values_are_admitted_whole_or_dropped():
+    """Kills: slicing a LINK value mid-URL when the shared budget overflows."""
+    url = "https://example.com/path/to/page"
+    field = FieldSpec("u", ".u", FieldKind.LINK)
+    html = b'<div class="record"><a class="u" href="https://example.com/path/to/page">x</a></div>'
+    exact = extract_records(html, _schema(field), limits=ExtractLimits(max_text_chars=len(url)))
+    assert exact.records == ({"u": url},)
+    assert exact.flags == []
+    assert exact.truncated is False
+    under = extract_records(html, _schema(field), limits=ExtractLimits(max_text_chars=len(url) - 1))
+    assert under.records == ()
+    assert under.flags == ["fields_truncated", "text_capped"]
+    assert under.truncated is True
+
+
+def test_schema_link_multiplicity_never_slices_urls():
+    """Kills: retaining partial URLs across repeated LINK fields under budget pressure."""
+    url = "https://e.test/path"
+    anchor = '<a class="u" href="https://e.test/path">x</a>'
+    html = '<div class="record">' + anchor * 5 + "</div>"
+    fields = tuple(FieldSpec(f"f{index}", ".u", FieldKind.LINK) for index in range(5))
+    limits = ExtractLimits(max_text_chars=len(url) * 2 + 1)
+    result = extract_records(html, _schema(*fields), limits=limits)
+    assert result.records == ({"f0": url, "f1": url},)
+    assert result.flags.count("text_capped") == 1
+    assert "fields_truncated" in result.flags
+    assert result.truncated is True
+
+
+def test_schema_link_without_href_is_dropped_quietly():
+    """Kills: treating a LINK match without an href as a value or failure."""
+    result = extract_records(
+        "<div class='record'><a class='u'>x</a></div>", _schema(FieldSpec("u", ".u", FieldKind.LINK))
+    )
+    assert result.records == ()
+    assert result.flags == []
+    assert result.truncated is False
+
+
+def test_schema_numeric_values_charge_shared_budget_whole():
+    """Kills: admitting numeric values past the shared value budget or slicing them."""
+    html = "<div class='record'><span class='n'>42.5</span><span class='i'>123</span></div>"
+    fields = (FieldSpec("n", ".n", FieldKind.NUMBER), FieldSpec("i", ".i", FieldKind.INTEGER))
+    exact = extract_records(html, _schema(*fields), limits=ExtractLimits(max_text_chars=7))
+    assert exact.records == ({"n": 42.5, "i": 123},)
+    assert exact.flags == []
+    assert exact.truncated is False
+    short = extract_records(html, _schema(*fields), limits=ExtractLimits(max_text_chars=4))
+    assert short.records == ({"n": 42.5},)
+    assert short.flags == ["fields_truncated"]
+    assert short.truncated is True
+
+
+def test_schema_unparseable_integer_is_dropped_quietly():
+    """Kills: coercing an unparseable INTEGER or treating it as a failure."""
+    result = extract_records(
+        "<div class='record'><span class='i'>abc</span></div>",
+        _schema(FieldSpec("i", ".i", FieldKind.INTEGER)),
+    )
+    assert result.records == ()
+    assert result.flags == []
+    assert result.truncated is False
+
+
+def test_metadata_duplicate_keys_and_empty_content_keep_first_value():
+    """Kills: overwriting duplicate meta keys or storing an empty content attribute."""
+    html = (
+        b'<meta property="og:title" content="first">'
+        b'<meta property="og:title" content="second">'
+        b'<meta name="description" content="one">'
+        b'<meta name="description" content="two">'
+        b'<meta name="lang" content="en">'
+        b'<meta name="lang" content="fr">'
+        b'<meta name="author" content="">'
+    )
+    result = extract(html, "text/html")
+    assert result.metadata["og_title"] == "first"
+    assert result.metadata["description"] == "one"
+    assert result.metadata["language"] == "en"
+    assert "author" not in result.metadata
+
+
+def test_metadata_empty_json_ld_script_is_ignored_quietly():
+    """Kills: flagging or storing an empty JSON-LD script block."""
+    result = extract(b'<script type="application/ld+json">   </script><p>x</p>', "text/html")
+    assert "json_ld" not in result.metadata
+    assert "metadata_capped" not in result.flags
+    assert result.truncated is False
+
+
+def test_metadata_hreflang_requires_link_href():
+    """Kills: capturing hreflang from a link that carries no href."""
+    html = b'<link rel="alternate" hreflang="en"><link rel="alternate" href="/en" hreflang="fr"><p>x</p>'
+    result = extract(html, "text/html", url="https://example.com/")
+    assert result.metadata["hreflang"] == "fr"
+
+
+def test_capped_text_fast_path_preserves_collapsed_prefix_semantics():
+    """Kills: CappedText dropping a leading space or flagging an exact full cap."""
+    from crawlutron_extract.limits import CappedText
+
+    capped = CappedText(5)
+    for chunk in ("  a ", "  b", "", "   ", "cdef"):
+        capped.append(chunk)
+    assert capped.result() == "a b c"
+    assert capped.capped is True
+    exact = CappedText(3)
+    for chunk in ("a ", " b", "  "):
+        exact.append(chunk)
+    assert exact.result() == "a b"
+    assert exact.capped is False

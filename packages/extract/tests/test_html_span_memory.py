@@ -451,3 +451,27 @@ def test_schema_markdown_multiplicity_is_bounded_by_shared_budget():
         8_000_000,
         3_000_000,
     )
+
+
+def _assert_grid_bounded(result, peak: int, bound: int, label: str) -> None:
+    slots = sum(len(row) for grid in result.tables for row in grid)
+    assert slots <= ExtractLimits().max_table_chars
+    assert "table_capped" in result.flags
+    assert result.truncated is True
+    assert peak < bound, f"{label} peaked at {peak} bytes"
+
+
+def test_ragged_table_padding_charges_expanded_grid_slots():
+    """Kills: uncharged ragged-row padding turning tiny rows into millions of slots."""
+    table = "<table><tr>" + "<td></td>" * 100 + "</tr>" + "<tr><td></td></tr>" * 999 + "</table>"
+    peak, result = _peak_of(lambda: extract((table * 50).encode(), "text/html"))
+    _assert_grid_bounded(result, peak, 12_000_000, "ragged tables")
+
+
+def test_nested_srcdoc_iframes_share_one_table_grid_budget():
+    """Kills: fresh TableCollector budget per srcdoc iframe multiplying nested tables."""
+    table = "<table>" + ('<tr><td colspan="100"></td></tr>' * 1000) + "</table>"
+    frame = "<iframe srcdoc='" + table * 5 + "'></iframe>"
+    html = ("<html><body>" + frame * 5 + "</body></html>").encode()
+    peak, result = _peak_of(lambda: extract(html, "text/html"))
+    _assert_grid_bounded(result, peak, 10_000_000, "nested frame tables")
