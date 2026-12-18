@@ -90,13 +90,13 @@ timeout = "60s"
 run = "git status --short --branch && git log --oneline -3"
 
 [[actions]]
-name = "sync"
+name = "rebase"
 kind = "exec"
-env = ["PATH", "PYTHONPATH"]
+env = ["PATH", "PYTHONPATH", "HOME"]
 timeout = "180s"
-# Absorb main before starting and after it moves. A dirty tree makes rebase
-# refuse rather than clobber -- that refusal is the point.
-run = "git fetch origin && git rebase origin/main"
+# Absorb origin/main before delivering. --autostash keeps a lane's own edits
+# through the rebase; a conflict still refuses rather than clobbering work.
+run = "git fetch origin main && git rebase --autostash origin/main"
 
 [[actions]]
 name = "gates"
@@ -113,12 +113,12 @@ run = ".venv/bin/pre-commit run --all-files"
 [[actions]]
 name = "push"
 kind = "exec"
-env = ["PATH", "PYTHONPATH"]
+env = ["PATH", "PYTHONPATH", "HOME"]
 timeout = "300s"
-# Deliver the branch. Coverage is enforced by the CI coverage job, never here
-# (owner ruling 2026-12-07). `--force-with-lease` is safe (it refuses if the
-# remote moved under us) and is required after the sanctioned rebase.
-run = "git push --force-with-lease origin HEAD"
+# Deliver the branch with an explicit lease read at push time. Coverage is
+# enforced by the CI coverage job, never here (owner ruling 2026-12-07).
+# --force-with-lease refuses if the remote moved between the read and the push.
+run = '''branch=$(git branch --show-current); test -n "$branch" || { echo "detached HEAD: refusing to push"; exit 2; }; lease=$(git ls-remote origin "refs/heads/$branch"); [ -n "$lease" ] || { echo "remote branch $branch not found: refusing to guess a lease"; exit 2; }; set -- $lease; git push --force-with-lease="refs/heads/$branch:$1" origin "HEAD:refs/heads/$branch"'''
 
 [[actions]]
 name = "refresh"
