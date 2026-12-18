@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 import pytest
 
-from safe_url import url_redaction
+from safe_url import secret_name_opinion
 from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import (
     is_secret_name,
@@ -179,27 +179,29 @@ def test_a_long_matrix_path_scans_linearly_and_masks_only_the_secret_pair():
     assert redact_url(encoded) == "https://e.test/[REDACTED]"
 
 
-def test_a_long_matrix_path_pair_checks_scale_linearly(monkeypatch):
-    """Deterministic operation count: a pure per-pair rescan blows the linear bound."""
+@pytest.mark.parametrize("unit", [";mode=grid", "p%3Bmode%3Dgrid"])
+def test_a_long_matrix_path_pair_checks_scale_linearly(monkeypatch, unit):
+    """Deterministic operation count: observes parser work on raw and encoded input."""
     calls = 0
-    real = url_redaction.is_secret_name
+    real = secret_name_opinion.is_secret_name
 
     def counting(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
         nonlocal calls
         calls += 1
         return real(name, sink=sink)
 
-    monkeypatch.setattr(url_redaction, "is_secret_name", counting)
+    monkeypatch.setattr(secret_name_opinion, "is_secret_name", counting)
 
     def checks_for(pairs: int) -> int:
         nonlocal calls
         calls = 0
-        url = "https://e.test/" + ";mode=grid" * pairs
+        url = "https://e.test/" + unit * pairs
         assert redact_url(url) == url
         return calls
 
     small = checks_for(200)
     large = checks_for(400)
+    assert large > small, "the parser work counter must observe the scan"
     assert large <= 3 * small
     assert large - small <= 2 * (400 - 200) + 10
 

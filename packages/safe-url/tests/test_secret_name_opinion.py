@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import string
 from typing import get_args
 
 import pytest
@@ -93,3 +94,20 @@ def test_a_roster_entry_is_a_shape_a_name_segment_can_match() -> None:
     uppercased = sorted(entry for entry in SECRET_NAME_ROSTER if entry != entry.lower())
     assert uppercased == [], "a roster entry a name segment cannot reach verbatim"
     assert all(entry.replace("_", "").isalpha() for entry in SECRET_NAME_ROSTER)
+
+
+@pytest.mark.parametrize("separator", [*string.punctuation, " ", "\t", "\n"])
+def test_every_non_alphanumeric_character_is_a_name_segment_boundary(separator: str) -> None:
+    """Kills mutant: a hand-typed punctuation list leaving backslash/comma/at/pipe/tilde open."""
+    assert name_segments(f"x{separator}token") == ("x", "token")
+    assert is_secret_name(f"x{separator}token", sink=NameSink.CALLER_VISIBLE) is True
+    assert is_secret_name(f"x{separator}token", sink=NameSink.LOG) is True
+    assert is_secret_name(f"x{separator}mode", sink=NameSink.CALLER_VISIBLE) is False
+    assert is_secret_name(f"x{separator}mode", sink=NameSink.LOG) is False
+
+
+def test_leading_punctuation_preserves_zipcode_data_and_token_secret() -> None:
+    """Quiet/red pair: ?zipcode stays data for callers while ?token classifies as secret."""
+    assert is_secret_name("?zipcode", sink=NameSink.CALLER_VISIBLE) is False
+    assert is_secret_name("?token", sink=NameSink.CALLER_VISIBLE) is True
+    assert is_secret_name("?token", sink=NameSink.LOG) is True

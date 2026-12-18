@@ -146,19 +146,21 @@ def test_exception_secret_query_value_is_masked(service_sink):
     assert "token=[REDACTED]" in rendered
 
 
-def test_exception_url_path_secret_stays_visible_today(service_sink):
+def test_exception_path_url_stays_visible_today_while_pair_text_masks(service_sink):
     """Pinned known gap, never a claim of safety: #1815 (the url-secrets detector and
-    path-masking hole) and #1820 (this sink fix). URL path secrets, non-URL text and
-    chained causes still reach the exception field verbatim.
+    path-masking hole) still lets a URL path secret reach the exception field verbatim;
+    markerless secret-named pairs in text and chained causes now mask (#2386).
     """
     path_url = "fetch failed for https://host/sk_live_abc123"
     assert "/sk_live_abc123" in _logged_exception(service_sink, OSError(path_url))
 
-    assert "token=abc123" in _logged_exception(service_sink, OSError("retry token=abc123"))
+    retry = _logged_exception(service_sink, OSError("retry token=abc123"))
+    assert "abc123" not in retry and "[REDACTED]" in retry
 
     raised = OSError("fetch failed")
     raised.__cause__ = ValueError("token=abc123")
-    assert "token=abc123" in _logged_exception(service_sink, raised)
+    chained = _logged_exception(service_sink, raised)
+    assert "abc123" not in chained and "[REDACTED]" in chained
 
 
 def test_plain_traceback_renders_in_full(service_sink):

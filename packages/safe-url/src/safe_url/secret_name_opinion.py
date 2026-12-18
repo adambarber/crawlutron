@@ -83,11 +83,6 @@ _LOG_NAME_SUBSTRINGS = (
 #: The longest roster entry spans two segments, so two windows cover every row.
 _WINDOW_SEGMENTS = 2
 
-#: Punctuation that separates a URL-carried name into segments (`?token`, `ke-y`).
-_SEGMENT_BREAKS = str.maketrans(
-    {character: "_" for character in ".-[]?&#;/:="} | {character: "_" for character in " \t\n\r\f\v"}
-)
-
 
 def _matches_roster(window: str) -> bool:
     """Whether ``window`` is a roster row, a non-ASCII character matching any letter.
@@ -115,12 +110,12 @@ def _carries_log_word(text: str, word: str) -> bool:
 
 
 def name_segments(name: str) -> tuple[str, ...]:
-    """Split a name into lower-case segments at punctuation and camel humps."""
+    """Split a name into lower-case segments at every non-alphanumeric character and camel hump."""
     humped = "".join(
         f"_{char}" if index and char.isupper() and not name[index - 1].isupper() else char
         for index, char in enumerate(name)
     )
-    normalized = humped.lower().translate(_SEGMENT_BREAKS)
+    normalized = "".join(char if char.isalnum() else "_" for char in humped.lower())
     return tuple(segment for segment in normalized.split("_") if segment)
 
 

@@ -118,7 +118,7 @@ def test_a_nested_secret_inside_a_plain_text_pair_value_is_masked():
     assert redacted == "job?q=?token=[REDACTED]"
     assert redact_urls_in_text("job?q=%253Ftoken%253Dabc") == "job?q=?token=[REDACTED]"
     assert redact_urls_in_text("job?q=%25253Ftoken%25253Dabc") == "job?q=?token=[REDACTED]"
-    assert redact_urls_in_text("job?q=a%3D1%23token%3Dabc") == "job?q=a=1#token=[REDACTED]"
+    assert redact_urls_in_text("job?q=a%3D1%23token%3Dabc") == "job?q=a=1%23token=[REDACTED]"
 
 
 @pytest.mark.parametrize(

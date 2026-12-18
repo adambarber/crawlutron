@@ -7,9 +7,10 @@ through :func:`redact_url`. Bounded decoding masks nested encodings (#659, #2386
 from __future__ import annotations
 
 from collections.abc import Callable
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import quote, urlsplit
 
 from safe_url import _url_redaction_scan as _scan
+from safe_url import secret_name_opinion
 from safe_url._url_redaction_scan import (
     _NESTED_PAIR_CHARS,
     _NESTING_OVERFLOW,
@@ -18,14 +19,15 @@ from safe_url._url_redaction_scan import (
     _carries_a_nested_secret_pair,
     _carries_secret_beyond_cap,
     _carries_secret_pair,
-    _decoded,
     _decoded_for_detection,
+    _decoded_states,
+    _first_secret_pair_name,
+    _first_unmasked_secret_pair_name,
     _name_is_secret_beyond_cap,
     _query_chunks,
     _secret_check,
 )
 from safe_url.secret_name_opinion import NameSink
-from safe_url.secret_name_opinion import is_secret_name as _opinion_is_secret_name
 
 _REDACTED = "[REDACTED]"
 
@@ -46,7 +48,21 @@ def is_secret_name(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
 
     Log-side default; a caller-visible field passes ``sink=NameSink.CALLER_VISIBLE``.
     """
-    return _opinion_is_secret_name(name.strip(), sink=sink)
+    return secret_name_opinion.is_secret_name(name.strip(), sink=sink)
+
+
+def _secret_name_state(
+    name: str,
+    *,
+    sink: NameSink,
+    depth: int,
+    check: Callable[[str], bool] | None = None,
+) -> str | None:
+    """The first bounded-decoded name state that is secret, or None (#2386)."""
+    for state in _decoded_states(name, plus=True, passes=depth):
+        if _secret_check(state, sink=sink, check=check):
+            return state
+    return None
 
 
 def _redact_query(query: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> str:
@@ -82,7 +98,7 @@ def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
         return _redacted_unpaired(chunk, sink=sink, depth=depth)
     if _name_embeds_secret_pair(raw_name, sink=sink, depth=depth):
         return _REDACTED
-    if is_secret_name(_decoded(raw_name, plus=True, passes=depth), sink=sink) or _name_is_secret_beyond_cap(
+    if _secret_name_state(raw_name, sink=sink, depth=depth) is not None or _name_is_secret_beyond_cap(
         raw_name, sink=sink, depth=depth
     ):
         return f"{raw_name}={_REDACTED}"
@@ -94,10 +110,23 @@ def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
     return chunk
 
 
+def _escape_nested_delimiters(text: str) -> str:
+    """Re-encode fragment and whitespace delimiters decoded from a nested value (#2386)."""
+    return "".join(
+        quote(char, safe="") if char == "#" or char.isspace() or ord(char) < 32 or ord(char) == 127 else char
+        for char in text
+    )
+
+
 def _redacted_unpaired(chunk: str, *, sink: NameSink, depth: int) -> str:
     """A chunk with no literal ``=``: masked only when bounded decoding reveals a pair."""
-    if _carries_a_nested_secret_pair(chunk, sink=sink, depth=depth):
-        return _redact_query(unquote_plus(chunk), sink=sink, depth=depth - 1)
+    if _NESTED_PAIR_CHARS.isdisjoint(chunk):
+        return chunk
+    if depth > 0:
+        for state in _decoded_states(chunk, plus=False, passes=depth):
+            if _first_secret_pair_name(state, sink=sink) is not None:
+                masked = _redact_query(state, sink=sink, depth=depth - 1)
+                return _escape_nested_delimiters(masked)
     if _carries_secret_beyond_cap(chunk, sink=sink, depth=depth):
         return _REDACTED
     return chunk
@@ -105,11 +134,12 @@ def _redacted_unpaired(chunk: str, *, sink: NameSink, depth: int) -> str:
 
 def _masked_nested(raw_name: str, raw_value: str, *, sink: NameSink, depth: int) -> str | None:
     """The pair rewritten when its bounded-decoded value holds a secret pair, else None."""
-    if _NESTED_PAIR_CHARS.isdisjoint(raw_value):
+    if depth <= 0 or _NESTED_PAIR_CHARS.isdisjoint(raw_value):
         return None
-    if not _carries_a_nested_secret_pair(raw_value, sink=sink, depth=depth):
+    masked = _redacted_unpaired(raw_value, sink=sink, depth=depth)
+    if masked == raw_value and not _carries_a_nested_secret_pair(raw_value, sink=sink, depth=depth):
         return None
-    return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink, depth=depth - 1)}"
+    return f"{raw_name}={masked}"
 
 
 def _masked_netloc(netloc: str) -> str:
@@ -222,7 +252,7 @@ def _scan_pairs_in_text(text: str, *, sink: NameSink, depth: int) -> str:
         value_end = scan + 1
         while value_end < length and not _ends_a_pair_value(text[value_end]):
             value_end += 1
-        if is_secret_name(_decoded(name, plus=False, passes=depth), sink=sink):
+        if _secret_name_state(name, sink=sink, depth=depth) is not None:
             pieces.append(f"{marker}{name}={_REDACTED}")
         else:
             raw_value = text[scan + 1 : value_end]
@@ -238,7 +268,7 @@ def _masked_pair_token(token: str, *, sink: NameSink, depth: int) -> str:
     decoded, stable = _decoded_for_detection(masked, plus=False)
     if not stable:
         return _REDACTED
-    if decoded != masked and _scan_pairs_in_text(decoded, sink=sink, depth=depth) != decoded:
+    if _first_unmasked_secret_pair_name(decoded, sink=sink, skip_value=_REDACTED) is not None:
         return _REDACTED
     return masked
 
@@ -407,9 +437,9 @@ def _secret_parameter_name(
         nested = _nested_parameter_name(chunk, sink=sink, depth=depth, check=check)
         if nested is not None:
             return nested
-        decoded = _decoded(chunk, plus=True, passes=depth)
-        if _secret_check(decoded, sink=sink, check=check):
-            return decoded
+        state = _secret_name_state(chunk, sink=sink, depth=depth, check=check)
+        if state is not None:
+            return state
         if _beyond_cap_holds(
             chunk,
             depth=depth,
@@ -423,9 +453,9 @@ def _secret_parameter_name(
     nested = _nested_parameter_name(raw_name, sink=sink, depth=depth, check=check)
     if nested is not None:
         return nested
-    decoded = _decoded(raw_name, plus=True, passes=depth)
-    if _secret_check(decoded, sink=sink, check=check):
-        return decoded
+    state = _secret_name_state(raw_name, sink=sink, depth=depth, check=check)
+    if state is not None:
+        return state
     if _name_is_secret_beyond_cap(raw_name, sink=sink, depth=depth, check=check):
         return _REDACTED
     nested = _nested_parameter_name(raw_value, sink=sink, depth=depth, check=check)

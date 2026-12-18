@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from html import escape
+
 import pytest
 
 from crawlutron_extract import Quality, extract
-from tests._nested_secret_fixtures import NESTED_SECRET_SHAPES
+from tests._nested_secret_fixtures import (
+    NESTED_SECRET_SHAPES,
+    PUNCTUATION_LEAK_CASES,
+    QUIET_QUERIES,
+    punctuation_leak_queries,
+)
 
 
 def test_json_ld_single_extracted():
@@ -175,9 +182,10 @@ def test_a_benign_metadata_url_survives_verbatim():
 
 def _metadata_with_query(query):
     """Metadata for a page whose canonical and og:url both carry ``query``."""
+    escaped = escape(query, quote=True)
     html = (
-        f'<html><head><link rel="canonical" href="/p?{query}">'
-        f'<meta property="og:url" content="https://e.test/p?{query}">'
+        f'<html><head><link rel="canonical" href="/p?{escaped}">'
+        f'<meta property="og:url" content="https://e.test/p?{escaped}">'
         "</head><body>hi</body></html>"
     ).encode()
     return extract(html, "text/html", url="https://e.test/page").metadata
@@ -206,3 +214,20 @@ def test_a_canonical_without_a_document_url_is_dropped():
     html = b'<link rel="canonical" href="https://e.test/page">'
     result = extract(html, "text/html")
     assert "canonical_url" not in result.metadata
+
+
+@pytest.mark.parametrize(("prefix", "name"), PUNCTUATION_LEAK_CASES)
+def test_canonical_and_og_url_mask_punctuation_prefixed_secret_names(prefix, name):
+    """Kills mutant: canonical/og metadata keeping a punctuation-prefixed secret name (#2386)."""
+    for query in punctuation_leak_queries(prefix, name):
+        metadata = _metadata_with_query(query)
+        assert "SECVAL7" not in metadata["canonical_url"], query
+        assert "SECVAL7" not in metadata["og_url"], query
+
+
+@pytest.mark.parametrize("query", QUIET_QUERIES)
+def test_quiet_punctuation_prefixes_survive_in_metadata(query):
+    """Quiet rows: benign slash/colon/matrix prefixes keep their data in metadata."""
+    metadata = _metadata_with_query(query)
+    assert "[REDACTED]" not in metadata["canonical_url"], query
+    assert metadata["og_url"] == f"https://e.test/p?{query}"

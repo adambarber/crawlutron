@@ -18,6 +18,12 @@ from crawlutron_rest.api.dependencies import get_settings, get_shutdown_event, g
 from crawlutron_rest.api.mcp_router import router as mcp_router
 from tests._app_harnesses import harness_app
 from tests._async_harnesses import issue_key
+from tests._nested_secret_fixtures import (
+    PUNCTUATION_PREFIXES,
+    QUIET_QUERIES,
+    SECRET_NAMES,
+    punctuation_leak_queries,
+)
 from tests._quota_harness import keyed_client, stores
 from tests.mcp._tool_calls import KeyedToolCaller
 
@@ -155,6 +161,33 @@ class TestWatchToolDiscovery:
         guidance = " ".join(agent_hints_payload()["guidance"])
         assert "register_watch" in guidance
         assert "list_watches" in guidance
+
+
+@pytest.mark.parametrize("prefix", PUNCTUATION_PREFIXES)
+async def test_register_watch_refuses_punctuation_prefixed_secret_names(watch_harness, prefix):
+    """Kills mutant: MCP watch admission diverging from REST on punctuation-prefixed names (#2386)."""
+    for name in SECRET_NAMES:
+        for query in punctuation_leak_queries(prefix, name):
+            url = f"https://watcher.example.com/feed?{query}"
+            arguments = {"url": url, "interval_seconds": INTERVAL}
+            if prefix == "#":
+                structured = await watch_harness.structured("register_watch", arguments)
+                assert "SECVAL7" not in str(structured)
+                continue
+            text = await watch_harness.error_text("register_watch", arguments)
+            assert text == "Request validation failed"
+            assert "SECVAL7" not in text
+
+
+@pytest.mark.parametrize("query", QUIET_QUERIES)
+async def test_register_watch_admits_quiet_punctuation_prefixes(watch_harness, query):
+    """Quiet rows: MCP watch admission admits benign slash/colon/matrix prefixes unredacted."""
+    structured = await watch_harness.structured(
+        "register_watch",
+        {"url": f"https://watcher.example.com/feed?{query}", "interval_seconds": INTERVAL},
+    )
+    assert "[REDACTED]" not in str(structured)
+    assert "mode" in str(structured)
 
 
 class TestRegisterWatchSchemaHonesty:

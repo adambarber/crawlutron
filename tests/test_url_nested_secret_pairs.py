@@ -15,7 +15,12 @@ from safe_url.url_redaction import (
     redact_urls_in_text,
     secret_query_parameter,
 )
-from tests._nested_secret_fixtures import NESTED_SECRET_SHAPES
+from tests._nested_secret_fixtures import (
+    NESTED_SECRET_SHAPES,
+    PUNCTUATION_LEAK_CASES,
+    QUIET_QUERIES,
+    punctuation_leak_queries,
+)
 
 _SINKS = (NameSink.LOG, NameSink.CALLER_VISIBLE)
 
@@ -60,6 +65,25 @@ def test_a_scheme_less_input_is_refused_unparseable():
     assert redact_url("/relative?token=abc") == "<unparseable-url>"
 
 
+def _assert_quiet_at_redaction_doors(url: str, query: str) -> None:
+    """Assert a quiet input stays byte-identical at every redaction door."""
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == url, (query, sink)
+    assert redact_urls_in_text(url) == url
+    assert mask_urls_for_display(url) == url
+    assert secret_query_parameter(query) is None
+
+
+def _assert_marker_secret_hidden(url: str, query: str) -> tuple[tuple[NameSink, str], ...]:
+    """Both sinks hide the marker secret; return the sink and its redaction."""
+    redactions = []
+    for sink in _SINKS:
+        redacted = redact_url(url, sink=sink)
+        assert "SECVAL7" not in redacted, (query, sink, redacted)
+        redactions.append((sink, redacted))
+    return tuple(redactions)
+
+
 @pytest.mark.parametrize(
     "query",
     [
@@ -75,11 +99,7 @@ def test_a_scheme_less_input_is_refused_unparseable():
 def test_ordinary_nested_values_and_prefix_names_stay_byte_identical(query):
     """Quiet rows: ordinary nested values and encoded prefixes are never rewritten."""
     url = f"https://e.test/p?{query}"
-    for sink in _SINKS:
-        assert redact_url(url, sink=sink) == url, (query, sink)
-    assert redact_urls_in_text(url) == url
-    assert mask_urls_for_display(url) == url
-    assert secret_query_parameter(query) is None
+    _assert_quiet_at_redaction_doors(url, query)
 
 
 def test_ordinary_matrix_and_prefix_names_survive_byte_identical():
@@ -94,3 +114,134 @@ def test_ordinary_matrix_and_prefix_names_survive_byte_identical():
             assert redact_url(url, sink=sink) == url, (url, sink)
         assert redact_urls_in_text(url) == url, url
         assert mask_urls_for_display(url) == url, url
+
+
+@pytest.mark.parametrize(("prefix", "name"), PUNCTUATION_LEAK_CASES)
+def test_punctuation_prefixed_secret_names_mask_at_every_redaction_door(prefix, name):
+    """Kills mutant: a hand-typed separator list narrower than the punctuation class (#2386)."""
+    for query in punctuation_leak_queries(prefix, name):
+        url = f"https://e.test/p?{query}"
+        _assert_marker_secret_hidden(url, query)
+        assert "SECVAL7" not in redact_urls_in_text(url)
+        assert "SECVAL7" not in mask_urls_for_display(url)
+        assert "SECVAL7" not in redact_urls_in_text(f"see {url} ok")
+        assert "SECVAL7" not in mask_urls_for_display(f"see {url} ok")
+
+
+@pytest.mark.parametrize("query", QUIET_QUERIES)
+def test_quiet_punctuation_prefixes_stay_byte_identical_at_redaction_doors(query):
+    """Quiet rows: benign slash/colon/matrix prefixes are never rewritten."""
+    url = f"https://e.test/p?{query}"
+    _assert_quiet_at_redaction_doors(url, query)
+    assert redact_urls_in_text(f"see {url} ok") == f"see {url} ok"
+    assert mask_urls_for_display(f"see {url} ok") == f"see {url} ok"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://e.test/p/x%3Dtoken%3DSECVAL7",
+        "https://e.test/p/x=token=SECVAL7",
+        "https://e.test/p%5Ckey%3DSECVAL7",
+        "https://e.test/p%2Ctoken%3DSECVAL7",
+        "https://[bad%3Dtoken%3DSECVAL7",
+    ],
+)
+def test_markerless_secret_pairs_mask_in_paths_and_unparseable_urls(url):
+    """Kills mutant: token scanning relying only on ?&#; pair markers (#2386)."""
+    for sink in _SINKS:
+        redacted = redact_url(url, sink=sink)
+        assert "SECVAL7" not in redacted, (url, sink, redacted)
+        assert "[REDACTED]" in redacted, (url, sink, redacted)
+    assert "SECVAL7" not in redact_urls_in_text(url)
+    assert "SECVAL7" not in mask_urls_for_display(url)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("/p/x=token=SECVAL7", "[REDACTED]"),
+        ("/p%5Ctoken%3DSECVAL7", "[REDACTED]"),
+        ("/p%2Ctoken%3DSECVAL7", "[REDACTED]"),
+        ("logged /p%3Dtoken%3DSECVAL7 here", "logged [REDACTED] here"),
+        ("logged /p%5Ckey%3DSECVAL7 here", "logged [REDACTED] here"),
+        ("https://[bad%3Dtoken%3DSECVAL7", "https://[REDACTED]"),
+    ],
+)
+def test_markerless_secret_pairs_mask_in_free_text_and_display(text, expected):
+    """Kills mutant: the shared free-text token door missing markerless pairs (#2386)."""
+    assert redact_urls_in_text(text) == expected
+    assert mask_urls_for_display(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "/p%3Dmode%3Dgrid",
+        "/p/mode=grid",
+        "/p%5Cmode%3Dgrid",
+        "logged /p%3Dmode%3Dgrid here",
+    ],
+)
+def test_quiet_markerless_pairs_in_free_text_stay_byte_identical(text):
+    """Quiet rows: ordinary markerless nested values stay byte-identical at both text doors."""
+    assert redact_urls_in_text(text) == text
+    assert mask_urls_for_display(text) == text
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://e.test/p;token=SECVAL7", "https://e.test/p;token=[REDACTED]"),
+        ("https://e.test/p?token=SECVAL7", "https://e.test/p?token=[REDACTED]"),
+    ],
+)
+def test_semicolon_and_query_marker_rows_stay_red(url, expected):
+    """Behavior guard: the markerless rows do not weaken the existing ;/? pair scan."""
+    assert redact_url(url) == expected
+    assert redact_urls_in_text(url) == expected
+    assert mask_urls_for_display(url) == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%card_number=SECVAL7",
+        "q=a%card_number=SECVAL7",
+        "x%25cardnumber=SECVAL7",
+        "q=a%25card_number=SECVAL7",
+    ],
+)
+def test_malformed_percent_prefix_secret_names_mask(query):
+    """Kills mutant: invalid percent escapes corrupting the raw name before segmentation."""
+    url = f"https://e.test/p?{query}"
+    for sink, redacted in _assert_marker_secret_hidden(url, query):
+        assert redact_url(redacted, sink=sink) == redacted
+    assert "SECVAL7" not in redact_urls_in_text(url)
+    assert "SECVAL7" not in mask_urls_for_display(url)
+    found = secret_query_parameter(query)
+    assert found is not None and "SECVAL7" not in found
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%41%card_number=SECVAL7",
+        "x%C3%A9%E2%82%AC%F0%9F%98%80%FF%E0%80%80%card_number=SECVAL7",
+        "x%zz%card_number=SECVAL7",
+    ],
+)
+def test_malformed_percent_decoding_preserves_utf8_and_literal_escapes(query):
+    """Kills mutant: invalid UTF-8 percent escapes replaced, losing the secret name's spelling."""
+    url = f"https://e.test/p?{query}"
+    for sink in _SINKS:
+        once = redact_url(url, sink=sink)
+        assert "SECVAL7" not in once, (query, sink, once)
+        assert redact_url(once, sink=sink) == once
+
+
+def test_over_cap_free_text_token_fails_closed_through_shared_parser():
+    """Kills mutant: the shared unmasked-pair parser silently stopping at its depth cap."""
+    deep = "a=" * 24 + "token=abc"
+    assert redact_urls_in_text(f"logged {deep}") == "logged [REDACTED]"
+    assert mask_urls_for_display(f"logged {deep}") == "logged [REDACTED]"

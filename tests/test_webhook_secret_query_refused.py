@@ -10,6 +10,7 @@ import pytest
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+from tests._nested_secret_fixtures import PUNCTUATION_LEAK_CASES, QUIET_QUERIES, punctuation_leak_queries
 
 
 def _refusal_message(query: str) -> str:
@@ -152,3 +153,27 @@ def test_admit_admits_ordinary_nested_and_prefixed_names(query):
     )
     assert "[REDACTED]" not in target.delivery_url()
     assert "q=" in target.delivery_url() or "mode%3Dgrid" in target.delivery_url()
+
+
+@pytest.mark.parametrize(("prefix", "name"), PUNCTUATION_LEAK_CASES)
+def test_admit_refuses_punctuation_prefixed_secret_names(prefix, name):
+    """Kills mutant: admission segmentation missing punctuation prefixes; message names only the name."""
+    for query in punctuation_leak_queries(prefix, name):
+        url = f"https://receiver.example/hook?{query}"
+        if prefix == "#":
+            target = WebhookTarget.admit(url, host_policy=HostPolicy.unrestricted())
+            assert "SECVAL7" not in target.delivery_url()
+            assert "SECVAL7" not in target.redacted()
+            continue
+        message = _refusal_message(query)
+        assert name in message and "SECVAL7" not in message, message
+
+
+@pytest.mark.parametrize("query", QUIET_QUERIES)
+def test_admit_admits_quiet_punctuation_prefixes(query):
+    """Quiet rows: benign slash/colon/matrix prefixes are admitted without redaction."""
+    target = WebhookTarget.admit(
+        f"https://receiver.example/hook?{query}", host_policy=HostPolicy.unrestricted()
+    )
+    assert "[REDACTED]" not in target.delivery_url()
+    assert "SECVAL7" not in target.delivery_url()

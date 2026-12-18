@@ -10,6 +10,12 @@ from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from safe_url.host_policy import HostPolicy
 from tests._assertions import block_private_targets
+from tests._nested_secret_fixtures import (
+    PUNCTUATION_PREFIXES,
+    QUIET_QUERIES,
+    SECRET_NAMES,
+    punctuation_leak_queries,
+)
 from tests._policy_factories import canonical
 from tests._watch_harnesses import keyed_watches_client, watch_client
 
@@ -330,6 +336,38 @@ async def test_a_watch_url_with_ordinary_nested_or_prefixed_names_is_admitted(wa
 
     assert response.status_code == 201, response.text
     assert "[REDACTED]" not in response.json()["url"]
+
+
+@pytest.mark.parametrize("prefix", PUNCTUATION_PREFIXES)
+async def test_a_watch_url_with_a_punctuation_prefixed_secret_name_is_refused(watch_store, prefix):
+    """Kills mutant: watch admission missing punctuation-prefixed token/key/pass names (#2386)."""
+    async with watch_client(watch_store) as client:
+        for name in SECRET_NAMES:
+            for query in punctuation_leak_queries(prefix, name):
+                url = f"https://watcher.example.com/feed?{query}"
+                response = await client.post("/v1/watches", json={"url": url, "interval_seconds": INTERVAL})
+                if prefix == "#":
+                    assert response.status_code == 201, response.text
+                    assert "SECVAL7" not in response.text
+                    continue
+                assert response.status_code == 422, response.text
+                assert name in response.text and "SECVAL7" not in response.text
+    if prefix != "#":
+        assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize("query", QUIET_QUERIES)
+async def test_a_watch_url_with_quiet_punctuation_prefix_is_admitted(watch_store, query):
+    """Quiet rows: benign slash/colon/matrix prefixes are admitted unredacted."""
+    response = await _register(
+        watch_store,
+        url=f"https://watcher.example.com/feed?{query}",
+        interval_seconds=INTERVAL,
+    )
+
+    assert response.status_code == 201, response.text
+    assert "[REDACTED]" not in response.json()["url"]
+    assert "mode" in response.json()["url"]
 
 
 async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):

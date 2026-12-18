@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from html import escape
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from crawlutron.extraction.trees import FrameCollector, frames_from, html_diagnostics, walkable
 from crawlutron_extract import extract
 from safe_url import HostPolicy, NormalizedUrl
+from tests._nested_secret_fixtures import PUNCTUATION_LEAK_CASES, QUIET_QUERIES, punctuation_leak_queries
 
 _SOURCE = NormalizedUrl("https://example.test/", policy=HostPolicy.unrestricted())
 
@@ -124,3 +126,34 @@ def test_ordinary_encoded_form_action_names_survive_verbatim(query):
     """Quiet row: an encoded non-secret pair in a form action stays byte-identical."""
     diagnostics = html_diagnostics(f'<form action="/go?{query}"></form>', _SOURCE)
     assert diagnostics["forms"][0]["action"] == f"https://example.test/go?{query}"
+
+
+@pytest.mark.parametrize(("prefix", "name"), PUNCTUATION_LEAK_CASES)
+def test_form_and_frame_diagnostics_mask_punctuation_prefixed_secret_names(prefix, name):
+    """Kills mutant: caller-visible form/frame diagnostics leaking prefix-named secrets (#2386)."""
+    for query in punctuation_leak_queries(prefix, name):
+        escaped = escape(query, quote=True)
+        html = (
+            f'<form action="/go?{escaped}"></form><iframe src="https://example.com/embed?{escaped}"></iframe>'
+        )
+        diagnostics = html_diagnostics(html, _SOURCE)
+        form = diagnostics["forms"][0]
+        frame = diagnostics["frames"][0]
+        assert "SECVAL7" not in form["action"] and "SECVAL7" not in form["normalized_action"]
+        assert "SECVAL7" not in frame["url"] and "SECVAL7" not in frame["normalized_url"]
+        assert "SECVAL7" not in json.dumps(diagnostics)
+        extracted = extract(html.encode(), "text/html")
+        assert "SECVAL7" not in json.dumps(extracted.forms)
+        assert "SECVAL7" not in json.dumps(extracted.frames)
+
+
+@pytest.mark.parametrize("query", QUIET_QUERIES)
+def test_quiet_punctuation_prefixes_survive_in_form_and_frame_diagnostics(query):
+    """Quiet rows: benign slash/colon/matrix prefixes stay unmasked in diagnostics."""
+    escaped = escape(query, quote=True)
+    html = f'<form action="/go?{escaped}"></form><iframe src="https://example.com/embed?{escaped}"></iframe>'
+    diagnostics = html_diagnostics(html, _SOURCE)
+    form = diagnostics["forms"][0]
+    frame = diagnostics["frames"][0]
+    assert "[REDACTED]" not in form["action"] and "mode" in form["action"]
+    assert "[REDACTED]" not in frame["url"] and "mode" in frame["url"]
