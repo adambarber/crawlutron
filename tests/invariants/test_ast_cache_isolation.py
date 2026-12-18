@@ -7,6 +7,8 @@ cache key's ingredients: source SHA-256 and AST schema version.
 import ast
 from pathlib import Path
 
+import pytest
+
 from tests._walk_primitives import _PARSE_CACHE, _parsed_copy
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -73,6 +75,9 @@ def test_ast_cache_mutation_isolation():
 
 def test_ast_cache_canonical_tree_stored_once(tmp_path: Path) -> None:
     """A fresh source is stored once; the shared cache is never evicted."""
+    from crawlutron.runtime import process_state
+
+    process_state.reset_all_process_state()
     test_file = tmp_path / "unique_module.py"
     test_file.write_text("value = 1\n", encoding="utf-8")
     before = len(_PARSE_CACHE)
@@ -87,6 +92,9 @@ def test_ast_cache_canonical_tree_stored_once(tmp_path: Path) -> None:
 
 def test_ast_cache_different_sources_different_entries(tmp_path: Path) -> None:
     """Two fresh sources add two entries without clearing the shared cache."""
+    from crawlutron.runtime import process_state
+
+    process_state.reset_all_process_state()
     first = tmp_path / "one.py"
     second = tmp_path / "two.py"
     first.write_text("a = 1\n", encoding="utf-8")
@@ -134,9 +142,15 @@ def _import_probe(module: str) -> dict[str, str]:
     return values
 
 
-def _pytest_probe(tmp_path: Path, args: list[str]) -> dict[str, int]:
+def _pytest_probe(tmp_path: Path, args: list[str], *, explicit_full_reset: bool = False) -> dict[str, int]:
     """Run pytest in a fresh interpreter and return selected count, caches, exit status."""
     report = tmp_path / "probe-report.json"
+    reset_lines = (
+        "        from crawlutron.runtime import process_state\n"
+        "        process_state.reset_all_process_state()\n"
+        if explicit_full_reset
+        else ""
+    )
     code = (
         "import json, os, sys\n"
         f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
@@ -159,7 +173,8 @@ def _pytest_probe(tmp_path: Path, args: list[str]) -> dict[str, int]:
         "    def pytest_sessionfinish(self, session, exitstatus):\n"
         "        code = exitstatus.value if hasattr(exitstatus, 'value') else exitstatus\n"
         "        self.report['exitstatus'] = int(code)\n"
-        "        self.report['session_cache'] = len(walk_primitives._PARSE_CACHE)\n"
+        + reset_lines
+        + "        self.report['session_cache'] = len(walk_primitives._PARSE_CACHE)\n"
         "        from tests import _walk_primitives as walk\n"
         "        self.report['node_caches'] = (\n"
         "            len(walk._NODES_BY_ROOT) + len(walk._PARENTS_BY_ROOT) + len(walk._NODES_BY_KIND)\n"
@@ -229,6 +244,7 @@ def test_rule_meta_excludes_sweep_stays_within_cache_bounds(tmp_path: Path) -> N
             "-o",
             "addopts=",
         ],
+        explicit_full_reset=True,
     )
     assert report["exitstatus"] == 0, report
     assert int(report["selected"]) >= 1, report
@@ -321,6 +337,53 @@ def test_walk_caches_are_cleared_by_the_process_state_reset() -> None:
 
     after = cache_sizes()
     assert not any(after.values()), f"reset left cache state behind: {after}"
+
+
+def test_scoped_sweep_clears_default_walk_caches_but_spares_session_owner() -> None:
+    """Scoped reset keeps walk owners selected by default; kills M17 and M2."""
+    from crawlutron.runtime import process_state
+    from scripts import walk_primitives as script_walk
+    from tests import _walk_primitives as walk
+    from tests._walk_readers import local_calls, local_subtree
+    from tests._walk_resolution import _import_bindings
+
+    sample = REPO_ROOT / "scripts" / "walk_primitives.py"
+    tree = script_walk.canonical_tree(sample)
+    walk.nodes_of(tree)
+    walk.parent_map(tree)
+    walk._narrow(tree, "probe", ast.Name)
+    local_subtree(tree)
+    local_calls(tree)
+    _import_bindings(tree)
+    assert len(_PARSE_CACHE) > 0 and walk._NODES_BY_ROOT
+    session = {"warm": True}
+    process_state.register("test-fake-scoped-walk", session.clear, lambda: bool(session), per_test=False)
+    try:
+        process_state.reset_all_process_state(per_test_only=True)
+        assert session == {"warm": True}, "the scoped sweep emptied a per_test=False owner"
+        assert not _PARSE_CACHE, "the scoped sweep left parse entries"
+        assert not (walk._NODES_BY_ROOT or walk._PARENTS_BY_ROOT or walk._NODES_BY_KIND)
+        assert not local_subtree.cache_info().currsize and not local_calls.cache_info().currsize
+        assert not _import_bindings.cache_info().currsize
+    finally:
+        process_state.unregister("test-fake-scoped-walk")
+
+
+def test_streamed_trees_propagates_parse_errors_without_retaining_caches(tmp_path: Path) -> None:
+    """Missing and malformed files raise and leave caches empty; kills M10 fallback."""
+    from crawlutron.runtime import process_state
+    from tests import _walk_primitives as walk
+    from tests._walk_primitives import _streamed_trees
+
+    process_state.reset_all_process_state()
+    with pytest.raises(FileNotFoundError):
+        list(_streamed_trees((tmp_path / "absent.py",)))
+    broken = tmp_path / "broken.py"
+    broken.write_text("def broken(:\n", encoding="utf-8")
+    with pytest.raises(SyntaxError):
+        list(_streamed_trees((broken,)))
+    assert len(_PARSE_CACHE) == 0
+    assert not (walk._NODES_BY_ROOT or walk._PARENTS_BY_ROOT or walk._NODES_BY_KIND)
 
 
 def test_parse_cache_evicts_oldest_entries_at_its_bound(tmp_path: Path) -> None:

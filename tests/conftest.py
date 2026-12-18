@@ -358,7 +358,7 @@ def job_store(tmp_path):
 
 
 def _clear_global_http_state() -> None:
-    """Reset every registered process-state owner through the one seam (#621).
+    """Reset every per-test process-state owner through the one seam (#621).
 
     Dead-loop-bound pooled clients leak sockets, cookies and cache state across
     tests; the close is loop-aware (drop for GC) to avoid running a second loop."""
@@ -367,7 +367,7 @@ def _clear_global_http_state() -> None:
     from crawlutron.runtime import process_state
     from tests._app_factory import service_app
 
-    process_state.reset_all_process_state()
+    process_state.reset_all_process_state(per_test_only=True)
     from crawlutron.safety.egress_context import configure_app
 
     configure_app()
@@ -392,7 +392,7 @@ async def _reset_pooled_sockets_on_the_live_loop():
     if pooled.clients_were_built():
         from crawlutron.runtime import process_state
 
-        process_state.reset_all_process_state()
+        process_state.reset_all_process_state(per_test_only=True)
         await pooled_clients.drain_pending_client_closes()
 
 

@@ -12,7 +12,7 @@ import re
 import sys
 import tokenize
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import cache
 from typing import Protocol, cast
 
@@ -371,6 +371,27 @@ def _loaded_caches() -> list[_Cached]:
             continue
         caches.extend(_module_caches(module_name, module))
     return caches
+
+
+def _streamed_trees(paths: Iterable[pathlib.Path]) -> Iterator[tuple[pathlib.Path, ast.Module]]:
+    """Parse each path uncached; evict node, parent and derived caches when the file is done."""
+    from tests._walk_readers import local_calls, local_subtree
+    from tests._walk_resolution import _import_bindings
+    from tests.invariants._registry_machinery import _tree_definitions
+
+    for path in paths:
+        tree = parsed_source(read_file_text(path), filename=str(path))
+        try:
+            yield path, tree
+        finally:
+            for node in ast.walk(tree):
+                _NODES_BY_ROOT.pop(node, None)
+                _PARENTS_BY_ROOT.pop(node, None)
+                _NODES_BY_KIND.pop(node, None)
+            local_subtree.cache_clear()
+            local_calls.cache_clear()
+            _import_bindings.cache_clear()
+            _tree_definitions.cache_clear()
 
 
 def reset_walk_caches() -> None:

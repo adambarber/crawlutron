@@ -18,7 +18,7 @@ __all__ = [
     "unregister",
 ]
 
-_Entries: dict[str, tuple[Callable[[], None], Callable[[], bool], Callable[[], None] | None]] = {}
+_Entries: dict[str, tuple[Callable[[], None], Callable[[], bool], Callable[[], None] | None, bool]] = {}
 _Gate = threading.Lock()
 
 
@@ -28,21 +28,20 @@ def register(
     probe: Callable[[], bool],
     *,
     finalizer: Callable[[], None] | None = None,
+    per_test: bool = True,
 ) -> None:
-    """Store ``owner``'s reset/probe pair, replacing any earlier entry for it.
+    """Store ``owner``'s reset/probe/finalizer entry and scope flag, replacing earlier ones.
 
-    A probe that says ``False`` over populated state certifies a failed reset;
-    an optional finalizer runs after every owner's reset has completed.
+    The probe reports leftover state; ``per_test`` says whether the scoped sweep clears it.
     """
     with _Gate:
-        _Entries[owner] = (reset, probe, finalizer)
+        _Entries[owner] = (reset, probe, finalizer, per_test)
 
 
-def reset_all_process_state() -> None:
-    """Run every registered reset, then every finalizer, then re-raise the first failure.
+def reset_all_process_state(*, per_test_only: bool = False) -> None:
+    """Run every selected reset, then every selected finalizer, then re-raise the first failure.
 
-    Every reset and finalizer runs even when one fails, so a failure never strands
-    its siblings (#643); an empty registry refuses outright (#1989).
+    Every selected hook runs even when one fails (#643); an empty registry refuses outright (#1989).
     """
     if not _Entries:
         raise RuntimeError(
@@ -51,13 +50,17 @@ def reset_all_process_state() -> None:
         )
     entries = list(_Entries.items())
     failing: tuple[str, BaseException] | None = None
-    for owner, (drop, _, _) in entries:
+    for owner, (drop, _, _, per_test) in entries:
+        if per_test_only and not per_test:
+            continue
         try:
             drop()
         except Exception as exc:
             if failing is None:
                 failing = (owner, exc)
-    for owner, (_, _, finalize) in entries:
+    for owner, (_, _, finalize, per_test) in entries:
+        if per_test_only and not per_test:
+            continue
         if finalize is None:
             continue
         try:
@@ -72,7 +75,7 @@ def reset_all_process_state() -> None:
 
 def has_any_process_state() -> bool:
     """True when at least one registered owner still holds state."""
-    return any(probe() for _, probe, _ in _Entries.values())
+    return any(probe() for _, probe, _, _ in _Entries.values())
 
 
 def unregister(owner: str) -> bool:

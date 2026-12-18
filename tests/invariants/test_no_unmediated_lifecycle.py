@@ -13,6 +13,7 @@ import pytest
 from tests._walk_primitives import SCAN_ROOTS
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree, nodes_of, parsed_source
+from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 from tests.invariants._lifecycle_census import (
     _measured,
     _module_paths,
@@ -167,3 +168,16 @@ def test_the_pooled_client_release_decoy_is_spared_for_its_receiver_name() -> No
     assert cancels, "the walk found no .cancel( site: the quietness below would be vacuous"
     groups = [_row_offenders(row) for row in ("retire.load_bearing", "retire.removable")]
     assert not [r for group in groups for r in group if "pooled_client" in r]
+
+
+def test_lifecycle_scan_streams_without_retaining_ast_caches() -> None:
+    """Exact census counts with empty caches; kills M10, M12, M13, M14 and M15."""
+    counts = assert_scan_leaves_no_walk_caches(_measured)
+    assert counts == {
+        "spawn.load_bearing": 10,
+        "spawn.removable": 67,
+        "retire.load_bearing": 12,
+        "retire.removable": 73,
+        "substitution.load_bearing": 0,
+        "substitution.removable": 1,
+    }

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from collections.abc import Iterable, Mapping, Sequence
 from functools import cache
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import canonical_tree, nodes_of, offender_at, resolved_call_name
+from tests.chokepoint_walks import canonical_tree, nodes_of, offender, offender_at, resolved_call_name
 from tests.invariants._shared import DefinitionNode, _module_definition_index, _module_name
 
 #: The synthetic filename every lifecycle probe parses as: one path, both test modules.
@@ -53,6 +54,14 @@ DOOR_TEST_FILES = frozenset(
 type DoorIndex = dict[str, list[tuple[pathlib.Path, ast.Module, DefinitionNode]]]
 #: The parsed modules one census indexes, as :func:`door_modules` builds them.
 type DoorModules = tuple[tuple[pathlib.Path, ast.Module], ...]
+#: Either full definition rows or streamed path-only rows.
+type DoorIndexView = Mapping[str, Sequence[object]]
+#: Tree-free door facts: qualified origin paths and the re-export map.
+type DoorFacts = tuple[DoorIndexView, dict[str, str]]
+#: One captured from-import row: importer module plus the resolver's four fields.
+type DoorImportRecord = tuple[str, str, str, str, str]
+_LIFECYCLE_DOOR_MODULE = _module_name(REPO_ROOT / LIFECYCLE_DOOR)
+_CACHED_FACTS: DoorFacts | None = None
 
 
 def is_door_file(relative: str) -> bool:
@@ -65,11 +74,22 @@ def door_modules(paths: tuple[pathlib.Path, ...]) -> tuple[tuple[pathlib.Path, a
     return tuple((path, canonical_tree(path)) for path in paths)
 
 
-def is_door_origin(index: DoorIndex, name: str) -> bool:
+def _origin_path(entry: object) -> pathlib.Path:
+    """The path inside a full definition row or a streamed path-only row."""
+    if isinstance(entry, pathlib.Path):
+        return entry
+    if isinstance(entry, tuple) and entry:
+        first = entry[0]
+        if isinstance(first, pathlib.Path):
+            return first
+    raise TypeError(f"door origin row carries no path: {entry!r}")
+
+
+def is_door_origin(index: Mapping[str, Sequence[object]], name: str) -> bool:
     """Is ``name`` defined exactly once, in the door? Two definitions raise, never excuse."""
-    origin = index.get(name, [])
-    assert len(origin) <= 1, f"ambiguous definition {name}: {[str(path) for path, *_rest in origin]}"
-    return bool(origin) and relative_posix(origin[0][0]) == LIFECYCLE_DOOR
+    origin = index.get(name, ())
+    assert len(origin) <= 1, f"ambiguous definition {name}: {[str(_origin_path(row)) for row in origin]}"
+    return bool(origin) and relative_posix(_origin_path(origin[0])) == LIFECYCLE_DOOR
 
 
 def _package_of(path: pathlib.Path) -> str:
@@ -104,7 +124,7 @@ def _module_from_imports(tree: ast.Module, path: pathlib.Path):
             yield absolute, prefix, alias.name, alias.asname or alias.name
 
 
-def _door_defs_in(index: DoorIndex, module: str) -> list[str]:
+def _door_defs_in(index: DoorIndexView, module: str) -> list[str]:
     """The door cancel/shutdown definitions that ``module`` defines, per the index."""
     return sorted(name for name in DOOR_CANCEL_DEFS if is_door_origin(index, f"{module}.{name}"))
 
@@ -124,14 +144,103 @@ def door_exports(modules: DoorModules) -> tuple[DoorIndex, dict[str, str]]:
     return index, exports
 
 
-def _relative_spellings(tree: ast.Module, path: pathlib.Path, index: DoorIndex) -> set[str]:
-    """The call spellings this tree's relative imports give to a door cancel/shutdown.
+def _door_definitions(tree: ast.Module, path: pathlib.Path, module: str) -> list[tuple[str, pathlib.Path]]:
+    """Qualified origin rows for door cancel/shutdown definitions in one module."""
+    found: list[tuple[str, pathlib.Path]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in DOOR_CANCEL_DEFS:
+            found.append((f"{module}.{node.name}", path))
+        elif isinstance(node, ast.ClassDef):
+            if node.name in DOOR_CANCEL_DEFS:
+                found.append((f"{module}.{node.name}", path))
+            for child in node.body:
+                if (
+                    isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and child.name in DOOR_CANCEL_DEFS
+                ):
+                    found.append((f"{module}.{node.name}.{child.name}", path))
+    return found
 
-    A symbol import spells ``module.def``; a submodule import (``from . import
-    job_lifecycle``) spells ``local.def``, which no definition index key covers.
-    """
+
+def _door_imports(tree: ast.Module, path: pathlib.Path, module: str) -> tuple[DoorImportRecord, ...]:
+    """From-import facts that can name the door, with the importer's module recorded."""
+    return tuple(
+        (module, absolute, prefix, imported, local)
+        for absolute, prefix, imported, local in _module_from_imports(tree, path)
+        if imported in DOOR_CANCEL_DEFS or f"{absolute}.{imported}" == _LIFECYCLE_DOOR_MODULE
+    )
+
+
+def _file_door_imports(tree: ast.Module, path: pathlib.Path) -> tuple[DoorImportRecord, ...]:
+    """The door-relevant from-import facts for one file."""
+    return _door_imports(tree, path, _module_name(path))
+
+
+def _exports_from_records(records: Iterable[DoorImportRecord], index: DoorIndexView) -> dict[str, str]:
+    """Map one-hop re-exports to the door from captured from-import facts."""
+    exports: dict[str, str] = {}
+    for module, absolute, _prefix, imported, local in records:
+        if imported in DOOR_CANCEL_DEFS and is_door_origin(index, f"{absolute}.{imported}"):
+            exports[f"{module}.{local}"] = LIFECYCLE_DOOR
+    return exports
+
+
+class _DoorFactsBuilder:
+    """Accumulates streamed door definitions and imports without retaining trees."""
+
+    def __init__(self) -> None:
+        self._origins: dict[str, list[pathlib.Path]] = {}
+        self._imports: list[DoorImportRecord] = []
+
+    def add(self, tree: ast.Module, path: pathlib.Path) -> tuple[DoorImportRecord, ...]:
+        """Record one module's door facts and return its own imports for later call checks."""
+        module = _module_name(path)
+        for name, origin in _door_definitions(tree, path, module):
+            self._origins.setdefault(name, []).append(origin)
+        records = _door_imports(tree, path, module)
+        self._imports.extend(records)
+        return records
+
+    def facts(self) -> DoorFacts:
+        """Freeze the accumulated facts into the tree-free session shape."""
+        index = {name: tuple(rows) for name, rows in self._origins.items()}
+        return index, _exports_from_records(self._imports, index)
+
+
+def _streamed_door_facts(paths: Iterable[pathlib.Path]) -> DoorFacts:
+    """Build door facts in one streaming pass; no AST or parse cache survives it."""
+    from tests._walk_primitives import _streamed_trees
+
+    builder = _DoorFactsBuilder()
+    for path, tree in _streamed_trees(paths):
+        builder.add(tree, path)
+    return builder.facts()
+
+
+def _cached_door_facts() -> DoorFacts | None:
+    """The session's tree-free door facts, or None before the first stream."""
+    return _CACHED_FACTS
+
+
+def _remember_door_facts(facts: DoorFacts) -> None:
+    """Cache tree-free door facts for later single-tree probes."""
+    global _CACHED_FACTS
+    _CACHED_FACTS = facts
+
+
+def _door_facts_for(paths: tuple[pathlib.Path, ...]) -> DoorFacts:
+    """The session's door facts, streaming every path on the first ask."""
+    facts = _CACHED_FACTS
+    if facts is None:
+        facts = _streamed_door_facts(paths)
+        _remember_door_facts(facts)
+    return facts
+
+
+def _spellings_from_records(records: Iterable[DoorImportRecord], index: DoorIndexView) -> set[str]:
+    """The relative spellings captured imports give to a door cancel/shutdown."""
     spellings: set[str] = set()
-    for absolute, prefix, imported, local in _module_from_imports(tree, path):
+    for _module, absolute, prefix, imported, local in records:
         if prefix == absolute:
             continue
         if imported in DOOR_CANCEL_DEFS and is_door_origin(index, f"{absolute}.{imported}"):
@@ -140,19 +249,51 @@ def _relative_spellings(tree: ast.Module, path: pathlib.Path, index: DoorIndex) 
     return spellings
 
 
+def _relative_spellings(tree: ast.Module, path: pathlib.Path, index: DoorIndexView) -> set[str]:
+    """The call spellings this tree's relative imports give to a door cancel/shutdown.
+
+    A symbol import spells ``module.def``; a submodule import (``from . import
+    job_lifecycle``) spells ``local.def``, which no definition index key covers.
+    """
+    module = _module_name(path)
+    records = (
+        (module, absolute, prefix, imported, local)
+        for absolute, prefix, imported, local in _module_from_imports(tree, path)
+    )
+    return _spellings_from_records(records, index)
+
+
+def _door_called_with_facts(tree: ast.Module, call: ast.Call, path: pathlib.Path, facts: DoorFacts) -> bool:
+    """Facts-based door resolution for one call, preserving the definition-module law."""
+    name = resolved_call_name(tree, call)
+    if name.rsplit(".", 1)[-1] not in DOOR_CANCEL_DEFS:
+        return False
+    index, exports = facts
+    if exports.get(name) == LIFECYCLE_DOOR or is_door_origin(index, name):
+        return True
+    return name in _relative_spellings(tree, path, index)
+
+
 def door_called(tree: ast.Module, call: ast.Call, path: pathlib.Path, modules: DoorModules) -> bool:
     """Is ``call`` a door cancel/shutdown reached by definition, not by its name?
 
     Resolution is the definition module, never the spelling: a foreign same-named def is quiet,
     a one-hop re-export still reds, and a relative import resolves through ``path``'s package.
     """
-    name = resolved_call_name(tree, call)
-    if name.rsplit(".", 1)[-1] not in DOOR_CANCEL_DEFS:
-        return False
     index, exports = door_exports(modules)
-    if exports.get(name) == LIFECYCLE_DOOR or is_door_origin(index, name):
-        return True
-    return name in _relative_spellings(tree, path, index)
+    return _door_called_with_facts(tree, call, path, (index, exports))
+
+
+def _door_rows_with_facts(tree: ast.Module, path: pathlib.Path, facts: DoorFacts) -> list[str]:
+    """Door call sites in one tree, from precomputed facts, in node order."""
+    relative = relative_posix(path)
+    if is_door_file(relative) or relative in DOOR_TEST_FILES:
+        return []
+    return [
+        offender_at(path, node, DOOR_CALL_MESSAGE)
+        for node in nodes_of(tree)
+        if isinstance(node, ast.Call) and _door_called_with_facts(tree, node, path, facts)
+    ]
 
 
 def door_rows(tree: ast.Module, path: pathlib.Path, modules: DoorModules) -> list[str]:
@@ -161,11 +302,41 @@ def door_rows(tree: ast.Module, path: pathlib.Path, modules: DoorModules) -> lis
     The door's own module and its admitted conformance probes report none: they ARE the
     surface, so a row there would be the door counting itself.
     """
+    index, exports = door_exports(modules)
+    return _door_rows_with_facts(tree, path, (index, exports))
+
+
+def _door_candidates(tree: ast.Module, path: pathlib.Path) -> list[tuple[int, str]]:
+    """``(lineno, resolved name)`` for door-named calls in one non-exempt module."""
     relative = relative_posix(path)
     if is_door_file(relative) or relative in DOOR_TEST_FILES:
         return []
-    return [
-        offender_at(path, node, DOOR_CALL_MESSAGE)
-        for node in nodes_of(tree)
-        if isinstance(node, ast.Call) and door_called(tree, node, path, modules)
-    ]
+    found: list[tuple[int, str]] = []
+    for node in nodes_of(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = resolved_call_name(tree, node)
+        if name.rsplit(".", 1)[-1] in DOOR_CANCEL_DEFS:
+            found.append((node.lineno, name))
+    return found
+
+
+def _door_rows_from_candidates(
+    path: pathlib.Path,
+    candidates: list[tuple[int, str]],
+    records: tuple[DoorImportRecord, ...],
+    facts: DoorFacts,
+) -> list[str]:
+    """Resolve recorded door-named calls against final facts, preserving spills and order."""
+    index, exports = facts
+    spellings: set[str] | None = None
+    rows: list[str] = []
+    for lineno, name in candidates:
+        if exports.get(name) == LIFECYCLE_DOOR or is_door_origin(index, name):
+            rows.append(offender(path, lineno, DOOR_CALL_MESSAGE))
+            continue
+        if spellings is None:
+            spellings = _spellings_from_records(records, index)
+        if name in spellings:
+            rows.append(offender(path, lineno, DOOR_CALL_MESSAGE))
+    return rows

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+from collections.abc import Callable
+from typing import cast
 
 import pytest
 
@@ -355,3 +357,149 @@ def test_one_registration_is_enough_to_let_the_sweep_run() -> None:
         leaf._Entries.clear()
         leaf._Entries.update(saved)
     assert calls == ["only"], f"the sweep ran {calls}, not the single registration"
+
+
+def test_scoped_sweep_spares_session_owner_and_full_sweep_clears_it() -> None:
+    """Kills M2, M3, M4 and M9: scope filtering, default selection, full reach and visibility."""
+    session = {"warm": True}
+    scoped = {"warm": True}
+    process_state.reset_all_process_state()
+    process_state.register("test-fake-session", session.clear, lambda: bool(session), per_test=False)
+    process_state.register("test-fake-scoped", scoped.clear, lambda: bool(scoped))
+    try:
+        process_state.reset_all_process_state(per_test_only=True)
+        assert session == {"warm": True}, "a scoped sweep cleared a per_test=False owner"
+        assert not scoped, "a scoped sweep left a per-test owner warm"
+        assert process_state.has_any_process_state() is True, "visibility ignored per_test=False state"
+        process_state.reset_all_process_state()
+        assert not session, "the full sweep skipped a per_test=False owner"
+        assert process_state.has_any_process_state() is False, "full reset left state visible"
+    finally:
+        process_state.unregister("test-fake-session")
+        process_state.unregister("test-fake-scoped")
+
+
+def test_scoped_failure_runs_later_selected_and_names_the_first() -> None:
+    """Kills M8: scoped failure must not skip later selected owners or lose its attribution."""
+    calls: list[str] = []
+
+    def _boom() -> None:
+        raise RuntimeError("scoped boom")
+
+    caught: RuntimeError | None = None
+    try:
+        process_state.register("test-fake-scope-boom", _boom, lambda: False)
+        process_state.register("test-fake-scope-later", lambda: calls.append("later"), lambda: bool(calls))
+        process_state.register(
+            "test-fake-scope-skipped", lambda: calls.append("skipped"), lambda: False, per_test=False
+        )
+        process_state.reset_all_process_state(per_test_only=True)
+    except RuntimeError as exc:
+        caught = exc
+    finally:
+        process_state.unregister("test-fake-scope-boom")
+        process_state.unregister("test-fake-scope-later")
+        process_state.unregister("test-fake-scope-skipped")
+    assert caught is not None, "a failing scoped reset vanished instead of surfacing"
+    assert str(caught) == "process-state reset failed for test-fake-scope-boom"
+    assert isinstance(caught.__cause__, RuntimeError) and str(caught.__cause__) == "scoped boom"
+    assert calls == ["later"], f"scoped failure ran {calls}, skipping later or running a skipped owner"
+
+
+def test_scoped_empty_selection_is_quiet_and_empty_registry_refuses_exactly() -> None:
+    """Kills M7: empty registry refuses with its exact message; an empty selection is a no-op."""
+    from safe_url import process_state as leaf
+
+    message = (
+        "process-state reset: no owner is registered, so the sweep would certify "
+        "state it never touched (import the stateful owners before resetting)"
+    )
+    saved = dict(leaf._Entries)
+    try:
+        leaf._Entries.clear()
+        for kwargs in ({}, {"per_test_only": True}):
+            with pytest.raises(RuntimeError) as caught:
+                process_state.reset_all_process_state(**kwargs)
+            assert str(caught.value) == message
+        holder = {"warm": True}
+        leaf.register("test-fake-only-session", holder.clear, lambda: bool(holder), per_test=False)
+        process_state.reset_all_process_state(per_test_only=True)
+        assert holder == {"warm": True}, "a scoped no-op emptied a skipped owner"
+    finally:
+        leaf._Entries.clear()
+        leaf._Entries.update(saved)
+
+
+def test_register_replaces_scope_flag_and_both_doors_are_keyword_only() -> None:
+    """Kills M5 and M6: keyword-only markers enforce, and re-register updates the scope flag."""
+    holder = {"warm": True}
+    process_state.register("test-fake-reregister", holder.clear, lambda: bool(holder), per_test=False)
+    process_state.register("test-fake-reregister", holder.clear, lambda: bool(holder), per_test=True)
+    try:
+        process_state.reset_all_process_state(per_test_only=True)
+        assert not holder, "re-register kept the old per_test=False flag"
+    finally:
+        process_state.unregister("test-fake-reregister")
+    register_any = cast(Callable[..., object], process_state.register)
+    reset_any = cast(Callable[..., object], process_state.reset_all_process_state)
+    with pytest.raises(TypeError):
+        register_any("test-fake-positional", lambda: None, lambda: False, False)
+    with pytest.raises(TypeError):
+        reset_any(True)
+    assert "test-fake-positional" not in process_state.registered_owners()
+
+
+def test_conftest_global_reset_is_scoped_to_per_test_owners() -> None:
+    """Kills M17: the conftest global reset path must leave a per_test=False fake warm."""
+    import tests.conftest as conftest
+
+    session = {"warm": True}
+    scoped = {"warm": True}
+    process_state.register("test-fake-conftest-session", session.clear, lambda: bool(session), per_test=False)
+    process_state.register("test-fake-conftest-scoped", scoped.clear, lambda: bool(scoped))
+    try:
+        conftest._clear_global_http_state()
+        assert session == {"warm": True}, "conftest still ran the full process-state reset"
+        assert not scoped, "conftest scoped reset left a per-test owner warm"
+    finally:
+        process_state.unregister("test-fake-conftest-session")
+        process_state.unregister("test-fake-conftest-scoped")
+
+
+def test_conftest_pooled_teardown_reset_is_scoped_to_per_test_owners(monkeypatch) -> None:
+    """Kills M17's sibling: the pooled-socket teardown reset must leave a session fake warm."""
+    import asyncio
+
+    import tests.conftest as conftest
+    from crawlutron.transport import pooled_clients
+
+    class _BuiltPooled:
+        def reset_clients_built_flag(self) -> None:
+            return None
+
+        def clients_were_built(self) -> bool:
+            return True
+
+    async def _drain() -> None:
+        return None
+
+    monkeypatch.setattr(pooled_clients, "http_singleton", lambda: _BuiltPooled())
+    monkeypatch.setattr(pooled_clients, "drain_pending_client_closes", _drain)
+    session = {"warm": True}
+    scoped = {"warm": True}
+    process_state.register("test-fake-pooled-session", session.clear, lambda: bool(session), per_test=False)
+    process_state.register("test-fake-pooled-scoped", scoped.clear, lambda: bool(scoped))
+
+    async def _drive() -> None:
+        fixture = conftest._reset_pooled_sockets_on_the_live_loop._get_wrapped_function()
+        generator = fixture()
+        await anext(generator)
+        await anext(generator, None)
+
+    try:
+        asyncio.run(_drive())
+        assert session == {"warm": True}, "pooled teardown ran the full process-state reset"
+        assert not scoped, "pooled teardown scoped reset left a per-test owner warm"
+    finally:
+        process_state.unregister("test-fake-pooled-session")
+        process_state.unregister("test-fake-pooled-scoped")

@@ -9,10 +9,10 @@ import pathlib
 
 import pytest
 
-from tests._walk_primitives import canonical_tree, parsed_source
+from tests._walk_primitives import _streamed_trees, parsed_source
 from tests._walk_resolution import resolved_call_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import app_trees, call_nodes, offender_at
+from tests.chokepoint_walks import app_python_files, call_nodes, offender_at
 
 _PROBE_PATH = REPO_ROOT / "tests" / "_json_loads_probe.py"
 
@@ -41,13 +41,9 @@ _DETECTORS = {"json_loads": _json_loads_offenders}
 _GROUPS = ("load_bearing",)
 
 
-def _module_paths() -> list[pathlib.Path]:
-    paths = [path for path, _ in app_trees()]
-    # extract is outside APP_ROOTS; scan it separately so the ratchet governs
-    # every production package (json_door.py is the sole exempted door).
-    extract_root = REPO_ROOT / "packages" / "extract" / "src" / "crawlutron_extract"
-    paths.extend(sorted(extract_root.rglob("*.py")))
-    return paths
+def _module_paths() -> tuple[pathlib.Path, ...]:
+    # APP_ROOTS already includes extract (its json_door.py is the sole exempted door).
+    return app_python_files()
 
 
 def _group(relative: str) -> str:
@@ -59,8 +55,7 @@ def _measured() -> dict[str, int]:
     for kind in _DETECTORS:
         for group in _GROUPS:
             counts[f"{kind}.{group}"] = 0
-    for path in _module_paths():
-        tree = canonical_tree(path)
+    for path, tree in _streamed_trees(_module_paths()):
         for kind, detector in _DETECTORS.items():
             counts[f"{kind}.load_bearing"] += len(detector(tree, path))
     return counts
@@ -78,9 +73,9 @@ def _row_offenders(row: str) -> list[str]:
     detector = _DETECTORS[kind]
     return [
         offender
-        for path in _module_paths()
+        for path, tree in _streamed_trees(_module_paths())
         if _group(relative_posix(path)) == group
-        for offender in detector(canonical_tree(path), path)
+        for offender in detector(tree, path)
     ]
 
 
@@ -99,7 +94,7 @@ def test_the_json_loads_ratchet_is_tight(row: str) -> None:
 
 
 def test_the_gate_walks_every_app_tree() -> None:
-    paths = [path for path, _ in app_trees()]
+    paths = app_python_files()
     assert len(paths) > 100
     assert sum(_measured().values()) > 0
 
@@ -128,3 +123,14 @@ def test_extract_json_door_exempted_by_exact_path():
     source = "import json\ndef f():\n    data = json.loads('{}')\n"
     door = REPO_ROOT / "packages/extract/src/crawlutron_extract/json_door.py"
     assert _json_loads_offenders(parsed_source(source, filename=str(door)), door) == []
+
+
+def test_json_scan_streams_unique_paths_without_retaining_ast_caches() -> None:
+    """525 unique paths and empty caches after scan; kills M10, M11, M13 and M14."""
+    from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
+
+    paths = _module_paths()
+    assert len(paths) == 525 and len(set(paths)) == 525, "duplicate extract walk survived"
+    assert REPO_ROOT / "packages/extract/src/crawlutron_extract/json_door.py" in paths
+    counts = assert_scan_leaves_no_walk_caches(_measured)
+    assert counts == {"json_loads.load_bearing": 4}

@@ -101,6 +101,9 @@ def test_every_real_resource_gate_subclass_in_tests_is_sanctioned():
 
 def test_the_scan_parses_only_test_modules_mentioning_resource_gate():
     """The inventory is an AST scan of candidate test files, never an import-all."""
+    from crawlutron.runtime import process_state
+
+    process_state.reset_all_process_state()
     before = set(_PARSE_CACHE)
     found = _resource_gate_subclasses_ast()
     added = set(_PARSE_CACHE) - before

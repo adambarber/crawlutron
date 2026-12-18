@@ -17,7 +17,12 @@ from tests.chokepoint_walks import (
     resolved_expr_name,
     single_target_name_assignments,
 )
-from tests.invariants._lifecycle_door import DOOR_TEST_FILES, DoorModules, door_rows, is_door_file
+from tests.invariants._lifecycle_door import (
+    DOOR_TEST_FILES,
+    DoorFacts,
+    _door_rows_with_facts,
+    is_door_file,
+)
 
 #: Receivers whose ``.cancel()``/``.wait_for()`` retires a real task rather than a timer.
 BAN_RECEIVERS = ("task", "runner", "handler", "probe", "fetch", "forward", "closing_task")
@@ -76,8 +81,8 @@ def _wait_for_retirement(tree: ast.Module, node: ast.Call, aliases: dict[str, st
     return banned_expr(tree, node.args[0], aliases)
 
 
-def retire_rows(tree: ast.Module, path: pathlib.Path, modules: DoorModules) -> list[str]:
-    """Every retirement that skips a lifecycle door, plus every door consumer, in one pass."""
+def base_retire_rows(tree: ast.Module, path: pathlib.Path) -> list[str]:
+    """Every raw retirement in one module that skips a lifecycle door."""
     relative = relative_posix(path)
     if is_door_file(relative) or relative in DOOR_TEST_FILES:
         return []
@@ -98,4 +103,9 @@ def retire_rows(tree: ast.Module, path: pathlib.Path, modules: DoorModules) -> l
             rows.append(offender_at(path, node, "status-plane bypass"))
         elif _wait_for_retirement(tree, node, aliases):
             rows.append(offender_at(path, node, "wait_for as retirement"))
-    return [*rows, *door_rows(tree, path, modules)]
+    return rows
+
+
+def retire_rows(tree: ast.Module, path: pathlib.Path, facts: DoorFacts) -> list[str]:
+    """Every retirement that skips a lifecycle door, plus every door consumer, in one pass."""
+    return [*base_retire_rows(tree, path), *_door_rows_with_facts(tree, path, facts)]

@@ -12,6 +12,7 @@ import pathlib
 import pytest
 
 from tests._walk_primitives import (
+    _streamed_trees,
     offender_at,
     parsed_source,
     python_bearing_roots,
@@ -179,7 +180,7 @@ def _group(relative: str) -> str:
 
 def _counts() -> collections.Counter[str]:
     counts: collections.Counter[str] = collections.Counter()
-    for path, tree in _governed_trees():
+    for path, tree in _streamed_trees(_DIRECT_DIAL_SURFACE_PATHS):
         relative = relative_posix(path)
         if relative in _SANCTIONED:
             continue
@@ -190,7 +191,7 @@ def _counts() -> collections.Counter[str]:
 def _row_offenders(row: str) -> list[str]:
     return [
         offender
-        for path, tree in _governed_trees()
+        for path, tree in _streamed_trees(_DIRECT_DIAL_SURFACE_PATHS)
         if relative_posix(path) not in _SANCTIONED and _group(relative_posix(path)) == row
         for offender in _direct_dial_offenders(tree, path)
     ]
@@ -215,18 +216,16 @@ def test_the_ratchet_is_tight(row: str) -> None:
 def test_the_gate_walks_every_app_tree() -> None:
     """The derivation covers every production module; the bite is proven by the
     Rule/Bites test, not by production offenders (topology drives counts to zero)."""
-    assert len(app_trees()) > 100
+    assert len(app_python_files()) > 100
 
 
 def test_direct_dial_gate_walks_the_derived_scripts_root() -> None:
     """Compose-baked sidecars live under scripts/, outside APP_ROOTS; the gate must walk them."""
-    from tests._walk_primitives import python_bearing_roots
-
     derived = {REPO_ROOT / name for name in python_bearing_roots()}
     sidecar = next(
         root / "api_ingress_sidecar.py" for root in derived if (root / "api_ingress_sidecar.py").is_file()
     )
-    assert sidecar in {path for path, _ in DIRECT_DIAL.trees()}, "scripts/ is outside the direct-dial gate"
+    assert sidecar in set(_DIRECT_DIAL_SURFACE_PATHS), "scripts/ is outside the direct-dial gate"
 
 
 def test_sidecar_admission_is_path_exact() -> None:
@@ -413,13 +412,23 @@ def _states_allow_direct_egress(call: ast.Call) -> bool:
     )
 
 
+def test_direct_dial_scan_streams_without_retaining_ast_caches() -> None:
+    """Path-only 612-file scan returns all-zero counts with empty caches; kills M10, M13 and M14."""
+    from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
+
+    assert len(_DIRECT_DIAL_SURFACE_PATHS) == 612 and len(set(_DIRECT_DIAL_SURFACE_PATHS)) == 612
+    counts = assert_scan_leaves_no_walk_caches(_counts)
+    assert sum(counts.values()) == 0, f"direct dials appeared in the streamed scan: {counts}"
+
+
 def test_the_admitted_probe_dialer_states_its_direct_egress_intent() -> None:
     """The documented probe command launches with no settings, so it must opt in.
 
     Dropping the explicit escape turns it into DirectEgressRefused for an operator.
     """
-    tree = next((tree for path, tree in _governed_trees() if relative_posix(path) == _PROBE_SCRIPT), None)
-    assert tree is not None, f"{_PROBE_SCRIPT} is outside the direct-dial walk"
+    probe_path = REPO_ROOT / _PROBE_SCRIPT
+    assert probe_path in set(_DIRECT_DIAL_SURFACE_PATHS), f"{_PROBE_SCRIPT} is outside the direct-dial walk"
+    tree = next(tree for _path, tree in _streamed_trees((probe_path,)))
     calls = _browser_driver_constructions(tree)
     assert calls, f"{_PROBE_SCRIPT} constructs no BrowserDriver: this gate now proves nothing"
     missing = [call for call in calls if not _states_allow_direct_egress(call)]
