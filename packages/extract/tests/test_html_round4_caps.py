@@ -155,6 +155,17 @@ def test_shared_table_budget_refuses_tables_across_collectors():
     assert budget.tables_used == 1
 
 
+def test_extract_selected_strips_nul_from_matched_node_text_and_markdown():
+    """Kills: removing the NUL strip in TextSink.handle_data leaking NUL into a selection."""
+    from crawlutron_extract.selection import Selectors, extract_selected
+
+    result = extract_selected("<div class='x'>He\x00llo</div>", Selectors(css_selector=".x"))
+    assert result.text == "Hello"
+    assert "\x00" not in result.text
+    assert result.markdown == "Hello"
+    assert "\x00" not in result.markdown
+
+
 def test_schema_dom_cap_reports_failed_quality_and_flag():
     """Kills: schema extraction returning a non-failed result when build_dom yields None."""
     schema = Schema(record=".record", fields=(FieldSpec("t", ".t"),))
