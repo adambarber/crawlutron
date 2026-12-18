@@ -17,6 +17,31 @@ from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
+_EXPECTED_DOCUMENT = {
+    "tool": {
+        "uv": {"workspace": {"members": ["packages/*"]}},
+        "coverage": {
+            "run": {
+                "source_pkgs": ["alpha"],
+                "source": ["packages/core/src/alpha/migrations"],
+            }
+        },
+    }
+}
+_FRESH_PROSE = "# `source_pkgs` lists 1 import names derived from the uv workspace members."
+_STALE_PROSE = "# `source_pkgs` lists 9 import names derived from the uv workspace members."
+
+
+def _assert_regenerated_document(text: str) -> None:
+    """Assert the exact regenerated TOML document and surviving header/prose."""
+    assert tomllib.loads(text) == _EXPECTED_DOCUMENT
+    lines = text.splitlines()
+    assert lines.count("[tool.coverage.run]") == 1
+    assert lines.count(_FRESH_PROSE) == 1
+    assert lines.count(_STALE_PROSE) == 0
+    assert "lists 9 import names" not in text
+    assert "stale" not in text
+
 
 def _member(root: Path, member: str, package: str) -> None:
     """Add one minimal uv workspace member shipping a migration directory."""
@@ -34,12 +59,12 @@ def _member(root: Path, member: str, package: str) -> None:
 def _synthetic_workspace(tmp_path: Path, *, stale_sources: bool = False) -> Path:
     """A git-free uv workspace carrying the real utils and helper modules."""
     root = tmp_path / "tree"
-    root.mkdir()
+    root.mkdir(parents=True)
     packages = '"stale"' if stale_sources else '"alpha"'
     source = '"stale/migrations"' if stale_sources else '"packages/core/src/alpha/migrations"'
     (root / "pyproject.toml").write_text(
         '[tool.uv.workspace]\nmembers = ["packages/*"]\n\n'
-        "# `source_pkgs` lists 9 import names derived from the uv workspace members.\n"
+        f"{_STALE_PROSE}\n"
         f"[tool.coverage.run]\nsource_pkgs = [\n    {packages},\n]\n"
         f"source = [\n    {source},\n]\n",
         encoding="utf-8",
@@ -109,36 +134,26 @@ def test_the_helper_refuses_an_unknown_argument_with_usage(tmp_path: Path) -> No
 
 
 def test_the_helper_no_arg_cli_rewrites_the_derived_source_lists(tmp_path: Path) -> None:
-    """Mutant: a no-arg no-op, clobber, append-dup or prose no-op reds this structured row."""
-    root = _synthetic_workspace(tmp_path, stale_sources=True)
+    """Mutant: no-arg no-op, clobber, append-dup, duplicate prose or return mismatch reds."""
+    root = _synthetic_workspace(tmp_path / "cli", stale_sources=True)
+    before = read_file_text(root / "pyproject.toml")
     proc = run_cmd([sys.executable, "-m", HELPER_MODULE], cwd=root)
     assert proc.returncode == 0, proc.stderr
-    text = read_file_text(root / "pyproject.toml")
-    expected_document = {
-        "tool": {
-            "uv": {"workspace": {"members": ["packages/*"]}},
-            "coverage": {
-                "run": {
-                    "source_pkgs": ["alpha"],
-                    "source": ["packages/core/src/alpha/migrations"],
-                }
-            },
-        }
-    }
-    assert tomllib.loads(text) == expected_document
-    lines = text.splitlines()
-    assert "[tool.coverage.run]" in lines
-    assert "# `source_pkgs` lists 1 import names derived from the uv workspace members." in lines
-    assert "lists 9 import names" not in text
-    assert "stale" not in text
-    check = run_cmd(
+    after = read_file_text(root / "pyproject.toml")
+    assert after != before
+    _assert_regenerated_document(after)
+    return_root = _synthetic_workspace(tmp_path / "return_check", stale_sources=True)
+    return_before = read_file_text(return_root / "pyproject.toml")
+    returned = run_cmd(
         [
             sys.executable,
             "-c",
-            "from pathlib import Path\n"
-            "from scripts import coverage_source_pkgs as helper\n"
-            "assert helper.regenerate() == Path('pyproject.toml').read_text(encoding='utf-8')\n",
+            "from scripts import coverage_source_pkgs as helper\nprint(helper.regenerate(), end='')\n",
         ],
-        cwd=root,
+        cwd=return_root,
     )
-    assert check.returncode == 0, check.stderr
+    assert returned.returncode == 0, returned.stderr
+    return_after = read_file_text(return_root / "pyproject.toml")
+    assert return_after != return_before
+    assert returned.stdout == return_after
+    _assert_regenerated_document(return_after)
