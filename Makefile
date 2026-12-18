@@ -14,6 +14,8 @@ HOOK_CONFIG := $(SUITE_DIR)/.pre-commit-config.yaml
 # path would resolve against an empty root and silently fall through to PATH.
 VENV_BIN := $(SUITE_DIR)/.venv/bin
 PRE_COMMIT ?= $(if $(wildcard $(VENV_BIN)/pre-commit),$(VENV_BIN)/pre-commit,pre-commit)
+# Coverage source flags derive once from pyproject + yoyo migration dirs, never copied.
+COV_ARGS := $(shell $(PYTHON) -m scripts.coverage_source_pkgs --cov-args)
 
 .PHONY: help install test test-fast test-all coverage-report graph lint typecheck clean rehearsal rehearsal-bites
 
@@ -45,7 +47,8 @@ test-all:
 # produces its own measurement, since no local hook writes `.coverage` any more.
 # The report is descriptive only: no --cov-fail-under, no threshold.
 coverage-report:
-	cd "$(SUITE_DIR)" && $(PYTHON) -m pytest -q --cov=crawlutron --cov-report=
+	cd "$(SUITE_DIR)" && test -n "$(COV_ARGS)" || { echo "coverage-report: coverage source helper emitted no flags" >&2; exit 1; }
+	cd "$(SUITE_DIR)" && $(PYTHON) -m pytest -q $(COV_ARGS) --cov-report=
 	cd "$(SUITE_DIR)" && $(PYTHON) -m coverage report --skip-covered --sort=cover
 
 # lint and typecheck run the pre-commit hooks by ID rather than restating their

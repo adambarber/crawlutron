@@ -72,7 +72,11 @@ SSRF/auth guards.
 Yoyo names each migration module after its absolute path, so a package-name source
 never matched one and migrations measured 0% while reading like unexecuted code.
 `[tool.coverage.run].source` now carries the migration dir, derived from the uv
-members by `scripts/coverage_source_pkgs.py` and pinned by a config rule.
+members by `scripts/coverage_source_pkgs.py` and pinned by a config rule. The same
+helper's `--cov-args` mode prints the derived argv (every `source_pkgs` entry plus
+every live migration directory) for the run-tests door, `make coverage-report`
+and the documented manual command, so a new migration directory reaches every
+consumer without a hand-copied flag list.
 `tests/invariants/test_migration_coverage_measured.py` holds the line: an applied
 migration reports its real lines, a partly-applied one reports a value strictly
 between 0 and 100, and a migration the run never applied still reports 0%.

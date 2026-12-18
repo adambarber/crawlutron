@@ -12,13 +12,19 @@ import pathlib
 import re
 import sys
 
+from tests._coverage_contract import (
+    action_coverage_flags,
+    derived_flags,
+    derived_sources,
+    makefile_coverage_flags,
+)
 from tests._subprocess_helpers import run_cmd
-from tests._walk_primitives import discovered_files, member_src_roots, read_file_text
+from tests._walk_primitives import discovered_files, member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import yoyo_migration_dirs
 
-_MIGRATIONS = REPO_ROOT / "packages/core/src/crawlutron/storage/migrations"
+_MIGRATIONS = yoyo_migration_dirs()[0]
 _TEST_MIGRATIONS = REPO_ROOT / "tests/test_migrations.py"
-_ACTION = REPO_ROOT / ".github/actions/run-tests/action.yml"
 _COV_FLAG = re.compile(r"--cov=([^\s]+)")
 
 _MEASURE_CODE = (
@@ -44,17 +50,10 @@ _MEASURE_CODE = (
 
 
 def _door_coverage_sources() -> list[str]:
-    """The ordered --cov source list both pytest exec lines of the door pass."""
-    import yaml
-
-    document = yaml.safe_load(read_file_text(_ACTION))
-    steps = document["runs"]["steps"]
-    step = next(item for item in steps if isinstance(item, dict) and item.get("name") == "Run pytest")
-    lines = [line for line in str(step["run"]).splitlines() if "pytest" in line and _COV_FLAG.search(line)]
-    assert len(lines) == 2, f"expected browser and non-browser pytest lines, got {len(lines)}"
-    per_line = [_COV_FLAG.findall(line) for line in lines]
-    assert per_line[0] == per_line[1], f"pytest exec lines disagree on --cov: {per_line}"
-    return per_line[0]
+    """The ordered --cov source list the door passes, from the derived helper."""
+    flags = action_coverage_flags()
+    assert all(_COV_FLAG.match(flag) for flag in flags), flags
+    return _COV_FLAG.findall(" ".join(flags))
 
 
 def _migration_modules() -> tuple[pathlib.Path, ...]:
@@ -115,10 +114,19 @@ def test_the_search_path_never_admits_the_working_directory() -> None:
 
 
 def test_the_door_coverage_sources_include_the_migrations_path() -> None:
-    """The door's --cov list carries the directory yoyo names by absolute path."""
+    """Mutant: dropping the migrations flag reds this exact derived source list."""
     sources = _door_coverage_sources()
-    assert "crawlutron" in sources, sources
-    assert "packages/core/src/crawlutron/storage/migrations" in sources, sources
+    assert sources == list(derived_sources()), sources
+    migrations = [path.relative_to(REPO_ROOT).as_posix() for path in yoyo_migration_dirs()]
+    assert migrations
+    assert all(path in sources for path in migrations), sources
+
+
+def test_every_coverage_consumer_uses_the_same_derived_source_list() -> None:
+    """Mutant: a Makefile or action disagreement with the helper reds this row."""
+    expected = derived_flags()
+    assert action_coverage_flags() == expected
+    assert makefile_coverage_flags() == expected
 
 
 def test_an_executed_migration_reports_its_real_coverage() -> None:

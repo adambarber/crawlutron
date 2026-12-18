@@ -99,10 +99,16 @@ runs:
           suffix="-$SHARD"
         fi
         export COVERAGE_FILE=".coverage.${{ github.job }}$suffix"
-        if [ "$BROWSER" = "true" ]; then
-          exec xvfb-run -a .venv/bin/python -m pytest -m "$MARKER" "$@" --cov=crawlutron --cov=packages/core/src/crawlutron/storage/migrations --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
+        cov_args="$(.venv/bin/python -m scripts.coverage_source_pkgs --cov-args)"
+        if [ -z "$cov_args" ]; then
+          echo "run-tests: refusing success: coverage source helper emitted no --cov flags" >&2
+          exit 1
         fi
-        exec .venv/bin/python -m pytest -m "$MARKER" "$@" --cov=crawlutron --cov=packages/core/src/crawlutron/storage/migrations --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
+        read -r -a COV_ARGS <<< "$cov_args"
+        if [ "$BROWSER" = "true" ]; then
+          exec xvfb-run -a .venv/bin/python -m pytest -m "$MARKER" "$@" "${COV_ARGS[@]}" --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
+        fi
+        exec .venv/bin/python -m pytest -m "$MARKER" "$@" "${COV_ARGS[@]}" --cov-report= --cov-append -p pytest_cov --junitxml="junit-${{ github.job }}$suffix-%p.xml"
     - name: Refuse success when the door ran no tests
       shell: bash
       env:

@@ -176,6 +176,7 @@ bypass-selection = true
 # `source_pkgs` lists 10 import names derived from the uv workspace members.
 # `source` adds the one directory yoyo loads outside that package spec: it names
 # each migration module after its absolute path, so only a path can match it.
+# `scripts.coverage_source_pkgs --cov-args` prints every consumer's --cov flags.
 # `relative_files=true` and `parallel=true` enable distributed collection.
 [tool.coverage.run]
 core = "sysmon"
@@ -199,7 +200,7 @@ relative_files = true
 parallel = true
 # The deeper, non-default surface (weekly / pre-release, paired with the
 # mutation-proof evidence story): run it by hand with
-#   python -m coverage run --branch --dynamic-context=test_function -m pytest -q --cov=crawlutron
+#   python -m coverage run --branch --dynamic-context=test_function -m pytest -q $(python -m scripts.coverage_source_pkgs --cov-args)
 #   python -m coverage report --skip-covered --sort=cover
 # --dynamic-context needs the tracer started by pytest-cov to record test
 # names per line; branch coverage adds arc data on top. Neither is default:

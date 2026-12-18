@@ -66,8 +66,11 @@ measured artifact `coverage-floors.json`; package roots are derived from the uv
 workspace members. Floors ratchet UP only — a raise belongs in the same commit as
 the coverage improvement that earns it. Codecov statuses are informational, and
 the pre-push stage checks no coverage. To measure coverage locally, run
-`make coverage-report`: it produces its own measurement and a descriptive
-report with no threshold; the floors are enforced only in CI.
+`make coverage-report`: it takes its `--cov` sources from
+`scripts/coverage_source_pkgs.py` (the same derivation the CI door uses, covering
+every member package and every yoyo migration directory), produces its own
+measurement and a descriptive report with no threshold; the floors are enforced
+only in CI.
 
 ## Live End-to-End Verification
 

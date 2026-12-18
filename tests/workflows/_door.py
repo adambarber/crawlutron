@@ -8,6 +8,7 @@ from pathlib import Path
 
 from scripts.executables import BASH, require_executable
 from scripts.walk_primitives import read_file_text
+from tests._coverage_contract import derived_flags
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.workflows._model import parse_document
@@ -65,7 +66,12 @@ def door_calls(
     python = tmp_path / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True, exist_ok=True)
     log_line = f'printf "ARG:%s\\n" "$@" >> "{log}"\nprintf "END\\n" >> "{log}"\n'
-    python.write_text(f"#!/bin/sh\n{log_line}", encoding="utf-8")
+    flags = " ".join(derived_flags())
+    helper = (
+        f'if [ "$1" = "-m" ] && [ "$2" = "scripts.coverage_source_pkgs" ] && [ "$3" = "--cov-args" ]; then\n'
+        f"  printf '%s\\n' '{flags}'\n  exit 0\nfi\n"
+    )
+    python.write_text(f"#!/bin/sh\n{helper}{log_line}", encoding="utf-8")
     python.chmod(0o755)
     xvfb = bin_dir / "xvfb-run"
     xvfb.write_text('#!/bin/bash\nshift\nexec "$@"\n', encoding="utf-8")

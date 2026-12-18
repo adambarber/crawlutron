@@ -5,6 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from tests._coverage_contract import (
+    action_coverage_flags,
+    action_exec_lines,
+    action_literal_cov_flags,
+    derived_flags,
+    run_helper,
+)
 from tests.chokepoint_paths import REPO_ROOT
 from tests.workflows._model import Step, parse_document, workflow
 
@@ -47,13 +54,28 @@ def _door_fragment() -> str:
 
 
 def test_door_emits_a_hidden_coverage_fragment() -> None:
-    """No hand-maintained argv: the fact is read from the door itself."""
+    """Mutant: a dropped migrations flag or hardcoded argv reds this exact-set row."""
     run = _door_step().run or ""
-    assert "--cov=crawlutron" in run and "--cov-report=" in run
+    expected = derived_flags()
+    assert run_helper() == expected
+    assert action_coverage_flags() == expected
+    for line in action_exec_lines():
+        assert '"${COV_ARGS[@]}"' in line, line
+    assert not action_literal_cov_flags(), action_literal_cov_flags()
+    assert "--cov-report=" in run
     assert "-o addopts=" not in run
     fragment = _door_fragment()
     assert fragment.startswith(".coverage."), fragment
     assert "github.job" in fragment, f"the fragment must stay per job, got {fragment!r}"
+
+
+def test_door_shell_expands_the_derived_cov_args_into_pytest_argv(tmp_path) -> None:
+    """Mutant: dropping the COV_ARGS splice leaves pytest argv without the derived flags."""
+    from tests.workflows._door import door_argv
+
+    argv = door_argv(tmp_path, marker="not (browser or slow or real_pbkdf2)")
+    flags = tuple(token for token in argv if token.startswith("--cov="))
+    assert flags == derived_flags()
 
 
 def test_producer_uploads_the_door_fragment() -> None:

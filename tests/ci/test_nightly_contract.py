@@ -7,6 +7,11 @@ import tomllib
 
 import pytest
 
+from tests._coverage_contract import (
+    action_coverage_flags,
+    action_literal_cov_flags,
+    derived_flags,
+)
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import member_import_names
@@ -79,12 +84,9 @@ def test_nightly_env_no_proxy_headless_false() -> None:
     assert 'CRAWLUTRON_HEADLESS: "false"' in action, "bad headless in door action"
 
 
-MIGRATIONS_COV_PATH = "packages/core/src/crawlutron/storage/migrations"
-
-
 def test_nightly_coverage_source_pkgs_not_overridden() -> None:
-    """nightly.yml must not override coverage source_pkgs; the door keeps migrations too."""
-    import re
+    """Mutant: a dropped migrations flag or copied argv reds this action exact-set row."""
+    import yaml
 
     expected_source_pkgs = committed_source_pkgs()
     assert isinstance(expected_source_pkgs, list), "source_pkgs must be a list"
@@ -95,21 +97,19 @@ def test_nightly_coverage_source_pkgs_not_overridden() -> None:
     )
 
     action = RUN_TESTS_ACTION_PATH.read_text(encoding="utf-8")
-    cov_matches = re.findall(r"--cov=([^\s]+)", action)
-    expected_cov = {"crawlutron", MIGRATIONS_COV_PATH}
-    assert set(cov_matches) == expected_cov, f"expected --cov set {sorted(expected_cov)}, got {cov_matches}"
+    expected_cov = derived_flags()
+    assert action_coverage_flags() == expected_cov
+    assert not action_literal_cov_flags(), action_literal_cov_flags()
     assert "--cov-source" not in action, "must not override --cov-source"
     assert "--cov-config" not in action, "must not override --cov-config"
-    import yaml
-
     steps = yaml.safe_load(action)["runs"]["steps"]
     pytest_step = next(step for step in steps if step.get("name") == "Run pytest")
     exec_lines = [
-        line for line in str(pytest_step["run"]).splitlines() if "--cov=" in line and "pytest" in line
+        line for line in str(pytest_step["run"]).splitlines() if "pytest" in line and "--cov-report=" in line
     ]
     assert len(exec_lines) == 2, f"expected two pytest exec lines, got {len(exec_lines)}"
     for line in exec_lines:
-        assert set(re.findall(r"--cov=([^\s]+)", line)) == expected_cov, line
+        assert '"${COV_ARGS[@]}"' in line, line
 
 
 def test_coverage_source_pkgs_match_derived_members() -> None:
