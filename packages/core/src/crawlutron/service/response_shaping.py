@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
-from typing import TypedDict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TypedDict, cast
 
 from crawlutron.delta import DeltaContext, delta_summary_for, removed_entry_keys
 from crawlutron.models.crawl_chunking_config import CrawlChunkingConfig
@@ -80,6 +80,7 @@ class EnvelopeOptions:
     delta_context: DeltaContext | None = None
     chunking: CrawlChunkingConfig | None = None
     policy_manifest: PolicyManifest | None = None
+    delivery_failures: list[int] = field(default_factory=list)
 
 
 def _removed_urls(shaped: list[UnifiedCrawlResult], delta_context: DeltaContext | None) -> tuple[str, ...]:
@@ -111,9 +112,10 @@ def _response_envelope(
         results=shaped,
         request_id=options.request_id,
         policy_schema_version=options.policy_schema_version,
-        success=options.success,
+        success=options.success and not options.delivery_failures,
         submitted_count=(result_count if options.submitted_count is None else options.submitted_count),
         policy_manifest=options.policy_manifest,
+        delivery_failures=list(options.delivery_failures),
         delta_summary=delta_summary_for(
             shaped,
             removed_urls=_removed_urls(shaped, options.delta_context),
@@ -273,11 +275,17 @@ def _envelope_options(result: ProducerEnvelope | RenderEnvelope) -> EnvelopeOpti
     This is why the two adapters below share one pair of reads, not two
     hand-written lists: a field added here reaches both endpoints, and a dropped one is silent.
     """
+    raw: Mapping[str, object] = cast("Mapping[str, object]", result)
+    delivered = raw.get("delivery_failures")
+    delivery_failures = (
+        [item for item in delivered if isinstance(item, int)] if isinstance(delivered, list) else []
+    )
     return EnvelopeOptions(
         request_id=result["request_id"],
         submitted_count=result["submitted_count"],
         policy_schema_version=result["policy_schema_version"],
         policy_manifest=result.get("policy_manifest"),
+        delivery_failures=delivery_failures,
     )
 
 

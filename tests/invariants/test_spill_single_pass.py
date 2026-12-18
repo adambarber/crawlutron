@@ -13,7 +13,7 @@ from tests.chokepoint_walks import app_trees, offender_at
 
 def test_spill_load_ordered_reassembles_without_a_client_side_sort():
     for path, tree in app_trees():
-        if not relative_posix(path).endswith("storage/result_store.py"):
+        if not relative_posix(path).endswith("storage/spill_store.py"):
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef) and node.name == "load_ordered":

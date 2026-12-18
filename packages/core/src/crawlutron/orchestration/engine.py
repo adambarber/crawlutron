@@ -32,7 +32,7 @@ from crawlutron.orchestration.resource_governor import (
     resource_governor,
 )
 from crawlutron.runtime import process_state
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.transport import robots as _robots_policy
 from crawlutron.transport.cache import HttpCache, shared_http_cache
 from crawlutron.transport.content_cache import ContentCache, shared_content_cache

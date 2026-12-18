@@ -13,7 +13,7 @@ from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.taxonomy import as_classification
 from crawlutron.orchestration.engine import crawl_request
 from crawlutron.service.errors import BrowserPoolUnavailable
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.transport.browser_pool import PooledBrowserWorker, get_browser_pool
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
 from crawlutron.vocabulary.taxonomy import CrawlClassification

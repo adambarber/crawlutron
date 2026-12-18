@@ -28,7 +28,7 @@ from crawlutron.orchestration.resource_governor import (
     build_resource_governor,
 )
 from crawlutron.runtime.metrics import MetricsStore, get_metrics
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.transport.results import failed_result_for
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
@@ -136,12 +136,10 @@ async def _robots_admitted_batch(
             await spill_admission_stalled(run, job, reason=None)
             continue
         if run.respect_robots and not allowed:
-            await spill_result(
-                run.spill,
-                run.request_id,
-                job.index,
+            await _spill_recursive(
+                run,
+                job,
                 await run.robots_disallowed(job),
-                include_html=run.include_html,
                 include_text=run.include_text,
             )
             state.visited.add(job.normalized_url)
@@ -151,6 +149,25 @@ async def _robots_admitted_batch(
         allowed_jobs.append((depth, job))
         state.visited.add(job.normalized_url)
     return allowed_jobs
+
+
+async def _spill_recursive(
+    run: CrawlRun,
+    job: CrawlTask,
+    result: EngineCrawlResult,
+    *,
+    include_text: bool,
+) -> None:
+    await spill_result(
+        run.spill,
+        run.request_id,
+        job.index,
+        result,
+        include_html=run.include_html,
+        include_text=include_text,
+        max_payload_bytes=run.max_spill_payload_bytes,
+        delivery_failures=run.delivery_failures,
+    )
 
 
 async def admit_recursive_batch(
@@ -282,14 +299,7 @@ async def _commit_recursive_result(
     ):
         state.visited.discard(job.normalized_url)
         return False
-    await spill_result(
-        run.spill,
-        run.request_id,
-        job.index,
-        result,
-        include_html=run.include_html,
-        include_text=run.include_text,
-    )
+    await _spill_recursive(run, job, result, include_text=run.include_text)
     state.page_count += 1
     return True
 
@@ -366,6 +376,26 @@ async def _start_recursive_state(
     return state
 
 
+async def _run_recursive_stages(
+    run: CrawlRun,
+    jobs: list[CrawlTask],
+    max_pages: int,
+    shutdown_event: asyncio.Event,
+    stall_guard: AdmissionStallGuard | None,
+) -> list[int]:
+    state = await _start_recursive_state(run, jobs)
+    await crawl_batches(
+        run,
+        state,
+        stall_guard or AdmissionStallGuard(),
+        shutdown_event,
+        get_metrics(),
+        max_pages,
+        BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results),
+    )
+    return sorted(set(run.delivery_failures))
+
+
 async def run_recursive_crawl(
     *,
     jobs: list[CrawlTask],
@@ -393,7 +423,8 @@ async def run_recursive_crawl(
     robots_timeout_seconds: float = 30.0,
     stall_guard: AdmissionStallGuard | None = None,
     decisions: PolicyDecisionLog | None = None,
-) -> None:
+    max_payload_bytes: int | None = None,
+) -> list[int]:
     run = CrawlRun(
         scheduler=scheduler,
         worker=worker,
@@ -417,27 +448,9 @@ async def run_recursive_crawl(
         host_policy=host_policy,
         robots_timeout_seconds=robots_timeout_seconds,
         decisions=decisions or PolicyDecisionLog(),
+        max_spill_payload_bytes=max_payload_bytes,
     )
-    state = await _start_recursive_state(run, jobs)
-    await _drive_recursive(run, state, stall_guard, shutdown_event, max_pages)
-
-
-async def _drive_recursive(
-    run: CrawlRun,
-    state: CrawlState,
-    stall_guard: AdmissionStallGuard | None,
-    shutdown_event: asyncio.Event,
-    max_pages: int,
-) -> None:
-    await crawl_batches(
-        run,
-        state,
-        stall_guard or AdmissionStallGuard(),
-        shutdown_event,
-        get_metrics(),
-        max_pages,
-        BatchStages(admit_recursive_batch, crawl_recursive_batch, commit_recursive_results),
-    )
+    return await _run_recursive_stages(run, jobs, max_pages, shutdown_event, stall_guard)
 
 
 __all__ = [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import time
 from dataclasses import dataclass
 from typing import cast
 
@@ -56,12 +57,22 @@ def _cas_lost_reason(row: CrawlJobState | None, claim_token: str) -> str:
     return "cas_refused"
 
 
-async def _store_and_notify(pub: _Publication) -> None:
-    """Store the payload, failing the job on refusal, else deliver the webhook."""
+def _supports_staging(store: object) -> bool:
+    """Whether a result store exposes the claim-fenced staging protocol."""
+    return all(
+        callable(getattr(store, name, None)) for name in ("aput_staged", "apromote_staged", "adiscard_staged")
+    )
+
+
+async def _store_payload(pub: _Publication, claim_token: str) -> bool:
+    """Stage the publication payload before the terminal CAS; False on refusal."""
     request_id = pub.request_id
     try:
         payload = cast("JsonValue", pub.response_payload)
-        await pub.result_store.aput(request_id, payload, owner=pub.owner)
+        if _supports_staging(pub.result_store):
+            await pub.result_store.aput_staged(request_id, payload, owner=pub.owner, claim_token=claim_token)
+        else:
+            await pub.result_store.aput(request_id, payload, owner=pub.owner)
     except Exception as exc:
         logger.warning(
             "crawl_result_store_failed",
@@ -78,9 +89,84 @@ async def _store_and_notify(pub: _Publication) -> None:
                 "error_type": redact_urls_in_text(type(exc).__name__),
             },
         )
-        await _demote_completed_row(pub)
-        return
-    await deliver_webhook(pub.webhook_url, pub.response_payload, pub.container)
+        return False
+    return True
+
+
+async def _discard_staged(pub: _Publication, claim_token: str) -> None:
+    """Drop a staged payload after a lost CAS; final result rows are untouched."""
+    if _supports_staging(pub.result_store):
+        await pub.result_store.adiscard_staged(pub.request_id, claim_token=claim_token)
+
+
+async def _lose_cas(pub: _Publication, claim_token: str, reason: str) -> None:
+    """Discard the stage and log one named terminal-CAS loss."""
+    await _discard_staged(pub, claim_token)
+    logger.warning(
+        "crawl_completion_cas_lost",
+        extra={"request_id": redact_urls_in_text(pub.request_id), "reason": redact_urls_in_text(reason)},
+    )
+
+
+async def _promote_staged(pub: _Publication, claim_token: str) -> bool:
+    """Promote the staged payload once the terminal CAS won."""
+    if not _supports_staging(pub.result_store):
+        return True
+    try:
+        promoted = await pub.result_store.apromote_staged(
+            pub.request_id, owner=pub.owner, claim_token=claim_token
+        )
+    except Exception as exc:
+        logger.warning(
+            "crawl_result_promote_failed",
+            extra={
+                "request_id": redact_urls_in_text(pub.request_id),
+                "error_type": redact_urls_in_text(type(exc).__name__),
+            },
+        )
+        return False
+    if not promoted:
+        logger.warning(
+            "crawl_result_promote_failed",
+            extra={"request_id": redact_urls_in_text(pub.request_id)},
+        )
+    return bool(promoted)
+
+
+def _log_failure_lost(pub: _Publication) -> None:
+    """Log a refused failure CAS so the lost terminal trace is never silent."""
+    logger.warning(
+        "crawl_completion_failure_lost",
+        extra={"request_id": redact_urls_in_text(pub.request_id)},
+    )
+
+
+async def _fail_promoted_row(pub: _Publication, claim_token: str) -> None:
+    """A COMPLETED row whose staged payload never promoted fails closed with a webhook."""
+    with contextlib.suppress(Exception):
+        await _discard_staged(pub, claim_token)
+    failed = await pub.job_store.aset_status(
+        pub.request_id,
+        JobStatus.FAILED,
+        expected=JobStatus.COMPLETED,
+        error="result_store_refused",
+        clear_claim=True,
+    )
+    if not failed:
+        _log_failure_lost(pub)
+    if pub.webhook_url is not None:
+        await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container)
+
+
+async def _save_retired(pub: _Publication, fresh: CrawlJobState, reason: str) -> bool:
+    """Save a retired recovery row; a refused save logs the named CAS loss."""
+    if await pub.job_store.asave(fresh):
+        return True
+    logger.warning(
+        "crawl_completion_cas_lost",
+        extra={"request_id": redact_urls_in_text(pub.request_id), "reason": redact_urls_in_text(reason)},
+    )
+    return False
 
 
 async def _publish_retired_row(pub: _Publication, fresh: CrawlJobState, job: CrawlJobState) -> None:
@@ -88,11 +174,14 @@ async def _publish_retired_row(pub: _Publication, fresh: CrawlJobState, job: Cra
     request_id = pub.request_id
     fresh.results = list(job.results)
     fresh.stats = dict(job.stats)
-    if not await pub.job_store.asave(fresh):
-        logger.warning(
-            "crawl_completion_cas_lost",
-            extra={"request_id": redact_urls_in_text(request_id), "reason": "retired_row_moved"},
-        )
+    if not await _save_retired(pub, fresh, "retired_row_moved"):
+        return
+    claim_token = f"retired:{request_id}:{time.monotonic_ns()}"
+    if not await _store_payload(pub, claim_token):
+        fresh.error = "result_store_refused"
+        await _save_retired(pub, fresh, "retired_refusal_save_failed")
+        if pub.webhook_url is not None:
+            await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container)
         return
     published = await pub.job_store.aset_status(
         request_id,
@@ -101,39 +190,41 @@ async def _publish_retired_row(pub: _Publication, fresh: CrawlJobState, job: Cra
         clear_claim=True,
     )
     if not published:
-        logger.warning(
-            "crawl_completion_cas_lost",
-            extra={"request_id": redact_urls_in_text(request_id), "reason": "retired_cas_refused"},
-        )
+        await _lose_cas(pub, claim_token, "retired_cas_refused")
+        return
+    if not await _promote_staged(pub, claim_token):
+        await _fail_promoted_row(pub, claim_token)
         return
     logger.warning(
         "crawl_completion_recovered_retired_row",
         extra={"request_id": redact_urls_in_text(request_id)},
     )
-    await _store_and_notify(pub)
+    await deliver_webhook(pub.webhook_url, pub.response_payload, pub.container)
 
 
-async def _demote_completed_row(pub: _Publication) -> None:
-    """A COMPLETED row whose payload store refused is a FAILED job, never success."""
-    demoted = await pub.job_store.aset_status(
+async def _fail_owned_row(pub: _Publication, claim_token: str) -> None:
+    """A RUNNING row whose payload store refused becomes FAILED, never COMPLETED."""
+    failed = await pub.job_store.aset_status(
         pub.request_id,
         JobStatus.FAILED,
-        expected=JobStatus.COMPLETED,
+        expected=JobStatus.RUNNING,
+        claimed_by=claim_token,
+        require_owner=True,
         error="result_store_refused",
         clear_claim=True,
     )
-    if not demoted:
-        logger.warning(
-            "crawl_completion_demote_lost",
-            extra={"request_id": redact_urls_in_text(pub.request_id)},
-        )
+    if not failed:
+        _log_failure_lost(pub)
         return
     if pub.webhook_url is not None:
         await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container)
 
 
 async def _publish_owned_row(pub: _Publication, claim_token: str) -> None:
-    """CAS the still-owned RUNNING row to COMPLETED, then store and notify."""
+    """Stage the payload, CAS the still-owned RUNNING row to COMPLETED, then promote."""
+    if not await _store_payload(pub, claim_token):
+        await _fail_owned_row(pub, claim_token)
+        return
     published = await pub.job_store.aset_status(
         pub.request_id,
         JobStatus.COMPLETED,
@@ -143,12 +234,12 @@ async def _publish_owned_row(pub: _Publication, claim_token: str) -> None:
         clear_claim=True,
     )
     if not published:
-        logger.warning(
-            "crawl_completion_cas_lost",
-            extra={"request_id": redact_urls_in_text(pub.request_id), "reason": "cas_refused"},
-        )
+        await _lose_cas(pub, claim_token, "cas_refused")
         return
-    await _store_and_notify(pub)
+    if not await _promote_staged(pub, claim_token):
+        await _fail_promoted_row(pub, claim_token)
+        return
+    await deliver_webhook(pub.webhook_url, pub.response_payload, pub.container)
 
 
 async def publish_async_crawl_success(

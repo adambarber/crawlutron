@@ -9,11 +9,14 @@ import ast
 import asyncio
 import pathlib
 
+import pytest
+
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.delta import CHANGED, NEW, UNCHANGED, extract_baseline
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
+from crawlutron.service.errors import DomainError
 from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron_rest.api import crawl_endpoint as _crawl_endpoint_mod
 from crawlutron_rest.api.crawl_endpoint import crawl
@@ -23,6 +26,7 @@ from tests._walk_primitives import discovered_files
 from tests.delta._door_harness import (
     assert_removed_summary,
     baseline_row,
+    delta_result_store,
     delta_spill_store,
     delta_stores,
     seed_baseline_row,
@@ -140,13 +144,14 @@ async def _run(
     results=None,
     caller_id: str = "caller-a",
     result_store: CrawlResultStore | None = None,
+    request_id: str | None = None,
 ) -> UnifiedCrawlResponse:
     """Run the sync crawl() door over real stores with a scripted engine."""
     if result_store is None:
         result_store, spill_store = delta_stores(tmpdir)
     else:
         spill_store = delta_spill_store(tmpdir)
-    scripted = ScriptedExecute(results=results or [])
+    scripted = ScriptedExecute(results=results or [], request_id=request_id)
     scripted_engine(monkeypatch, _crawl_endpoint_mod, scripted)
     response = await crawl(
         payload,
@@ -311,6 +316,28 @@ async def test_baseline_is_caller_scoped(monkeypatch, tmp_path):
     assert foreign.results[0].delta_classification == NEW
     evidence = foreign.results[0].delta_evidence
     assert evidence is not None and evidence["why"] == "baseline_expired"
+
+
+async def test_a_foreign_owner_collision_on_the_result_store_is_a_typed_507(monkeypatch, tmp_path):
+    """A scripted crawl reusing a retained request_id across callers refuses 507."""
+    tmpdir = str(tmp_path)
+    result_store = delta_result_store(tmpdir)
+    try:
+        seed_baseline_row(result_store, "crawl_collision", owner="caller-a", results=[])
+        with pytest.raises(DomainError) as raised:
+            await _run(
+                monkeypatch,
+                CrawlRequest(url=URL),
+                tmpdir,
+                results=[_result(markdown="body")],
+                caller_id="caller-b",
+                result_store=result_store,
+                request_id="crawl_collision",
+            )
+        assert (raised.value.status, raised.value.code) == (507, "result_store_refused")
+        assert await result_store.aget_for_caller("crawl_collision", "caller-a") is not None
+    finally:
+        result_store.close()
 
 
 async def _scoped_run(

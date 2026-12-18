@@ -18,7 +18,9 @@ from scripts.release.verify_published import (
     PENDING_REASONS,
     VERDICTS,
 )
+from scripts.walk_primitives import read_file_text
 from tests.invariants._doc_source_scans import read_doc
+from utils.paths import REPO_ROOT
 
 _SMOKE_VERSION = re.compile(r"version\(['\"]crawlutron['\"]\)")
 #: The runbook states the wait as prose, so the gate tolerates a wrap and the number's neighbours.
@@ -432,3 +434,16 @@ def test_manual_plan_extraction_list_gate_bites_a_planted_value():
     planted = re.sub(r"(supported_extractions`?\s*=\s*`\[[^\]]+)\]", r"\1, extra]", plan, count=1)
     assert planted != plan, "the planted roster never landed, so the bite is vacuous"
     assert any("!= live" in hit for hit in _extraction_list_offenders(planted))
+
+
+def test_every_design_doc_recursive_line_is_content_pinned() -> None:
+    """Every line-bearing recursive.py mention in the design doc has a content pin."""
+    from scripts.gen_ssrf_symbol_index import _CONTENT_PINS, _MENTION
+
+    body = read_file_text(REPO_ROOT / "docs/design/admission-library-v2.md")
+    cited = {
+        int(start) for path, start, _end in _MENTION.findall(body) if start and path.endswith("recursive.py")
+    }
+    pinned = {line for (relative, line) in _CONTENT_PINS if relative.endswith("recursive.py")}
+    assert cited, "the design doc named no recursive.py lines to gate"
+    assert cited <= pinned, f"unpinned design-doc recursive.py lines: {sorted(cited - pinned)}"

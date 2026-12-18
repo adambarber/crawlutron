@@ -219,9 +219,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/crawlutron-admit/src/crawlutron_admit/task_scope.py": (6, 4),
     "packages/crawlutron-admit/src/crawlutron_admit/values.py": (24, 17),
     "packages/sdk/src/crawlutron_sdk/client.py": (2, 2),
-    # #879: 18 -> 19 for CrawlutronGatewayTimeoutError, the class the SDK lacked for
-    # the service's 504 effect_timeout (service/effects.py) and reported as a 500.
-    "packages/sdk/src/crawlutron_sdk/errors.py": (19, 2),
+    # #879/#2421: 18 -> 20 for CrawlutronGatewayTimeoutError (504 effect_timeout)
+    # and CrawlutronInsufficientStorageError (507 retention refusal).
+    "packages/sdk/src/crawlutron_sdk/errors.py": (20, 2),
     "packages/sdk/src/crawlutron_sdk/models.py": (27, 0),
     "packages/core/src/crawlutron/admission/policy.py": (8, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
@@ -324,7 +324,7 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/service/watch_sweep.py": (4, 2),
     # #849: typed refusals + single-homed quota predicate; #1373 adds the stable
     # quota/validation messages and the one validation_error factory.
-    "packages/core/src/crawlutron/service/errors.py": (20, 17),
+    "packages/core/src/crawlutron/service/errors.py": (22, 19),
     # #1374: the one typed renderer shared by REST/MCP/CLI/SDK.
     "packages/core/src/crawlutron/service/error_rendering.py": (5, 2),
     # #1082: admit_webhook_target is the validate-then-admit chokepoint facade.
@@ -374,9 +374,9 @@ DECLARED_SURFACE_RATCHET = {
     # #668: the shared process-meter skeleton the two throttles compose (the
     # jscpd logic gate's extraction, replacing two hand-copied ledger triples).
     "packages/core/src/crawlutron/service/settings_access.py": (2, 1),
-    # #1791: undispatched_result is the one row for a job admission never dispatched;
-    # #734 shares spill_admission_stalled so neither path invents a verdict or a decision.
-    "packages/core/src/crawlutron/orchestration/admission_stall.py": (8, 6),
+    # #1791/#734/#2421: one admission verdict row, and spill_payload_cap derives the
+    # page spill cap from declared result bounds.
+    "packages/core/src/crawlutron/orchestration/admission_stall.py": (9, 7),
     "packages/core/src/crawlutron/orchestration/recursive.py": (7, 5),
     # The recursive crawl's data model split off at the 500-line ceiling; both
     # declared types are doors, and CrawlState carries the one entry-point method.
@@ -436,6 +436,10 @@ DECLARED_SURFACE_RATCHET = {
     # size are readable doors; the three names are the bound, the size, the admission.
     "packages/core/src/crawlutron/storage/url_admission_memo.py": (3, 2),
     "packages/core/src/crawlutron/storage/job_store_state.py": (2, 1),
+    # #2421: chunk helpers for the result store's bounded retention.
+    "packages/core/src/crawlutron/storage/result_chunks.py": (7, 5),
+    # #2421: request-pipeline spill delivery helpers.
+    "packages/core/src/crawlutron/orchestration/pipeline_spill.py": (4, 3),
     # #2414: last_reset_declined_closes is the snapshot door for reset-time declines.
     "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (6, 6),
     "packages/core/src/crawlutron/storage/migrations/runner.py": (5, 4),

@@ -5,18 +5,21 @@ from __future__ import annotations
 import asyncio
 import functools
 import pathlib
-import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.storage.coordination_cookies import SharedCookieStore
-from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStatus, JobStore, OrderedUrlSet
+from crawlutron.storage.job_store import CrawlJobState, JobStatus, JobStore, OrderedUrlSet
 from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.safe_db import allow_on_loop
 from crawlutron.storage.watch_store import WatchStore
+from tests._job_store_seeding import frontier as frontier
+from tests._job_store_seeding import loaded_job as loaded_job
+from tests._job_store_seeding import seed_frontier as seed_frontier
+from tests._job_store_seeding import stored_frontier as stored_frontier
 from tests._policy_factories import canonical, job_store
 
 
@@ -126,48 +129,6 @@ def make_job_store(tmpdir: str) -> JobStore:
     return job_store(db_path, of=InstrumentedJobStore)
 
 
-def loaded_job(store: JobStore, job_id: str) -> CrawlJobState:
-    """``store.load(job_id)``, asserted present.
-
-    Call sites read back a row they just created; asserting at the seam yields
-    a message naming the job, not an ``AttributeError`` on ``None``."""
-    job = store.load(job_id)
-    assert job is not None, f"job {job_id!r} has no row in the store after it was written"
-    return job
-
-
-def frontier(urls: list[str], depth: int = 0) -> list[FrontierEntry]:
-    """``urls`` as frontier entries at ``depth``.
-
-    A raw string survives only while the element-type sniff runs; reading
-    ``entry.url`` off one raises. Built through the real dataclass."""
-    return [FrontierEntry(url=canonical(url), depth=depth) for url in urls]
-
-
-def seed_frontier(job: CrawlJobState, entries: list[FrontierEntry]) -> None:
-    """Wholesale frontier replacement with the removal log kept honest (#547).
-
-    The store persists the queue delta-only: a replacement logs every old row
-    for deletion and re-lands the whole new list in order."""
-    job.frontier_removed.extend(entry.url for entry in job.frontier)
-    job.frontier_mark = 0
-    job.frontier = entries
-
-
-def stored_frontier(store: JobStore, job_id: str) -> list[str]:
-    """The persisted queue's urls in pos order, read off its own connection.
-
-    A read that must not go through the accumulators' caching: the assertion is
-    about the table, so it opens the file rather than trusting the live list."""
-    with closing(sqlite3.connect(store.db_path)) as conn:
-        return [
-            row[0]
-            for row in conn.execute(
-                'SELECT url FROM "crawl_job_frontier" WHERE job_id = ? ORDER BY pos', (job_id,)
-            )
-        ]
-
-
 @contextmanager
 def single_shot_job(job_id: str = "test-id", root: str = "http://example.com/"):
     """A throwaway store holding one fresh SINGLE_SHOT job; yield ``(store, job)``.
@@ -201,7 +162,6 @@ def make_crawled_job_store(tmpdir: str, pages: int) -> tuple[JobStore, CrawlJobS
 
     The :func:`make_job_store` companion for subjects with history; both need a
     non-empty accumulator, and building it twice is a clone, not a coincidence."""
-    from tests._policy_factories import canonical
 
     store = make_job_store(tmpdir)
     job = store.create("http://example.test/a", CrawlPolicy())
@@ -341,6 +301,18 @@ class LoopGuardResultStore(CrawlResultStore):
     def put(self, request_id, payload, *, owner=""):
         _refuse_on_loop("CrawlResultStore.put")
         return super().put(request_id, payload, owner=owner)
+
+    def put_staged(self, request_id, payload, *, owner, claim_token):
+        _refuse_on_loop("CrawlResultStore.put_staged")
+        return super().put_staged(request_id, payload, owner=owner, claim_token=claim_token)
+
+    def promote_staged(self, request_id, *, owner, claim_token):
+        _refuse_on_loop("CrawlResultStore.promote_staged")
+        return super().promote_staged(request_id, owner=owner, claim_token=claim_token)
+
+    def discard_staged(self, request_id, *, claim_token):
+        _refuse_on_loop("CrawlResultStore.discard_staged")
+        return super().discard_staged(request_id, claim_token=claim_token)
 
     def get(self, request_id):
         _refuse_on_loop("CrawlResultStore.get")

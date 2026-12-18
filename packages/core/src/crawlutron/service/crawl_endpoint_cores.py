@@ -18,7 +18,7 @@ from crawlutron.models.crawl_pending import CrawlPendingError
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.trace_response import TraceResponse
-from crawlutron.service.errors import RequestNotFound
+from crawlutron.service.errors import RequestNotFound, replay_retention_refusal
 from crawlutron.storage.job_store import TERMINAL_STATUSES, JobKind, JobStatus
 
 if TYPE_CHECKING:
@@ -81,6 +81,11 @@ async def stored_response_payload(
         # MCP read door answers the running state as a poll-again result.
         raise CrawlPendingError(request_id, view["status"])
     if view is not None and view["status"] != JobStatus.COMPLETED.value:
+        stored_error = view["error"] or ""
+        if view["status"] == JobStatus.FAILED.value and (
+            "result_store_refused" in stored_error or "result_too_large" in stored_error
+        ):
+            raise replay_retention_refusal(request_id, stored_error)
         # FAILED/CANCELLED is terminal but not a success: a leftover payload row
         # on either side must never answer a completed crawl's success body.
         return None

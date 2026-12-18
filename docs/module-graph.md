@@ -383,13 +383,24 @@ graph LR
     models_webhook_target --> host_policy
     models_webhook_target --> normalized_url
     models_webhook_target --> url_redaction
+    orchestration_admission_stall --> admission_render_options
+    orchestration_admission_stall --> extraction_classify
     orchestration_admission_stall --> models_crawl_diagnostics
+    orchestration_admission_stall --> models_crawl_policy
+    orchestration_admission_stall --> models_crawl_policy_vocabulary
     orchestration_admission_stall --> models_crawl_result
     orchestration_admission_stall --> models_crawl_task
+    orchestration_admission_stall --> models_page_metadata
+    orchestration_admission_stall --> models_serialization
     orchestration_admission_stall --> runtime_metrics
-    orchestration_admission_stall --> storage_result_store
+    orchestration_admission_stall --> safety_json_safe
+    orchestration_admission_stall --> storage_spill_store
+    orchestration_admission_stall --> transport_content_cache_key
     orchestration_admission_stall --> transport_results
+    orchestration_admission_stall --> vocabulary_limits
     orchestration_admission_stall --> vocabulary_taxonomy
+    orchestration_admission_stall --> host_policy
+    orchestration_admission_stall --> normalized_url
     orchestration_crawl_robots --> models_crawl_result
     orchestration_crawl_robots --> models_crawl_task
     orchestration_crawl_robots --> models_taxonomy
@@ -406,7 +417,7 @@ graph LR
     orchestration_engine --> orchestration_request_pipeline
     orchestration_engine --> orchestration_resource_governor
     orchestration_engine --> runtime_process_state
-    orchestration_engine --> storage_result_store
+    orchestration_engine --> storage_spill_store
     orchestration_engine --> transport_cache
     orchestration_engine --> transport_content_cache
     orchestration_engine --> transport_content_cache_key
@@ -419,6 +430,9 @@ graph LR
     orchestration_engine --> host_policy
     orchestration_engine --> normalized_url
     orchestration_engine --> url_redaction
+    orchestration_pipeline_spill --> models_crawl_result
+    orchestration_pipeline_spill --> models_policy_manifest
+    orchestration_pipeline_spill --> orchestration_admission_stall
     orchestration_recursive --> admission_admission_links
     orchestration_recursive --> admission_admission_scope
     orchestration_recursive --> focus
@@ -429,7 +443,7 @@ graph LR
     orchestration_recursive --> orchestration_recursive_state
     orchestration_recursive --> orchestration_resource_governor
     orchestration_recursive --> runtime_metrics
-    orchestration_recursive --> storage_result_store
+    orchestration_recursive --> storage_spill_store
     orchestration_recursive --> transport_results
     orchestration_recursive --> transport_scheduler
     orchestration_recursive --> vocabulary_limits
@@ -445,7 +459,7 @@ graph LR
     orchestration_recursive_state --> models_crawl_task
     orchestration_recursive_state --> models_policy_manifest
     orchestration_recursive_state --> orchestration_resource_governor
-    orchestration_recursive_state --> storage_result_store
+    orchestration_recursive_state --> storage_spill_store
     orchestration_recursive_state --> transport_scheduler
     orchestration_recursive_state --> sensing_pressure_gates
     orchestration_recursive_state --> host_policy
@@ -465,6 +479,7 @@ graph LR
     orchestration_request_pipeline --> models_taxonomy
     orchestration_request_pipeline --> orchestration_admission_stall
     orchestration_request_pipeline --> orchestration_crawl_robots
+    orchestration_request_pipeline --> orchestration_pipeline_spill
     orchestration_request_pipeline --> orchestration_recursive
     orchestration_request_pipeline --> orchestration_resource_governor
     orchestration_request_pipeline --> orchestration_sitemap_seed_filter
@@ -472,7 +487,7 @@ graph LR
     orchestration_request_pipeline --> runtime_pressure_sizing
     orchestration_request_pipeline --> runtime_resource_budget
     orchestration_request_pipeline --> storage_ids
-    orchestration_request_pipeline --> storage_result_store
+    orchestration_request_pipeline --> storage_spill_store
     orchestration_request_pipeline --> transport_cache
     orchestration_request_pipeline --> transport_content_cache
     orchestration_request_pipeline --> transport_fetch_helpers
@@ -614,7 +629,7 @@ graph LR
     service_async_crawl_runner --> service_response_shaping
     service_async_crawl_runner --> service_unified_shaping
     service_async_crawl_runner --> storage_job_store
-    service_async_crawl_runner --> storage_result_store
+    service_async_crawl_runner --> storage_spill_store
     service_async_crawl_runner --> vocabulary_taxonomy
     service_async_crawl_runner --> normalized_url
     service_async_crawl_runner --> url_redaction
@@ -641,7 +656,7 @@ graph LR
     service_crawl_executor --> models_taxonomy
     service_crawl_executor --> orchestration_engine
     service_crawl_executor --> service_errors
-    service_crawl_executor --> storage_result_store
+    service_crawl_executor --> storage_spill_store
     service_crawl_executor --> transport_browser_pool
     service_crawl_executor --> vocabulary_strategies
     service_crawl_executor --> vocabulary_taxonomy
@@ -657,6 +672,7 @@ graph LR
     service_error_rendering --> service_errors
     service_error_rendering --> url_redaction
     service_errors --> models_json_value
+    service_errors --> storage_spill_store
     service_job_batch --> admission_admission
     service_job_batch --> admission_admission_links
     service_job_batch --> admission_occupied
@@ -855,7 +871,7 @@ graph LR
     service_site_map --> normalized_url
     service_spill_sweep --> runtime_app_module_ref
     service_spill_sweep --> service_sweep_loop
-    service_spill_sweep --> storage_result_store
+    service_spill_sweep --> storage_spill_store
     service_store_bootstrap --> admission_policy
     service_store_bootstrap --> config_env
     service_store_bootstrap --> config_settings
@@ -913,7 +929,7 @@ graph LR
     service_watch_sweep --> service_crawl_executor
     service_watch_sweep --> service_errors
     service_watch_sweep --> service_webhooks
-    service_watch_sweep --> storage_result_store
+    service_watch_sweep --> storage_spill_store
     service_watch_sweep --> storage_watch_store
     service_watch_sweep --> transport_freshness
     service_watch_sweep --> vocabulary_strategies
@@ -1041,8 +1057,8 @@ graph LR
     storage_migrations_0001_crawl_spills_initial --> storage_migrations_manifest
     storage_migrations_0001_key_admin_events_initial --> storage_migrations_ddl
     storage_migrations_0001_key_admin_events_initial --> storage_migrations_manifest
-    storage_migrations_0001_results_initial --> storage_migrations_ddl
     storage_migrations_0001_results_initial --> storage_migrations_manifest
+    storage_migrations_0001_results_initial --> yoyo
     storage_migrations_0001_watches_initial --> storage_migrations_ddl
     storage_migrations_0001_watches_initial --> storage_migrations_manifest
     storage_migrations_0002_caller_keys_add_previous --> storage_migrations_ddl
@@ -1060,8 +1076,12 @@ graph LR
     storage_migrations_0003_crawl_jobs_split_accumulators --> storage_migrations_manifest
     storage_migrations_0003_crawl_jobs_split_accumulators --> storage_migrations_runner
     storage_migrations_0003_crawl_jobs_split_accumulators --> storage_sqlite_store
+    storage_migrations_0003_results_add_chunks --> storage_migrations_ddl
+    storage_migrations_0003_results_add_chunks --> storage_migrations_manifest
     storage_migrations_0003_watches_add_claimed_at --> storage_migrations_ddl
     storage_migrations_0004_crawl_jobs_add_owner --> storage_migrations_ddl
+    storage_migrations_0004_results_retention_totals --> storage_migrations_manifest
+    storage_migrations_0004_results_retention_totals --> yoyo
     storage_migrations_0004_watches_null_ownerless_webhooks --> storage_migrations_runner
     storage_migrations_0005_crawl_jobs_add_deleted_at --> storage_migrations_ddl
     storage_migrations_0005_watches_add_webhook_refusals --> storage_migrations_ddl
@@ -1091,18 +1111,24 @@ graph LR
     storage_quota_terms --> storage_job_store_collections
     storage_quota_terms --> storage_safe_db
     storage_read_door_registry --> runtime_process_state
-    storage_result_store --> models_crawl_result
+    storage_result_chunks --> storage_safe_db
     storage_result_store --> models_json_value
-    storage_result_store --> models_serialization
     storage_result_store --> safety_json_safe
     storage_result_store --> storage_coordination_store
+    storage_result_store --> storage_result_chunks
     storage_result_store --> storage_safe_db
-    storage_result_store --> transport_freshness
-    storage_result_store --> host_policy
+    storage_result_store --> storage_spill_store
     storage_result_store --> url_redaction
     storage_safe_db --> runtime_process_state
     storage_safe_db --> storage__conn_state
     storage_safe_db --> storage_read_door_registry
+    storage_spill_store --> models_crawl_result
+    storage_spill_store --> models_serialization
+    storage_spill_store --> safety_json_safe
+    storage_spill_store --> storage_coordination_store
+    storage_spill_store --> storage_safe_db
+    storage_spill_store --> transport_freshness
+    storage_spill_store --> host_policy
     storage_sqlite_store --> runtime_process_state
     storage_sync_slots --> models_quota_count
     storage_sync_slots --> storage_ids
@@ -1248,6 +1274,7 @@ graph LR
     transport_classification --> models_browser_pool_exhausted
     transport_classification --> models_taxonomy
     transport_classification --> storage_safe_db
+    transport_classification --> storage_spill_store
     transport_classification --> transport_browser_egress
     transport_classification --> transport_decompression
     transport_classification --> transport_pinned_dns
@@ -1873,6 +1900,7 @@ graph LR
     api_crawl_endpoint --> storage_job_store_admission
     api_crawl_endpoint --> storage_result_store
     api_crawl_endpoint --> storage_safe_db
+    api_crawl_endpoint --> storage_spill_store
     api_crawl_endpoint --> vocabulary_limits
     api_crawl_endpoint --> api_exceptions
     api_crawl_endpoint --> fastapi
@@ -1900,6 +1928,7 @@ graph LR
     api_dependencies --> storage_caller_key_store
     api_dependencies --> storage_job_store
     api_dependencies --> storage_result_store
+    api_dependencies --> storage_spill_store
     api_dependencies --> storage_watch_store
     api_dependencies --> api_caller_auth
     api_dependencies --> fastapi
@@ -2139,7 +2168,7 @@ graph LR
     sweep_lifecycle --> service_spill_sweep
     sweep_lifecycle --> service_watch_sweep
     sweep_lifecycle --> service_webhooks
-    sweep_lifecycle --> storage_result_store
+    sweep_lifecycle --> storage_spill_store
     sweep_lifecycle --> task_scope
     sweep_lifecycle --> host_policy
     _client_support --> numeric

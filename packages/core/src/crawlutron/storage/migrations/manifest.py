@@ -145,6 +145,26 @@ WATCHES_SEAL_SCHEMA = TableSchema(
     columns=(ColumnSchema("sealed_at", "REAL", False, None),),
 )
 
+RESULT_CHUNKS_SCHEMA = TableSchema(
+    name="result_chunks",
+    columns=(
+        ColumnSchema("request_id", "TEXT", False, None, 1),
+        ColumnSchema("chunk_index", "INTEGER", False, None, 2),
+        ColumnSchema("payload", "TEXT", True, None),
+    ),
+)
+
+# One shared ledger row: retained byte and entry totals every connection updates
+# inside its own chunk write transaction, so accounting never reloads the table.
+RESULT_TOTALS_SCHEMA = TableSchema(
+    name="result_totals",
+    columns=(
+        ColumnSchema("id", "INTEGER", False, None, 1),
+        ColumnSchema("total_bytes", "INTEGER", True, "0"),
+        ColumnSchema("entry_count", "INTEGER", True, "0"),
+    ),
+)
+
 # Tables in a store schema's lifecycle that are not its single primary table:
 # created, drift-checked and rolled back together, so none can be half-migrated.
 COMPANION_SCHEMAS: dict[StoreSchema, tuple[TableSchema, ...]] = {
@@ -154,6 +174,7 @@ COMPANION_SCHEMAS: dict[StoreSchema, tuple[TableSchema, ...]] = {
         CRAWL_JOB_FRONTIER_SCHEMA,
     ),
     StoreSchema.CRAWL_SPILLS: (CRAWL_SPILL_LEASES_SCHEMA,),
+    StoreSchema.RESULTS: (RESULT_CHUNKS_SCHEMA, RESULT_TOTALS_SCHEMA),
     StoreSchema.COORDINATION_COOKIES: (COORDINATION_COOKIES_SEAL_SCHEMA,),
     StoreSchema.WATCHES: (WATCHES_SEAL_SCHEMA,),
 }
@@ -166,6 +187,7 @@ RESULTS_SCHEMA = TableSchema(
         ColumnSchema("payload", "TEXT", True, None),
         ColumnSchema("owner", "TEXT", True, "''"),
     ),
+    indexes=(IndexSchema("results_stored_at", ("stored_at",)),),
 )
 
 COORDINATION_COUNTERS_SCHEMA = TableSchema(
@@ -348,7 +370,12 @@ MIGRATION_SEQUENCES = {
         "0010_crawl_jobs_add_frontier_priority",
         "0011_crawl_jobs_add_policy_manifest",
     ),
-    StoreSchema.RESULTS: ("0001_results_initial", "0002_results_add_owner"),
+    StoreSchema.RESULTS: (
+        "0001_results_initial",
+        "0002_results_add_owner",
+        "0003_results_add_chunks",
+        "0004_results_retention_totals",
+    ),
     StoreSchema.COORDINATION_COUNTERS: ("0001_coordination_counters_initial",),
     StoreSchema.COORDINATION_COOKIES: (
         "0001_coordination_cookies_initial",

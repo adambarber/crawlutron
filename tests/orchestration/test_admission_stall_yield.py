@@ -9,13 +9,11 @@ import asyncio
 from collections import deque
 from dataclasses import replace
 
-import pytest
-
 from crawlutron.orchestration.admission_stall import (
     AdmissionStallGuard,
     BatchStages,
     crawl_batches,
-    fail_remaining_frontier,
+    report_remaining_frontier,
 )
 from crawlutron.orchestration.recursive import (
     admit_recursive_batch,
@@ -206,27 +204,24 @@ async def test_zero_take_pass_without_frontier_shrink_still_stalls(monkeypatch):
 
 
 class _FailingSpill(Spill):
-    """A spill whose write raises: the frontier entry must survive it."""
+    """A spill whose write raises: the failure must become a named delivery failure."""
 
-    async def aput(self, request_id, index, result):
+    async def aput(self, request_id, index, result, *, max_payload_bytes=None):
+        del request_id, index, result, max_payload_bytes
         raise ConnectionError("spill write failed")
 
 
-async def test_a_failed_stall_verdict_keeps_its_frontier_entry():
-    """The entry leaves the frontier only after its verdict lands.
-
-    A write that raises (or is cancelled mid-write) must not lose the job the
-    verdict was reporting: pop-after-await, never pop-before.
-    """
+async def test_a_failed_stall_verdict_records_delivery_failure_without_raising():
+    """The stall-verdict path records a failed spill write and drains the frontier."""
     job = make_crawl_task(0, "stalled")
     frontier = deque([(0, job)])
     run, _state, _ = minimum_admission_run([job], http_quota=1, browser_quota=0)
     run = replace(run, spill=_FailingSpill())
 
-    with pytest.raises(ConnectionError):
-        await fail_remaining_frontier(run, frontier)
+    await report_remaining_frontier(run, frontier)
 
-    assert list(frontier) == [(0, job)], "a failed verdict pop lost the job"
+    assert run.delivery_failures == [0]
+    assert list(frontier) == []
 
 
 async def test_saturated_admission_makes_floor_progress_and_terminates() -> None:

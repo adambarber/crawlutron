@@ -26,6 +26,8 @@ from crawlutron.storage.migrations.manifest import (
     CRAWL_SPILL_LEASES_SCHEMA,
     CRAWL_SPILLS_SCHEMA,
     KEY_ADMIN_EVENTS_SCHEMA,
+    RESULT_CHUNKS_SCHEMA,
+    RESULT_TOTALS_SCHEMA,
     RESULTS_SCHEMA,
     WATCHES_SCHEMA,
     WATCHES_SEAL_SCHEMA,
@@ -47,6 +49,24 @@ Step = str | Callable[[sqlite3.Connection], None]
 _EXPECTED_SQL: dict[str, list[tuple[str, str]]] = {
     "0001_crawl_jobs_initial": [(create_table_sql(CRAWL_JOBS_SCHEMA), 'DROP TABLE "crawl_jobs"')],
     "0001_results_initial": [(create_table_sql(RESULTS_SCHEMA), 'DROP TABLE "results"')],
+    "0003_results_add_chunks": [(create_table_sql(RESULT_CHUNKS_SCHEMA), 'DROP TABLE "result_chunks"')],
+    "0004_results_retention_totals": [
+        (create_table_sql(RESULT_TOTALS_SCHEMA), 'DROP TABLE "result_totals"'),
+        (
+            'INSERT INTO "result_totals" ("id", "total_bytes", "entry_count") '
+            "SELECT 1, COALESCE(SUM(CASE WHEN LENGTH(r.payload) > 0 THEN LENGTH(r.payload) "
+            "ELSE COALESCE((SELECT SUM(LENGTH(c.payload)) FROM result_chunks c "
+            "WHERE c.request_id = r.request_id), 0) END), 0), COUNT(*) FROM results r",
+            'DELETE FROM "result_totals"',
+        ),
+        (
+            create_index_sql(
+                RESULTS_SCHEMA,
+                next(index for index in RESULTS_SCHEMA.indexes if index.name == "results_stored_at"),
+            ),
+            'DROP INDEX "results_stored_at"',
+        ),
+    ],
     "0001_watches_initial": [
         (create_table_sql(WATCHES_SCHEMA), 'DROP TABLE "watches"'),
         *(

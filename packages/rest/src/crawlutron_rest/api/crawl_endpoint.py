@@ -38,8 +38,9 @@ from crawlutron.service.webhooks import admit_webhook_target
 from crawlutron.storage.ids import new_request_id
 from crawlutron.storage.job_store import FrontierEntry, JobStore
 from crawlutron.storage.job_store_admission import RowAdmission
-from crawlutron.storage.result_store import CrawlResultStore, CrawlSpillStore
+from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.safe_db import RowWriteRefused
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.vocabulary.limits import (
     MAX_HTTP_TIMEOUT_SECONDS,
     SYNC_CRAWL_EFFECT_FLOOR_SECONDS,
@@ -316,6 +317,13 @@ async def _run_sync_crawl(
     )
     output_format = payload.output_format
     if output_format and output_format.lower() != "json":
+        if response_model.delivery_failures:
+            raise DomainError(
+                507,
+                "result_store_refused",
+                "Non-JSON output cannot represent a partial crawl delivery",
+                {"delivery_failures": list(response_model.delivery_failures)},
+            )
         body, media_type = serialize_results([u.model_dump() for u in response_model.results], output_format)
         return Response(content=body, media_type=media_type)
     return response_model

@@ -106,9 +106,13 @@ async def _execution_urls(payload, hang: asyncio.Event | None):
     return [canonical(url) for url in urls]
 
 
-def _execution_payload(results: list[EngineCrawlResult], submitted_count: int) -> ProducerEnvelope:
+def _execution_payload(
+    results: list[EngineCrawlResult], submitted_count: int, *, request_id: str | None = None
+) -> ProducerEnvelope:
+    from crawlutron.storage.ids import new_request_id
+
     return {
-        "request_id": "test",
+        "request_id": request_id or new_request_id(),
         "results": results,
         "submitted_count": submitted_count,
         "policy_schema_version": "test",
@@ -137,7 +141,9 @@ class ScriptedExecute:
         *,
         results: list[EngineCrawlResult] | None = None,
         hang: asyncio.Event | None = None,
+        request_id: str | None = None,
     ):
+        self._request_id = request_id
         if (scripts is None) == (results is None):
             raise AssertionError("ScriptedExecute takes exactly one of scripts= or results=")
         # Keys are URL identities: caller-spelled text is admitted here (so a key like "http://example.test"
@@ -170,7 +176,7 @@ class ScriptedExecute:
         self.finished_batches += 1
         for url in urls:
             self.attempts[url.raw] = self.attempts.get(url.raw, 0) + 1
-        return _execution_payload([self._entry(url) for url in urls], len(urls))
+        return _execution_payload([self._entry(url) for url in urls], len(urls), request_id=self._request_id)
 
 
 def _make_app(job_store):

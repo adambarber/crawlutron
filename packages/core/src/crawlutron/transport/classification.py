@@ -18,6 +18,7 @@ from crawlutron.models.browser_launch_failed import BrowserLaunchFailed
 from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 from crawlutron.models.taxonomy import Classification, CrawlStrategyName
 from crawlutron.storage.safe_db import ReadRejected, WriteRejected
+from crawlutron.storage.spill_store import PayloadTooLargeError
 from crawlutron.transport.browser_egress import DirectEgressRefused
 from crawlutron.transport.decompression import DecompressionError, DecompressionTooLargeError
 from crawlutron.transport.pinned_dns import ResolverBudgetExceeded
@@ -47,6 +48,7 @@ CLASSIFICATION_BY_EXCEPTION: tuple[tuple[tuple[type[BaseException], ...], Classi
     # Storage read/write refusals are programming or capacity errors, never page
     # failures: they keep a named verdict instead of the network_error fallback.
     ((ReadRejected,), Classification.connection_error),
+    ((PayloadTooLargeError,), Classification.payload_too_large),
     ((WriteRejected,), Classification.connection_error),
     ((DecompressionTooLargeError,), Classification.payload_too_large),
     # The declared encoding did not decode; its ValueError base is a zlib

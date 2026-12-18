@@ -221,7 +221,15 @@ class Spill:
     def __init__(self):
         self.writes: dict[int, EngineCrawlResult] = {}
 
-    async def aput(self, _request_id: str, index: int, result: EngineCrawlResult) -> None:
+    async def aput(
+        self,
+        _request_id: str,
+        index: int,
+        result: EngineCrawlResult,
+        *,
+        max_payload_bytes: int | None = None,
+    ) -> None:
+        del max_payload_bytes
         self.writes[index] = result
 
     async def aload_ordered(self, _request_id: str, *, policy: HostPolicy) -> list[EngineCrawlResult]:

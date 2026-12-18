@@ -113,6 +113,13 @@ class CrawlutronGatewayTimeoutError(CrawlutronServerError):
     code = "effect_timeout"
 
 
+class CrawlutronInsufficientStorageError(CrawlutronServerError):
+    """507: the result store refused to retain a completed crawl response."""
+
+    status_code = 507
+    code = "result_store_refused"
+
+
 class CrawlutronTransportError(CrawlutronError):
     """Network/transport failure; no service HTTP status applies."""
 
@@ -138,6 +145,7 @@ _SERVER_ERRORS: dict[int, type[CrawlutronServerError]] = {
     502: CrawlutronBadGatewayError,
     503: CrawlutronServiceUnavailableError,
     504: CrawlutronGatewayTimeoutError,
+    507: CrawlutronInsufficientStorageError,
 }
 
 
@@ -165,6 +173,7 @@ __all__ = [
     "CrawlutronError",
     "CrawlutronForbiddenError",
     "CrawlutronGatewayTimeoutError",
+    "CrawlutronInsufficientStorageError",
     "CrawlutronInternalServerError",
     "CrawlutronNotFoundError",
     "CrawlutronRequestTooLargeError",

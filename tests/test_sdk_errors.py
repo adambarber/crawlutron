@@ -48,6 +48,7 @@ def test_subclass_status_codes():
     assert crawlutron_sdk.CrawlutronUnprocessableEntityError.status_code == 422
     assert crawlutron_sdk.CrawlutronAcceptedError.status_code == 202
     assert crawlutron_sdk.CrawlutronBadGatewayError.status_code == 502
+    assert crawlutron_sdk.CrawlutronInsufficientStorageError.status_code == 507
     assert crawlutron_sdk.CrawlutronServiceUnavailableError.status_code == 503
     assert crawlutron_sdk.CrawlutronInternalServerError.status_code == 500
     assert crawlutron_sdk.CrawlutronTransportError.status_code is None
@@ -190,3 +191,14 @@ def test_retry_wait_requires_finite_and_clamps_to_bounds(header, expected, monke
         with pytest.raises(CrawlutronTooManyRequestsError):
             client.capabilities()
     assert captured == [expected] * 3
+
+
+def test_insufficient_storage_is_its_own_507_class_not_an_internal_error():
+    """A 507 retention refusal is a typed storage error, not a 500 alias."""
+    error = error_from_response(507, {"code": "result_too_large", "message": "x"})
+    assert type(error) is crawlutron_sdk.CrawlutronInsufficientStorageError
+    assert isinstance(error, crawlutron_sdk.CrawlutronServerError)
+    assert not isinstance(error, crawlutron_sdk.CrawlutronInternalServerError)
+    assert error.status_code == 507
+    assert error.code == "result_too_large"
+    assert crawlutron_sdk.CrawlutronInsufficientStorageError.code == "result_store_refused"

@@ -19,7 +19,7 @@ from crawlutron.models.policy_manifest import (
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.trace_response import TraceResponse
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
-from crawlutron.orchestration.admission_stall import fail_remaining_frontier
+from crawlutron.orchestration.admission_stall import report_remaining_frontier
 from crawlutron.service.crawl_endpoint_cores import read_crawl_trace_record
 from crawlutron.service.response_shaping import (
     EnvelopeOptions,
@@ -220,7 +220,7 @@ async def test_a_recursive_stall_records_admission_stalled_decisions():
     job = make_crawl_task(0, "stalled")
     run, _state, _admission = minimum_admission_run([job], http_quota=1, browser_quota=0)
     run = replace(run, spill=Spill())
-    await fail_remaining_frontier(run, deque([(0, job)]))
+    await report_remaining_frontier(run, deque([(0, job)]))
     expected = _denied("http://stalled/page0", PolicyRule.ADMISSION_STALLED, "admission_stalled")
     assert run.decisions.manifest().decisions == [expected]
 
@@ -243,6 +243,28 @@ async def test_a_degraded_robots_check_records_admission_stalled_not_a_denial(mo
     )
     expected = _denied("http://stalled/page0", PolicyRule.ADMISSION_STALLED, "admission_stalled")
     assert log.manifest().decisions == [expected]
+
+
+async def test_degraded_robots_requeues_before_eventually_spilling(monkeypatch):
+    """Cover the transient-requeue arm before the retry cap spills admission_stalled."""
+    monkeypatch.setattr("crawlutron.orchestration.recursive.gather_robots_decisions", _degraded_robots)
+
+    async def worker(job):
+        return engine_result(job.normalized_url, "rendered")
+
+    log = PolicyDecisionLog()
+    result = await drive_recursive_crawl(
+        [make_crawl_task(0, "degraded-requeue")],
+        worker,
+        allows=_allow,
+        respect_robots=True,
+        max_depth=2,
+        max_pages=4,
+        decisions=log,
+    )
+    assert sorted(result.spill.writes) == [0]
+    assert result.spill.writes[0].classification == "admission_stalled"
+    assert [decision.classification for decision in log.manifest().decisions] == ["admission_stalled"]
 
 
 async def test_a_degraded_seed_robots_check_records_admission_stalled(monkeypatch):

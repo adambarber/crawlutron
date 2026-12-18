@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
 

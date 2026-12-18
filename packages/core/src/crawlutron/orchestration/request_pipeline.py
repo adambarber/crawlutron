@@ -21,8 +21,16 @@ from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.crawl_worker import CrawlWorker
 from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.models.taxonomy import Classification
-from crawlutron.orchestration.admission_stall import spill_result, undispatched_result
+from crawlutron.orchestration.admission_stall import (
+    spill_payload_cap,
+    undispatched_result,
+)
 from crawlutron.orchestration.crawl_robots import load_crawl_robots, robots_disallowed_result
+from crawlutron.orchestration.pipeline_spill import (
+    record_delivery_failure,
+    report_undispatched,
+    spill_one,
+)
 from crawlutron.orchestration.recursive import run_recursive_crawl
 from crawlutron.orchestration.resource_governor import ResourceGovernor
 from crawlutron.orchestration.sitemap_seed_filter import fresh_sitemap_seeds
@@ -34,7 +42,7 @@ from crawlutron.runtime.pressure_sizing import (
 )
 from crawlutron.runtime.resource_budget import doc_worker_count
 from crawlutron.storage.ids import new_request_id
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.transport import robots as robots_policy
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.content_cache import ContentCache
@@ -43,7 +51,7 @@ from crawlutron.transport.results import engine_result_from_exception
 from crawlutron.transport.robots import FetchAndDecode
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
-from crawlutron_admit import AdmissionRefused, IdleReason
+from crawlutron_admit import AdmissionRefused
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from crawlutron_admit.sensing.pressure_memory import read_memory_stats
 from safe_url.host_policy import HostPolicy
@@ -97,6 +105,7 @@ class PipelineState:
     discovery: DiscoveryFlags = DiscoveryFlags(False, False, False)
     request_id: str = ""
     spill: CrawlSpillStore | None = None
+    spill_max_payload_bytes: int | None = None
     delivery_failures: list[int] = field(default_factory=list)
     decisions: PolicyDecisionLog = field(default_factory=PolicyDecisionLog)
 
@@ -263,18 +272,6 @@ async def _worker(state: PipelineState, job: CrawlTask) -> EngineCrawlResult:
     return result
 
 
-async def _spill_one(state: PipelineState, index: int, result: EngineCrawlResult) -> None:
-    """One page result to the crawl's spill rows through the shared door."""
-    await spill_result(
-        state.spill,
-        state.request_id,
-        index,
-        result,
-        include_html=state.include_html,
-        include_text=state.include_text,
-    )
-
-
 def _build_admission(state: PipelineState) -> ResourceGovernor:
     """The injected shared governor -- one process pool, never a per-crawl copy."""
     return state.dependencies.resource_governor
@@ -299,15 +296,6 @@ def _bucket_tasks_by_tier(
     return http_jobs, browser_jobs
 
 
-async def _report_undispatched(
-    state: PipelineState, remaining: list[CrawlTask], reason: IdleReason | None
-) -> None:
-    """Report every page a batch never dispatched, naming what stopped it."""
-    for job in remaining:
-        state.decisions.admission_stalled(job.normalized_url.raw)
-        await _spill_one(state, job.index, undispatched_result(job, reason=reason))
-
-
 async def _dispatch_paced(
     state: PipelineState,
     scheduler: DomainScheduler,
@@ -318,14 +306,13 @@ async def _dispatch_paced(
     """
     admission = _build_admission(state)
     remaining = list(jobs)
-    delivery_failures: list[int] = []
 
     async def _spill_tracked(index: int, result: EngineCrawlResult) -> None:
         """Spill one result, recording the index if the sink write fails."""
         try:
-            await _spill_one(state, index, result)
+            await spill_one(state, index, result)
         except Exception:
-            delivery_failures.append(index)
+            record_delivery_failure(state, index)
             raise
 
     while remaining:
@@ -342,7 +329,7 @@ async def _dispatch_paced(
                     # The floor law promises a granted want is never empty; a gate
                     # breaking it stops the batch, and the rest is reported below.
                     _logger.error("sync_batch_lane_less_grant", extra={"undispatched": len(remaining)})
-                    await _report_undispatched(state, remaining, None)
+                    await report_undispatched(state, remaining, None)
                     break
                 remaining = http_jobs[len(take_http) :] + browser_jobs[len(take_browser) :]
                 await scheduler.run(
@@ -363,9 +350,8 @@ async def _dispatch_paced(
                 "sync_batch_admission_refused",
                 extra={"reason": exc.reason.value, "undispatched": len(remaining)},
             )
-            await _report_undispatched(state, remaining, exc.reason)
+            await report_undispatched(state, remaining, exc.reason)
             break
-    state.delivery_failures = delivery_failures
 
 
 async def _run_nonrecursive(state: PipelineState) -> None:
@@ -386,10 +372,10 @@ async def _run_nonrecursive(state: PipelineState) -> None:
             # A deadline artifact, never a robots denial: report it retryable and
             # do not re-fetch robots for a verdict nobody observed.
             state.decisions.admission_stalled(job.normalized_url.raw)
-            await _spill_one(state, job.index, undispatched_result(job))
+            await spill_one(state, job.index, undispatched_result(job), record_failure=True)
             continue
         if state.respect_robots and not allowed:
-            await _spill_one(state, job.index, await robots_disallowed_result(state, job))
+            await spill_one(state, job.index, await robots_disallowed_result(state, job), record_failure=True)
             continue
         if state.respect_robots and crawl_delay and crawl_delay > 0:
             scheduler.set_domain_min_delay(job.domain, crawl_delay)
@@ -401,7 +387,7 @@ async def _run_nonrecursive(state: PipelineState) -> None:
 async def _run_recursive(state: PipelineState) -> None:
     scheduler = cast("DomainScheduler", state.scheduler)
     admission = _build_admission(state)
-    await run_recursive_crawl(
+    failures = await run_recursive_crawl(
         jobs=state.jobs,
         scheduler=scheduler,
         worker=lambda job: _worker(state, job),
@@ -426,7 +412,10 @@ async def _run_recursive(state: PipelineState) -> None:
         host_policy=state.host_policy,
         robots_timeout_seconds=state.policy.limits.timeout_seconds,
         decisions=state.decisions,
+        max_payload_bytes=state.spill_max_payload_bytes,
     )
+    for index in failures:
+        record_delivery_failure(state, index)
 
 
 async def _response(state: PipelineState) -> ProducerEnvelope:
@@ -440,7 +429,7 @@ async def _response(state: PipelineState) -> ProducerEnvelope:
         "results": await state.spill.aload_ordered(state.request_id, policy=state.host_policy),
     }
     if state.delivery_failures:
-        response["delivery_failures"] = state.delivery_failures
+        response["delivery_failures"] = sorted(set(state.delivery_failures))
     if state.webhook_url is not None:
         # The wire form is the redacted one: the raw URL is a delivery secret.
         response["webhook_url"] = state.webhook_url.redacted()
@@ -462,6 +451,9 @@ async def _run(state: PipelineState) -> ProducerEnvelope:
     state.want_document_bodies = state.policy.extraction is CrawlExtractionMethod.DOCUMENT
     state.request_id = new_request_id()
     state.spill = state.spill_store
+    state.spill_max_payload_bytes = spill_payload_cap(
+        state.policy, global_concurrency=state.settings.global_concurrency
+    )
     if state.max_depth > 0:
         await _run_recursive(state)
     else:

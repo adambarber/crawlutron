@@ -16,7 +16,13 @@ from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.runtime.metrics import get_metrics
 from crawlutron.runtime.readiness_state import READINESS_STATE as readiness_state
-from crawlutron.service.errors import CapacityExceeded, DomainError, ValidationRefusal, validation_refusal
+from crawlutron.service.errors import (
+    CapacityExceeded,
+    DomainError,
+    ValidationRefusal,
+    result_store_refusal,
+    validation_refusal,
+)
 from crawlutron.service.response_shaping import aunified_response_from_result
 from crawlutron.storage.job_store import JobStatusView
 from crawlutron.storage.result_store import CrawlResultStore
@@ -62,8 +68,10 @@ async def crawl_tail(
     result_store: CrawlResultStore | None = None,
     owner: str = "",
 ) -> UnifiedCrawlResponse:
-    """The shared crawl tail: completion metric, unified response, fail-open
-    store put. Both doors call it; a third door cannot half-tail."""
+    """The shared crawl tail: completion metric, unified response, and a typed
+    refusal when the replay store rejects the completed response. Both doors call
+    it; a third door cannot half-tail.
+    """
     await record_crawl_completion(
         result,
         started,
@@ -82,6 +90,7 @@ async def crawl_tail(
                 "crawl_result_store_failed",
                 extra={"request_id": result["request_id"], "error_type": type(exc).__name__},
             )
+            raise result_store_refusal(exc, request_id=result["request_id"]) from exc
     return response_model
 
 

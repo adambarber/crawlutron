@@ -9,7 +9,7 @@ import asyncio
 import logging
 
 from crawlutron.service.sweep_loop import sweep_forever
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 
 logger = logging.getLogger(__name__)
 

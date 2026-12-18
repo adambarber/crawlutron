@@ -106,6 +106,7 @@ class CrawlResponse(BaseModel):
             "additive on legacy records."
         ),
     ] = None
+    delivery_failures: list[int] = Field(default_factory=list)
 
 
 class CrawlAccepted(BaseModel):

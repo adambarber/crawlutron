@@ -27,6 +27,8 @@ __all__ = [
     "WatchLimitExceeded",
     "WatchNotFound",
     "is_quota_refusal",
+    "replay_retention_refusal",
+    "result_store_refusal",
     "validation_refusal",
 ]
 
@@ -154,3 +156,32 @@ def is_quota_refusal(exc: object) -> bool:
     is at their own page/concurrency budget, so the guarded work never ran.
     """
     return isinstance(exc, QuotaRefusal)
+
+
+def result_store_refusal(error: BaseException, *, request_id: str = "") -> DomainError:
+    """Typed 507 refusal for a completed response the result store could not retain."""
+    from crawlutron.storage.spill_store import PayloadTooLargeError
+
+    if isinstance(error, PayloadTooLargeError):
+        code = "result_too_large"
+        message = "Crawl response exceeds the result-store retention budget"
+    else:
+        code = "result_store_refused"
+        message = "Crawl response could not be retained for replay"
+    return DomainError(
+        507,
+        code,
+        message,
+        {"request_id": request_id, "error_type": type(error).__name__},
+    )
+
+
+def replay_retention_refusal(request_id: str, stored_error: str) -> DomainError:
+    """Typed 507 refusal when replaying a terminal job whose response was not retained."""
+    code = "result_too_large" if "result_too_large" in stored_error else "result_store_refused"
+    return DomainError(
+        507,
+        code,
+        f"Crawl result for {request_id} was not retained by the result store",
+        {"request_id": request_id, "reason": code},
+    )

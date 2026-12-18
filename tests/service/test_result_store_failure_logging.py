@@ -16,6 +16,7 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.service.async_crawl_runner import run_async_crawl
+from crawlutron.service.errors import DomainError
 from crawlutron.service.main_helpers import crawl_tail
 from crawlutron.storage.result_store import CrawlResultStore
 from tests._result_builders import engine_result
@@ -54,23 +55,25 @@ def _assert_type_only(record: logging.LogRecord) -> None:
     assert OWNER_BETA not in fields
 
 
-async def test_crawl_tail_logs_the_store_failure_type(caplog: pytest.LogCaptureFixture) -> None:
-    """The synchronous tail's fail-open warning distinguishes the collision."""
+async def test_crawl_tail_logs_the_store_failure_type_and_refuses(caplog: pytest.LogCaptureFixture) -> None:
+    """The synchronous tail's refusal names the collision type and raises a typed 507."""
     store = await _colliding_store("crawl_tail")
     try:
         with caplog.at_level(logging.WARNING, logger="crawlutron.service.main_helpers"):
-            response = await crawl_tail(
-                _envelope("crawl_tail"),
-                0.0,
-                event="crawl_request_completed",
-                logger=logging.getLogger("crawlutron.service.main_helpers"),
-                owner=OWNER_ALPHA,
-                result_store=store,
-            )
+            with pytest.raises(DomainError) as raised:
+                await crawl_tail(
+                    _envelope("crawl_tail"),
+                    0.0,
+                    event="crawl_request_completed",
+                    logger=logging.getLogger("crawlutron.service.main_helpers"),
+                    owner=OWNER_ALPHA,
+                    result_store=store,
+                )
     finally:
         store.close()
 
-    assert response.request_id == "crawl_tail"
+    assert raised.value.status == 507
+    assert raised.value.code == "result_store_refused"
     records = _failure_records(caplog)
     assert records
     _assert_type_only(records[0])

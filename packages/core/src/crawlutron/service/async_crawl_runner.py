@@ -42,7 +42,7 @@ from crawlutron.storage.job_store import (
     CrawlJobState,
     JobStatus,
 )
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.vocabulary.taxonomy import is_failure_status
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_urls_in_text
@@ -310,6 +310,7 @@ async def _crawl_and_build_response(
             policy_schema_version=result.get("policy_schema_version", ""),
             chunking=payload.policy.chunking,
             policy_manifest=result.get("policy_manifest"),
+            delivery_failures=[item for item in result.get("delivery_failures", []) if isinstance(item, int)],
         ),
         delta_context=delta_context,
     )

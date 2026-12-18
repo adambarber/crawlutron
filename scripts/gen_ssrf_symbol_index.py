@@ -41,9 +41,10 @@ _INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 #: Expected line content for safety-critical recursive.py citations. A shift in
 #: the cited line (e.g. an added import) reds the gate instead of silently passing.
 _CONTENT_PINS: dict[tuple[str, int], str] = {
-    ("packages/core/src/crawlutron/orchestration/recursive.py", 156): "async def admit_recursive_batch(",
-    ("packages/core/src/crawlutron/orchestration/recursive.py", 171): "async def _resource_admitted_batch(",
-    ("packages/core/src/crawlutron/orchestration/recursive.py", 293): "state.page_count += 1",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 173): "async def admit_recursive_batch(",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 188): "async def _resource_admitted_batch(",
+    ("packages/core/src/crawlutron/orchestration/recursive.py", 303): "state.page_count += 1",
+    ("packages/core/src/crawlutron/orchestration/recursive_state.py", 64): "class CrawlState:",
 }
 
 
@@ -253,8 +254,6 @@ def _content_pin_defects(body: str) -> list[str]:
         if len(matches) != 1:
             continue
         relative = matches[0]
-        if not relative.endswith("orchestration/recursive.py"):
-            continue
         line = int(start)
         pin = _CONTENT_PINS.get((relative, line))
         if pin is None:

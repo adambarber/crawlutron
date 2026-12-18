@@ -19,7 +19,8 @@ from crawlutron.service.errors import DomainError
 from crawlutron.service.settings_access import get_settings as get_app_settings
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron.storage.job_store import JobStore
-from crawlutron.storage.result_store import CrawlResultStore, CrawlSpillStore
+from crawlutron.storage.result_store import CrawlResultStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.storage.watch_store import WatchStore
 from crawlutron_rest.api.caller_auth import Tracking, get_caller_identity, get_keys_caller
 

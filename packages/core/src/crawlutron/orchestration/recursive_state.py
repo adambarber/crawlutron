@@ -16,7 +16,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.orchestration.resource_governor import ResourceGovernor
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron_admit.sensing.pressure_gates import ResourceGate
 from safe_url.host_policy import HostPolicy
@@ -51,6 +51,8 @@ class CrawlRun:
     resource_gate: ResourceGate
     admission: ResourceGovernor
     host_policy: HostPolicy
+    max_spill_payload_bytes: int | None = None
+    delivery_failures: list[int] = field(default_factory=list)
     robots_timeout_seconds: float = 30.0
     # Slack past that timeout before the chunk deadline fires; the recursive
     # path tunes it exactly as link admission does.

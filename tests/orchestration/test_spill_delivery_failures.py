@@ -38,10 +38,12 @@ class _FailingSpillStore(CrawlSpillStore):
         self._fail_at = fail_at
         super().__init__(db_path)
 
-    def put(self, request_id: str, sequence: int, result: EngineCrawlResult) -> None:
+    def put(
+        self, request_id: str, sequence: int, result: EngineCrawlResult, *, max_payload_bytes=None
+    ) -> None:
         if sequence == self._fail_at:
             raise OSError("spill sink: disk full")
-        super().put(request_id, sequence, result)
+        super().put(request_id, sequence, result, max_payload_bytes=max_payload_bytes)
 
 
 async def _crawl_multi(urls: list[str], spill_store: CrawlSpillStore):

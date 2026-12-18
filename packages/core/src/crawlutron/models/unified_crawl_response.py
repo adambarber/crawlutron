@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from crawlutron.models.policy_manifest import PolicyManifest
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
@@ -22,3 +22,13 @@ class UnifiedCrawlResponse(BaseModel):
             "additive on legacy records."
         ),
     ] = None
+    delivery_failures: list[int] = Field(
+        default_factory=list,
+        description="Submission indexes whose page result could not be delivered to the result sink.",
+    )
+
+    @model_validator(mode="after")
+    def _delivery_failures_fail_success(self) -> UnifiedCrawlResponse:
+        if self.delivery_failures:
+            self.success = False
+        return self

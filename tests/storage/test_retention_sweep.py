@@ -181,3 +181,33 @@ def _row_exists(conn, table, job_id):
     """True if a row for job_id exists in table."""
     row = conn.execute(f'SELECT 1 FROM "{table}" WHERE job_id = ?', (job_id,)).fetchone()
     return row is not None
+
+
+def test_stale_staged_result_past_ttl_is_reclaimed_by_the_sweep(tmp_path):
+    job_store, result_store = stores(tmp_path)
+    try:
+        result_store.put_staged("crashed-publish", {"status": "ok"}, owner="caller", claim_token="dead-claim")
+        with closing(sqlite3.connect(result_store.db_path)) as conn:
+            staged = conn.execute("SELECT request_id FROM results WHERE request_id LIKE 'stage:%'").fetchone()
+        assert staged is not None
+        reclaimed = retention_maintenance_once(
+            job_store, result_store, grace_seconds=GRACE, now=NOW + TTL + 1.0
+        )
+        assert reclaimed >= 1
+        with closing(sqlite3.connect(result_store.db_path)) as conn:
+            assert (
+                conn.execute("SELECT COUNT(*) FROM results WHERE request_id LIKE 'stage:%'").fetchone()[0]
+                == 0
+            )
+            assert (
+                conn.execute("SELECT COUNT(*) FROM result_chunks WHERE request_id LIKE 'stage:%'").fetchone()[
+                    0
+                ]
+                == 0
+            )
+            assert conn.execute(
+                "SELECT total_bytes, entry_count FROM result_totals WHERE id = 1"
+            ).fetchone() == (0, 0)
+    finally:
+        job_store.close()
+        result_store.close()

@@ -83,7 +83,7 @@ class TestSpillWriteDictOffTheEventLoop:
     async def test_large_result_spill_write_does_not_block_the_event_loop(
         self, tmp_path, monkeypatch
     ) -> None:
-        import crawlutron.storage.result_store as result_store_module
+        import crawlutron.storage.spill_store as spill_store_module
         from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
         from crawlutron.models.result_factory import build_engine_result
         from safe_url.host_policy import HostPolicy
@@ -91,13 +91,13 @@ class TestSpillWriteDictOffTheEventLoop:
 
         liveness = _LoopLiveness()
         observed: list[int] = [-1]  # loop progress seen by the to_dict walk
-        real_to_dict = result_store_module.to_dict
+        real_to_dict = spill_store_module.to_dict
 
         def slow_to_dict(result):
             observed[0] = liveness.wait_for_progress()
             return real_to_dict(result)
 
-        monkeypatch.setattr(result_store_module, "to_dict", slow_to_dict)
+        monkeypatch.setattr(spill_store_module, "to_dict", slow_to_dict)
 
         host_policy = HostPolicy.from_settings(CrawlerSettings.from_mapping())
         normalized = NormalizedUrl("http://example.com/", policy=host_policy)

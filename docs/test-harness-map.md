@@ -67,6 +67,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_job_drivers` | Job-driver doubles: frontier and typed-state fakes for runner tests. |
 | `_job_harnesses` | Job-runner test harness: stores, fake engine seams, and the job-state waits. |
 | `_job_store_doubles` | Job-store doubles whose subscription precedes the first read. |
+| `_job_store_seeding` | Seeded job-store fixture helpers for tests: rows, frontiers, snapshots. |
 | `_jscpd_gate_helpers` | The duplication gate wrapper fails closed on thin scans. |
 | `_labels_fixtures` | Shared fixtures for the issue-label tagger suites: a manifest, a plan, and a `gh` stub. |
 | `_lag_scheduling` | Loop-lag probe scripting, re-exported from the one clock home (#843). |
@@ -93,6 +94,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_pool_harnesses` | Adapt a zero-argument fake factory to the ``build(settings)`` builder contract. |
 | `_probe_counters` | Timing-free probe counters: a wall-clock bound measures the host, these measure work. ``ProbedPath`` records the span each ``find`` scans; ``ProbedText`` adds every character and slice read, so a bound on the counter is a statement about… |
 | `_profile_doubles` | A request-profile double whose value set flips after its first resolution. |
+| `_publication_harness` | Shared async-publication harness: envelopes, retirement executes, and runner drive. |
 | `_quota_harness` | One keyed-service test client: a per-request register, key admin, and one browser. |
 | `_ratchet` | The ratchet funnel: every budget gate supplies its own budgets, collector and prose, and gets back the work-list, not-exceeded/tight/deterministic assertions and a whole-tree proof -- written once, not five copies. ``Offender`` stays… |
 | `_read_door_helpers` | Shared assertions and work-drivers for the read-door test modules. |

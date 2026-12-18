@@ -16,7 +16,7 @@ from unittest.mock import patch
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.orchestration.engine import crawl_request
 from crawlutron.runtime import process_state
-from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.transport.cache import HttpCache
 from tests._fetch_doubles import FetcherDouble, make_fetch
 
