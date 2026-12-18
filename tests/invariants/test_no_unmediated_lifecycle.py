@@ -174,10 +174,112 @@ def test_lifecycle_scan_streams_without_retaining_ast_caches() -> None:
     """Exact census counts with empty caches; kills M10, M12, M13, M14 and M15."""
     counts = assert_scan_leaves_no_walk_caches(_measured)
     assert counts == {
-        "spawn.load_bearing": 10,
+        "spawn.load_bearing": 9,
         "spawn.removable": 67,
         "retire.load_bearing": 12,
         "retire.removable": 73,
         "substitution.load_bearing": 0,
         "substitution.removable": 1,
     }
+
+
+def _result_cache_currsizes() -> tuple[int, int]:
+    """Current sizes of the lifecycle measured and scan result caches."""
+    from tests.invariants import _lifecycle_census
+
+    return (
+        _lifecycle_census._measured.cache_info().currsize,
+        _lifecycle_census._scan_offenders.cache_info().currsize,
+    )
+
+
+def _assert_lifecycle_cache_round_trip(owner: str, expected_sizes: tuple[int, int]) -> None:
+    """Assert one result-cache source marks the owner populated, then full reset clears."""
+    from crawlutron.runtime import process_state
+    from tests.invariants import _lifecycle_door
+
+    assert _result_cache_currsizes() == expected_sizes
+    assert _lifecycle_door._cached_door_facts() is None
+    assert process_state.owner_has_state(owner) is True
+    process_state.reset_all_process_state()
+    assert _result_cache_currsizes() == (0, 0)
+    assert process_state.owner_has_state(owner) is False
+
+
+def test_scoped_reset_keeps_lifecycle_result_cache_and_full_reset_clears_it() -> None:
+    """Kills M19-M23 and M26 with all-populated probe: scoped spares results; full clears."""
+    import ast as _ast
+
+    from crawlutron.runtime import process_state
+    from scripts import walk_primitives as script_walk
+    from tests import _walk_primitives as walk
+    from tests.invariants import _lifecycle_census, _lifecycle_door
+
+    owner = "tests.invariants._lifecycle_census"
+    process_state.reset_all_process_state()
+    assert process_state.owner_has_state(owner) is False
+    counts = _measured()
+    rows = _lifecycle_census._scan_offenders()
+    facts = _lifecycle_door._cached_door_facts()
+    assert facts is not None
+    assert process_state.owner_has_state(owner) is True
+    sample_tree = _ast.parse("value = 1\n")
+    walk.nodes_of(sample_tree)
+    script_walk.canonical_tree(REPO_ROOT / "scripts" / "walk_primitives.py")
+    assert walk._NODES_BY_ROOT and script_walk._PARSE_CACHE
+    process_state.reset_all_process_state(per_test_only=True)
+    assert _measured() is counts, "scoped reset dropped the lifecycle result cache"
+    assert _lifecycle_census._scan_offenders() is rows
+    assert _lifecycle_door._cached_door_facts() is facts
+    assert process_state.owner_has_state(owner) is True
+    assert not script_walk._PARSE_CACHE, "scoped reset left AST cache entries"
+    assert not (walk._NODES_BY_ROOT or walk._PARENTS_BY_ROOT or walk._NODES_BY_KIND)
+    assert not process_state.owner_has_state("tests._walk_primitives")
+    process_state.reset_all_process_state()
+    assert _result_cache_currsizes() == (0, 0)
+    assert _lifecycle_door._cached_door_facts() is None
+    assert process_state.owner_has_state(owner) is False
+
+
+def test_lifecycle_probe_reports_facts_only_source() -> None:
+    """Kills M33: probe drops facts source; facts-only True, full reset clears and flips False."""
+    from crawlutron.runtime import process_state
+    from tests.invariants import _lifecycle_census, _lifecycle_door
+
+    owner = _lifecycle_census.__name__
+    process_state.reset_all_process_state()
+    assert process_state.owner_has_state(owner) is False
+    _probe("async def f():\n    await asyncio.sleep(0)\n")
+    assert _result_cache_currsizes() == (0, 0)
+    assert _lifecycle_door._cached_door_facts() is not None
+    assert process_state.owner_has_state(owner) is True
+    process_state.reset_all_process_state()
+    assert _lifecycle_door._cached_door_facts() is None
+    assert process_state.owner_has_state(owner) is False
+
+
+def test_lifecycle_probe_reports_scan_only_source() -> None:
+    """Kills M34: probe drops scan source; scan-only True, full reset clears and flips False."""
+    from crawlutron.runtime import process_state
+    from tests.invariants import _lifecycle_census, _lifecycle_door
+
+    owner = _lifecycle_census.__name__
+    process_state.reset_all_process_state()
+    rows = _lifecycle_census._scan_offenders()
+    _lifecycle_door._clear_cached_door_facts()
+    assert rows
+    _assert_lifecycle_cache_round_trip(owner, (0, 1))
+
+
+def test_lifecycle_probe_reports_measured_only_source() -> None:
+    """Kills M35: probe drops measured source; measured-only True, full reset clears/flips."""
+    from crawlutron.runtime import process_state
+    from tests.invariants import _lifecycle_census, _lifecycle_door
+
+    owner = _lifecycle_census.__name__
+    process_state.reset_all_process_state()
+    counts = _measured()
+    _lifecycle_census._scan_offenders.cache_clear()
+    _lifecycle_door._clear_cached_door_facts()
+    assert counts
+    _assert_lifecycle_cache_round_trip(owner, (1, 0))

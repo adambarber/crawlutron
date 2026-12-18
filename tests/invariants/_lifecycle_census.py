@@ -10,7 +10,7 @@ import ast
 import pathlib
 from functools import cache
 
-from tests._walk_primitives import SCAN_ROOTS, _streamed_trees, discovered_files
+from tests._walk_primitives import SCAN_ROOTS, discovered_files
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     nodes_of,
@@ -25,6 +25,7 @@ from tests.invariants._lifecycle_door import (
     PROBE_PATH,
     DoorImportRecord,
     _cached_door_facts,
+    _clear_cached_door_facts,
     _door_candidates,
     _door_facts_for,
     _door_rows_from_candidates,
@@ -175,6 +176,8 @@ def _group(relative: str) -> str:
 @cache
 def _scan_offenders() -> dict[str, list[str]]:
     """Stream every module once; door facts finalize after all files are seen."""
+    from tests._walk_primitives import _streamed_trees
+
     rows: dict[str, list[str]] = {f"{kind}.{group}": [] for kind in _DETECTORS for group in _GROUPS}
     facts = _cached_door_facts()
     builder = _DoorFactsBuilder() if facts is None else None
@@ -228,3 +231,24 @@ def _row_offenders(row: str) -> list[str]:
 def _probe(source: str, path: pathlib.Path = PROBE_PATH) -> dict[str, list[str]]:
     tree = parsed_source(source, filename=str(path))
     return {kind: detector(tree, path) for kind, detector in _DETECTORS.items()}
+
+
+def _reset_result_caches() -> None:
+    """Clear this owner's tree-free result caches and the door-facts cache."""
+    _measured.cache_clear()
+    _scan_offenders.cache_clear()
+    _clear_cached_door_facts()
+
+
+def _has_result_cache_state() -> bool:
+    """True only while a result cache or the door-facts cache is populated."""
+    return bool(
+        _measured.cache_info().currsize
+        or _scan_offenders.cache_info().currsize
+        or _cached_door_facts() is not None
+    )
+
+
+from crawlutron.runtime import process_state as _process_state
+
+_process_state.register(__name__, _reset_result_caches, _has_result_cache_state, per_test=False)

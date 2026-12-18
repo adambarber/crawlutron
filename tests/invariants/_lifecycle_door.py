@@ -228,6 +228,12 @@ def _remember_door_facts(facts: DoorFacts) -> None:
     _CACHED_FACTS = facts
 
 
+def _clear_cached_door_facts() -> None:
+    """Drop the session's tree-free door facts; the result-cache owner calls this on full reset."""
+    global _CACHED_FACTS
+    _CACHED_FACTS = None
+
+
 def _door_facts_for(paths: tuple[pathlib.Path, ...]) -> DoorFacts:
     """The session's door facts, streaming every path on the first ask."""
     facts = _CACHED_FACTS

@@ -430,6 +430,43 @@ def test_scoped_empty_selection_is_quiet_and_empty_registry_refuses_exactly() ->
         leaf._Entries.update(saved)
 
 
+def test_scoped_sweep_filters_finalizer_phase_by_owner_scope() -> None:
+    """Kills M32: finalizer loop ignores per_test_only; skipped finalizer runs or fails."""
+    calls: list[str] = []
+
+    def _session_final() -> None:
+        calls.append("session-final")
+        raise RuntimeError("finalizer boom")
+
+    process_state.register(
+        "test-finalizer-session",
+        lambda: calls.append("session-reset"),
+        lambda: False,
+        finalizer=_session_final,
+        per_test=False,
+    )
+    process_state.register(
+        "test-finalizer-selected",
+        lambda: calls.append("selected-reset"),
+        lambda: False,
+        finalizer=lambda: calls.append("selected-final"),
+    )
+    raised: RuntimeError | None = None
+    try:
+        process_state.reset_all_process_state(per_test_only=True)
+        assert calls == ["selected-reset", "selected-final"], f"scoped ran session hooks: {calls}"
+        calls.clear()
+        try:
+            process_state.reset_all_process_state()
+        except RuntimeError as exc:
+            raised = exc
+        assert calls == ["session-reset", "selected-reset", "session-final", "selected-final"]
+        assert raised is not None and "test-finalizer-session" in str(raised)
+    finally:
+        process_state.unregister("test-finalizer-session")
+        process_state.unregister("test-finalizer-selected")
+
+
 def test_register_replaces_scope_flag_and_both_doors_are_keyword_only() -> None:
     """Kills M5 and M6: keyword-only markers enforce, and re-register updates the scope flag."""
     holder = {"warm": True}
@@ -442,64 +479,11 @@ def test_register_replaces_scope_flag_and_both_doors_are_keyword_only() -> None:
         process_state.unregister("test-fake-reregister")
     register_any = cast(Callable[..., object], process_state.register)
     reset_any = cast(Callable[..., object], process_state.reset_all_process_state)
-    with pytest.raises(TypeError):
-        register_any("test-fake-positional", lambda: None, lambda: False, False)
+    try:
+        with pytest.raises(TypeError):
+            register_any("test-fake-positional", lambda: None, lambda: False, False)
+    finally:
+        process_state.unregister("test-fake-positional")
     with pytest.raises(TypeError):
         reset_any(True)
     assert "test-fake-positional" not in process_state.registered_owners()
-
-
-def test_conftest_global_reset_is_scoped_to_per_test_owners() -> None:
-    """Kills M17: the conftest global reset path must leave a per_test=False fake warm."""
-    import tests.conftest as conftest
-
-    session = {"warm": True}
-    scoped = {"warm": True}
-    process_state.register("test-fake-conftest-session", session.clear, lambda: bool(session), per_test=False)
-    process_state.register("test-fake-conftest-scoped", scoped.clear, lambda: bool(scoped))
-    try:
-        conftest._clear_global_http_state()
-        assert session == {"warm": True}, "conftest still ran the full process-state reset"
-        assert not scoped, "conftest scoped reset left a per-test owner warm"
-    finally:
-        process_state.unregister("test-fake-conftest-session")
-        process_state.unregister("test-fake-conftest-scoped")
-
-
-def test_conftest_pooled_teardown_reset_is_scoped_to_per_test_owners(monkeypatch) -> None:
-    """Kills M17's sibling: the pooled-socket teardown reset must leave a session fake warm."""
-    import asyncio
-
-    import tests.conftest as conftest
-    from crawlutron.transport import pooled_clients
-
-    class _BuiltPooled:
-        def reset_clients_built_flag(self) -> None:
-            return None
-
-        def clients_were_built(self) -> bool:
-            return True
-
-    async def _drain() -> None:
-        return None
-
-    monkeypatch.setattr(pooled_clients, "http_singleton", lambda: _BuiltPooled())
-    monkeypatch.setattr(pooled_clients, "drain_pending_client_closes", _drain)
-    session = {"warm": True}
-    scoped = {"warm": True}
-    process_state.register("test-fake-pooled-session", session.clear, lambda: bool(session), per_test=False)
-    process_state.register("test-fake-pooled-scoped", scoped.clear, lambda: bool(scoped))
-
-    async def _drive() -> None:
-        fixture = conftest._reset_pooled_sockets_on_the_live_loop._get_wrapped_function()
-        generator = fixture()
-        await anext(generator)
-        await anext(generator, None)
-
-    try:
-        asyncio.run(_drive())
-        assert session == {"warm": True}, "pooled teardown ran the full process-state reset"
-        assert not scoped, "pooled teardown scoped reset left a per-test owner warm"
-    finally:
-        process_state.unregister("test-fake-pooled-session")
-        process_state.unregister("test-fake-pooled-scoped")

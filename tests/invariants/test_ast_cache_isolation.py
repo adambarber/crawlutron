@@ -9,8 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from tests._walk_primitives import _PARSE_CACHE, _parsed_copy
+import tests._walk_primitives as walk_primitives
+import tests.invariants.test_env_documentation as env_docs
+import tests.invariants.test_loop_blocking as loop_blocking
+import tests.invariants.test_no_timing_assertions as timing_gate
+import tests.invariants.test_registry_robots as registry_robots
+import tests.test_metrics_budget as metrics_budget
+from scripts import walk_primitives as script_walk
+from tests._walk_primitives import _PARSE_CACHE, _RESULT_CACHE_OWNER, _parsed_copy
+from tests._walk_readers import local_calls, local_subtree
+from tests._walk_resolution import _import_bindings
+from tests._walk_trees import _app_trees
 from tests.chokepoint_paths import REPO_ROOT
+from tests.invariants import _clock_family, _lifecycle_door, _registry_machinery, _shared, _timing_surface
+from utils.paths import python_bearing_roots
 
 
 def test_ast_cache_returns_isolated_copies_with_metadata():
@@ -142,15 +154,9 @@ def _import_probe(module: str) -> dict[str, str]:
     return values
 
 
-def _pytest_probe(tmp_path: Path, args: list[str], *, explicit_full_reset: bool = False) -> dict[str, int]:
+def _pytest_probe(tmp_path: Path, args: list[str]) -> dict[str, int]:
     """Run pytest in a fresh interpreter and return selected count, caches, exit status."""
     report = tmp_path / "probe-report.json"
-    reset_lines = (
-        "        from crawlutron.runtime import process_state\n"
-        "        process_state.reset_all_process_state()\n"
-        if explicit_full_reset
-        else ""
-    )
     code = (
         "import json, os, sys\n"
         f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
@@ -173,8 +179,7 @@ def _pytest_probe(tmp_path: Path, args: list[str], *, explicit_full_reset: bool 
         "    def pytest_sessionfinish(self, session, exitstatus):\n"
         "        code = exitstatus.value if hasattr(exitstatus, 'value') else exitstatus\n"
         "        self.report['exitstatus'] = int(code)\n"
-        + reset_lines
-        + "        self.report['session_cache'] = len(walk_primitives._PARSE_CACHE)\n"
+        "        self.report['session_cache'] = len(walk_primitives._PARSE_CACHE)\n"
         "        from tests import _walk_primitives as walk\n"
         "        self.report['node_caches'] = (\n"
         "            len(walk._NODES_BY_ROOT) + len(walk._PARENTS_BY_ROOT) + len(walk._NODES_BY_KIND)\n"
@@ -244,7 +249,6 @@ def test_rule_meta_excludes_sweep_stays_within_cache_bounds(tmp_path: Path) -> N
             "-o",
             "addopts=",
         ],
-        explicit_full_reset=True,
     )
     assert report["exitstatus"] == 0, report
     assert int(report["selected"]) >= 1, report
@@ -279,37 +283,39 @@ def test_timing_surface_trees_are_the_canonical_trees() -> None:
     assert checked, "no worktree file matched its committed blob; the identity row checked nothing"
 
 
-def test_walk_caches_are_cleared_by_the_process_state_reset() -> None:
-    """The one registered reset door empties the parse cache and every discovered cache."""
-    import tests._walk_primitives as walk_primitives
-    import tests.invariants.test_loop_blocking as loop_blocking
-    import tests.invariants.test_no_timing_assertions as timing_gate
-    import tests.test_metrics_budget as metrics_budget
-    from crawlutron.runtime import process_state
-    from scripts import walk_primitives as script_walk
-    from tests._walk_readers import local_calls, local_subtree
-    from tests._walk_resolution import _import_bindings
-    from tests._walk_trees import _app_trees
-    from tests.invariants import _clock_family, _lifecycle_door, _registry_machinery, _shared, _timing_surface
+def _sibling_cache_sizes() -> dict[str, int]:
+    """Sizes of the walk/AST caches and the _app_names result cache."""
+    return {
+        "_PARSE_CACHE": len(script_walk._PARSE_CACHE),
+        "_trees_under": script_walk._trees_under.cache_info().currsize,
+        "_NODES_BY_ROOT": len(walk_primitives._NODES_BY_ROOT),
+        "_PARENTS_BY_ROOT": len(walk_primitives._PARENTS_BY_ROOT),
+        "_NODES_BY_KIND": len(walk_primitives._NODES_BY_KIND),
+        "local_subtree": local_subtree.cache_info().currsize,
+        "local_calls": local_calls.cache_info().currsize,
+        "_import_bindings": _import_bindings.cache_info().currsize,
+        "test_trees": _timing_surface.test_trees.cache_info().currsize,
+        "_app_trees": _app_trees.cache_info().currsize,
+        "door_modules": _lifecycle_door.door_modules.cache_info().currsize,
+        "_atwin_twins": loop_blocking._atwin_twins.cache_info().currsize,
+        "_offloaded_nodes": loop_blocking._offloaded_nodes.cache_info().currsize,
+        "_blocking_sites": loop_blocking._blocking_sites.cache_info().currsize,
+        "_blocking_sites_of_tree": loop_blocking._blocking_sites_of_tree.cache_info().currsize,
+        "_clock_parts": timing_gate._clock_parts.cache_info().currsize,
+        "_source_and_literals": registry_robots._source_and_literals.cache_info().currsize,
+        "_app_and_scripts_sources": env_docs._app_and_scripts_sources.cache_info().currsize,
+        "_candidates": metrics_budget._candidates.cache_info().currsize,
+        "suite_trees": _clock_family.suite_trees.cache_info().currsize,
+        "_module_definition_index_cached": _shared._module_definition_index_cached.cache_info().currsize,
+        "_tree_definitions": _registry_machinery._tree_definitions.cache_info().currsize,
+        "door_exports": _lifecycle_door.door_exports.cache_info().currsize,
+        "python_bearing_roots": python_bearing_roots.cache_info().currsize,
+        "_app_names": _shared._app_names.cache_info().currsize,
+    }
 
-    def cache_sizes() -> dict[str, int]:
-        return {
-            "_PARSE_CACHE": len(script_walk._PARSE_CACHE),
-            "_trees_under": script_walk._trees_under.cache_info().currsize,
-            "_NODES_BY_ROOT": len(walk_primitives._NODES_BY_ROOT),
-            "_PARENTS_BY_ROOT": len(walk_primitives._PARENTS_BY_ROOT),
-            "_NODES_BY_KIND": len(walk_primitives._NODES_BY_KIND),
-            "local_subtree": local_subtree.cache_info().currsize,
-            "local_calls": local_calls.cache_info().currsize,
-            "_import_bindings": _import_bindings.cache_info().currsize,
-            "test_trees": _timing_surface.test_trees.cache_info().currsize,
-            "_app_trees": _app_trees.cache_info().currsize,
-            "door_modules": _lifecycle_door.door_modules.cache_info().currsize,
-            "_atwin_twins": loop_blocking._atwin_twins.cache_info().currsize,
-            "_clock_parts": timing_gate._clock_parts.cache_info().currsize,
-            "_candidates": metrics_budget._candidates.cache_info().currsize,
-        }
 
+def _warm_sibling_caches() -> None:
+    """Fill every classified sibling cache before reset assertions."""
     sample = REPO_ROOT / "scripts" / "walk_primitives.py"
     tree = script_walk.canonical_tree(sample)
     script_walk.trees_under(REPO_ROOT / "tests" / "invariants")
@@ -321,26 +327,43 @@ def test_walk_caches_are_cleared_by_the_process_state_reset() -> None:
     _import_bindings(tree)
     _app_trees(frozenset())
     _timing_surface.test_trees()
-    _lifecycle_door.door_modules((sample,))
+    _lifecycle_door.door_exports(_lifecycle_door.door_modules((sample,)))
+    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef))
     loop_blocking._atwin_twins(tree)
+    loop_blocking._offloaded_nodes(tree)
+    loop_blocking._blocking_sites(tree, sample)
+    loop_blocking._blocking_sites_of_tree(sample, tree)
     timing_gate._clock_parts(tree)
+    registry_robots._source_and_literals(function)
+    env_docs._app_and_scripts_sources()
     metrics_budget._candidates(tree)
     _clock_family.suite_trees()
+    python_bearing_roots()
     _shared._app_names(_shared._app_tree_key())
     _shared._module_definition_index_cached(((sample, tree),))
     _registry_machinery._tree_definitions(tree)
 
-    before = cache_sizes()
+
+def test_walk_caches_are_cleared_by_the_process_state_reset() -> None:
+    """Kills M27 and W01-W19: scoped clears all 19 walk caches; full clears result owner too."""
+    from crawlutron.runtime import process_state
+
+    _warm_sibling_caches()
+    before = _sibling_cache_sizes()
     assert all(value > 0 for value in before.values()), f"a cache was never filled: {before}"
-
+    process_state.reset_all_process_state(per_test_only=True)
+    scoped = _sibling_cache_sizes()
+    assert scoped.pop("_app_names") > 0, "scoped reset dropped the per_test=False result owner"
+    assert not any(scoped.values()), f"scoped reset left walk/AST cache state: {scoped}"
+    assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is True
     process_state.reset_all_process_state()
-
-    after = cache_sizes()
+    after = _sibling_cache_sizes()
     assert not any(after.values()), f"reset left cache state behind: {after}"
+    assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is False
 
 
 def test_scoped_sweep_clears_default_walk_caches_but_spares_session_owner() -> None:
-    """Scoped reset keeps walk owners selected by default; kills M17 and M2."""
+    """Kills M2 and M3: scoped reset honours per_test_only selection for walk owners."""
     from crawlutron.runtime import process_state
     from scripts import walk_primitives as script_walk
     from tests import _walk_primitives as walk
@@ -370,7 +393,7 @@ def test_scoped_sweep_clears_default_walk_caches_but_spares_session_owner() -> N
 
 
 def test_streamed_trees_propagates_parse_errors_without_retaining_caches(tmp_path: Path) -> None:
-    """Missing and malformed files raise and leave caches empty; kills M10 fallback."""
+    """Missing and malformed files raise and leave caches empty; kills M18."""
     from crawlutron.runtime import process_state
     from tests import _walk_primitives as walk
     from tests._walk_primitives import _streamed_trees
@@ -384,6 +407,64 @@ def test_streamed_trees_propagates_parse_errors_without_retaining_caches(tmp_pat
         list(_streamed_trees((broken,)))
     assert len(_PARSE_CACHE) == 0
     assert not (walk._NODES_BY_ROOT or walk._PARENTS_BY_ROOT or walk._NODES_BY_KIND)
+
+
+def test_conftest_global_reset_is_scoped_to_per_test_owners() -> None:
+    """Kills M17a: the conftest global reset path must leave a per_test=False fake warm."""
+    import tests.conftest as conftest
+    from crawlutron.runtime import process_state
+
+    session = {"warm": True}
+    scoped = {"warm": True}
+    process_state.register("test-fake-conftest-session", session.clear, lambda: bool(session), per_test=False)
+    process_state.register("test-fake-conftest-scoped", scoped.clear, lambda: bool(scoped))
+    try:
+        conftest._clear_global_http_state()
+        assert session == {"warm": True}, "conftest still ran the full process-state reset"
+        assert not scoped, "conftest scoped reset left a per-test owner warm"
+    finally:
+        process_state.unregister("test-fake-conftest-session")
+        process_state.unregister("test-fake-conftest-scoped")
+
+
+def test_conftest_pooled_teardown_reset_is_scoped_to_per_test_owners(monkeypatch) -> None:
+    """Kills M17b: the pooled-socket teardown reset must leave a session fake warm."""
+    import asyncio
+
+    import tests.conftest as conftest
+    from crawlutron.runtime import process_state
+    from crawlutron.transport import pooled_clients
+
+    class _BuiltPooled:
+        def reset_clients_built_flag(self) -> None:
+            return None
+
+        def clients_were_built(self) -> bool:
+            return True
+
+    async def _drain() -> None:
+        return None
+
+    monkeypatch.setattr(pooled_clients, "http_singleton", lambda: _BuiltPooled())
+    monkeypatch.setattr(pooled_clients, "drain_pending_client_closes", _drain)
+    session = {"warm": True}
+    scoped = {"warm": True}
+    process_state.register("test-fake-pooled-session", session.clear, lambda: bool(session), per_test=False)
+    process_state.register("test-fake-pooled-scoped", scoped.clear, lambda: bool(scoped))
+
+    async def _drive() -> None:
+        fixture = conftest._reset_pooled_sockets_on_the_live_loop._get_wrapped_function()
+        generator = fixture()
+        await anext(generator)
+        await anext(generator, None)
+
+    try:
+        asyncio.run(_drive())
+        assert session == {"warm": True}, "pooled teardown ran the full process-state reset"
+        assert not scoped, "pooled teardown scoped reset left a per-test owner warm"
+    finally:
+        process_state.unregister("test-fake-pooled-session")
+        process_state.unregister("test-fake-pooled-scoped")
 
 
 def test_parse_cache_evicts_oldest_entries_at_its_bound(tmp_path: Path) -> None:

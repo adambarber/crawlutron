@@ -191,6 +191,15 @@ def test_a_same_named_foreign_definition_reports_no_door_rows() -> None:
     assert _retire_offenders(parsed_source(foreign, filename=str(decoy)), decoy) == []
 
 
+@pytest.mark.parametrize("row", [object(), (), ("not-a-path",)])
+def test_malformed_door_origin_row_raises_type_error(row: object) -> None:
+    """Kills M52: malformed origin rows are refused, never silently read as paths."""
+    with pytest.raises(TypeError, match="door origin row carries no path"):
+        is_door_origin(
+            {"crawlutron.service.probe.cancel_job_task": [row]}, "crawlutron.service.probe.cancel_job_task"
+        )
+
+
 def test_a_duplicate_door_definition_raises_instead_of_going_quiet() -> None:
     """Two members defining one module name must raise: len(origin) == 1 is the rule, not a skip."""
     paths = (

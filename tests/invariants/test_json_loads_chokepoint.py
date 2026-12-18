@@ -9,7 +9,7 @@ import pathlib
 
 import pytest
 
-from tests._walk_primitives import _streamed_trees, parsed_source
+from tests._walk_primitives import parsed_source
 from tests._walk_resolution import resolved_call_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import app_python_files, call_nodes, offender_at
@@ -55,6 +55,8 @@ def _measured() -> dict[str, int]:
     for kind in _DETECTORS:
         for group in _GROUPS:
             counts[f"{kind}.{group}"] = 0
+    from tests._walk_primitives import _streamed_trees
+
     for path, tree in _streamed_trees(_module_paths()):
         for kind, detector in _DETECTORS.items():
             counts[f"{kind}.load_bearing"] += len(detector(tree, path))
@@ -69,6 +71,8 @@ _RATCHET = {
 
 
 def _row_offenders(row: str) -> list[str]:
+    from tests._walk_primitives import _streamed_trees
+
     kind, group = row.split(".")
     detector = _DETECTORS[kind]
     return [
@@ -126,11 +130,11 @@ def test_extract_json_door_exempted_by_exact_path():
 
 
 def test_json_scan_streams_unique_paths_without_retaining_ast_caches() -> None:
-    """525 unique paths and empty caches after scan; kills M10, M11, M13 and M14."""
+    """526 unique paths and empty caches after scan; kills M10, M11 and M14."""
     from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 
     paths = _module_paths()
-    assert len(paths) == 525 and len(set(paths)) == 525, "duplicate extract walk survived"
+    assert len(paths) == 526 and len(set(paths)) == 526, "duplicate extract walk survived"
     assert REPO_ROOT / "packages/extract/src/crawlutron_extract/json_door.py" in paths
     counts = assert_scan_leaves_no_walk_caches(_measured)
     assert counts == {"json_loads.load_bearing": 4}

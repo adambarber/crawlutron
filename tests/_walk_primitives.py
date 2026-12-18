@@ -5,7 +5,6 @@ their single door while ``scripts/`` no longer imports the test tree (#2010).
 """
 
 import ast
-import inspect
 import io
 import pathlib
 import re
@@ -319,58 +318,81 @@ class _Cached(Protocol):
     def cache_info(self) -> _CacheInfo: ...
 
 
-# Markers in a cached helper's source that mean its key or value holds walk state.
-_WALK_CACHE_MARKERS = (
-    "ast.",
-    "canonical_tree",
-    "trees_under",
-    "app_trees",
-    "nodes_of",
-    "local_subtree",
-    "local_calls",
-    "parent_map",
-    "_narrow",
-    "_tree_definitions",
-    "tree",
-    "trees",
+#: The explicit walk/AST cache registry: caches cleared per test because they retain
+#: ASTs or are keyed by them. Result caches register their own process-state owners.
+_WALK_CACHE_ATTRS: tuple[tuple[str, str], ...] = (
+    ("tests._walk_readers", "local_subtree"),
+    ("tests._walk_readers", "local_calls"),
+    ("tests._walk_resolution", "_import_bindings"),
+    ("tests._walk_trees", "_app_trees"),
+    ("tests.invariants._shared", "_module_definition_index_cached"),
+    ("tests.invariants._registry_machinery", "_tree_definitions"),
+    ("tests.invariants._lifecycle_door", "door_modules"),
+    ("tests.invariants._lifecycle_door", "door_exports"),
+    ("tests.invariants._timing_surface", "test_trees"),
+    ("tests.invariants._clock_family", "suite_trees"),
+    ("tests.invariants.test_env_documentation", "_app_and_scripts_sources"),
+    ("tests.invariants.test_loop_blocking", "_atwin_twins"),
+    ("tests.invariants.test_loop_blocking", "_offloaded_nodes"),
+    ("tests.invariants.test_loop_blocking", "_blocking_sites"),
+    ("tests.invariants.test_loop_blocking", "_blocking_sites_of_tree"),
+    ("tests.invariants.test_no_timing_assertions", "_clock_parts"),
+    ("tests.invariants.test_registry_robots", "_source_and_literals"),
+    ("tests.test_metrics_budget", "_candidates"),
+    # path-derived, but per-test like the base reset: tmp_path call sites keep keys distinct.
+    ("utils.paths", "python_bearing_roots"),
 )
-_DISCOVERED_CACHES: dict[str, tuple[_Cached, ...]] = {}
 
 
-def _is_walk_cache(value: object) -> bool:
-    """Whether a cached wrapper is a test helper whose source touches walk state."""
-    if not (
-        hasattr(value, "cache_clear") and hasattr(value, "cache_info") and hasattr(value, "cache_parameters")
-    ):
-        return False
-    wrapped = getattr(value, "__wrapped__", None)
-    if wrapped is None:
-        return False
-    try:
-        source = inspect.getsource(wrapped)
-    except (OSError, TypeError):
-        return False
-    return any(marker in source for marker in _WALK_CACHE_MARKERS)
-
-
-def _module_caches(module_name: str, module: object) -> tuple[_Cached, ...]:
-    """The walk-state caches a loaded test module defines, discovered once."""
-    discovered = _DISCOVERED_CACHES.get(module_name)
-    if discovered is None:
-        namespace = getattr(module, "__dict__", {})
-        discovered = tuple(cast(_Cached, value) for value in namespace.values() if _is_walk_cache(value))
-        _DISCOVERED_CACHES[module_name] = discovered
-    return discovered
-
-
-def _loaded_caches() -> list[_Cached]:
-    """Every loaded test-module cache holding walk state, discovered from source."""
+def _loaded_registered(attrs: tuple[tuple[str, str], ...]) -> tuple[_Cached, ...]:
+    """Every loaded cache named by ``attrs``, in declared order."""
     caches: list[_Cached] = []
-    for module_name, module in list(sys.modules.items()):
-        if module is None or not (module_name == "tests" or module_name.startswith("tests.")):
+    for module_name, attribute in attrs:
+        module = sys.modules.get(module_name)
+        if module is None:
             continue
-        caches.extend(_module_caches(module_name, module))
-    return caches
+        caches.append(cast(_Cached, getattr(module, attribute)))
+    return tuple(caches)
+
+
+def _loaded_caches() -> tuple[_Cached, ...]:
+    """Every loaded explicit walk/AST cache from the registry, in declared order."""
+    return _loaded_registered(_WALK_CACHE_ATTRS)
+
+
+#: Explicit test-suite result and path-cache registry, cleared only on full reset:
+#: values are tree-derived or path-derived results, never retained ASTs.
+_RESULT_CACHE_ATTRS: tuple[tuple[str, str], ...] = (
+    ("tests._walk_resolution", "module_name"),
+    ("tests._walk_trees", "_app_files"),
+    ("tests.invariants._timing_surface", "surface_paths"),
+    ("tests.invariants._shared", "_app_names"),
+    ("tests.invariants._doc_symbols", "_app_symbol_definitions"),
+    ("tests.trees", "test_tree_module_names"),
+    ("tests.invariants.test_interfaces", "_app_announced_names"),
+    ("tests.invariants.test_tree_vocabulary", "_reference_index"),
+    ("tests.invariants.test_readme_command_contract", "_cached_run"),
+    ("tests.invariants.test_settings_field_readers", "_field_walker_frames"),
+    ("tests.invariants.test_browser_cookies_read_through_accessors", "_owner_relative"),
+    ("tests.invariants.test_browser_cookies_read_through_accessors", "_owner_path"),
+)
+_RESULT_CACHE_OWNER = f"{__name__}.results"
+
+
+def _loaded_result_caches() -> tuple[_Cached, ...]:
+    """Every loaded explicit result/path cache from the registry, in declared order."""
+    return _loaded_registered(_RESULT_CACHE_ATTRS)
+
+
+def reset_suite_result_caches() -> None:
+    """Empty every loaded test-suite result or path cache on full reset."""
+    for cached in _loaded_result_caches():
+        cached.cache_clear()
+
+
+def _has_suite_result_cache_state() -> bool:
+    """True only while a registered result or path cache is populated."""
+    return any(cached.cache_info().currsize for cached in _loaded_result_caches())
 
 
 def _streamed_trees(paths: Iterable[pathlib.Path]) -> Iterator[tuple[pathlib.Path, ast.Module]]:
@@ -395,7 +417,7 @@ def _streamed_trees(paths: Iterable[pathlib.Path]) -> Iterator[tuple[pathlib.Pat
 
 
 def reset_walk_caches() -> None:
-    """One reset door: empty the parse/tree caches and every derived node cache."""
+    """Empty the parse/tree caches and the explicit walk/AST cache registry."""
     from scripts import walk_primitives as door
 
     door.clear_tree_cache()
@@ -407,7 +429,7 @@ def reset_walk_caches() -> None:
 
 
 def _has_walk_cache_state() -> bool:
-    """Whether the walk caches hold anything right now."""
+    """Whether the walk/AST caches hold anything right now."""
     if _PARSE_CACHE or _NODES_BY_ROOT or _PARENTS_BY_ROOT or _NODES_BY_KIND:
         return True
     return any(cached.cache_info().currsize for cached in _loaded_caches())
@@ -416,3 +438,6 @@ def _has_walk_cache_state() -> bool:
 from crawlutron.runtime import process_state as _process_state
 
 _process_state.register(__name__, reset_walk_caches, _has_walk_cache_state)
+_process_state.register(
+    _RESULT_CACHE_OWNER, reset_suite_result_caches, _has_suite_result_cache_state, per_test=False
+)

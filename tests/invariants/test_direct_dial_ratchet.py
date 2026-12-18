@@ -12,7 +12,6 @@ import pathlib
 import pytest
 
 from tests._walk_primitives import (
-    _streamed_trees,
     offender_at,
     parsed_source,
     python_bearing_roots,
@@ -179,6 +178,8 @@ def _group(relative: str) -> str:
 
 
 def _counts() -> collections.Counter[str]:
+    from tests._walk_primitives import _streamed_trees
+
     counts: collections.Counter[str] = collections.Counter()
     for path, tree in _streamed_trees(_DIRECT_DIAL_SURFACE_PATHS):
         relative = relative_posix(path)
@@ -189,6 +190,8 @@ def _counts() -> collections.Counter[str]:
 
 
 def _row_offenders(row: str) -> list[str]:
+    from tests._walk_primitives import _streamed_trees
+
     return [
         offender
         for path, tree in _streamed_trees(_DIRECT_DIAL_SURFACE_PATHS)
@@ -413,10 +416,10 @@ def _states_allow_direct_egress(call: ast.Call) -> bool:
 
 
 def test_direct_dial_scan_streams_without_retaining_ast_caches() -> None:
-    """Path-only 612-file scan returns all-zero counts with empty caches; kills M10, M13 and M14."""
+    """Path-only 613-file scan returns all-zero counts with empty caches; kills M10 and M14."""
     from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 
-    assert len(_DIRECT_DIAL_SURFACE_PATHS) == 612 and len(set(_DIRECT_DIAL_SURFACE_PATHS)) == 612
+    assert len(_DIRECT_DIAL_SURFACE_PATHS) == 613 and len(set(_DIRECT_DIAL_SURFACE_PATHS)) == 613
     counts = assert_scan_leaves_no_walk_caches(_counts)
     assert sum(counts.values()) == 0, f"direct dials appeared in the streamed scan: {counts}"
 
@@ -426,6 +429,8 @@ def test_the_admitted_probe_dialer_states_its_direct_egress_intent() -> None:
 
     Dropping the explicit escape turns it into DirectEgressRefused for an operator.
     """
+    from tests._walk_primitives import _streamed_trees
+
     probe_path = REPO_ROOT / _PROBE_SCRIPT
     assert probe_path in set(_DIRECT_DIAL_SURFACE_PATHS), f"{_PROBE_SCRIPT} is outside the direct-dial walk"
     tree = next(tree for _path, tree in _streamed_trees((probe_path,)))
