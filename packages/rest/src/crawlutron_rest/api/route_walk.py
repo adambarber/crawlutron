@@ -13,7 +13,7 @@ def _iter_leaves(
     routes: Sequence[object],
     owner: object | None,
 ) -> Iterator[tuple[object, object | None]]:
-    """Yield every mounted leaf route with its owning router, if any."""
+    """Yield mounted leaves with owner; Mount/sub-app mounts are refused whole, never descended."""
     for route in routes:
         if type(route).__name__ == "_IncludedRouter":
             inner = getattr(route, "original_router", None)
@@ -53,25 +53,47 @@ def collect_mounted(
             mounted.setdefault(key, route)
 
 
-def framework_docs_allowlist(app: FastAPI) -> frozenset[tuple[str, str]]:
-    """The exact (path, route-name) pairs FastAPI's own docs setup mounts."""
-    allowed: list[tuple[str, str]] = []
+def framework_docs_allowlist(app: FastAPI) -> dict[str, tuple[str, str]]:
+    """Map each configured docs path to FastAPI's route name and endpoint qualname."""
+    allowed: dict[str, tuple[str, str]] = {}
+
+    def _add(path: str | None, name: str) -> None:
+        if path:
+            allowed[path] = (name, f"FastAPI.setup.<locals>.{name}")
+
     if app.openapi_url:
-        allowed.append((app.openapi_url, "openapi"))
+        _add(app.openapi_url, "openapi")
         if app.docs_url:
-            allowed.append((app.docs_url, "swagger_ui_html"))
-            if app.swagger_ui_oauth2_redirect_url:
-                allowed.append((app.swagger_ui_oauth2_redirect_url, "swagger_ui_redirect"))
-        if app.redoc_url:
-            allowed.append((app.redoc_url, "redoc_html"))
-    return frozenset(allowed)
+            _add(app.docs_url, "swagger_ui_html")
+            _add(app.swagger_ui_oauth2_redirect_url, "swagger_ui_redirect")
+        _add(app.redoc_url, "redoc_html")
+    return allowed
 
 
-def is_framework_docs_route(route: object, allowlist: frozenset[tuple[str, str]]) -> bool:
-    """Whether ``route`` is one of the framework's explicit docs routes."""
+def is_framework_docs_route(
+    route: object, owner: object | None, allowlist: dict[str, tuple[str, str]]
+) -> bool:
+    """Whether route is an app-level genuine FastAPI docs route with GET/HEAD only."""
     from fastapi.routing import APIRoute
     from starlette.routing import Route
 
+    if owner is not None:
+        return False
     if not isinstance(route, Route) or isinstance(route, APIRoute):
         return False
-    return (getattr(route, "path", None), getattr(route, "name", None)) in allowlist
+    path = getattr(route, "path", None)
+    if not isinstance(path, str):
+        return False
+    expected = allowlist.get(path)
+    if expected is None:
+        return False
+    methods = getattr(route, "methods", None)
+    if not methods or not {str(method).upper() for method in methods} <= {"GET", "HEAD"}:
+        return False
+    name, qualname = expected
+    endpoint = getattr(route, "endpoint", None)
+    return (
+        getattr(route, "name", None) == name
+        and getattr(endpoint, "__module__", None) == "fastapi.applications"
+        and getattr(endpoint, "__qualname__", None) == qualname
+    )

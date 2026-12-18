@@ -139,59 +139,33 @@ class TestTheRobotsArmIsMetered:
             json={"url": "https://example.com/x", "check_robots": check_robots},
         )
 
-    async def _keyed_post(
-        self, tmp_path, monkeypatch, loader, *, check_robots: bool = True, reserve: bool = False
-    ):
-        """Install the robots loader, post through a keyed app, and read in-flight."""
-        from crawlutron.service import admit_endpoint
-
-        monkeypatch.setattr(admit_endpoint, "load_robots_rules", loader)
-        async with _keyed_admit_app(tmp_path) as (client, tracker, issued):
-            if reserve:
-                await tracker.reserve(issued.key_id, max_concurrency=1)
-            response = await self._post_keyed(client, issued, check_robots=check_robots)
-            in_flight = await tracker.sync_in_flight(issued.key_id)
-        return response, in_flight
-
     async def test_a_keyed_caller_over_budget_refuses_before_any_egress(self, tmp_path, monkeypatch):
         """A caller holding its only slot is refused 429 and no robots fetch runs."""
-        fetched: list[object] = []
-
-        async def _loader(*args, **kwargs):
-            fetched.append(args)
-            raise AssertionError("the robots arm fetched past an exhausted admission gate")
-
-        response, _in_flight = await self._keyed_post(tmp_path, monkeypatch, _loader, reserve=True)
-        assert response.status_code == 429, response.text
-        assert response.json()["code"] == "quota_exceeded"
-        assert fetched == []
+        fetched = _refusing_loader(monkeypatch, "the robots arm fetched past an exhausted admission gate")
+        async with _keyed_admit_app(tmp_path) as (client, tracker, issued):
+            await tracker.reserve(issued.key_id, max_concurrency=1)
+            response = await self._post_keyed(client, issued)
+        _assert_quota_refused(response, fetched)
 
     async def test_a_keyed_caller_under_budget_fetches_and_releases(self, tmp_path, monkeypatch):
         """Under budget the arm fetches once and hands its slot back."""
-        from crawlutron.transport.robots import RobotsRules
-        from crawlutron.vocabulary.robots import RobotsSource
-
         fetched: list[object] = []
-
-        async def _loader(target, fetcher, timeout_seconds, *, fetch_and_decode=None, policy=None):
-            fetched.append(target)
-            return RobotsRules([], [], None, RobotsSource.policy)
-
-        response, in_flight = await self._keyed_post(tmp_path, monkeypatch, _loader)
-        assert response.status_code == 200, response.text
-        assert response.json()["admitted"] is True
-        assert len(fetched) == 1
+        _allowing_loader(monkeypatch, fetched)
+        async with _keyed_admit_app(tmp_path) as (client, tracker, issued):
+            response = await self._post_keyed(client, issued)
+            in_flight = await tracker.sync_in_flight(issued.key_id)
+        _assert_robots_admitted(response, fetched)
         assert in_flight == 0, "the metered arm leaked its slot"
 
     async def test_check_robots_false_spends_nothing(self, tmp_path, monkeypatch):
         """The pure arm stays off the meter: no slot taken, no egress."""
-
-        async def _loader(*args, **kwargs):
-            raise AssertionError("the pure arm fired the robots loader")
-
-        response, in_flight = await self._keyed_post(tmp_path, monkeypatch, _loader, check_robots=False)
+        fetched = _refusing_loader(monkeypatch, "the pure arm fired the robots loader")
+        async with _keyed_admit_app(tmp_path) as (client, tracker, issued):
+            response = await self._post_keyed(client, issued, check_robots=False)
+            in_flight = await tracker.sync_in_flight(issued.key_id)
         assert response.status_code == 200, response.text
         assert response.json()["admitted"] is True
+        assert fetched == []
         assert in_flight == 0
 
 

@@ -142,15 +142,98 @@ async def test_a_public_bare_route_is_mapped_public_and_answers_an_unauthenticat
     assert response.status_code == 200, response.text
 
 
-def test_a_spoofed_docs_path_is_not_framework_allowlisted() -> None:
-    """Mutant killed: allowlisting non-APIRoute routes by path alone instead of framework identity."""
+def _docs_free_app(*routers):
+    """Harness app without mounted docs routes, keeping docs config for allowlist checks."""
+    app = harness_app(*routers)
+    docs_names = {"openapi", "swagger_ui_html", "swagger_ui_redirect", "redoc_html"}
+    app.router.routes[:] = [
+        route for route in app.router.routes if getattr(route, "name", None) not in docs_names
+    ]
+    return app
+
+
+def _genuine_docs_endpoint(name: str = "swagger_ui_html"):
+    """FastAPI's own docs handler function for one configured docs route name."""
+    for route in harness_app().router.routes:
+        endpoint = getattr(route, "endpoint", None)
+        if getattr(route, "name", None) == name and endpoint is not None:
+            return endpoint
+    raise AssertionError(f"FastAPI mounted no docs route named {name}")
+
+
+def _docs_spoof_route(method: str = "GET", *, name: str = "swagger_ui_html", endpoint=None):
+    """A bare app-level or router-level /docs Route with the given method and handler."""
     import starlette.routing
 
+    return starlette.routing.Route("/docs", endpoint or _bare_endpoint, methods=[method], name=name)
+
+
+def test_a_spoofed_docs_path_is_not_framework_allowlisted() -> None:
+    """Mutant killed: allowlisting non-APIRoute routes by path alone instead of framework identity."""
     app = harness_app()
-    app.router.routes.append(
-        starlette.routing.Route("/docs", _bare_endpoint, methods=["GET"], name="spoofed-docs")
-    )
+    app.router.routes.append(_docs_spoof_route(name="spoofed-docs"))
     _assert_refuses_boot(app, "/docs", "non-APIRoute")
+
+
+@pytest.mark.parametrize("factory", _GUARDED_FACTORIES)
+@pytest.mark.parametrize(("method", "key"), [("GET", "get"), ("POST", "post")])
+def test_a_guarded_docs_spoof_refuses_boot_and_absent_from_postures(
+    factory: _Factory, method: str, key: str
+) -> None:
+    """Mutant killed: a /docs path+name spoof under a guarded router never boots or maps."""
+    router = factory()
+    router.routes.append(_docs_spoof_route(method))
+    app = _docs_free_app(router)
+    _assert_refuses_boot(app, f"{method} /docs", "non-APIRoute")
+    assert (key, "/docs") not in build_route_postures(app)
+
+
+def test_an_app_level_post_docs_spoof_refuses_boot() -> None:
+    """Mutant killed: an app-level POST /docs spoof with the docs route name must refuse."""
+    app = _docs_free_app()
+    app.router.routes.append(_docs_spoof_route("POST"))
+    _assert_refuses_boot(app, "POST /docs", "non-APIRoute")
+    assert ("post", "/docs") not in build_route_postures(app)
+
+
+def test_an_app_level_get_docs_spoof_with_wrong_endpoint_refuses_boot() -> None:
+    """Mutant killed: dropping endpoint identity lets a lookalike /docs handler boot."""
+    app = harness_app()
+    app.router.routes.append(_docs_spoof_route())
+    _assert_refuses_boot(app, "GET /docs", "non-APIRoute")
+
+
+def test_a_genuine_docs_endpoint_mounted_as_post_refuses_boot() -> None:
+    """Mutant killed: dropping the GET/HEAD method check admits a POST genuine handler."""
+    app = harness_app()
+    app.router.routes.append(_docs_spoof_route("POST", endpoint=_genuine_docs_endpoint()))
+    _assert_refuses_boot(app, "POST /docs", "non-APIRoute")
+
+
+@pytest.mark.parametrize("factory", _GUARDED_FACTORIES)
+def test_a_genuine_docs_handler_inside_a_guarded_router_refuses_boot(factory: _Factory) -> None:
+    """Mutant killed: dropping the app-level owner check admits docs under a guarded router."""
+    router = factory()
+    router.routes.append(_docs_spoof_route(endpoint=_genuine_docs_endpoint()))
+    app = harness_app(router)
+    _assert_refuses_boot(app, "GET /docs", "non-APIRoute")
+
+
+def test_a_mount_under_a_public_router_refuses_wholesale() -> None:
+    """Mutant killed: a Mount under PUBLIC is still wholesale-refused, never descended."""
+    import starlette.routing
+
+    sub = harness_app()
+
+    @sub.get("/inner")
+    async def inner() -> None:
+        """A child route that no posture map may hide behind a Mount."""
+
+    router = public_router()
+    router.routes.append(starlette.routing.Mount("/mounted", app=sub))
+    app = _docs_free_app(router)
+    _assert_refuses_boot(app, "Mount /mounted", "non-APIRoute")
+    assert not any(path.startswith("/mounted") for _method, path in build_route_postures(app))
 
 
 class _BareAsgiApp:
@@ -203,18 +286,13 @@ def test_methodless_asgi_route_outside_postured_router_refuses_boot() -> None:
 
 
 def test_a_route_mounted_through_a_sub_app_refuses_boot() -> None:
-    """Checks 1: a Starlette mount is walked too - its routes cannot hide from boot."""
-    from fastapi import FastAPI
-
-    sub = FastAPI()
+    """A Mount is refused wholesale: never descended, its child routes cannot hide."""
+    sub = harness_app()
 
     @sub.get("/sub")
     async def sub_route() -> None:
         """A route body with no behavior; the mount is the subject."""
 
-    app = FastAPI()
+    app = harness_app()
     app.mount("/sub", sub)
-    with pytest.raises(RuntimeError) as excinfo:
-        validate_route_postures(app)
-    assert _UNDECLARED in str(excinfo.value)
-    assert "/sub" in str(excinfo.value)
+    _assert_refuses_boot(app, "Mount /sub", "non-APIRoute")

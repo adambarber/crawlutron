@@ -1,7 +1,7 @@
 """The five posture boot checks (#915): an undeclared route refuses to boot.
 
-Every mounted leaf must be a postured APIRoute, an explicit framework docs
-route, or a PUBLIC bare Starlette Route; everything else refuses boot.
+Every mounted leaf must be a postured APIRoute, genuine app-level framework docs,
+or a PUBLIC bare Starlette Route; Mount/sub-app routes are refused wholesale.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def validate_route_postures(app: FastAPI) -> None:
     for route, owner in collect_leaves(app.router.routes):
         methods = getattr(route, "methods", None) or ()
         if not isinstance(route, APIRoute):
-            if is_framework_docs_route(route, docs) and methods:
+            if is_framework_docs_route(route, owner, docs):
                 continue
             if (
                 isinstance(route, Route)
