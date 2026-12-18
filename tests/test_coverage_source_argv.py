@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 from tests._coverage_contract import (
@@ -38,7 +39,7 @@ def _synthetic_workspace(tmp_path: Path, *, stale_sources: bool = False) -> Path
     source = '"stale/migrations"' if stale_sources else '"packages/core/src/alpha/migrations"'
     (root / "pyproject.toml").write_text(
         '[tool.uv.workspace]\nmembers = ["packages/*"]\n\n'
-        "# `source_pkgs` lists 1 import names derived from the uv workspace members.\n"
+        "# `source_pkgs` lists 9 import names derived from the uv workspace members.\n"
         f"[tool.coverage.run]\nsource_pkgs = [\n    {packages},\n]\n"
         f"source = [\n    {source},\n]\n",
         encoding="utf-8",
@@ -108,10 +109,36 @@ def test_the_helper_refuses_an_unknown_argument_with_usage(tmp_path: Path) -> No
 
 
 def test_the_helper_no_arg_cli_rewrites_the_derived_source_lists(tmp_path: Path) -> None:
-    """Mutant: a no-arg no-op leaves the stale source_pkgs and source lists in pyproject."""
+    """Mutant: a no-arg no-op, clobber, append-dup or prose no-op reds this structured row."""
     root = _synthetic_workspace(tmp_path, stale_sources=True)
     proc = run_cmd([sys.executable, "-m", HELPER_MODULE], cwd=root)
     assert proc.returncode == 0, proc.stderr
     text = read_file_text(root / "pyproject.toml")
-    assert 'source_pkgs = [\n    "alpha",\n]' in text, text
-    assert 'source = [\n    "packages/core/src/alpha/migrations",\n]' in text, text
+    expected_document = {
+        "tool": {
+            "uv": {"workspace": {"members": ["packages/*"]}},
+            "coverage": {
+                "run": {
+                    "source_pkgs": ["alpha"],
+                    "source": ["packages/core/src/alpha/migrations"],
+                }
+            },
+        }
+    }
+    assert tomllib.loads(text) == expected_document
+    lines = text.splitlines()
+    assert "[tool.coverage.run]" in lines
+    assert "# `source_pkgs` lists 1 import names derived from the uv workspace members." in lines
+    assert "lists 9 import names" not in text
+    assert "stale" not in text
+    check = run_cmd(
+        [
+            sys.executable,
+            "-c",
+            "from pathlib import Path\n"
+            "from scripts import coverage_source_pkgs as helper\n"
+            "assert helper.regenerate() == Path('pyproject.toml').read_text(encoding='utf-8')\n",
+        ],
+        cwd=root,
+    )
+    assert check.returncode == 0, check.stderr
