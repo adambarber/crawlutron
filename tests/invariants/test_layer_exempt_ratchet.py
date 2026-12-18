@@ -393,6 +393,32 @@ async def test_boot_refuses_a_layer_guard_name_the_module_does_not_export(monkey
     assert "no_such_guard" in str(exc)
 
 
+async def test_boot_refuses_an_exemption_naming_an_unknown_guard(monkeypatch):
+    """An exemption condition naming a guard outside LAYER_GUARDS refuses boot."""
+    row = ExemptRow(
+        "get",
+        "/metrics:no_such_guard",
+        "an unknown guard name, planted to prove the claim walk names it",
+    )
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
+    message = str(exc)
+    assert "GET /metrics" in message, message
+    assert "which is not a layer guard" in message, message
+
+
+async def test_boot_refuses_an_exemption_naming_a_guard_the_route_lacks(monkeypatch):
+    """An exemption condition naming a real guard the route does not carry refuses boot."""
+    row = ExemptRow(
+        "get",
+        "/metrics:guard_admin_request",
+        "a guard carried by another door, planted to prove the claim walk",
+    )
+    exc = await _declare_exempt_row_and_boot(monkeypatch, row)
+    message = str(exc)
+    assert "GET /metrics" in message, message
+    assert "which the route does not carry" in message, message
+
+
 async def test_boot_refuses_a_conditional_exemption_on_a_guarded_route(monkeypatch):
     """A row that narrows a hard guard by condition is judged against the WHOLE route.
 

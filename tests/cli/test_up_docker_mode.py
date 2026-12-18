@@ -204,6 +204,7 @@ def _assert_ref_refused(monkeypatch, capsys, argv, flag, marker, example):
         ("img\tname", "control or whitespace"),
         ("IMG", "Docker-safe names"),
         ("img:", "registry must be"),
+        (":5000/img", "registry must be"),
         ("/img", "empty path component"),
         (".ghcr.io/img", "registry must be"),
         ("registry.example.com:/img", "registry must be"),

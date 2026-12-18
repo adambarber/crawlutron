@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from types import CodeType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -42,24 +43,20 @@ def route_entries(route: object) -> Iterator[tuple[str, str]]:
 def collect_mounted(
     routes: Sequence[object],
     mounted: dict[tuple[str, str], object],
-    owners: dict[int, object] | None = None,
-    owner: object | None = None,
 ) -> None:
     """Walk mounted leaves, recording methodful routes by (method, path)."""
-    for route, leaf_owner in _iter_leaves(routes, owner):
-        if owners is not None:
-            owners[id(route)] = leaf_owner
+    for route, _owner in _iter_leaves(routes, None):
         for key in route_entries(route):
             mounted.setdefault(key, route)
 
 
-def framework_docs_allowlist(app: FastAPI) -> dict[str, tuple[str, str]]:
-    """Map each configured docs path to FastAPI's route name and endpoint qualname."""
-    allowed: dict[str, tuple[str, str]] = {}
+def framework_docs_allowlist(app: FastAPI) -> dict[str, str]:
+    """Map each configured docs path to FastAPI's own route name."""
+    allowed: dict[str, str] = {}
 
     def _add(path: str | None, name: str) -> None:
         if path:
-            allowed[path] = (name, f"FastAPI.setup.<locals>.{name}")
+            allowed[path] = name
 
     if app.openapi_url:
         _add(app.openapi_url, "openapi")
@@ -70,30 +67,34 @@ def framework_docs_allowlist(app: FastAPI) -> dict[str, tuple[str, str]]:
     return allowed
 
 
-def is_framework_docs_route(
-    route: object, owner: object | None, allowlist: dict[str, tuple[str, str]]
-) -> bool:
+def is_framework_docs_route(route: object, owner: object | None, allowlist: dict[str, str]) -> bool:
     """Whether route is an app-level genuine FastAPI docs route with GET/HEAD only."""
-    from fastapi.routing import APIRoute
+    import fastapi.applications
     from starlette.routing import Route
 
     if owner is not None:
         return False
-    if not isinstance(route, Route) or isinstance(route, APIRoute):
+    if type(route) is not Route:
         return False
     path = getattr(route, "path", None)
     if not isinstance(path, str):
         return False
-    expected = allowlist.get(path)
-    if expected is None:
+    name = allowlist.get(path)
+    if name is None:
         return False
     methods = getattr(route, "methods", None)
     if not methods or not {str(method).upper() for method in methods} <= {"GET", "HEAD"}:
         return False
-    name, qualname = expected
     endpoint = getattr(route, "endpoint", None)
+    code = getattr(endpoint, "__code__", None)
+    handler_codes = tuple(
+        const
+        for const in fastapi.FastAPI.setup.__code__.co_consts
+        if isinstance(const, CodeType) and const.co_name == name
+    )
     return (
         getattr(route, "name", None) == name
-        and getattr(endpoint, "__module__", None) == "fastapi.applications"
-        and getattr(endpoint, "__qualname__", None) == qualname
+        and code is not None
+        and any(code is candidate for candidate in handler_codes)
+        and getattr(endpoint, "__globals__", None) is vars(fastapi.applications)
     )
