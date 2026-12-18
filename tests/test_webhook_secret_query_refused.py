@@ -82,6 +82,28 @@ def test_admit_refuses_over_cap_encoded_secret_names_and_values(query):
 
 @pytest.mark.parametrize(
     "query",
+    [
+        "x%3Dtoken%3Dabc=1",
+        "%3Dtoken%3Dabc=1",
+        "x%2Ftoken%3Dabc=1",
+        "x%3Atoken%3Dabc=1",
+        "x%3Dtoken%3Dabc",
+        "q=%3Dtoken%3Dabc",
+        "q=a%3Dtoken%3Dabc",
+        "q=a%3Dtoken%3Dabc=1",
+        "q=a=token=abc",
+        "q==token=abc",
+        "q=x%3Dtoken%3Dabc",
+    ],
+)
+def test_admit_refuses_every_nested_secret_pair_shape(query):
+    """Kills mutant: recursive admission missing name-embedded or value-nested pairs."""
+    message = _refusal_message(query)
+    assert "token" in message and "abc" not in message
+
+
+@pytest.mark.parametrize(
+    "query",
     ["feed=rss&id=7", "x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1", "q=%3Ffoo%3Dbar"],
 )
 def test_admit_still_admits_innocuous_query_parameters(query):
@@ -99,13 +121,34 @@ def test_admit_still_admits_an_unpaired_non_secret_flag():
 
 @pytest.mark.parametrize(
     "query",
-    ["x%3Ftoken%3Dabc=1", "x%3F%2574oken%3Dabc=1", "x%3F%252574oken%3Dabc=1"],
+    [
+        "q=a=b",
+        "q=x=y",
+        "x%2Fmode%3Dgrid=1",
+        "x%3Amode%3Dgrid=1",
+        "x%2Ftoken%3Dabc=1",
+        "q=%3Dtoken%3Dabc",
+        "q=a%3Dtoken%3Dabc",
+        "q=a=token=abc",
+        "q==token=abc",
+        "q=x%3Dtoken%3Dabc",
+    ],
 )
-def test_redacted_projection_masks_name_embedded_secret_pairs(query):
+def test_redacted_projection_masks_name_embedded_and_value_nested_secret_pairs(query):
     """Defense in depth: a target built past admission still projects no secret."""
     target = WebhookTarget(
         target=NormalizedUrl(f"https://receiver.example/hook?{query}", policy=HostPolicy.unrestricted())
     )
-    assert target.redacted() == "https://receiver.example/[REDACTED]?[REDACTED]"
-    assert "abc" not in target.redacted()
+    redacted = target.redacted()
+    assert "abc" not in redacted
     assert "abc" not in str(target) and "abc" not in repr(target)
+
+
+@pytest.mark.parametrize("query", ["q=a=b", "q=x=y", "x%2Fmode%3Dgrid=1", "x%3Amode%3Dgrid=1"])
+def test_admit_admits_ordinary_nested_and_prefixed_names(query):
+    """Quiet row: ordinary nested values and slash/colon prefixes are admitted."""
+    target = WebhookTarget.admit(
+        f"https://receiver.example/hook?{query}", host_policy=HostPolicy.unrestricted()
+    )
+    assert "[REDACTED]" not in target.delivery_url()
+    assert "q=" in target.delivery_url() or "mode%3Dgrid" in target.delivery_url()

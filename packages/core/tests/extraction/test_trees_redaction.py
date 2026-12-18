@@ -92,23 +92,35 @@ def test_secret_named_form_action_parameters_stay_masked_at_both_doors():
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "expected"),
     [
-        "x%3Ftoken%3Dabc=1",
-        "x%3F%2574oken%3Dabc=1",
-        "x%3F%252574oken%3Dabc=1",
+        ("x%3Ftoken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("x%3F%2574oken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("x%3F%252574oken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("x%3Dtoken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("%3Dtoken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("x%2Ftoken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("x%3Atoken%3Dabc=1", "https://example.test/go?[REDACTED]"),
+        ("x%3Dtoken%3Dabc", "https://example.test/go?[REDACTED]"),
+        ("q=%3Dtoken%3Dabc", "https://example.test/go?q==token=[REDACTED]"),
+        ("q=a%3Dtoken%3Dabc", "https://example.test/go?q=a=token=[REDACTED]"),
+        ("q=a%3Dtoken%3Dabc=1", "https://example.test/go?q=a=token=[REDACTED]"),
+        ("q=a=token=abc", "https://example.test/go?q=a=token=[REDACTED]"),
+        ("q==token=abc", "https://example.test/go?q==token=[REDACTED]"),
+        ("q=x%3Dtoken%3Dabc", "https://example.test/go?q=x=token=[REDACTED]"),
     ],
 )
-def test_form_action_masks_name_embedded_secret_pairs(query):
-    """Kills mutant: caller-visible form diagnostics keeping a name-embedded secret pair."""
+def test_form_action_masks_nested_secret_pairs(query, expected):
+    """Kills mutant: caller-visible form diagnostics keeping a nested secret pair."""
     diagnostics = html_diagnostics(f'<form action="/go?{query}"></form>', _SOURCE)
     form = diagnostics["forms"][0]
-    assert form["action"] == "https://example.test/go?[REDACTED]"
-    assert form["normalized_action"] == "https://example.test/go?[REDACTED]"
+    assert form["action"] == expected
+    assert form["normalized_action"] == expected
     assert "abc" not in json.dumps(diagnostics)
 
 
-def test_ordinary_encoded_form_action_names_survive_verbatim():
+@pytest.mark.parametrize("query", ["x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1"])
+def test_ordinary_encoded_form_action_names_survive_verbatim(query):
     """Quiet row: an encoded non-secret pair in a form action stays byte-identical."""
-    diagnostics = html_diagnostics('<form action="/go?x%3Fmode%3Dgrid=1"></form>', _SOURCE)
-    assert diagnostics["forms"][0]["action"] == "https://example.test/go?x%3Fmode%3Dgrid=1"
+    diagnostics = html_diagnostics(f'<form action="/go?{query}"></form>', _SOURCE)
+    assert diagnostics["forms"][0]["action"] == f"https://example.test/go?{query}"

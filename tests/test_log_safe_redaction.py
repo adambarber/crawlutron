@@ -185,6 +185,37 @@ def test_ordinary_semicolon_prose_and_double_encoded_non_secret_stay_byte_identi
     assert redact_urls_in_text(url) == url
 
 
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("x%3Dtoken%3Dabc=1", "[REDACTED]"),
+        ("%3Dtoken%3Dabc=1", "[REDACTED]"),
+        ("x%2Ftoken%3Dabc=1", "[REDACTED]"),
+        ("x%3Atoken%3Dabc=1", "[REDACTED]"),
+        ("x%3Dtoken%3Dabc", "[REDACTED]"),
+        ("q=%3Dtoken%3Dabc", "job?q==token=[REDACTED]"),
+        ("q=a%3Dtoken%3Dabc", "job?q=a=token=[REDACTED]"),
+        ("q=a%3Dtoken%3Dabc=1", "job?q=a=token=[REDACTED]"),
+        ("q=a=token=abc", "job?q=a=token=[REDACTED]"),
+        ("q==token=abc", "job?q==token=[REDACTED]"),
+        ("q=x%3Dtoken%3Dabc", "job?q=x=token=[REDACTED]"),
+    ],
+)
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_nested_secret_pairs_in_free_text_mask_at_both_doors(door, query, expected):
+    """Kills mutant: the free-text pair scan preserving a nested secret name or value."""
+    redacted = door(f"job?{query}")
+    assert redacted == expected
+    assert "abc" not in redacted
+
+
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_ordinary_nested_values_in_free_text_stay_byte_identical(door):
+    """Quiet rows: ordinary free-text nested values and prefixes are untouched."""
+    for text in ("job?q=a=b", "job?q=x=y", "job?x%2Fmode%3Dgrid=1", "job?x%3Amode%3Dgrid=1"):
+        assert door(text) == text, text
+
+
 @pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display])
 def test_malformed_authority_secrets_mask_through_text_and_display_doors(door):
     """Kills mutant: text/display paths bypassing the malformed-authority pair scan."""

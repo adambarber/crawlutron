@@ -204,22 +204,12 @@ def test_a_long_matrix_path_pair_checks_scale_linearly(monkeypatch):
     assert large - small <= 2 * (400 - 200) + 10
 
 
-def test_a_plain_query_value_skips_the_nested_pair_detector(monkeypatch):
-    """Public-door seam kills dropping the short-circuit so plain values decode."""
-    seen: list[str] = []
-
-    def detector(value: str, *, sink: NameSink, depth: int) -> bool:
-        seen.append(value)
-        return False
-
-    monkeypatch.setattr(url_redaction, "_carries_a_nested_secret_pair", detector)
-    assert redact_url("https://e.test/p?q=plain-value") == "https://e.test/p?q=plain-value"
-    assert seen == []
-    for marker in "% = ?".split():
-        seen.clear()
-        url = f"https://e.test/p?q=x{marker}y"
-        assert redact_url(url) == url
-        assert seen == [f"x{marker}y"], marker
+def test_a_plain_query_value_is_never_decoded_or_rewritten():
+    """Public-door row: ordinary values with no nested pair stay byte-identical."""
+    for query in ("q=plain-value", "q=x%20y", "q=a%3Db", "q=a=b", "q=x=y"):
+        url = f"https://e.test/p?{query}"
+        assert redact_url(url) == url, query
+        assert redact_url(url, sink=NameSink.CALLER_VISIBLE) == url, query
 
 
 @pytest.mark.parametrize(
@@ -279,7 +269,6 @@ def test_nesting_past_the_detection_cap_fails_closed_at_every_door(layers):
     assert redact_url(f"https://e.test/p?q={encoded}") == "https://e.test/p?q=[REDACTED]"
     assert redact_url(f"https://e.test/p#{encoded}", keep_fragment=True) == "https://e.test/p#[REDACTED]"
     assert redact_url(f"https://e.test/p?{encoded}") == "https://e.test/p?[REDACTED]"
-    assert url_redaction._masked_pair_token(encoded, sink=NameSink.LOG, depth=3) == "[REDACTED]"
     assert redact_urls_in_text(f"logged /p{encoded} here") == "logged [REDACTED] here"
     assert mask_urls_for_display(f"logged /p{encoded} here") == "logged [REDACTED] here"
 

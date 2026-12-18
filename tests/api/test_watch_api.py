@@ -292,7 +292,22 @@ async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch
 
 @pytest.mark.parametrize(
     "query",
-    ["x%3Ftoken%3Dabc=1", "x%3F%2574oken%3Dabc=1", "x%3F%252574oken%3Dabc=1"],
+    [
+        "x%3Ftoken%3Dabc=1",
+        "x%3F%2574oken%3Dabc=1",
+        "x%3F%252574oken%3Dabc=1",
+        "x%3Dtoken%3Dabc=1",
+        "%3Dtoken%3Dabc=1",
+        "x%2Ftoken%3Dabc=1",
+        "x%3Atoken%3Dabc=1",
+        "x%3Dtoken%3Dabc",
+        "q=%3Dtoken%3Dabc",
+        "q=a%3Dtoken%3Dabc",
+        "q=a%3Dtoken%3Dabc=1",
+        "q=a=token=abc",
+        "q==token=abc",
+        "q=x%3Dtoken%3Dabc",
+    ],
 )
 async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_store, query):
     """Kills mutant: one-decode watch admission admitting a nested encoded secret name."""
@@ -305,6 +320,16 @@ async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_sto
     assert response.status_code == 422, response.text
     assert "token" in response.text and "abc" not in response.text
     assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize("query", ["q=a=b", "q=x=y", "x%2Fmode%3Dgrid=1", "x%3Amode%3Dgrid=1"])
+async def test_a_watch_url_with_ordinary_nested_or_prefixed_names_is_admitted(watch_store, query):
+    """Quiet row: ordinary nested values and slash/colon prefixes are admitted."""
+    url = f"https://watcher.example.com/feed?{query}"
+    response = await _register(watch_store, url=url, interval_seconds=INTERVAL)
+
+    assert response.status_code == 201, response.text
+    assert "[REDACTED]" not in response.json()["url"]
 
 
 async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):

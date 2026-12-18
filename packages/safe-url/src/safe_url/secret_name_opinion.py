@@ -84,7 +84,9 @@ _LOG_NAME_SUBSTRINGS = (
 _WINDOW_SEGMENTS = 2
 
 #: Punctuation that separates a URL-carried name into segments (`?token`, `ke-y`).
-_SEGMENT_BREAKS = str.maketrans({character: "_" for character in ".-[]?&#;"})
+_SEGMENT_BREAKS = str.maketrans(
+    {character: "_" for character in ".-[]?&#;/:="} | {character: "_" for character in " \t\n\r\f\v"}
+)
 
 
 def _matches_roster(window: str) -> bool:

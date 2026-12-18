@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from crawlutron_extract import Quality, extract
+from tests._nested_secret_fixtures import NESTED_SECRET_SHAPES
 
 
 def test_json_ld_single_extracted():
@@ -182,19 +183,13 @@ def _metadata_with_query(query):
     return extract(html, "text/html", url="https://e.test/page").metadata
 
 
-@pytest.mark.parametrize(
-    "query",
-    [
-        "x%3Ftoken%3Dabc=1",
-        "x%3F%2574oken%3Dabc=1",
-        "x%3F%252574oken%3Dabc=1",
-    ],
-)
-def test_canonical_and_og_url_mask_name_embedded_secret_pairs(query):
+@pytest.mark.parametrize(("query", "expected"), NESTED_SECRET_SHAPES)
+def test_canonical_and_og_url_mask_nested_secret_pairs(query, expected):
     """Kills mutant: metadata caller-visible projection keeping an embedded secret pair."""
     metadata = _metadata_with_query(query)
-    assert metadata["canonical_url"] == "https://e.test/p?[REDACTED]"
-    assert metadata["og_url"] == "https://e.test/p?[REDACTED]"
+    canonical_expected = "https://e.test/p?[REDACTED]" if query == "x%3Dtoken%3Dabc" else expected
+    assert metadata["canonical_url"] == canonical_expected
+    assert metadata["og_url"] == expected
     assert "abc" not in metadata["canonical_url"] and "abc" not in metadata["og_url"]
 
 

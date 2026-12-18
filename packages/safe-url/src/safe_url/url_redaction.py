@@ -12,6 +12,7 @@ from urllib.parse import unquote_plus, urlsplit
 from safe_url import _url_redaction_scan as _scan
 from safe_url._url_redaction_scan import (
     _NESTED_PAIR_CHARS,
+    _NESTING_OVERFLOW,
     _beyond_cap_holds,
     _bounded_secret_pair_name,
     _carries_a_nested_secret_pair,
@@ -60,6 +61,17 @@ def _redact_query(query: str, *, sink: NameSink, depth: int = _DECODE_PASSES) ->
     )
 
 
+def _name_embeds_secret_pair(name: str, *, sink: NameSink, depth: int) -> bool:
+    """Whether ``name`` embeds a secret pair, failing closed beyond the cap."""
+    if _NESTED_PAIR_CHARS.isdisjoint(name):
+        return False
+    return (
+        _carries_secret_pair(name, sink=sink)
+        or _carries_a_nested_secret_pair(name, sink=sink, depth=depth)
+        or _carries_secret_beyond_cap(name, sink=sink, depth=depth)
+    )
+
+
 def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
     """One raw ``name=value`` chunk: the value masked when its decoded name is secret.
 
@@ -68,11 +80,7 @@ def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
     raw_name, equals, raw_value = chunk.partition("=")
     if not equals:
         return _redacted_unpaired(chunk, sink=sink, depth=depth)
-    if not _NESTED_PAIR_CHARS.isdisjoint(raw_name) and (
-        _carries_secret_pair(raw_name, sink=sink)
-        or _carries_a_nested_secret_pair(raw_name, sink=sink, depth=depth)
-        or _carries_secret_beyond_cap(raw_name, sink=sink, depth=depth)
-    ):
+    if _name_embeds_secret_pair(raw_name, sink=sink, depth=depth):
         return _REDACTED
     if is_secret_name(_decoded(raw_name, plus=True, passes=depth), sink=sink) or _name_is_secret_beyond_cap(
         raw_name, sink=sink, depth=depth
@@ -209,6 +217,8 @@ def _scan_pairs_in_text(text: str, *, sink: NameSink, depth: int) -> str:
             pos = scan
             continue
         name = text[name_start:scan]
+        if _name_embeds_secret_pair(name, sink=sink, depth=depth):
+            return _REDACTED
         value_end = scan + 1
         while value_end < length and not _ends_a_pair_value(text[value_end]):
             value_end += 1
@@ -376,6 +386,14 @@ def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameS
     return _mask_pairs_in_text("".join(pieces), sink=sink)
 
 
+def _nested_parameter_name(
+    value: str, *, sink: NameSink, depth: int, check: Callable[[str], bool] | None
+) -> str | None:
+    """The bounded-decoded nested pair name, failing closed on nesting overflow."""
+    found = _bounded_secret_pair_name(value, sink=sink, depth=depth, check=check)
+    return _REDACTED if found == _NESTING_OVERFLOW else found
+
+
 def _secret_parameter_name(
     chunk: str,
     *,
@@ -386,7 +404,7 @@ def _secret_parameter_name(
     """The secret parameter a raw query chunk carries, or None when quiet."""
     raw_name, equals, raw_value = chunk.partition("=")
     if not equals:
-        nested = _bounded_secret_pair_name(chunk, sink=sink, depth=depth, check=check)
+        nested = _nested_parameter_name(chunk, sink=sink, depth=depth, check=check)
         if nested is not None:
             return nested
         decoded = _decoded(chunk, plus=True, passes=depth)
@@ -402,7 +420,7 @@ def _secret_parameter_name(
         ):
             return _REDACTED
         return None
-    nested = _bounded_secret_pair_name(raw_name, sink=sink, depth=depth, check=check)
+    nested = _nested_parameter_name(raw_name, sink=sink, depth=depth, check=check)
     if nested is not None:
         return nested
     decoded = _decoded(raw_name, plus=True, passes=depth)
@@ -410,7 +428,7 @@ def _secret_parameter_name(
         return decoded
     if _name_is_secret_beyond_cap(raw_name, sink=sink, depth=depth, check=check):
         return _REDACTED
-    nested = _bounded_secret_pair_name(raw_value, sink=sink, depth=depth, check=check)
+    nested = _nested_parameter_name(raw_value, sink=sink, depth=depth, check=check)
     if nested is not None:
         return nested
     if _carries_secret_beyond_cap(raw_value, sink=sink, depth=depth, check=check):

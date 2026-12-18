@@ -22,6 +22,8 @@ _DETECT_PASSES = 16
 
 _NESTED_PAIR_CHARS = frozenset("%=&;?#")
 
+_NESTING_OVERFLOW = "\x00nested-pair-overflow"
+
 
 def _decoded(text: str, *, plus: bool, passes: int = _DECODE_PASSES) -> str:
     """Decode percent escapes at most ``passes`` times, stopping once stable."""
@@ -119,18 +121,28 @@ def _carries_secret_pair(decoded: str, *, sink: NameSink, check: _Check = None) 
 
 
 def _first_secret_pair_name(decoded: str, *, sink: NameSink, check: _Check = None) -> str | None:
-    """The first secret pair name in already-decoded text, or None."""
+    """The first secret pair name at any nesting depth, or None."""
     for name in _nested_pair_names(decoded):
+        if name == _NESTING_OVERFLOW:
+            return name
         if _secret_check(name, sink=sink, check=check):
             return name
     return None
 
 
-def _nested_pair_names(decoded: str) -> list[str]:
-    """The names of the pairs a decoded value holds, skipping empty and valueless chunks."""
-    names: list[str] = []
-    for chunk in decoded.replace(";", "&").replace("?", "&").replace("#", "&").split("&"):
-        if chunk == "" or "=" not in chunk:
-            continue
-        names.append(chunk.partition("=")[0])
-    return names
+def _nested_pair_names(decoded: str) -> Iterator[str]:
+    """Every pair name at every nesting depth, bounded and failing closed."""
+    stack = [(decoded, _DETECT_PASSES)]
+    while stack:
+        text, depth = stack.pop()
+        for chunk in text.replace(";", "&").replace("?", "&").replace("#", "&").split("&"):
+            name, equals, value = chunk.partition("=")
+            if not equals:
+                continue
+            if name:
+                yield name
+            if "=" in value:
+                if depth <= 1:
+                    yield _NESTING_OVERFLOW
+                else:
+                    stack.append((value, depth - 1))
