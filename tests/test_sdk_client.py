@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Iterator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
 import httpx
@@ -36,6 +36,14 @@ from crawlutron_sdk.models import (
     RenderRequest,
     SiteMapResponse,
 )
+from tests._sdk_coverage_bodies import (
+    _assert_two_poll_attempts,
+    _client,
+    _crawl_and_wait_handler,
+    _path_checked_result_handler,
+    _sync_client,
+)
+from tests.sdk.deadline_harness import DeadlineHarness
 
 _CRAWL_BODY = {
     "request_id": "abc",
@@ -46,17 +54,9 @@ _CRAWL_BODY = {
 }
 
 
-def _client(handler) -> CrawlutronClient:
-    return CrawlutronClient(transport=httpx.MockTransport(handler), base_url="http://test")
-
-
-def _sync_client(handler) -> CrawlutronClientSync:
-    return CrawlutronClientSync(transport=httpx.MockTransport(handler), base_url="http://test")
-
-
 @asynccontextmanager
-async def _served(handler) -> AsyncGenerator[CrawlutronClient]:
-    client = _client(handler)
+async def _served(handler, *, timing=None) -> AsyncGenerator[CrawlutronClient]:
+    client = _client(handler, timing=timing)
     try:
         yield client
     finally:
@@ -84,12 +84,18 @@ async def _hanging_server() -> AsyncGenerator[str]:
 
 
 @asynccontextmanager
-async def _served_sync(handler) -> AsyncGenerator[CrawlutronClientSync]:
-    client = _sync_client(handler)
+async def _served_sync(handler, *, timing=None) -> AsyncGenerator[CrawlutronClientSync]:
+    client = _sync_client(handler, timing=timing)
     try:
         yield client
     finally:
         client.close()
+
+
+def _assert_three_polls(harness: DeadlineHarness, response: CrawlResponse) -> None:
+    assert response.request_id == "abc"
+    assert harness.requested_timeouts == [pytest.approx(5.0)] * 3
+    assert harness.requested_sleeps == [0.0, 0.0]
 
 
 def _crawl_200(request: httpx.Request) -> httpx.Response:
@@ -125,18 +131,6 @@ def _capturing_handler(
         return httpx.Response(200, json=payload)
 
     return captured, capture_handler
-
-
-def _sequential_handler(
-    iterator: Iterator[int],
-) -> Callable[[httpx.Request], httpx.Response]:
-    def handler(request: httpx.Request) -> httpx.Response:
-        status = next(iterator)
-        if status == 200:
-            return httpx.Response(200, json=_CRAWL_BODY)
-        return _accepted(request)
-
-    return handler
 
 
 @pytest.mark.asyncio
@@ -187,18 +181,27 @@ async def test_get_crawl_result_404_raises_not_found():
 
 @pytest.mark.asyncio
 async def test_wait_for_polls_then_succeeds():
-    states = iter([202, 202, 200])
+    """Fast polls use the fake clock; kills single-fetch and unclamped-timeout mutants."""
+    harness = DeadlineHarness()
+    handler = _path_checked_result_handler(harness.sequence_handler([202, 202, 200]))
 
-    async with _served(_sequential_handler(states)) as client:
+    async with _served(handler, timing=harness.timing()) as client:
         response = await client.wait_for("abc", poll_interval=0, max_wait=5)
-    assert response.request_id == "abc"
+    _assert_three_polls(harness, response)
 
 
 @pytest.mark.asyncio
 async def test_wait_for_timeout_raises_transport_error():
-    async with _served(_accepted) as client:
-        with pytest.raises(CrawlutronTransportError):
-            await client.wait_for("abc", poll_interval=0.05, max_wait=0.15)
+    """Deadline expiry names the bound; kills doubled-deadline, wrong-door and missing-sleep mutants."""
+    harness = DeadlineHarness()
+    handler = _path_checked_result_handler(harness.poll_handler(cost=0.02))
+
+    async with _served(handler, timing=harness.timing()) as client:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            await client.wait_for("abc", poll_interval=0.06, max_wait=0.15)
+    assert str(excinfo.value) == "crawl abc did not reach a terminal state within 0.15s"
+    assert harness.requested_timeouts == [pytest.approx(0.15), pytest.approx(0.07)]
+    assert harness.requested_sleeps == [pytest.approx(0.06), pytest.approx(0.05)]
 
 
 @pytest.mark.asyncio
@@ -303,11 +306,13 @@ async def test_crawl_202_parity_between_transports():
 
 @pytest.mark.asyncio
 async def test_sync_wait_for_polls_then_succeeds():
-    states = iter([202, 202, 200])
+    """Sync twin polls on the fake clock; kills single-fetch and unclamped-timeout mutants."""
+    harness = DeadlineHarness()
+    handler = _path_checked_result_handler(harness.sequence_handler([202, 202, 200]))
 
-    async with _served_sync(_sequential_handler(states)) as client:
+    async with _served_sync(handler, timing=harness.timing()) as client:
         response = client.wait_for("abc", poll_interval=0, max_wait=5)
-    assert response.request_id == "abc"
+    _assert_three_polls(harness, response)
 
 
 def test_sync_client_crawl():
@@ -386,11 +391,14 @@ def test_sync_client_adds_no_unmirrored_public_method():
 
 @pytest.mark.asyncio
 async def test_crawl_and_wait_returns_response():
-    calls = iter([202, 200])
+    """crawl_and_wait polls on the fake clock; kills ignored-timing and real-clock wait legs."""
+    harness = DeadlineHarness()
 
-    async with _served(_sequential_handler(calls)) as client:
+    async with _served(_crawl_and_wait_handler(harness, [202, 202, 200]), timing=harness.timing()) as client:
         response = await client.crawl_and_wait(CrawlRequest(url="https://example.com/"))
     assert response.request_id == "abc"
+    assert harness.requested_timeouts == [pytest.approx(300.0), pytest.approx(60.0), pytest.approx(59.0)]
+    assert harness.requested_sleeps == [pytest.approx(1.0)]
 
 
 @pytest.mark.asyncio
@@ -471,16 +479,21 @@ async def test_transport_timeout_bounds_a_hang():
 
 @pytest.mark.asyncio
 async def test_wait_for_deadline_fires_while_still_accepted():
-    """A deadline is a clock bound: fast polls must still terminate at max_wait."""
+    """Deadline bound: kills single-fetch, doubled-deadline, no-poll, wrong-door mutants."""
+    harness = DeadlineHarness()
+    poll = harness.poll_handler(cost=0.1)
     attempts = 0
 
     def _handler(request: httpx.Request) -> httpx.Response:
         nonlocal attempts
         attempts += 1
-        accepted = {"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"}
-        return httpx.Response(202, json=accepted)
+        assert request.method == "GET"
+        assert request.url.path == "/v1/crawl/abc"
+        return poll(request)
 
-    async with _served(_handler) as client:
-        with pytest.raises(CrawlutronTransportError):
+    async with _served(_handler, timing=harness.timing()) as client:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
             await asyncio.wait_for(client.wait_for("abc", poll_interval=0, max_wait=0.2), timeout=5)
-    assert attempts > 1
+    assert attempts == 2
+    _assert_two_poll_attempts(harness)
+    assert str(excinfo.value) == "crawl abc did not reach a terminal state within 0.2s"

@@ -1,8 +1,11 @@
-"""Shared request/response bodies for the SDK client coverage tests."""
+"""Shared request/response bodies, client factories and deadline assertions for the SDK client tests."""
 
 from __future__ import annotations
 
 import httpx
+import pytest
+
+from crawlutron_sdk import CrawlutronClient, CrawlutronClientSync
 
 _ERROR_BODY = {"code": "busy", "message": "busy", "details": {}}
 
@@ -46,6 +49,12 @@ _SEARCH_BODY = {
 }
 
 _ACCEPTED_BODY = {"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"}
+_HOSTILE_REQUEST_IDS = (
+    ("a/b?c#d", b"/v1/crawl/a%2Fb%3Fc%23d"),
+    ("é x", b"/v1/crawl/%C3%A9%20x"),
+    ("a%2Fb", b"/v1/crawl/a%252Fb"),
+    ("..\\..", b"/v1/crawl/..%5C.."),
+)
 _TERMINAL_BODY = {
     "request_id": "abc",
     "submitted_count": 1,
@@ -102,5 +111,47 @@ def _scripted(statuses, seen, ok_body):
         if status == 200:
             return httpx.Response(200, json=ok_body)
         return httpx.Response(status, json=_ERROR_BODY, headers={"Retry-After": "2"})
+
+    return handler
+
+
+def _client(handler, *, timing=None) -> CrawlutronClient:
+    return CrawlutronClient(transport=httpx.MockTransport(handler), base_url="http://test", timing=timing)
+
+
+def _sync_client(handler, *, timing=None) -> CrawlutronClientSync:
+    return CrawlutronClientSync(transport=httpx.MockTransport(handler), base_url="http://test", timing=timing)
+
+
+def _assert_two_poll_attempts(harness) -> None:
+    assert harness.requested_timeouts == [pytest.approx(0.2), pytest.approx(0.1)]
+    assert harness.requested_sleeps == [0.0, 0.0]
+
+
+def _path_recording_handler(seen: list[bytes]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        seen.append(request.url.raw_path)
+        return httpx.Response(200, json=_TERMINAL_BODY)
+
+    return handler
+
+
+def _path_checked_result_handler(inner):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("GET", "/v1/crawl/abc")
+        return inner(request)
+
+    return handler
+
+
+def _crawl_and_wait_handler(harness, states):
+    """Pin the crawl POST door and every poll GET path along the scripted states."""
+    sequence = harness.sequence_handler(states)
+    expected = iter([("POST", "/v1/crawl")] + [("GET", "/v1/crawl/abc")] * (len(states) - 1))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert next(expected) == (request.method, request.url.path)
+        return sequence(request)
 
     return handler

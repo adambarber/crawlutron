@@ -28,19 +28,19 @@ from crawlutron_sdk.models import (
 from tests._clocks import Timeline
 from tests._sdk_coverage_bodies import (
     _CAPABILITIES_BODY,
+    _HOSTILE_REQUEST_IDS,
     _JOB_STATUS,
     _READY,
     _SEARCH_BODY,
     _WATCH_STATE,
-    _accepted_handler,
+    _assert_two_poll_attempts,
     _boom_handler,
+    _client,
+    _path_recording_handler,
     _scripted,
     _terminal_handler,
 )
-
-
-def _client(handler, *, timing=None) -> CrawlutronClient:
-    return CrawlutronClient(transport=httpx.MockTransport(handler), base_url="http://test", timing=timing)
+from tests.sdk.deadline_harness import DeadlineHarness
 
 
 def _timed_client(handler):
@@ -95,15 +95,52 @@ async def test_async_retry_bounded_at_max_retries():
 
 @pytest.mark.asyncio
 async def test_async_poll_timeout_message():
-    """A wait_for whose budget expires raises a timeout naming the request and bound."""
+    """Budget expiry names the bound; kills doubled-deadline, no-poll, lost-bound mutants."""
 
-    client = _client(_accepted_handler)
+    harness = DeadlineHarness()
+    poll = harness.poll_handler(cost=0.1)
+    paths: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append((request.method, request.url.path))
+        return poll(request)
+
+    client = _client(handler, timing=harness.timing())
     try:
         with pytest.raises(CrawlutronTransportError) as excinfo:
             await client.wait_for("abc", poll_interval=0, max_wait=0.2)
     finally:
         await client.aclose()
-    assert "did not reach a terminal state within 0.2s" in str(excinfo.value)
+    assert paths == [("GET", "/v1/crawl/abc")] * 2
+    _assert_two_poll_attempts(harness)
+    assert str(excinfo.value) == "crawl abc did not reach a terminal state within 0.2s"
+
+
+@pytest.mark.asyncio
+async def test_async_wait_for_quotes_request_id_path():
+    """Hostile request ids stay one encoded path segment; kills unquoted-path mutants."""
+    harness = DeadlineHarness()
+    seen: list[bytes] = []
+
+    async with _client(_path_recording_handler(seen), timing=harness.timing()) as client:
+        for request_id, _ in _HOSTILE_REQUEST_IDS:
+            response = await client.wait_for(request_id, max_wait=5)
+            assert response.request_id == "abc"
+    assert seen == [expected for _, expected in _HOSTILE_REQUEST_IDS]
+
+
+@pytest.mark.asyncio
+async def test_async_wait_for_reuses_budget_cleanly():
+    """A timed-out wait leaves no budget for the next; kills shared-budget mutants."""
+    harness = DeadlineHarness()
+    handler = harness.sequence_handler([202, 202, 200], cost=0.1)
+    async with _client(handler, timing=harness.timing()) as client:
+        with pytest.raises(CrawlutronTransportError, match="within 0.2s") as excinfo:
+            await client.wait_for("abc", poll_interval=0, max_wait=0.2)
+        response = await client.wait_for("abc", poll_interval=0, max_wait=1.0)
+    assert str(excinfo.value) == "crawl abc did not reach a terminal state within 0.2s"
+    assert response.request_id == "abc"
+    assert harness.requested_timeouts == [pytest.approx(0.2), pytest.approx(0.1), pytest.approx(1.0)]
 
 
 @pytest.mark.asyncio
