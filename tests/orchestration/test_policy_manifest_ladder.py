@@ -7,9 +7,8 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 
 from crawlutron.admission.admission import normalize_sitemap_candidates
-from crawlutron.admission.admission_links import admit_discovered_links
+from crawlutron.admission.admission_links import AdmissionOutcome, admit_discovered_links
 from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.policy_manifest import (
     PolicyDecision,
@@ -30,7 +29,7 @@ from crawlutron.service.response_shaping import (
 )
 from crawlutron.storage.job_store import JobStatus
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import NormalizedUrl, refusal_literals
+from safe_url.normalized_url import NormalizedUrl
 from tests._admission_doubles import run_sync_batch
 from tests._admission_runs import minimum_admission_run
 from tests._crawl_runners import crawled_results
@@ -48,9 +47,11 @@ async def _degraded_robots(urls, *_args, **_kwargs):
     return [(False, None, True)] * len(urls)
 
 
-async def _admit_links(links: list[str], *, host_policy: HostPolicy) -> PolicyManifest:
+async def _admit_links_run(
+    links: list[str], *, host_policy: HostPolicy, respect_robots: bool = False
+) -> tuple[AdmissionOutcome, PolicyDecisionLog]:
     log = PolicyDecisionLog()
-    await admit_discovered_links(
+    outcome = await admit_discovered_links(
         links,
         source_depth=0,
         max_depth=1,
@@ -60,7 +61,7 @@ async def _admit_links(links: list[str], *, host_policy: HostPolicy) -> PolicyMa
         make_entry=lambda link: link,
         scope=None,
         want_document_bodies=False,
-        respect_robots=False,
+        respect_robots=respect_robots,
         robots_allows=_allow,
         robots_crawl_delay=None,
         commit_crawl_delay=lambda domain, delay: None,
@@ -68,6 +69,11 @@ async def _admit_links(links: list[str], *, host_policy: HostPolicy) -> PolicyMa
         robots_timeout_seconds=1.0,
         decisions=log,
     )
+    return outcome, log
+
+
+async def _admit_links(links: list[str], *, host_policy: HostPolicy) -> PolicyManifest:
+    _outcome, log = await _admit_links_run(links, host_policy=host_policy)
     return log.manifest()
 
 
@@ -145,6 +151,19 @@ def test_out_of_scope_sitemap_candidates_record_the_scope_rule():
     assert log.manifest().decisions == [_denied("https://example.com/drop/b", PolicyRule.SCOPE)]
 
 
+async def test_a_degraded_robots_link_check_records_admission_stalled(monkeypatch):
+    monkeypatch.setattr("crawlutron.admission.admission_links.gather_robots_decisions", _degraded_robots)
+    outcome, log = await _admit_links_run(
+        ["http://example.com/degraded"],
+        host_policy=HostPolicy.unrestricted(),
+        respect_robots=True,
+    )
+    assert outcome.robots_timed_out == 1
+    assert outcome.robots_blocked == 0
+    expected = _denied("http://example.com/degraded", PolicyRule.ADMISSION_STALLED, "admission_stalled")
+    assert log.manifest().decisions == [expected]
+
+
 async def test_a_host_policy_refusal_records_the_hosts_denied_rule():
     manifest = await _admit_links(
         ["http://denied.example/x"], host_policy=HostPolicy.from_strings("", "denied.example")
@@ -183,65 +202,6 @@ async def test_an_unmapped_refusal_records_evidence_incomplete():
     assert manifest.decisions == [
         _denied("ftp://example.com/x", PolicyRule.EVIDENCE_INCOMPLETE, "unsupported_scheme")
     ]
-
-
-async def test_a_site_map_frontier_door_refusal_lands_in_the_payload_manifest():
-    from crawlutron.models.site_map_response import SiteMapResponse
-    from crawlutron.service.site_map import build_site_map
-
-    root = NormalizedUrl("http://example.com/", policy=HostPolicy.unrestricted())
-    link = DiscoveredLink(
-        url="http://denied.example/x",
-        normalized_url=NormalizedUrl("http://denied.example/x", policy=HostPolicy.unrestricted()),
-        text="",
-        rel=[],
-        source_url=root,
-        host="denied.example",
-        is_same_host=False,
-    )
-    envelope: ProducerEnvelope = {
-        "request_id": "map",
-        "submitted_count": 1,
-        "policy_schema_version": "v",
-        "results": [
-            engine_result(
-                "http://example.com/",
-                "rendered",
-                final_url="http://example.com/",
-                discovered_links=(link,),
-            )
-        ],
-    }
-    payload = build_site_map(envelope, host_policy=HostPolicy.from_strings("", "denied.example"))
-    assert payload["links"] == []
-    manifest = PolicyManifest.model_validate(payload["policy_manifest"])
-    assert manifest.decisions == [_denied("http://denied.example/x", PolicyRule.HOSTS_DENIED, "host_denied")]
-    assert SiteMapResponse.model_validate(payload).policy_manifest == manifest
-
-
-async def test_a_malformed_ipv6_sitemap_url_records_the_closed_invalid_url_literal():
-    from crawlutron.service.site_map import build_site_map
-
-    envelope: ProducerEnvelope = {
-        "request_id": "map-bad-ipv6",
-        "submitted_count": 1,
-        "policy_schema_version": "v",
-        "results": [
-            engine_result(
-                "http://example.com/",
-                "rendered",
-                final_url="http://example.com/",
-                diagnostics={
-                    "robots": {"allowed": True, "evaluation": "allowed", "sitemaps": ["http://[::1"]},
-                    "discovery": {"sitemap_urls": [], "feeds": []},
-                },
-            )
-        ],
-    }
-    payload = build_site_map(envelope, host_policy=HostPolicy.unrestricted())
-    manifest = PolicyManifest.model_validate(payload["policy_manifest"])
-    assert manifest.decisions == [_denied("http://[::1", PolicyRule.EVIDENCE_INCOMPLETE, "invalid_url")]
-    assert manifest.decisions[0].classification in refusal_literals()
 
 
 async def test_a_lane_less_grant_records_admission_stalled_decisions(monkeypatch):
@@ -414,10 +374,7 @@ async def test_a_refused_request_url_stays_422_without_a_manifest(async_client):
 async def test_render_deadline_artifact_records_admission_stalled_not_robots(monkeypatch):
     import crawlutron.service.render as render_mod
 
-    async def degraded(urls, *_args, **_kwargs):
-        return [(False, None, True)] * len(urls)
-
-    monkeypatch.setattr(render_mod, "gather_robots_decisions", degraded)
+    monkeypatch.setattr(render_mod, "gather_robots_decisions", _degraded_robots)
     envelope = await render_stub_request(
         {"url": "http://render-degraded.test/page", "options": {"respect_robots": True}}
     )

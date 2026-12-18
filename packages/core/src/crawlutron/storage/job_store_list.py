@@ -13,6 +13,10 @@ from .job_store_read import (
     status_row,
 )
 
+# The list carries no manifest payload: full manifests bloat the reply and the
+# single-job endpoint already serves them.
+_LIST_PROJECTION = JOB_STATUS_PROJECTION.replace("policy_manifest,", "NULL AS policy_manifest,", 1)
+
 
 def status_filter(statuses: tuple[str, ...]) -> str:
     """The status predicate as a ``WHERE``-continuation, empty when unfiltered.
@@ -40,7 +44,7 @@ def read_job_list(
     width; reentrant, joining the caller's transaction when one is open.
     """
     tail = status_filter(statuses) + JOB_LIST_ORDER
-    statement, params = owner_statement(JOB_STATUS_PROJECTION, False, tail, owner)
+    statement, params = owner_statement(_LIST_PROJECTION, False, tail, owner)
     params = (*params, *statuses)
     if limit is not None:
         statement += " LIMIT ? OFFSET ?"

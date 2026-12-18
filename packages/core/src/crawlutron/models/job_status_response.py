@@ -56,6 +56,7 @@ class JobStatusResponse(BaseModel):
         PolicyManifest | None,
         Field(
             description="Bounded rule-level policy decisions accumulated by the job; "
-            "null on legacy rows and jobs that made none."
+            "null on legacy rows, jobs that made none, and list rows (the list "
+            "projection omits the manifest; read the single-job endpoint for it)."
         ),
     ] = None

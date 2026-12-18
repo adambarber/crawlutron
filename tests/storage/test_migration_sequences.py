@@ -48,15 +48,15 @@ def test_a_store_stamped_through_0010_upgrades_to_the_policy_manifest_column(tmp
 
     sequence = MIGRATION_SEQUENCES[StoreSchema.CRAWL_JOBS]
     through = sequence[: sequence.index("0010_crawl_jobs_add_frontier_priority") + 1]
-    monkeypatch.setitem(MIGRATION_SEQUENCES, StoreSchema.CRAWL_JOBS, through)
-    monkeypatch.setitem(CURRENT_SCHEMAS, StoreSchema.CRAWL_JOBS, legacy)
-    marked = stamp_store(db_path, StoreSchema.CRAWL_JOBS)
-    assert marked == "0010_crawl_jobs_add_frontier_priority"
-    with closing(sqlite3.connect(db_path)) as conn:
-        stamped = {row[0] for row in conn.execute("SELECT migration_id FROM _yoyo_migration")}
-    assert "0010_crawl_jobs_add_frontier_priority" in stamped
-    assert "0011_crawl_jobs_add_policy_manifest" not in stamped
-    monkeypatch.undo()
+    with monkeypatch.context() as scoped:
+        scoped.setitem(MIGRATION_SEQUENCES, StoreSchema.CRAWL_JOBS, through)
+        scoped.setitem(CURRENT_SCHEMAS, StoreSchema.CRAWL_JOBS, legacy)
+        marked = stamp_store(db_path, StoreSchema.CRAWL_JOBS)
+        assert marked == "0010_crawl_jobs_add_frontier_priority"
+        with closing(sqlite3.connect(db_path)) as conn:
+            stamped = {row[0] for row in conn.execute("SELECT migration_id FROM _yoyo_migration")}
+        assert "0010_crawl_jobs_add_frontier_priority" in stamped
+        assert "0011_crawl_jobs_add_policy_manifest" not in stamped
 
     migrate_store(db_path, StoreSchema.CRAWL_JOBS)
 

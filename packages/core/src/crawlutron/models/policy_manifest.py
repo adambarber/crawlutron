@@ -76,17 +76,22 @@ class PolicyManifest(BaseModel):
 class PolicyDecisionLog:
     """In-memory accumulator for one crawl: appends bounded decisions and snapshots the manifest."""
 
-    __slots__ = ("_count", "_decisions", "_truncated")
+    __slots__ = ("_count", "_decisions", "_seen", "_truncated")
 
-    def __init__(self) -> None:
+    def __init__(self, *, dedupe: bool = False) -> None:
         self._decisions: list[PolicyDecision] = []
         self._count = 0
         self._truncated = False
+        self._seen: set[tuple[str, str, str | None]] | None = set() if dedupe else None
+
+    @staticmethod
+    def _identity(decision: PolicyDecision) -> tuple[str, str, str | None]:
+        return (decision.url, decision.rule.value, decision.classification)
 
     @classmethod
-    def from_manifest(cls, manifest: PolicyManifest | None) -> PolicyDecisionLog:
+    def from_manifest(cls, manifest: PolicyManifest | None, *, dedupe: bool = False) -> PolicyDecisionLog:
         """Start a log carrying an earlier manifest's retained decisions and count."""
-        log = cls()
+        log = cls(dedupe=dedupe)
         log.merge(manifest)
         return log
 
@@ -103,19 +108,24 @@ class PolicyDecisionLog:
         room = MAX_DECISIONS - len(self._decisions)
         if len(manifest.decisions) > room:
             self._truncated = True
-        if room <= 0:
-            return
-        self._decisions.extend(decision.model_copy() for decision in manifest.decisions[:room])
+        if room > 0:
+            self._decisions.extend(decision.model_copy() for decision in manifest.decisions[:room])
+        if self._seen is not None:
+            self._seen.update(self._identity(decision) for decision in self._decisions)
 
     def record(self, url: str, rule: PolicyRule, *, classification: str | None = None) -> None:
         """Record one denied decision; past the cap the count still advances."""
+        decision = PolicyDecision(url=url, verdict="denied", rule=rule, classification=classification)
+        identity = self._identity(decision)
+        if self._seen is not None and identity in self._seen:
+            return
         self._count += 1
         if len(self._decisions) >= MAX_DECISIONS:
             self._truncated = True
             return
-        self._decisions.append(
-            PolicyDecision(url=url, verdict="denied", rule=rule, classification=classification)
-        )
+        self._decisions.append(decision)
+        if self._seen is not None:
+            self._seen.add(identity)
 
     def denial(self, url: str, *, classification: str | None = None) -> None:
         """Record a refusal whose rule comes from the recorded reason, never a guess."""

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_result import EngineCrawlResult
-from crawlutron.models.policy_manifest import PolicyDecisionLog
+from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyManifest
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.site_map_response import SiteMapPayload
 from crawlutron.service.response_shaping import frontier_link_url
@@ -27,7 +27,9 @@ def build_site_map(crawl_response: ProducerEnvelope, *, host_policy: HostPolicy)
     diagnostics: CrawlDiagnostics = result.diagnostics if result is not None else {}
     robots = diagnostics.get("robots")
     discovery = diagnostics.get("discovery")
-    decisions = PolicyDecisionLog()
+    raw_manifest = crawl_response.get("policy_manifest")
+    crawl_manifest = PolicyManifest.model_validate(raw_manifest) if raw_manifest is not None else None
+    decisions = PolicyDecisionLog.from_manifest(crawl_manifest, dedupe=True)
 
     root = (result.final_url or result.normalized_url) if result is not None else None
     if root is None and result is not None:

@@ -176,6 +176,8 @@ async def _admit_chunk[T](
     for candidate, (allowed, delay, degraded) in zip(chunk, decisions, strict=True):
         if degraded:
             robots_timed_out += 1
+            if pass_.decisions is not None:
+                pass_.decisions.admission_stalled(candidate.normalized_url.raw)
             continue
         if not allowed:
             robots_blocked += 1

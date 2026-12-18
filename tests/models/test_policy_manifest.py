@@ -98,3 +98,17 @@ def test_merging_a_truncated_manifest_keeps_the_dropped_decisions_in_the_count()
 
 def test_the_manifest_carries_no_policy_content_digest():
     assert set(PolicyManifest().model_dump()) == {"decisions", "decisions_truncated", "decision_count"}
+
+
+def test_a_deduplicating_log_records_a_seeded_decision_once():
+    first = PolicyDecision(url="http://example.com/x", verdict="denied", rule=PolicyRule.HOSTS_DENIED)
+    seeded = PolicyManifest(decisions=[first], decisions_truncated=False, decision_count=1)
+    log = PolicyDecisionLog.from_manifest(seeded, dedupe=True)
+    log.record("http://example.com/x", PolicyRule.HOSTS_DENIED)
+    log.record("http://example.com/y", PolicyRule.HOSTS_DENIED)
+    manifest = log.manifest()
+    assert [decision.url for decision in manifest.decisions] == [
+        "http://example.com/x",
+        "http://example.com/y",
+    ]
+    assert manifest.decision_count == 2
