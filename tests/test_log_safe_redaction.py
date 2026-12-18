@@ -157,3 +157,11 @@ def test_ordinary_semicolon_prose_and_double_encoded_non_secret_stay_byte_identi
     url = "https://e.test/p?q=%253Ffoo%253Dbar"
     assert redact_url(url) == url
     assert redact_urls_in_text(url) == url
+
+
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display])
+def test_malformed_authority_secrets_mask_through_text_and_display_doors(door):
+    """Kills mutant: text/display paths bypassing the malformed-authority pair scan."""
+    assert door("see https://[bad?token=abc now") == "see https://[bad?token=[REDACTED] now"
+    assert door("see https://[bad%3Ftoken%3Dabc/p now") == "see https://[REDACTED]/p now"
+    assert door("see https://[bad;mode=grid/p now") == "see https://[bad;mode=grid/p now"

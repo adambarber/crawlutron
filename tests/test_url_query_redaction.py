@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from safe_url import url_redaction
 from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import is_secret_name, mask_urls_for_display, redact_url
 
@@ -164,11 +165,53 @@ def test_an_encoded_path_separator_carrying_a_secret_masks_the_path_whole():
 
 
 def test_a_long_matrix_path_scans_linearly_and_masks_only_the_secret_pair():
-    """Kills mutant: a per-pair rescan or regex backtracking over long matrix paths."""
+    """Equality row: long matrix paths keep only the secret pair masked; op-count row beside it."""
     prefix = "https://e.test/" + ";mode=grid" * 2_000
     assert redact_url(f"{prefix};token=abc") == f"{prefix};token=[REDACTED]"
     encoded = "https://e.test/" + "p%3Bmode%3Dgrid" * 2_000 + "%3Btoken%3Dabc"
     assert redact_url(encoded) == "https://e.test/[REDACTED]"
+
+
+def test_a_long_matrix_path_pair_checks_scale_linearly(monkeypatch):
+    """Deterministic operation count: a pure per-pair rescan blows the linear bound."""
+    calls = 0
+    real = url_redaction.is_secret_name
+
+    def counting(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
+        nonlocal calls
+        calls += 1
+        return real(name, sink=sink)
+
+    monkeypatch.setattr(url_redaction, "is_secret_name", counting)
+
+    def checks_for(pairs: int) -> int:
+        nonlocal calls
+        calls = 0
+        url = "https://e.test/" + ";mode=grid" * pairs
+        assert redact_url(url) == url
+        return calls
+
+    small = checks_for(200)
+    large = checks_for(400)
+    assert large <= 3 * small
+    assert large - small <= 2 * (400 - 200) + 10
+
+
+def test_masked_nested_short_circuits_values_without_pair_characters(monkeypatch):
+    """Kills mutant: dropping the no-pair-character fast path so plain values decode."""
+    seen: list[str] = []
+
+    def detector(value: str, *, sink: NameSink, depth: int) -> bool:
+        seen.append(value)
+        return False
+
+    monkeypatch.setattr(url_redaction, "_carries_a_nested_secret_pair", detector)
+    assert url_redaction._masked_nested("?q", "plain-value", sink=NameSink.LOG, depth=3) is None
+    assert seen == []
+    for marker in "% = & ; ? #".split():
+        seen.clear()
+        url_redaction._masked_nested("?q", f"x{marker}y", sink=NameSink.LOG, depth=3)
+        assert seen == [f"x{marker}y"], marker
 
 
 @pytest.mark.parametrize(
@@ -183,6 +226,43 @@ def test_a_long_matrix_path_scans_linearly_and_masks_only_the_secret_pair():
 def test_an_unparseable_url_masks_encoded_secret_pairs(url):
     """Kills mutant: raw-only pair scan in the unparseable fallback leaking encoded pairs."""
     assert redact_url(url) == "https://[bad/[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://[bad?token=abc", "https://[bad?token=[REDACTED]"),
+        ("https://[bad;token=abc", "https://[bad;token=[REDACTED]"),
+        ("https://[bad?token=abc/p", "https://[bad?token=[REDACTED]/p"),
+        ("https://[bad;token=abc/p", "https://[bad;token=[REDACTED]/p"),
+        ("https://[bad%3Ftoken%3Dabc/p", "https://[REDACTED]/p"),
+        ("https://[bad%3Btoken%3Dabc/p", "https://[REDACTED]/p"),
+        ("https://[bad%253Ftoken%253Dabc/p", "https://[REDACTED]/p"),
+        ("https://[bad%25253Ftoken%25253Dabc/p", "https://[REDACTED]/p"),
+        ("https://[bad%253F%252574oken%253Dabc/p", "https://[REDACTED]/p"),
+        ("https://u:pw@[bad?token=abc", "https://[REDACTED]@[bad?token=[REDACTED]"),
+        ("https://u:pw@[bad%3Ftoken%3Dabc/p", "https://[REDACTED]/p"),
+    ],
+)
+def test_an_unparseable_authority_masks_literal_and_encoded_secret_pairs(url, expected):
+    """Kills mutant: scanning only the path remainder in the unparseable fallback."""
+    redacted = redact_url(url)
+    assert redacted == expected
+    assert "abc" not in redacted
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://ex\uff0fample.com/p?token=abc", "https://ex\uff0fample.com/p?token=[REDACTED]"),
+        ("https://ex\uff0f?token=abc", "https://ex\uff0f?token=[REDACTED]"),
+        ("https://[bad;mode=grid/p", "https://[bad;mode=grid/p"),
+        ("https://[bad?mode=grid/p", "https://[bad?mode=grid/p"),
+    ],
+)
+def test_an_nfkc_invalid_or_quiet_unparseable_authority_masks_only_its_secret(url, expected):
+    """Quiet rows: kills refusing/masking quiet malformed authorities or leaking NFKC secrets."""
+    assert redact_url(url) == expected
 
 
 @pytest.mark.parametrize(

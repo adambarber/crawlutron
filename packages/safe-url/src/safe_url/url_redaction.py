@@ -134,6 +134,8 @@ def _redacted_unpaired(chunk: str, *, sink: NameSink, depth: int) -> str:
 
 def _masked_nested(raw_name: str, raw_value: str, *, sink: NameSink, depth: int) -> str | None:
     """The pair rewritten when its bounded-decoded value holds a secret pair, else None."""
+    if _NESTED_PAIR_CHARS.isdisjoint(raw_value):
+        return None
     if not _carries_a_nested_secret_pair(raw_value, sink=sink, depth=depth):
         return None
     return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink, depth=depth - 1)}"
@@ -145,6 +147,8 @@ def _carries_a_nested_secret_pair(value: str, *, sink: NameSink, depth: int = _D
     Punctuation alone is not a pair: a lone separator leaves a chunk with no ``=``, and a
     chunk with no ``=`` has no value to mask.
     """
+    if _NESTED_PAIR_CHARS.isdisjoint(value):
+        return False
     decoded = value
     for _ in range(depth):
         decoded = unquote_plus(decoded)
@@ -184,10 +188,11 @@ def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
     """
     scheme, _, rest = url.partition("://")
     authority, slash, remainder = rest.partition("/")
+    masked_authority = _mask_pairs_in_text(_masked_netloc(authority), sink=sink)
     path = _mask_pairs_in_text(remainder, sink=sink)
     if mask_path and path.strip("?/"):
         path = _REDACTED
-    return f"{scheme}://{_masked_netloc(authority)}{('/' + path) if slash else ''}"
+    return f"{scheme}://{masked_authority}{('/' + path) if slash else ''}"
 
 
 def redact_url(
@@ -236,6 +241,8 @@ def _escaped(ch: str) -> str:
 
 
 _PAIR_MARKERS = frozenset("?&#;")  # a fragment's pairs are pairs too (`#token=x`)
+
+_NESTED_PAIR_CHARS = frozenset("%=&;?#")
 
 #: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
 _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
