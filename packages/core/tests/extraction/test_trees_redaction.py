@@ -11,7 +11,13 @@ import pytest
 from crawlutron.extraction.trees import FrameCollector, frames_from, html_diagnostics, walkable
 from crawlutron_extract import extract
 from safe_url import HostPolicy, NormalizedUrl
-from tests._nested_secret_fixtures import PUNCTUATION_LEAK_CASES, QUIET_QUERIES, punctuation_leak_queries
+from tests._nested_secret_fixtures import (
+    MALFORMED_SECRET_QUERIES,
+    MASKED_VALUE_TAILS,
+    PUNCTUATION_LEAK_CASES,
+    QUIET_QUERIES,
+    punctuation_leak_queries,
+)
 
 _SOURCE = NormalizedUrl("https://example.test/", policy=HostPolicy.unrestricted())
 
@@ -128,6 +134,20 @@ def test_ordinary_encoded_form_action_names_survive_verbatim(query):
     assert diagnostics["forms"][0]["action"] == f"https://example.test/go?{query}"
 
 
+def _assert_form_and_frame_masked(html, diagnostics, *, marker=True):
+    """Both diagnostic doors and the extraction result hide SECVAL7 in form and frame URLs."""
+    form = diagnostics["forms"][0]
+    frame = diagnostics["frames"][0]
+    assert "SECVAL7" not in form["action"] and "SECVAL7" not in form["normalized_action"]
+    assert "SECVAL7" not in frame["url"] and "SECVAL7" not in frame["normalized_url"]
+    if marker:
+        assert "[REDACTED]" in form["action"] and "%5BREDACTED%5D" not in form["action"]
+    assert "SECVAL7" not in json.dumps(diagnostics)
+    extracted = extract(html.encode(), "text/html")
+    assert "SECVAL7" not in json.dumps(extracted.forms)
+    assert "SECVAL7" not in json.dumps(extracted.frames)
+
+
 @pytest.mark.parametrize(("prefix", "name"), PUNCTUATION_LEAK_CASES)
 def test_form_and_frame_diagnostics_mask_punctuation_prefixed_secret_names(prefix, name):
     """Kills mutant: caller-visible form/frame diagnostics leaking prefix-named secrets (#2386)."""
@@ -136,15 +156,7 @@ def test_form_and_frame_diagnostics_mask_punctuation_prefixed_secret_names(prefi
         html = (
             f'<form action="/go?{escaped}"></form><iframe src="https://example.com/embed?{escaped}"></iframe>'
         )
-        diagnostics = html_diagnostics(html, _SOURCE)
-        form = diagnostics["forms"][0]
-        frame = diagnostics["frames"][0]
-        assert "SECVAL7" not in form["action"] and "SECVAL7" not in form["normalized_action"]
-        assert "SECVAL7" not in frame["url"] and "SECVAL7" not in frame["normalized_url"]
-        assert "SECVAL7" not in json.dumps(diagnostics)
-        extracted = extract(html.encode(), "text/html")
-        assert "SECVAL7" not in json.dumps(extracted.forms)
-        assert "SECVAL7" not in json.dumps(extracted.frames)
+        _assert_form_and_frame_masked(html, html_diagnostics(html, _SOURCE), marker=False)
 
 
 @pytest.mark.parametrize("query", QUIET_QUERIES)
@@ -157,3 +169,19 @@ def test_quiet_punctuation_prefixes_survive_in_form_and_frame_diagnostics(query)
     frame = diagnostics["frames"][0]
     assert "[REDACTED]" not in form["action"] and "mode" in form["action"]
     assert "[REDACTED]" not in frame["url"] and "mode" in frame["url"]
+
+
+@pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
+def test_form_and_frame_diagnostics_mask_malformed_percent_secret_names(query):
+    """Kills mutant: NormalizedUrl replacement leaking secret names in form/frame sinks (#2386)."""
+    escaped = escape(query, quote=True)
+    html = f'<form action="/go?{escaped}"></form><iframe src="https://example.com/embed?{escaped}"></iframe>'
+    _assert_form_and_frame_masked(html, html_diagnostics(html, _SOURCE))
+
+
+@pytest.mark.parametrize("tail", MASKED_VALUE_TAILS)
+def test_form_and_frame_diagnostics_mask_masked_value_tail_attacks(tail):
+    """Kills mutant: prefix skip leaking [REDACTED] plus delimiter plus secret in extraction (#2386)."""
+    path = escape(f"/p/token=[REDACTED]{tail}SECVAL7", quote=True)
+    html = f'<form action="{path}"></form><iframe src="{path}"></iframe>'
+    _assert_form_and_frame_masked(html, html_diagnostics(html, _SOURCE))

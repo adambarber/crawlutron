@@ -10,7 +10,13 @@ import pytest
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from tests._nested_secret_fixtures import PUNCTUATION_LEAK_CASES, QUIET_QUERIES, punctuation_leak_queries
+from safe_url.secret_name_opinion import SECRET_NAME_ROSTER
+from tests._nested_secret_fixtures import (
+    INVALID_UTF8_ESCAPES,
+    PUNCTUATION_LEAK_CASES,
+    QUIET_QUERIES,
+    punctuation_leak_queries,
+)
 
 
 def _refusal_message(query: str) -> str:
@@ -167,6 +173,21 @@ def test_admit_refuses_punctuation_prefixed_secret_names(prefix, name):
             continue
         message = _refusal_message(query)
         assert name in message and "SECVAL7" not in message, message
+
+
+@pytest.mark.parametrize("escape", INVALID_UTF8_ESCAPES)
+def test_admit_refuses_roster_names_with_invalid_utf8_escape_insertions(escape):
+    """Kills mutant: raw admission and canonicalization disagreeing on malformed escapes (#2386)."""
+    for name in sorted(SECRET_NAME_ROSTER):
+        middle = len(name) // 2
+        for query in (
+            f"x{escape}{name}=SECVAL7",
+            f"{name[:middle]}{escape}{name[middle:]}=SECVAL7",
+            f"q=a{escape}{name}=SECVAL7",
+        ):
+            message = _refusal_message(query)
+            assert "credential-shaped vocabulary" in message
+            assert "SECVAL7" not in message
 
 
 @pytest.mark.parametrize("query", QUIET_QUERIES)

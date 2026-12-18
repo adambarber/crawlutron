@@ -29,6 +29,8 @@ from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.links import LinkRecord
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 _logger = logging.getLogger(__name__)
 
@@ -176,7 +178,8 @@ def extract_js_endpoints(
     for url in urls:
         admitted = admit_or_none(url.raw, policy=host_policy)
         if admitted is not None:
-            endpoints.append({"url": admitted.raw})
+            shown = redact_url(admitted.raw, sink=NameSink.CALLER_VISIBLE)
+            endpoints.append({"url": shown})
     return endpoints
 
 

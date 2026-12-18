@@ -21,6 +21,7 @@ from safe_url._url_redaction_scan import (
     _carries_secret_pair,
     _decoded_for_detection,
     _decoded_states,
+    _ends_a_pair_value,
     _first_secret_pair_name,
     _first_unmasked_secret_pair_name,
     _name_is_secret_beyond_cap,
@@ -212,14 +213,6 @@ def _escaped(ch: str) -> str:
 _PAIR_MARKERS = frozenset("?&#;")  # a fragment's pairs are pairs too (`#token=x`)
 
 #: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
-_PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
-
-
-def _ends_a_pair_value(char: str) -> bool:
-    """True for a character that ends a pair's value rather than continuing it."""
-    if char.isspace() or char == ">" or char in "&#;" or char in _PAIR_VALUE_TERMINATORS:
-        return True
-    return ord(char) < 32 or ord(char) == 127
 
 
 def _ends_a_pair_name(char: str) -> bool:

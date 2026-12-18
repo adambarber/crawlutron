@@ -8,6 +8,8 @@ import pytest
 
 from crawlutron_extract import Quality, extract
 from tests._nested_secret_fixtures import (
+    MALFORMED_QUIET_QUERIES,
+    MALFORMED_SECRET_QUERIES,
     NESTED_SECRET_SHAPES,
     PUNCTUATION_LEAK_CASES,
     QUIET_QUERIES,
@@ -230,4 +232,22 @@ def test_quiet_punctuation_prefixes_survive_in_metadata(query):
     """Quiet rows: benign slash/colon/matrix prefixes keep their data in metadata."""
     metadata = _metadata_with_query(query)
     assert "[REDACTED]" not in metadata["canonical_url"], query
+    assert metadata["og_url"] == f"https://e.test/p?{query}"
+
+
+@pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
+def test_canonical_and_og_url_mask_malformed_percent_secret_names(query):
+    """Kills mutant: NormalizedUrl replacement corrupting canonical redaction (#2386)."""
+    metadata = _metadata_with_query(query)
+    assert "SECVAL7" not in metadata["canonical_url"], query
+    assert "SECVAL7" not in metadata["og_url"], query
+    assert "[REDACTED]" in metadata["canonical_url"], query
+    assert "%5BREDACTED%5D" not in metadata["canonical_url"], query
+
+
+@pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
+def test_quiet_malformed_percent_metadata_urls_survive_byte_identical(query):
+    """Quiet rows: benign malformed-percent queries keep their encoding in metadata."""
+    metadata = _metadata_with_query(query)
+    assert metadata["canonical_url"] == f"https://e.test/p?{query}"
     assert metadata["og_url"] == f"https://e.test/p?{query}"

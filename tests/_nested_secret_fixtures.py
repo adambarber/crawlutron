@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import string
 
+from safe_url.secret_name_opinion import SECRET_NAME_ROSTER
+
 NESTED_SECRET_SHAPES = [
     ("x%3Ftoken%3Dabc=1", "https://e.test/p?[REDACTED]"),
     ("x%3F%2574oken%3Dabc=1", "https://e.test/p?[REDACTED]"),
@@ -39,6 +41,76 @@ def punctuation_leak_queries(prefix: str, name: str) -> tuple[str, str]:
 
 
 QUIET_QUERIES = ("x%2Fmode%3Dgrid", "x%3Amode%3Dgrid", ";mode=grid")
+
+#: Malformed-percent prefixes over every roster name (#2386).
+MALFORMED_SECRET_QUERIES = tuple(
+    query for name in sorted(SECRET_NAME_ROSTER) for query in (f"x%{name}=SECVAL7", f"q=a%{name}=SECVAL7")
+)
+
+#: Malformed-percent quiet rows: admitted and byte-identical (#2386).
+MALFORMED_QUIET_QUERIES = ("%zzmode=grid", "%2Fmode%3Dgrid")
+
+#: Invalid UTF-8 escapes in lowercase and uppercase hex, mid-name and leading insertion (#2386).
+INVALID_UTF8_ESCAPES = (
+    "%ca",
+    "%CA",
+    "%80",
+    "%c0",
+    "%C0",
+    "%fe",
+    "%FE",
+    "%ff",
+    "%FF",
+    "%ed",
+    "%ED",
+    "%a0",
+    "%A0",
+)
+
+
+def malformed_insertion_queries(name: str) -> tuple[str, ...]:
+    """Leading and mid-name invalid-UTF-8 escape queries for one roster name."""
+    middle = len(name) // 2
+    queries: list[str] = []
+    for escape in INVALID_UTF8_ESCAPES:
+        queries.append(f"x{escape}{name}=SECVAL7")
+        queries.append(f"{name[:middle]}{escape}{name[middle:]}=SECVAL7")
+    return tuple(queries)
+
+
+def invalid_utf8_insertion_queries() -> tuple[str, ...]:
+    """Every invalid-UTF-8 insertion query for the named credential rows."""
+    return tuple(
+        query
+        for name in ("card_number", "cardnumber", "api_key")
+        for query in malformed_insertion_queries(name)
+    )
+
+
+#: Raw and percent-encoded delimiters after an already-masked value (#2386).
+MASKED_VALUE_TAILS = (
+    ".",
+    ":",
+    ",",
+    ";",
+    ")",
+    "]",
+    "}",
+    ">",
+    '"',
+    "'",
+    "|",
+    "`",
+    "{",
+    "\\",
+    "^",
+    "%20",
+    "%2E",
+    "%3E",
+    "%3B",
+    "%2C",
+    "%5C",
+)
 
 #: Shapes whose re-redaction used to drift or inject a new URL delimiter.
 IDEMPOTENCE_QUERIES = tuple(query for query, _expected in NESTED_SECRET_SHAPES) + (

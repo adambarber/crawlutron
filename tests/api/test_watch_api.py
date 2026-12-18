@@ -11,9 +11,12 @@ from crawlutron.vocabulary.taxonomy import CrawlClassification
 from safe_url.host_policy import HostPolicy
 from tests._assertions import block_private_targets
 from tests._nested_secret_fixtures import (
+    MALFORMED_QUIET_QUERIES,
+    MALFORMED_SECRET_QUERIES,
     PUNCTUATION_PREFIXES,
     QUIET_QUERIES,
     SECRET_NAMES,
+    invalid_utf8_insertion_queries,
     punctuation_leak_queries,
 )
 from tests._policy_factories import canonical
@@ -31,6 +34,21 @@ async def _register(watch_store, *, keyed: bool = False, **payload) -> Response:
     client_cm = keyed_watches_client(watch_store) if keyed else watch_client(watch_store)
     async with client_cm as client:
         return await client.post("/v1/watches", json=payload)
+
+
+async def _post_query(watch_store, query: str) -> tuple[str, Response]:
+    """Register one watch whose feed URL carries ``query``, returning the URL and response."""
+    url = f"https://watcher.example.com/feed?{query}"
+    return url, await _register(watch_store, url=url, interval_seconds=INTERVAL)
+
+
+async def _assert_quiet_query_admitted(watch_store, query: str) -> str:
+    """Register a quiet query and return its admitted URL, asserting it never masks data."""
+    _url, response = await _post_query(watch_store, query)
+    assert response.status_code == 201, response.text
+    url = response.json()["url"]
+    assert isinstance(url, str) and "[REDACTED]" not in url
+    return url
 
 
 async def test_registration_admits_the_url_and_schedules_the_first_check(watch_store):
@@ -317,11 +335,7 @@ async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch
 )
 async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_store, query):
     """Kills mutant: one-decode watch admission admitting a nested encoded secret name."""
-    response = await _register(
-        watch_store,
-        url=f"https://watcher.example.com/feed?{query}",
-        interval_seconds=INTERVAL,
-    )
+    _url, response = await _post_query(watch_store, query)
 
     assert response.status_code == 422, response.text
     assert "token" in response.text and "abc" not in response.text
@@ -331,11 +345,7 @@ async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_sto
 @pytest.mark.parametrize("query", ["q=a=b", "q=x=y", "x%2Fmode%3Dgrid=1", "x%3Amode%3Dgrid=1"])
 async def test_a_watch_url_with_ordinary_nested_or_prefixed_names_is_admitted(watch_store, query):
     """Quiet row: ordinary nested values and slash/colon prefixes are admitted."""
-    url = f"https://watcher.example.com/feed?{query}"
-    response = await _register(watch_store, url=url, interval_seconds=INTERVAL)
-
-    assert response.status_code == 201, response.text
-    assert "[REDACTED]" not in response.json()["url"]
+    await _assert_quiet_query_admitted(watch_store, query)
 
 
 @pytest.mark.parametrize("prefix", PUNCTUATION_PREFIXES)
@@ -359,15 +369,40 @@ async def test_a_watch_url_with_a_punctuation_prefixed_secret_name_is_refused(wa
 @pytest.mark.parametrize("query", QUIET_QUERIES)
 async def test_a_watch_url_with_quiet_punctuation_prefix_is_admitted(watch_store, query):
     """Quiet rows: benign slash/colon/matrix prefixes are admitted unredacted."""
-    response = await _register(
+    url = await _assert_quiet_query_admitted(watch_store, query)
+    assert "mode" in url
+
+
+@pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
+async def test_a_watch_url_with_malformed_percent_secret_name_is_refused(watch_store, query):
+    """Kills mutant: NormalizedUrl replacement corrupting the raw refusal check (#2386)."""
+    _url, response = await _post_query(watch_store, query)
+    assert response.status_code == 422, response.text
+    assert "SECVAL7" not in response.text
+    assert await watch_store.alist_watches() == []
+    fragment = await _register(
         watch_store,
-        url=f"https://watcher.example.com/feed?{query}",
+        url=f"https://watcher.example.com/feed#x%{query.split('%', 1)[1].split('=', 1)[0]}=SECVAL7",
         interval_seconds=INTERVAL,
     )
+    assert fragment.status_code == 201, fragment.text
+    assert "SECVAL7" not in fragment.text
 
+
+@pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
+async def test_a_watch_url_with_quiet_malformed_percent_query_is_byte_identical(watch_store, query):
+    """Quiet rows: benign malformed-percent queries stay byte-identical on admission."""
+    url, response = await _post_query(watch_store, query)
     assert response.status_code == 201, response.text
-    assert "[REDACTED]" not in response.json()["url"]
-    assert "mode" in response.json()["url"]
+    assert response.json()["url"] == url
+
+
+async def test_a_watch_url_with_invalid_utf8_escape_insertions_is_refused(watch_store):
+    """Kills mutant: watch raw refusal missing invalid escapes inserted mid-name or leading."""
+    for query in invalid_utf8_insertion_queries():
+        _url, response = await _post_query(watch_store, query)
+        assert response.status_code == 422, (query, response.text)
+        assert "SECVAL7" not in response.text
 
 
 async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):

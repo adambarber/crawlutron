@@ -124,6 +124,8 @@ graph LR
     extraction_discovery --> links
     extraction_discovery --> host_policy
     extraction_discovery --> normalized_url
+    extraction_discovery --> secret_name_opinion
+    extraction_discovery --> url_redaction
     extraction_output_formats --> models_json_value
     extraction_output_formats --> safety_json_safe
     extraction_trees --> html_dom
@@ -298,6 +300,8 @@ graph LR
     models_page_trace --> pydantic
     models_policy_manifest --> vocabulary_limits
     models_policy_manifest --> pydantic
+    models_policy_manifest --> secret_name_opinion
+    models_policy_manifest --> url_redaction
     models_policy_suggestions_request --> pydantic
     models_policy_suggestions_response --> models_host_policy_suggestion
     models_policy_suggestions_response --> pydantic
@@ -563,6 +567,8 @@ graph LR
     safety_safe_regex --> safe_regex
     safety_validation --> address_class
     safety_validation --> normalized_url
+    safety_validation --> secret_name_opinion
+    safety_validation --> url_redaction
     search --> search_providers
     search --> search_providers_api
     search_endpoint --> models_caller_identity
@@ -1690,6 +1696,7 @@ graph LR
     js_endpoints --> safe_regex
     links --> _html_common
     links --> limits
+    links --> url_carrier
     office --> limits
     office --> office_notes
     office --> office_zip
@@ -2203,6 +2210,7 @@ graph LR
     safe_url --> scope_match
     safe_url --> secret_name_opinion
     safe_url --> url_redaction
+    _url_redaction_scan --> _query_decoding
     _url_redaction_scan --> secret_name_opinion
     host_policy --> address_class
     host_policy --> egress_context
@@ -2211,6 +2219,7 @@ graph LR
     host_policy --> process_state
     host_policy --> url_redaction
     normalized_url --> pydantic_core
+    normalized_url --> _query_decoding
     normalized_url --> host_canonical
     normalized_url --> host_policy
     normalized_url --> port_policy
@@ -2220,6 +2229,7 @@ graph LR
     registrable_domain --> host_canonical
     safe_regex --> regex
     scope_match --> normalized_url
+    secret_name_opinion --> _query_decoding
     url_redaction --> _url_redaction_scan
     url_redaction --> secret_name_opinion
 ```

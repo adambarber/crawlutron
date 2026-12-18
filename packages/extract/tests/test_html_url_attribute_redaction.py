@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from urllib.parse import parse_qs, urlsplit
 
 from crawlutron_extract import extract
 from crawlutron_extract.models import Extraction
@@ -28,7 +27,8 @@ def test_anchor_href_secret_never_reaches_a_carrier():
     for carrier, rendered in _carriers(result).items():
         assert "TOK" not in rendered, f"{carrier} leaked the token: {rendered}"
     assert "[REDACTED]" in result.markdown
-    assert parse_qs(urlsplit(str(result.links[0])).query)["token"] == ["[REDACTED]"]
+    assert str(result.links[0]) == "https://e.test/x?token=[REDACTED]"
+    assert "%5BREDACTED%5D" not in str(result.links[0])
 
 
 def test_image_source_secret_never_reaches_markdown():

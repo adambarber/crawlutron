@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from safe_url._query_decoding import escaped_utf8_char, percent_byte
+
 __all__ = ["NameSink", "SECRET_NAME_ROSTER", "is_secret_name", "name_segments"]
 
 
@@ -119,11 +121,37 @@ def name_segments(name: str) -> tuple[str, ...]:
     return tuple(segment for segment in normalized.split("_") if segment)
 
 
-def is_secret_name(name: str, *, sink: NameSink) -> bool:
-    """Whether ``name`` denotes a secret when read by ``sink``.
+def _malformed_percent_variants(name: str) -> tuple[str, ...]:
+    """Separator and dropped spellings of malformed percent escapes in ``name``."""
+    if "%" not in name:
+        return ()
+    separated: list[str] = []
+    dropped: list[str] = []
+    found = False
+    index = 0
+    while index < len(name):
+        if name[index] != "%":
+            separated.append(name[index])
+            dropped.append(name[index])
+            index += 1
+            continue
+        decoded = escaped_utf8_char(name, index)
+        if decoded is not None:
+            token = name[index : index + decoded[1]]
+            separated.append(token)
+            dropped.append(token)
+            index += decoded[1]
+            continue
+        found = True
+        separated.append("_")
+        index += 3 if percent_byte(name, index) is not None else 1
+    if not found:
+        return ()
+    return ("".join(separated), "".join(dropped))
 
-    Segment-exact for data; the substring vocabulary widens the answer for logs.
-    """
+
+def _is_secret_text(name: str, *, sink: NameSink) -> bool:
+    """Whether one decoded spelling of ``name`` denotes a secret."""
     segments = name_segments(name)
     if not segments:
         return False
@@ -136,3 +164,13 @@ def is_secret_name(name: str, *, sink: NameSink) -> bool:
             if _matches_roster("_".join(segments[start : start + size])):
                 return True
     return False
+
+
+def is_secret_name(name: str, *, sink: NameSink) -> bool:
+    """Whether ``name`` denotes a secret when read by ``sink``.
+
+    Segment-exact for data; the substring vocabulary widens the answer for logs.
+    """
+    return any(
+        _is_secret_text(candidate, sink=sink) for candidate in (name, *_malformed_percent_variants(name))
+    )

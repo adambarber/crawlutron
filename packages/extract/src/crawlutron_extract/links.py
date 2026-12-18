@@ -12,6 +12,7 @@ from crawlutron_extract._html_common import (
     tag_attrs,
 )
 from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.url_carrier import caller_visible_normalized, caller_visible_url
 from safe_url import HostPolicy, NormalizedUrl
 
 __all__ = ["LinkRecord", "extract_discovered_links"]
@@ -79,19 +80,21 @@ def _admit_link(
         admitted = resolve_or_admit(href, current_base or base, HostPolicy.unrestricted())
     if admitted is None:
         refused_delta = 1
-    elif admitted.raw not in seen:
-        seen.add(admitted.raw)
-        if len(links) < max_links:
-            links.append(
-                LinkRecord(
-                    normalized_url=admitted,
-                    raw_href=href,
-                    text=text,
-                    rel=rel,
-                    is_same_host=admitted.host == source_host,
-                    no_text=no_text,
+    else:
+        visible = caller_visible_normalized(admitted, policy=admitted.policy)
+        if visible.raw not in seen:
+            seen.add(visible.raw)
+            if len(links) < max_links:
+                links.append(
+                    LinkRecord(
+                        normalized_url=visible,
+                        raw_href=caller_visible_url(href) if href else href,
+                        text=text,
+                        rel=rel,
+                        is_same_host=visible.host == source_host,
+                        no_text=no_text,
+                    )
                 )
-            )
     return current_base, refused_delta
 
 

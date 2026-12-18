@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from urllib.parse import unquote
 
 from safe_url import secret_name_opinion
+from safe_url._query_decoding import decode_literal_percent as _decode_literal_percent
 from safe_url.secret_name_opinion import NameSink
 
 _Check = Callable[[str], bool] | None
@@ -26,65 +27,16 @@ _NESTING_OVERFLOW = "\x00nested-pair-overflow"
 
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
-_MASKED_VALUE_TAIL = frozenset("\"'<|`{}\\^>)]},.;:")
+_PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
+
+_CLOSED_ENVELOPE_CHARS = frozenset("\"')]},.;:>")
 
 
-def _percent_byte(text: str, index: int) -> int | None:
-    """The byte value of a ``%XX`` escape at ``index``, or None when it is not one."""
-    if (
-        index + 2 >= len(text)
-        or text[index] != "%"
-        or text[index + 1] not in _HEX_DIGITS
-        or text[index + 2] not in _HEX_DIGITS
-    ):
-        return None
-    return int(text[index + 1 : index + 3], 16)
-
-
-def _escaped_utf8_char(text: str, start: int) -> tuple[str, int] | None:
-    """Decode one percent-encoded UTF-8 sequence at ``start``, or None when invalid."""
-    first = _percent_byte(text, start)
-    if first is None:
-        return None
-    if first < 0x80:
-        return chr(first), 3
-    if 0xC2 <= first <= 0xDF:
-        need = 2
-    elif 0xE0 <= first <= 0xEF:
-        need = 3
-    elif 0xF0 <= first <= 0xF4:
-        need = 4
-    else:
-        return None
-    raw_bytes = bytearray([first])
-    scan = start + 3
-    for _ in range(need - 1):
-        value = _percent_byte(text, scan)
-        if value is None:
-            return None
-        raw_bytes.append(value)
-        scan += 3
-    try:
-        return raw_bytes.decode("utf-8"), scan - start
-    except UnicodeDecodeError:
-        return None
-
-
-def _decode_literal_percent(text: str) -> str:
-    """Decode percent escapes, leaving invalid UTF-8 sequences literal instead of replacing (#2386)."""
-    pieces: list[str] = []
-    index = 0
-    length = len(text)
-    while index < length:
-        decoded = _escaped_utf8_char(text, index) if text[index] == "%" else None
-        if decoded is None:
-            pieces.append(text[index])
-            index += 1
-            continue
-        char, consumed = decoded
-        pieces.append(char)
-        index += consumed
-    return "".join(pieces)
+def _ends_a_pair_value(char: str) -> bool:
+    """True for a character that ends a pair's value rather than continuing it."""
+    if char.isspace() or char == ">" or char in "&#;" or char in _PAIR_VALUE_TERMINATORS:
+        return True
+    return ord(char) < 32 or ord(char) == 127
 
 
 def _decode_once(text: str, *, plus: bool) -> str:
@@ -218,21 +170,58 @@ def _first_secret_pair_name(decoded: str, *, sink: NameSink, check: _Check = Non
     return None
 
 
+def _is_closed_envelope_suffix(rest: str) -> bool:
+    """Whether ``rest`` after the mask is only closing JSON/HTML envelope bytes."""
+    if not rest:
+        return True
+    if not _ends_a_pair_value(rest[0]) or "=" in rest:
+        return False
+    tail = rest[1:]
+    if not tail:
+        return True
+    if all(char in _CLOSED_ENVELOPE_CHARS for char in tail):
+        return True
+    return tail.startswith(">") and tail.endswith(">") and tail.count("<") == 1 and "</" in tail
+
+
+def _value_is_already_masked(value: str, skip_value: str) -> bool:
+    """Whether a pair's own value is the mask plus at most a closed envelope."""
+    if not value.startswith(skip_value):
+        return False
+    return _is_closed_envelope_suffix(value[len(skip_value) :])
+
+
+def _pair_chunks(text: str) -> Iterator[tuple[str, str]]:
+    """Yield ``(name, value)`` for each pair chunk, keeping semicolon tails attached."""
+    for chunk in text.replace("?", "&").replace("#", "&").split("&"):
+        parts = chunk.split(";")
+        current = [parts[0]]
+        for part in parts[1:]:
+            if "=" in part:
+                yield from _partition_pair(";".join(current))
+                current = [part]
+            else:
+                current.append(part)
+        yield from _partition_pair(";".join(current))
+
+
+def _partition_pair(chunk: str) -> Iterator[tuple[str, str]]:
+    """Yield the chunk's pair when it has an ``=``."""
+    name, equals, value = chunk.partition("=")
+    if equals:
+        yield name, value
+
+
 def _first_unmasked_secret_pair_name(
     decoded: str, *, sink: NameSink, skip_value: str, check: _Check = None
 ) -> str | None:
-    """The first secret pair name whose value is not ``skip_value``, or None."""
+    """The first secret pair name whose value is not exactly masked, or None."""
     if "=" not in decoded:
         return None
     for name, value in _nested_pairs(decoded):
         if name == _NESTING_OVERFLOW:
             return name
-        if value == skip_value:
-            continue
-        tail = value[len(skip_value) :]
-        if value.startswith(skip_value) and tail and (tail[0].isspace() or tail[0] in _MASKED_VALUE_TAIL):
-            continue
-        if _secret_check(name, sink=sink, check=check):
+        if _secret_check(name, sink=sink, check=check) and not _value_is_already_masked(value, skip_value):
             return name
     return None
 
@@ -242,10 +231,7 @@ def _nested_pairs(decoded: str) -> Iterator[tuple[str, str]]:
     stack = [(decoded, _DETECT_PASSES)]
     while stack:
         text, depth = stack.pop()
-        for chunk in text.replace(";", "&").replace("?", "&").replace("#", "&").split("&"):
-            name, equals, value = chunk.partition("=")
-            if not equals:
-                continue
+        for name, value in _pair_chunks(text):
             if name:
                 yield name, value
             if "=" in value:

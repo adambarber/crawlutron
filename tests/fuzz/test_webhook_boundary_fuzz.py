@@ -10,7 +10,7 @@ import hashlib
 import hmac
 import random
 import re
-from urllib.parse import parse_qsl, urlparse, urlsplit
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 import pytest
@@ -20,7 +20,7 @@ from crawlutron.service import webhooks
 from crawlutron.service.webhooks import deliver_pinned_webhook, ensure_https_webhook_url
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import refusal_literals
-from safe_url.url_redaction import is_secret_name
+from safe_url.url_redaction import is_secret_name, secret_query_parameter
 from tests._fuzz_corpus import byte_samples, corpus, mutations, text_samples, walk, walk_async
 from tests._webhook_doubles import record_webhook_delivery
 from tests.fuzz._edge_table import edges
@@ -102,9 +102,14 @@ def _check_admission(raw: str) -> str | None:
     except Exception as error:
         return f"{type(error).__name__} escaped target admission: {error!r}"
     query = urlsplit(target.delivery_url()).query
-    if any(is_secret_name(name) for name, _ in parse_qsl(query, keep_blank_values=True)):
+    if secret_query_parameter(query) is not None or any(is_secret_name(name) for name in _query_names(query)):
         return f"a credential-shaped query parameter was admitted: {target.delivery_url()!r}"
     return None
+
+
+def _query_names(query: str) -> list[str]:
+    """Raw query field names split on ``&`` and the first ``=``, without a second decoder."""
+    return [field.partition("=")[0] for field in query.split("&") if field]
 
 
 async def test_the_seeded_payloads_sign_inside_the_wire_contract(monkeypatch) -> None:

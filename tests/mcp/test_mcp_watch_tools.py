@@ -19,9 +19,12 @@ from crawlutron_rest.api.mcp_router import router as mcp_router
 from tests._app_harnesses import harness_app
 from tests._async_harnesses import issue_key
 from tests._nested_secret_fixtures import (
+    MALFORMED_QUIET_QUERIES,
+    MALFORMED_SECRET_QUERIES,
     PUNCTUATION_PREFIXES,
     QUIET_QUERIES,
     SECRET_NAMES,
+    invalid_utf8_insertion_queries,
     punctuation_leak_queries,
 )
 from tests._quota_harness import keyed_client, stores
@@ -188,6 +191,44 @@ async def test_register_watch_admits_quiet_punctuation_prefixes(watch_harness, q
     )
     assert "[REDACTED]" not in str(structured)
     assert "mode" in str(structured)
+
+
+@pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
+async def test_register_watch_refuses_malformed_percent_secret_names(watch_harness, query):
+    """Kills mutant: NormalizedUrl replacement corrupting MCP admission (#2386)."""
+    await _assert_watch_query_refused(watch_harness, query)
+    fragment = await watch_harness.structured(
+        "register_watch",
+        {
+            "url": f"https://watcher.example.com/feed#x%{query.split('%', 1)[1].split('=', 1)[0]}=SECVAL7",
+            "interval_seconds": INTERVAL,
+        },
+    )
+    assert "SECVAL7" not in str(fragment)
+
+
+async def _assert_watch_query_refused(watch_harness, query: str) -> None:
+    """Assert one MCP watch query is refused without echoing its value."""
+    text = await watch_harness.error_text(
+        "register_watch",
+        {"url": f"https://watcher.example.com/feed?{query}", "interval_seconds": INTERVAL},
+    )
+    assert text == "Request validation failed"
+    assert "SECVAL7" not in text
+
+
+@pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
+async def test_register_watch_admits_quiet_malformed_percent_queries_byte_identical(watch_harness, query):
+    """Quiet rows: benign malformed-percent queries stay byte-identical over MCP."""
+    url = f"https://watcher.example.com/feed?{query}"
+    structured = await watch_harness.structured("register_watch", {"url": url, "interval_seconds": INTERVAL})
+    assert structured["url"] == url
+
+
+async def test_register_watch_refuses_invalid_utf8_escape_insertions(watch_harness):
+    """Kills mutant: MCP admission diverging from REST on invalid UTF-8 escape insertions."""
+    for query in invalid_utf8_insertion_queries():
+        await _assert_watch_query_refused(watch_harness, query)
 
 
 class TestRegisterWatchSchemaHonesty:
