@@ -24,7 +24,7 @@ from crawlutron_extract.models import Extraction, Quality
 from crawlutron_extract.selection import SELECTION_IGNORED_FLAG, Selectors, extract_selected
 from safe_url.safe_regex import RegexTimeout
 
-__all__ = ["DEFAULT_LIMITS", "extract"]
+__all__ = ["DEFAULT_LIMITS", "extract", "is_html_content_type"]
 
 DEFAULT_LIMITS = ExtractLimits()
 
@@ -69,11 +69,16 @@ def _is_office(ctype: str) -> bool:
     )
 
 
+def is_html_content_type(content_type: str | None) -> bool:
+    """Whether a content type is the extractor's HTML markup type."""
+    ctype = (content_type or "").lower()
+    return ctype == "text/html" or ctype.startswith("text/html;")
+
+
 def _is_refused_type(ctype: str) -> bool:
     """True when ``ctype`` is not one of the supported text/HTML/XML/JSON/CSV types."""
     return not (
-        ctype == "text/html"
-        or ctype.startswith("text/html;")
+        is_html_content_type(ctype)
         or ctype == "text/csv"
         or ctype.startswith("text/csv;")
         or ctype == "application/csv"
@@ -176,7 +181,7 @@ def _extract_decoded(
     ctype_l = content_type.lower()
     if ctype_l in _TEXT_TYPES or any(ctype_l.startswith(t) for t in _TEXT_TYPE_STARTS):
         return text_extraction(text, limits, content_type, flags, metadata)
-    if ctype_l == "text/html" or ctype_l.startswith("text/html;"):
+    if is_html_content_type(ctype_l):
         (
             text,
             markdown,

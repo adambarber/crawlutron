@@ -100,14 +100,12 @@ def test_import_configures_nothing(tmp_path):
     import os
 
     import crawlutron_rest.main
+    from tests._walk_primitives import member_src_roots
 
     # Pin THIS tree so the probe observes the factory under test, not another worktree:
-    # the member roots rest imports (core, and mcp since #917).
+    # every workspace member root is derived from the manifest, never hand-listed.
     rest_root = Path(crawlutron_rest.main.__file__).resolve().parents[1]
-    packages = rest_root.parent.parent
-    core_root = packages / "core" / "src"
-    mcp_root = packages / "mcp" / "src"
-    safe_url_root = packages / "safe-url" / "src"
+    tree_root = rest_root.parents[2]
     probe = (
         "import logging, os, sys\n"
         "import crawlutron_rest.main\n"
@@ -123,7 +121,7 @@ def test_import_configures_nothing(tmp_path):
         k: v
         for k, v in {
             **os.environ,
-            "PYTHONPATH": f"{str(rest_root)}:{str(core_root)}:{str(mcp_root)}:{str(safe_url_root)}",
+            "PYTHONPATH": os.pathsep.join(str(root) for root in member_src_roots(tree_root)),
         }.items()
         if not k.startswith("CRAWLUTRON_")
     }

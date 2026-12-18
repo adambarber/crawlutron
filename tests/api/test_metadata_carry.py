@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 
 import pytest
 
@@ -387,3 +388,78 @@ def test_post_fetch_envelope_keeps_its_seven_keys_with_carried_metadata():
         "next_page_url",
         "llm_metadata",
     }
+
+
+def _assert_fallback_parity(result, html: str, url: str):
+    """The shaped wire metadata equals the old extract_llm_metadata fallback."""
+    expected = extract_llm_metadata(html, canonical(url))
+    built = build_unified_result(result)
+    assert built.metadata.model_dump(exclude_none=True) == expected
+    return built
+
+
+def _discovery_warnings(caplog) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "crawlutron.extraction.discovery"]
+
+
+@contextmanager
+def _discovery_log(caplog):
+    with caplog.at_level(logging.WARNING, logger="crawlutron.extraction.discovery"):
+        yield
+
+
+async def _http_fallback_case(monkeypatch, caplog, *, policy, ctype: str = "text/html"):
+    """Run one HTTP fallback case and assert full metadata parity and zero warnings."""
+    html, url, _expected = _METADATA_CORPUS[0]
+    calls = _count_extract(monkeypatch)
+    with _discovery_log(caplog):
+        result = await invoke_http_strategy(
+            monkeypatch, policy=policy, resp=_response(html, ctype=ctype, final_url=url)
+        )
+    assert result.llm_metadata is None
+    built = _assert_fallback_parity(result, html, url)
+    assert calls["fallback"] == 1
+    assert not _discovery_warnings(caplog)
+    return built
+
+
+async def test_a1_http_css_selector_falls_back_to_full_metadata(monkeypatch, caplog):
+    """A1: a CSS-scoped extraction is not carried, so shaping keeps full parity."""
+    await _http_fallback_case(monkeypatch, caplog, policy=_policy(css_selector="body"))
+
+
+async def test_a1_http_selector_refusal_falls_back_without_spurious_warning(monkeypatch, caplog):
+    """A1: selector_no_match falls back to full metadata with zero discovery warnings."""
+    built = await _http_fallback_case(monkeypatch, caplog, policy=_policy(css_selector="#no-such-node"))
+    assert built.metadata.title == "Rich Page"
+
+
+async def test_a4_browser_css_selector_falls_back_to_full_metadata(monkeypatch, caplog):
+    """A4: a browser CSS selection falls back to full metadata, never carrying a stub."""
+    html, _url, _expected = _METADATA_CORPUS[0]
+    calls = _count_extract(monkeypatch)
+    with _discovery_log(caplog):
+        result = await invoke_browser_strategy(
+            monkeypatch, policy=_policy(css_selector="body"), html=html, text="Body text here"
+        )
+    assert result.llm_metadata is None
+    _assert_fallback_parity(result, html, "http://example.com/")
+    assert calls["fallback"] == 1
+    assert not _discovery_warnings(caplog)
+
+
+@pytest.mark.parametrize("ctype", ["text/html ; charset=utf-8", "text/htmlx"])
+async def test_a1_malformed_html_content_type_falls_back_to_parity(monkeypatch, caplog, ctype):
+    """A1: malformed HTML types are not markup HTML, so fallback keeps parity."""
+    await _http_fallback_case(monkeypatch, caplog, policy=_policy(), ctype=ctype)
+
+
+def test_a1_is_html_content_type_matches_extractor_exact_predicate():
+    """A1: the shared predicate is the extractor's exact HTML type rule."""
+    from crawlutron_extract import is_html_content_type
+
+    assert is_html_content_type("text/html")
+    assert is_html_content_type("TEXT/HTML; charset=utf-8")
+    assert not is_html_content_type("text/html ; charset=utf-8")
+    assert not is_html_content_type("text/htmlx")
+    assert not is_html_content_type(None)

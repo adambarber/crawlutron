@@ -32,7 +32,7 @@ from crawlutron.vocabulary.limits import (
     DEFAULT_EXTRACTION_PDF_PAGE_CHARS,
     document_admission_ceiling,
 )
-from crawlutron_extract import Extraction, Selectors
+from crawlutron_extract import Extraction, Selectors, is_html_content_type
 from crawlutron_extract.limits import ExtractLimits
 
 if TYPE_CHECKING:
@@ -159,14 +159,9 @@ def _raw_url(job: ExtractionJob) -> str | None:
     return job.final_url.raw if job.final_url is not None else None
 
 
-def _is_markup_html(content_type: str | None) -> bool:
-    """Whether the extractor treated this body as HTML markup."""
-    return (content_type or "").lower().startswith("text/html")
-
-
 def _carried_metadata(result: Extraction, job: ExtractionJob) -> PageMetadata | None:
-    """Page metadata carried from markup HTML when the fetch resolved a final URL."""
-    if job.final_url is None or not _is_markup_html(job.content_type):
+    """Page metadata carried from unselected markup HTML with a resolved final URL."""
+    if job.final_url is None or job.selectors.active or not is_html_content_type(job.content_type):
         return None
     return page_metadata_from_extraction(result, job.final_url)
 

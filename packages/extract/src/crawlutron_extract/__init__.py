@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from crawlutron_extract._extract import DEFAULT_LIMITS, extract
+from crawlutron_extract._extract import DEFAULT_LIMITS, extract, is_html_content_type
 from crawlutron_extract.css_select import SelectorChain, SelectorError, validate_css
 from crawlutron_extract.html_diagnostics import html_diagnostics
 from crawlutron_extract.js_endpoints import extract_js_endpoints
@@ -34,6 +34,7 @@ __all__ = [
     "extract_records",
     "extract_sitemap_locs",
     "html_diagnostics",
+    "is_html_content_type",
     "validate_css",
     "validate_xpath",
 ]
