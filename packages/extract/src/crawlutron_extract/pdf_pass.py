@@ -311,13 +311,13 @@ def _text_from_stream(decompressed: str, limits) -> tuple[str, bool]:
 
 
 def _page_layouts(content: bytes, limits):
-    """Yield pdfminer page layouts, consulting the deadline before open, page and operator."""
+    """Yield pdfminer page layouts one at a time, deadline-checked per page and operator."""
     if _deadline_spent(limits):
         raise DeadlineStop
-    resource_manager = PDFResourceManager(caching=True)
+    resource_manager = PDFResourceManager(caching=False)
     device = PDFPageAggregator(resource_manager, laparams=LAParams())
     interpreter = DeadlineInterpreter(resource_manager, device, lambda: _deadline_spent(limits))
-    document = PDFPage.get_pages(io.BytesIO(content))
+    document = PDFPage.get_pages(io.BytesIO(content), caching=False)
     while True:
         if _deadline_spent(limits):
             raise DeadlineStop
@@ -328,7 +328,9 @@ def _page_layouts(content: bytes, limits):
         if _deadline_spent(limits):
             raise DeadlineStop
         interpreter.process_page(page)
-        yield device.get_result()
+        layout = device.get_result()
+        device.result = None
+        yield layout
 
 
 def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, bool, bool]:
@@ -337,44 +339,47 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
     Deadline stops before document open, each page pull and each operator inside a page.
     """
     deadline_hit = False
-    walked: list[object] = []
-    try:
-        if _deadline_spent(limits):
-            raise DeadlineStop
-        page_walk = iter(_page_layouts(content, limits))
-        while len(walked) < limits.max_pdf_pages + 1:
-            if _deadline_spent(limits):
-                raise DeadlineStop
-            try:
-                candidate = next(page_walk)
-            except StopIteration:
-                break
-            if _deadline_spent(limits):
-                raise DeadlineStop
-            walked.append(candidate)
-    except DeadlineStop:
-        deadline_hit = True
-    except Exception:
-        return "", "low", [], [], False, False
-    pages_truncated = len(walked) > limits.max_pdf_pages
-    pages = walked[: limits.max_pdf_pages]
+    pages_truncated = False
+    partial_error = False
     page_texts: list[str] = []
     tables: list = []
     degraded = False
     chars_capped = False
-    for page in pages:
-        if _deadline_spent(limits):
-            deadline_hit = True
-            break
-        text, page_tables, page_degraded, page_capped = _tier2_page(page, limits.max_pdf_page_chars)
-        page_texts.append(text)
-        tables.extend(page_tables)
-        degraded = degraded or page_degraded
-        chars_capped = chars_capped or page_capped
-    truncated = pages_truncated or chars_capped or deadline_hit
+    processed = 0
+    try:
+        page_walk = iter(_page_layouts(content, limits))
+        while True:
+            if _deadline_spent(limits):
+                raise DeadlineStop
+            try:
+                page = next(page_walk)
+            except StopIteration:
+                break
+            if _deadline_spent(limits):
+                raise DeadlineStop
+            if processed >= limits.max_pdf_pages:
+                pages_truncated = True
+                page = None
+                break
+            text, page_tables, page_degraded, page_capped = _tier2_page(page, limits.max_pdf_page_chars)
+            page = None
+            page_texts.append(text)
+            tables.extend(page_tables)
+            degraded = degraded or page_degraded
+            chars_capped = chars_capped or page_capped
+            processed += 1
+    except DeadlineStop:
+        deadline_hit = True
+    except Exception:
+        if not page_texts and not tables:
+            return "", "low", [], [], False, False
+        partial_error = True
+    truncated = pages_truncated or chars_capped or deadline_hit or partial_error
     assembled: list[str] = []
     text, quality, capped = _assemble(page_texts, limits, assembled, truncated=truncated)
     truncated = truncated or capped
+    if partial_error and _PARTIAL_FLAG not in assembled:
+        assembled.append(_PARTIAL_FLAG)
     if not text:
         quality = "low"
     flags = assembled + [
