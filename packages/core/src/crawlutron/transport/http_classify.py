@@ -143,6 +143,7 @@ async def extract_http_phase(ctx: HttpStrategyContext, resp: FetchedResponse) ->
         extraction_method=extracted.extraction_method,
         strategy_decompression_failed=strategy_decompression_failed,
         content_metrics=metrics,
+        llm_metadata=extracted.llm_metadata,
     )
 
 

@@ -120,11 +120,11 @@ async def _construct_http_result(
         status=status,
         policy=ctx.policy,
         host_policy=ctx.host_policy,
+        llm_metadata=extracted.llm_metadata,
     )
     await _merge_discovery_diagnostics(ctx, resp, extracted, diagnostics, post_fetch)
     next_page_url = post_fetch["next_page_url"]
     diagnostics.update(post_fetch_diagnostics(post_fetch, resp.final_url, ctx.host_policy))
-
     quality = _http_quality_score(status, classification, resp, extracted)
     error_classification: Classification | None = None if status == "success" else classification
     result_http_status = 304 if revalidated_304 else resp.status_code

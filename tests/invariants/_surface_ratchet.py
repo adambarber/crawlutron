@@ -30,7 +30,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/config/sidecar.py": (2, 2),
     # RAISED to (7, 6): failed_unified_result is the single failure projection.
     "packages/core/src/crawlutron/service/response_shaping.py": (7, 6),
-    "packages/core/src/crawlutron/service/unified_shaping.py": (7, 7),
+    # #2419: metadata conversion moved to extraction/discovery; the re-export is a binding, not
+    # an entry point, so entry points lowered 7 -> 6 while the public surface stays 7.
+    "packages/core/src/crawlutron/service/unified_shaping.py": (7, 6),
     # #861: the render core moved from api/ to service/; logger is private so
     # surface is two public symbols, both entry points.
     "packages/core/src/crawlutron/service/render.py": (3, 3),

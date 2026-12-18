@@ -15,6 +15,7 @@ from crawlutron.extraction.discovery import (
     PostFetchDiscovery,
     extract_post_fetch_discovery,
     normalized_extraction,
+    page_metadata_from_extraction,
 )
 from crawlutron.models.classification_evidence import ClassificationEvidenceRecord
 from crawlutron.models.discovered_link import DiscoveredLink
@@ -45,13 +46,13 @@ if TYPE_CHECKING:
 class ExtractedContent:
     """A settled fact about a finished extraction, not a scratch value.
 
-    Frozen because the receiving strategy has already decided what to do with it;
-    the three fields are the three a crawl result carries.
+    Frozen because the receiving strategy has already decided what to do with it.
     """
 
     text: str
     markdown: str | None
     extraction_method: str
+    llm_metadata: PageMetadata | None = None
 
 
 def _extract_limits() -> ExtractLimits:
@@ -158,6 +159,18 @@ def _raw_url(job: ExtractionJob) -> str | None:
     return job.final_url.raw if job.final_url is not None else None
 
 
+def _is_markup_html(content_type: str | None) -> bool:
+    """Whether the extractor treated this body as HTML markup."""
+    return (content_type or "").lower().startswith("text/html")
+
+
+def _carried_metadata(result: Extraction, job: ExtractionJob) -> PageMetadata | None:
+    """Page metadata carried from markup HTML when the fetch resolved a final URL."""
+    if job.final_url is None or not _is_markup_html(job.content_type):
+        return None
+    return page_metadata_from_extraction(result, job.final_url)
+
+
 def _assembled(result: Extraction, job: ExtractionJob) -> ExtractedContent:
     """The result every strategy sees: the text, the retained markdown, the stamp."""
     text, extracted_markdown = normalized_extraction(result)
@@ -166,13 +179,17 @@ def _assembled(result: Extraction, job: ExtractionJob) -> ExtractedContent:
         # silently lost; a narrowed extraction is the exception, never widened.
         text = job.decoded.strip() or ""
         extracted_markdown = text
+    metadata = _carried_metadata(result, job)
     if not job.markdown:
         # Not requested: carry nothing (no retention, no wire).
-        return ExtractedContent(text=text, markdown=None, extraction_method=job.default_method)
+        return ExtractedContent(
+            text=text, markdown=None, extraction_method=job.default_method, llm_metadata=metadata
+        )
     return ExtractedContent(
         text=text,
         markdown=extracted_markdown or text,
         extraction_method=job.default_method,
+        llm_metadata=metadata,
     )
 
 
@@ -215,6 +232,7 @@ async def discover_after_fetch(
     status: str,
     policy: CrawlPolicy,
     host_policy: HostPolicy,
+    llm_metadata: PageMetadata | None = None,
 ) -> PostFetchDiscovery:
     """One post-fetch discovery parse shared by both strategies; switches are
 
@@ -235,6 +253,7 @@ async def discover_after_fetch(
         include_diagnostics=discovery_block,
         include_links=status == "success" and want_links,
         include_js_endpoints=discovery_block,
+        llm_metadata=llm_metadata,
         host_policy=host_policy,
     )
 

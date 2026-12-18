@@ -128,7 +128,7 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "an over-long bearer token is refused before any comparison work",
     ),
     CapRow(
-        "packages/core/src/crawlutron/service/unified_shaping.py",
+        "packages/core/src/crawlutron/extraction/discovery.py",
         "_JSON_LD_MAX_DEPTH",
         SAFETY,
         "JSON-LD nesting cap against parse bombs in page metadata",

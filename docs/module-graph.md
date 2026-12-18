@@ -118,6 +118,7 @@ graph LR
     extraction_discovery --> models_discovered_link
     extraction_discovery --> models_json_value
     extraction_discovery --> models_page_metadata
+    extraction_discovery --> safety_json_safe
     extraction_discovery --> limits
     extraction_discovery --> links
     extraction_discovery --> host_policy
@@ -864,6 +865,7 @@ graph LR
     service_sweep_loop --> runtime_logging_config
     service_unified_shaping --> delta
     service_unified_shaping --> extraction_chunking
+    service_unified_shaping --> extraction_discovery
     service_unified_shaping --> models_classification_evidence
     service_unified_shaping --> models_content_chunk_response
     service_unified_shaping --> models_content_validators
@@ -881,7 +883,6 @@ graph LR
     service_unified_shaping --> models_strategy_attempt
     service_unified_shaping --> models_taxonomy
     service_unified_shaping --> models_unified_crawl_result
-    service_unified_shaping --> safety_json_safe
     service_unified_shaping --> transport_extraction_offload
     service_unified_shaping --> vocabulary_taxonomy
     service_unified_shaping --> normalized_url
@@ -1430,6 +1431,7 @@ graph LR
     transport_http_response --> models_fetch_envelope
     transport_http_response --> models_http_fetch_result
     transport_http_response --> models_http_fetcher
+    transport_http_response --> models_page_metadata
     transport_http_response --> models_request_profile_record
     transport_http_response --> models_taxonomy
     transport_http_response --> transport_cache

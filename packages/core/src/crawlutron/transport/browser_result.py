@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from crawlutron.models.crawl_worker import CrawlWorker
     from crawlutron.models.intercepted_xhr_record import InterceptedXhrRecord
     from crawlutron.models.json_value import JsonValue
+    from crawlutron.models.page_metadata import PageMetadata
     from crawlutron.models.render_options import RenderOptions
     from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
     from safe_url.host_policy import HostPolicy
@@ -100,6 +101,8 @@ async def _discover_browser_content(
     result: CrawlResult,
     policy: CrawlPolicy,
     host_policy: HostPolicy,
+    *,
+    llm_metadata: PageMetadata | None = None,
 ) -> PostFetchDiscovery:
     return await discover_after_fetch(
         html=result.html,
@@ -108,6 +111,7 @@ async def _discover_browser_content(
         status=result.status,
         policy=policy,
         host_policy=host_policy,
+        llm_metadata=llm_metadata,
     )
 
 
@@ -199,7 +203,9 @@ async def browser_strategy_result(
     )
     content = result.html if result.html else result.text
     extracted = await _extract_browser_content(content, result, request.policy, markup=bool(result.html))
-    post_fetch = await _discover_browser_content(result, request.policy, request.host_policy)
+    post_fetch = await _discover_browser_content(
+        result, request.policy, request.host_policy, llm_metadata=extracted.llm_metadata
+    )
     diagnostics = _browser_diagnostics(result, extracted, request.policy, request.host_policy, post_fetch)
     return _build_browser_result(
         original_url=request.original_url,

@@ -300,7 +300,7 @@ def _refusing_parse(reason: str):
 def test_a_refused_metadata_parse_reports_its_reason(monkeypatch, caplog):
     """A refusal must be named: its reason is not a PageMetadata field, so it is logged."""
     monkeypatch.setattr(crawlutron_extract, "extract", _refusing_parse("input_refused"))
-    with caplog.at_level(logging.WARNING, logger="crawlutron.service.unified_shaping"):
+    with caplog.at_level(logging.WARNING, logger="crawlutron.extraction.discovery"):
         metadata = extract_llm_metadata(_html_item().html or "", None)
     assert metadata == {"source_url": ""}, "a refusal fills nothing, so the caller sees no lie"
     assert "input_refused" in caplog.text, "the refusal reason was dropped without a report"
@@ -308,7 +308,7 @@ def test_a_refused_metadata_parse_reports_its_reason(monkeypatch, caplog):
 
 def test_a_content_less_page_reports_nothing(caplog):
     """QUIET row: an empty page is FAILED with no flag, which is ordinary, not a refusal."""
-    with caplog.at_level(logging.WARNING, logger="crawlutron.service.unified_shaping"):
+    with caplog.at_level(logging.WARNING, logger="crawlutron.extraction.discovery"):
         metadata = extract_llm_metadata("<html><head></head><body></body></html>", None)
     assert metadata == {"source_url": ""}
     assert caplog.text == "", f"a content-less page was reported as a refusal: {caplog.text}"

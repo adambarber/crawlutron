@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Mapping, Sequence
-from typing import cast, get_type_hints
+from typing import cast
 
 from crawlutron.delta import DeltaContext, classify_result
 from crawlutron.extraction.chunking import chunk_markdown
+from crawlutron.extraction.discovery import extract_carried_metadata as _extract_carried_metadata
+from crawlutron.extraction.discovery import page_metadata_from_extraction
 from crawlutron.models.classification_evidence import ClassificationEvidence, ClassificationEvidenceRecord
 from crawlutron.models.content_chunk_response import ContentChunkResponse
 from crawlutron.models.content_validators import ContentValidators
@@ -24,98 +25,20 @@ from crawlutron.models.serialization import to_dict as _result_to_dict
 from crawlutron.models.strategy_attempt import StrategyAttempt
 from crawlutron.models.taxonomy import CrawlStrategyName
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
-from crawlutron.safety.json_safe import ParseRefused, parse_json
 from crawlutron.transport.extraction_offload import extract_metadata_off_loop_sync
 from crawlutron.vocabulary.taxonomy import CrawlClassification
-from crawlutron_extract import Extraction, Quality
 from safe_url.normalized_url import NormalizedUrl
 
-_logger = logging.getLogger(__name__)
-
-#: The batch shaper is generic over its result shape so ``adapt`` and ``results``
-#: agree; browser results with an engine adapter are no longer expressible.
-_JSON_MEMBERSHIP = (type(None), bool, int, float, str, list, dict)
-
-#: JSON-LD comes from attacker-controlled HTML; a deep nest is a malformed
-#: document, not a payload to allocate.
-_JSON_LD_MAX_DEPTH = 16
-
-
-def _build_field_types() -> dict[str, type | tuple[type, ...]]:
-    """Derive each ``PageMetadata`` field's admitted type once, at import time."""
-    field_types: dict[str, type | tuple[type, ...]] = {}
-    for _field, _hint in get_type_hints(PageMetadata).items():
-        if _hint is JsonValue:
-            field_types[_field] = _JSON_MEMBERSHIP
-            continue
-        # PageMetadata hints are concrete types: every hint has zero __args__,
-        # so a Union/Optional field revisits this gate on the same change.
-        field_types[_field] = _hint
-    return field_types
-
-
-_FIELD_TYPES = _build_field_types()
-
-
-def extract_carried_metadata(value: object) -> PageMetadata:
-    """The one place unproven page metadata becomes :class:`PageMetadata`: the JSON
-    from the engine spill is admitted field by field (a junk field drops, the rest
-    survives).
-    """
-    if not isinstance(value, dict):
-        return {}
-    admitted = {
-        key: item
-        for key, item in value.items()
-        if (expected := _FIELD_TYPES.get(key)) is not None and isinstance(item, expected)
-    }
-    return cast(PageMetadata, admitted)
-
-
-def _reported_refusal(extraction: Extraction) -> None:
-    """Name a refused metadata parse: its ``refusal`` key is not a PageMetadata field.
-
-    A content-less page is FAILED with no flags and is ordinary; a refusal always
-    carries one, so flags separate "nothing to take" from "the parse was cut".
-    """
-    if extraction.quality is Quality.FAILED and extraction.flags:
-        _logger.warning("HTML metadata refused: %s", ", ".join(extraction.flags))
+#: Re-exported owner conversion so existing imports keep their one identity.
+extract_carried_metadata = _extract_carried_metadata
 
 
 def extract_llm_metadata(html: str, url: NormalizedUrl | None) -> PageMetadata:
-    """Extract Page metadata from HTML via one crawlutron_extract pass. The package's
-    metadata collector mirrors PageMetadata's key set (title, description, og/twitter
-    fields, canonical, favicon, language, json_ld).
-    """
-    metadata: dict[str, object] = {"source_url": url.raw if url is not None else ""}
+    """Fallback-only Page metadata door: parse HTML via one extract pass."""
     extraction = extract_metadata_off_loop_sync(
         html.encode("utf-8", "replace"), "text/html", url=url.raw if url is not None else None
     )
-    _reported_refusal(extraction)
-    metadata.update(extraction.metadata)
-    raw_json_ld = metadata.get("json_ld")
-    if isinstance(raw_json_ld, str):
-        try:
-            metadata["json_ld"] = parse_json(raw_json_ld, expected=(dict, list), max_depth=_JSON_LD_MAX_DEPTH)
-        except ParseRefused:
-            # The package joins multiple blocks with "\n"; parse each as a separate document.
-            blocks = [block for block in raw_json_ld.split("\n") if block.strip()]
-            parsed: list[object] = []
-            ok = True
-            for block in blocks:
-                try:
-                    parsed.append(parse_json(block, expected=(dict, list), max_depth=_JSON_LD_MAX_DEPTH))
-                except ParseRefused:
-                    ok = False
-                    break
-            if ok and len(blocks) > 1:
-                metadata["json_ld"] = parsed
-            elif ok and len(blocks) == 1:
-                metadata["json_ld"] = parsed[0]
-            else:
-                # Malformed JSON-LD is skipped, matching the original extractor.
-                metadata.pop("json_ld", None)
-    return extract_carried_metadata(metadata)
+    return page_metadata_from_extraction(extraction, url)
 
 
 def format_crawl_item(item: EngineCrawlResult) -> tuple[str | None, PageMetadata]:

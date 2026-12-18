@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace as _replace
-from typing import TypedDict, cast
+from typing import TypedDict, cast, get_type_hints
 
 from crawlutron.extraction.trees import html_diagnostics, parse_html_tree
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.page_metadata import PageMetadata
+from crawlutron.safety.json_safe import ParseRefused, parse_json
+from crawlutron_extract import Extraction, Quality
 from crawlutron_extract import (
     detect_pagination as _package_detect_pagination,
 )
@@ -26,6 +29,11 @@ from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.links import LinkRecord
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
+
+_logger = logging.getLogger(__name__)
+
+#: JSON-LD comes from attacker-controlled HTML; a deep nest is a malformed document.
+_JSON_LD_MAX_DEPTH = 16
 
 
 class PostFetchDiscovery(TypedDict):
@@ -41,6 +49,74 @@ class PostFetchDiscovery(TypedDict):
     js_endpoints: list[dict[str, str]]
     next_page_url: NormalizedUrl | None
     llm_metadata: PageMetadata | None
+
+
+def _build_field_types() -> dict[str, type | tuple[type, ...]]:
+    """Derive each PageMetadata field's admitted type once, at import time."""
+    field_types: dict[str, type | tuple[type, ...]] = {}
+    for _field, _hint in get_type_hints(PageMetadata).items():
+        if _hint is JsonValue:
+            field_types[_field] = _JSON_MEMBERSHIP
+            continue
+        field_types[_field] = _hint
+    return field_types
+
+
+#: The batch shaper's membership set for JSON-valued PageMetadata fields.
+_JSON_MEMBERSHIP = (type(None), bool, int, float, str, list, dict)
+
+_FIELD_TYPES = _build_field_types()
+
+
+def extract_carried_metadata(value: object) -> PageMetadata:
+    """Admit unproven metadata into :class:`PageMetadata` field by field."""
+    if not isinstance(value, dict):
+        return {}
+    admitted = {
+        key: item
+        for key, item in value.items()
+        if (expected := _FIELD_TYPES.get(key)) is not None and isinstance(item, expected)
+    }
+    return cast(PageMetadata, admitted)
+
+
+def _reported_refusal(extraction: Extraction) -> None:
+    """Name a refused metadata parse: its ``refusal`` key is not a PageMetadata field."""
+    if extraction.quality is Quality.FAILED and extraction.flags:
+        _logger.warning("HTML metadata refused: %s", ", ".join(extraction.flags))
+
+
+def page_metadata_from_extraction(extraction: Extraction, url: NormalizedUrl | None) -> PageMetadata:
+    """Turn one extraction's raw metadata into admitted :class:`PageMetadata`.
+
+    JSON-LD gets the depth bound and a newline split for multiple blocks; a
+    refused extraction reports its flags once.
+    """
+    metadata: dict[str, object] = {"source_url": url.raw if url is not None else ""}
+    _reported_refusal(extraction)
+    metadata.update(extraction.metadata)
+    raw_json_ld = metadata.get("json_ld")
+    if isinstance(raw_json_ld, str):
+        try:
+            metadata["json_ld"] = parse_json(raw_json_ld, expected=(dict, list), max_depth=_JSON_LD_MAX_DEPTH)
+        except ParseRefused:
+            # The package joins multiple blocks with "\n"; parse each as a document.
+            blocks = [block for block in raw_json_ld.split("\n") if block.strip()]
+            parsed: list[object] = []
+            ok = True
+            for block in blocks:
+                try:
+                    parsed.append(parse_json(block, expected=(dict, list), max_depth=_JSON_LD_MAX_DEPTH))
+                except ParseRefused:
+                    ok = False
+                    break
+            if ok and len(blocks) > 1:
+                metadata["json_ld"] = parsed
+            elif ok and len(blocks) == 1:
+                metadata["json_ld"] = parsed[0]
+            else:
+                metadata.pop("json_ld", None)
+    return extract_carried_metadata(metadata)
 
 
 def normalized_extraction(extracted) -> tuple[str, str | None]:
@@ -113,6 +189,7 @@ def extract_post_fetch_discovery(
     include_diagnostics: bool = False,
     include_links: bool = False,
     include_js_endpoints: bool = False,
+    llm_metadata: PageMetadata | None = None,
     host_policy: HostPolicy,
 ) -> PostFetchDiscovery:
     """Sync post-fetch discovery delegated to crawlutron_extract."""
@@ -123,7 +200,7 @@ def extract_post_fetch_discovery(
         "discovered_links_truncated": False,
         "js_endpoints": [],
         "next_page_url": None,
-        "llm_metadata": None,
+        "llm_metadata": llm_metadata,
     }
     # One composed parse shared by diagnostics, links, and pagination; js_endpoints
     # is a regex, no parse. Truncated DOM falls back to uncapped raw-html parsing.

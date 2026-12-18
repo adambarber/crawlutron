@@ -16,6 +16,7 @@ from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
 from crawlutron.models.fetch_envelope import RetryDiagnostics, SerializedResponse
 from crawlutron.models.http_fetch_result import HttpFetchResult
 from crawlutron.models.http_fetcher import HttpFetcher
+from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.models.request_profile_record import RequestProfileRecord
 from crawlutron.models.taxonomy import CrawlStrategyName
 from crawlutron.transport.cache import HttpCache
@@ -73,6 +74,7 @@ class ExtractedHttpContent:
     extraction_method: str
     strategy_decompression_failed: bool
     content_metrics: ContentMetrics
+    llm_metadata: PageMetadata | None = None
 
 
 @dataclass(frozen=True)
