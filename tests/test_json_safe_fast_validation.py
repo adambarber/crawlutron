@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Iterator
+from typing import SupportsIndex
 
 import pytest
 
@@ -19,13 +20,18 @@ from crawlutron.safety.json_safe import (
 
 
 class _CountingText(str):
-    """A str subclass that counts any Python-level character iteration."""
+    """A str subclass counting Python character iteration and indexing."""
 
     iterations = 0
+    indexings = 0
 
     def __iter__(self) -> Iterator[str]:
         type(self).iterations += 1
         return super().__iter__()
+
+    def __getitem__(self, key: SupportsIndex | slice) -> str:
+        type(self).indexings += 1
+        return super().__getitem__(key)
 
 
 class _HiddenText(str):
@@ -35,13 +41,15 @@ class _HiddenText(str):
         return iter("")
 
 
-def test_counting_str_subclass_sees_zero_python_character_iterations() -> None:
-    """B1: the doors never loop over the raw text character by character."""
+def test_counting_str_subclass_sees_zero_python_character_walks() -> None:
+    """B1: the doors never iterate or index the raw text character by character."""
     _CountingText.iterations = 0
+    _CountingText.indexings = 0
     text = _CountingText('{"a": [1, 2, 3]}')
     assert parse_json(text, expected=dict, max_depth=5) == {"a": [1, 2, 3]}
     assert parse_stored_json(text) == {"a": [1, 2, 3]}
     assert _CountingText.iterations == 0
+    assert _CountingText.indexings == 0
 
 
 def test_stored_depth_boundary_fifty_is_inclusive() -> None:
@@ -70,6 +78,8 @@ def test_root_container_is_depth_one_and_scalar_is_depth_zero() -> None:
     assert parse_json("[]", expected=list, max_depth=1) == []
     with pytest.raises(DepthRefused):
         parse_json('{"a": {}}', expected=dict, max_depth=1)
+    with pytest.raises(DepthRefused):
+        parse_json("7", expected=int, max_depth=-1)
 
 
 def test_recursion_backstop_maps_to_depth_refusal_on_both_doors() -> None:
@@ -84,7 +94,7 @@ def test_recursion_backstop_maps_to_depth_refusal_on_both_doors() -> None:
 
 def test_stored_door_checks_nested_and_key_surrogates_and_admits_a_pair() -> None:
     """B4: the stack walk checks dict keys and nested strings; a valid pair stays quiet."""
-    for raw in (r'{"a": ["\ud800"]}', r'{"\ud800": 1}'):
+    for raw in (r'"\ud800"', r'{"a": ["\ud800"]}', r'{"\ud800": 1}'):
         with pytest.raises(ParseRefused, match="surrogate"):
             parse_stored_json(raw)
     assert parse_stored_json(r'{"a": "\ud83d\ude00"}') == {"a": "\U0001f600"}
@@ -165,6 +175,47 @@ def test_decode_first_precedence_malformed_over_depth_is_not_depth_refused() -> 
         parse_json(valid_over, expected=list, max_depth=50)
     with pytest.raises(DepthRefused):
         parse_stored_json(valid_over)
+
+
+def test_valid_over_depth_with_unpaired_surrogate_is_depth_refused_in_both_orders() -> None:
+    """Depth wins over deferred surrogate refusal in both sibling orders on both doors."""
+    deep = "[" * 50 + "0" + "]" * 50
+    for raw in (f'{{"s": "\\ud800", "d": {deep}}}', f'{{"d": {deep}, "s": "\\ud800"}}'):
+        with pytest.raises(DepthRefused):
+            parse_stored_json(raw)
+        with pytest.raises(DepthRefused):
+            parse_json(raw, expected=dict, max_depth=50)
+
+
+def test_decode_first_refusals_win_over_depth_for_nonfinite_and_huge_int() -> None:
+    """Over-depth non-finite and huge-int tokens fail in decode before depth checks."""
+    with pytest.raises(ParseRefused, match="non-finite") as parse_nonfinite:
+        parse_json("[[NaN]]", expected=list, max_depth=1)
+    assert not isinstance(parse_nonfinite.value, DepthRefused)
+    deep = "[" * 51
+    close = "]" * 51
+    with pytest.raises(ParseRefused, match="non-finite") as stored_nonfinite:
+        parse_stored_json(deep + "Infinity" + close)
+    assert not isinstance(stored_nonfinite.value, DepthRefused)
+    hostile = deep + "9" * (sys.get_int_max_str_digits() + 1) + close
+    with pytest.raises(ParseRefused, match="not valid JSON") as parse_huge:
+        parse_json(hostile, expected=list, max_depth=50)
+    assert not isinstance(parse_huge.value, DepthRefused)
+    with pytest.raises(ValueError) as stored_huge:
+        parse_stored_json(hostile)
+    assert not isinstance(stored_huge.value, json.JSONDecodeError)
+
+
+def test_wide_containers_decode_and_validate_iteratively() -> None:
+    """Functional wide-array and wide-object rows exercise the lazy walk."""
+    numeric = "[" + ",".join(["1"] * 20_000) + "]"
+    assert parse_json(numeric, expected=list, max_depth=1) == [1] * 20_000
+    assert parse_stored_json(numeric) == [1] * 20_000
+    mixed = '{"a": ' + numeric + ', "s": "caf\u00e9"}'
+    assert parse_json(mixed, expected=dict, max_depth=2) == {"a": [1] * 20_000, "s": "caf\u00e9"}
+    wide_dict = "{" + ",".join(f'"k{i}":{i}' for i in range(2000)) + "}"
+    stored_dict = parse_stored_json(wide_dict)
+    assert isinstance(stored_dict, dict) and len(stored_dict) == 2000
 
 
 def test_brackets_escapes_and_unicode_bracket_escapes_inside_strings_stay_quiet() -> None:

@@ -9,6 +9,7 @@ import datetime
 import io
 import json
 import math
+from collections.abc import Iterator
 from typing import cast
 
 from crawlutron.models.json_value import JsonValue
@@ -47,27 +48,53 @@ def _finite_number(token: str) -> JsonValue:
     return value
 
 
+def _needs_surrogate_refusal(text: str) -> bool:
+    """Whether a decoded string carries an unpaired surrogate."""
+    if text.isascii():
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def _validate_payload(payload: JsonValue, max_depth: int, depth_message: str) -> None:
-    """One stack walk: root container is depth 1, scalars are 0, surrogates refused."""
-    stack: list[tuple[object, int]] = [(payload, 0)]
-    while stack:
-        item, depth = stack.pop()
-        if isinstance(item, (dict, list)):
-            depth += 1
-        if depth > max_depth:
+    """Depth-first walk: root container is depth 1, scalars 0, surrogates deferred."""
+    surrogate_found = False
+    pending: list[tuple[Iterator[object], dict[str, JsonValue] | None]] = []
+    if isinstance(payload, (dict, list)):
+        if max_depth < 1:
             raise DepthRefused(depth_message)
-        if isinstance(item, dict):
-            for key, nested in cast(dict[object, object], item).items():
-                stack.append((nested, depth))
-                stack.append((key, depth))
-        elif isinstance(item, list):
-            for nested in cast(list[object], item):
-                stack.append((nested, depth))
-        elif isinstance(item, str) and not item.isascii():
-            try:
-                item.encode("utf-8")
-            except UnicodeEncodeError as error:
-                raise ParseRefused("JSON payload carries an unpaired surrogate") from error
+        mapping = payload if isinstance(payload, dict) else None
+        pending.append((iter(payload), mapping))
+    else:
+        if max_depth < 0:
+            raise DepthRefused(depth_message)
+        if isinstance(payload, str) and _needs_surrogate_refusal(payload):
+            surrogate_found = True
+    while pending:
+        iterator, mapping = pending[-1]
+        try:
+            raw = next(iterator)
+        except StopIteration:
+            pending.pop()
+            continue
+        if mapping is not None:
+            key = cast(str, raw)
+            if _needs_surrogate_refusal(key):
+                surrogate_found = True
+            value = mapping[key]
+        else:
+            value = cast(JsonValue, raw)
+        if isinstance(value, (dict, list)):
+            if len(pending) + 1 > max_depth:
+                raise DepthRefused(depth_message)
+            pending.append((iter(value), value if isinstance(value, dict) else None))
+        elif isinstance(value, str) and _needs_surrogate_refusal(value):
+            surrogate_found = True
+    if surrogate_found:
+        raise ParseRefused("JSON payload carries an unpaired surrogate")
 
 
 def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: int) -> JsonValue:
