@@ -19,6 +19,7 @@ __all__ = [
     "ResourceLifecycle",
     "clear_declined_closes",
     "declined_closes",
+    "last_reset_declined_closes",
     "record_declined_close",
 ]
 
@@ -30,12 +31,16 @@ _DRAIN_BUDGET_SECONDS = 10.0
 #: Declined close attempts, ``(reason, resource_kind)`` -> count. A decline is
 #: a handled state, not a warning: tests assert on this record (#643).
 _DECLINED_CLOSES: dict[tuple[str, str], int] = {}
+#: Declines retired by the current process-state reset sweep, kept off live state.
+_RESET_DECLINES: dict[tuple[str, str], int] = {}
+_IN_RESET = False
 
 
 def record_declined_close(reason: str, resource_kind: str) -> None:
     """Count one declined schedule attempt; the record replaces the printed warning."""
     key = (reason, resource_kind)
-    _DECLINED_CLOSES[key] = _DECLINED_CLOSES.get(key, 0) + 1
+    record = _RESET_DECLINES if _IN_RESET else _DECLINED_CLOSES
+    record[key] = record.get(key, 0) + 1
 
 
 def declined_closes() -> dict[tuple[str, str], int]:
@@ -43,9 +48,15 @@ def declined_closes() -> dict[tuple[str, str], int]:
     return dict(_DECLINED_CLOSES)
 
 
+def last_reset_declined_closes() -> dict[tuple[str, str], int]:
+    """Declines retired during the most recent process-state reset sweep."""
+    return dict(_RESET_DECLINES)
+
+
 def clear_declined_closes() -> None:
     """The record's reset door: tests and the reset family empty it between cases."""
     _DECLINED_CLOSES.clear()
+    _RESET_DECLINES.clear()
 
 
 def _record_loop_closed(resource: object) -> None:
@@ -88,6 +99,7 @@ class DeferredClose[T]:
         max_pending: int | None = None,
         on_evict: Callable[[T], None] | None = None,
         on_abandon: Callable[[T], None] | None = None,
+        on_empty: Callable[[DeferredClose[T]], None] | None = None,
     ) -> None:
         if max_pending is not None and max_pending < 1:
             raise ValueError(f"max_pending must be None or >= 1, got {max_pending}")
@@ -100,6 +112,7 @@ class DeferredClose[T]:
         self._on_abandon = on_abandon
         self._pending: dict[asyncio.Task[None], T] = {}
         self._settling: dict[asyncio.Task[None], T] = {}
+        self._on_empty = on_empty
 
     @property
     def pending_count(self) -> int:
@@ -108,8 +121,11 @@ class DeferredClose[T]:
 
     def _forget(self, task: asyncio.Task[None]) -> None:
         """Drop a finished task from both live and settling ownership."""
+        owned = task in self._pending or task in self._settling
         self._pending.pop(task, None)
         self._settling.pop(task, None)
+        if owned and self.pending_count == 0 and self._on_empty is not None:
+            self._on_empty(self)
 
     def _request_cancel(self, task: asyncio.Task[None]) -> None:
         """Cancel one live task through the single deferral cancel site."""
@@ -344,13 +360,22 @@ class DeferredClose[T]:
 
 
 def _reset_declines() -> None:
-    """The registry reset: empty the decline record."""
+    """The registry reset: empty live declines and capture reset-time ones."""
+    global _IN_RESET
     _DECLINED_CLOSES.clear()
+    _RESET_DECLINES.clear()
+    _IN_RESET = True
+
+
+def _finish_reset_declines() -> None:
+    """The registry finalizer: end reset-time capture after every owner sweep."""
+    global _IN_RESET
+    _IN_RESET = False
 
 
 def _has_declines() -> bool:
-    """The registry probe: whether any decline is still recorded."""
+    """The registry probe: whether any live decline is still recorded."""
     return bool(_DECLINED_CLOSES)
 
 
-process_state.register(__name__, _reset_declines, _has_declines)
+process_state.register(__name__, _reset_declines, _has_declines, finalizer=_finish_reset_declines)

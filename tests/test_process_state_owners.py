@@ -178,6 +178,44 @@ def test_one_failing_reset_cannot_strand_the_rest() -> None:
     assert "test-fake-failing" in str(raised), f"the failure named no owner: {raised}"
 
 
+def test_finalizer_runs_after_every_owner_reset_even_when_one_fails() -> None:
+    """Mutant: a finalizer runs in registration order instead of after every sweep."""
+    calls: list[str] = []
+
+    def _boom() -> None:
+        raise RuntimeError("reset boom")
+
+    process_state.register(
+        "test-finalizer-failing", _boom, lambda: False, finalizer=lambda: calls.append("final")
+    )
+    process_state.register("test-finalizer-later", lambda: calls.append("later"), lambda: False)
+    raised: RuntimeError | None = None
+    try:
+        try:
+            process_state.reset_all_process_state()
+        except RuntimeError as error:
+            raised = error
+    finally:
+        process_state.unregister("test-finalizer-failing")
+        process_state.unregister("test-finalizer-later")
+    assert raised is not None and "test-finalizer-failing" in str(raised)
+    assert calls == ["later", "final"]
+
+
+def test_finalizer_is_dropped_with_its_owner() -> None:
+    """Mutant: unregister leaves a stale finalizer attached to a dropped owner."""
+    calls: list[str] = []
+    process_state.register(
+        "test-finalizer-gone",
+        lambda: calls.append("reset"),
+        lambda: False,
+        finalizer=lambda: calls.append("final"),
+    )
+    assert process_state.unregister("test-finalizer-gone") is True
+    process_state.reset_all_process_state()
+    assert calls == []
+
+
 def test_unregister_drops_only_its_owner() -> None:
     """Red for the unregister door: registration is gone after, siblings stay."""
     process_state.register("test-fake-gone", lambda: None, lambda: False)

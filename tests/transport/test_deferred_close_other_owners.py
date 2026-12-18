@@ -7,14 +7,28 @@ import gc
 import threading
 
 from crawlutron.runtime import process_state
-from crawlutron.runtime.resource_lifecycle import clear_declined_closes, declined_closes
+from crawlutron.runtime.resource_lifecycle import (
+    clear_declined_closes,
+    declined_closes,
+    last_reset_declined_closes,
+)
 from crawlutron.transport import browser_pool as browser_pool_module
 from crawlutron.transport import pooled_clients
-from crawlutron.transport.browser_pool import BrowserPool
+from crawlutron.transport.browser_pool import (
+    BrowserPool,
+    close_browser_pool,
+    get_browser_pool,
+    set_browser_pool,
+)
 from crawlutron.transport.pooled_client_release import PooledClient, clear_pending_client_closes
 from crawlutron.transport.pooled_clients import LoopBoundPooledClient
 from tests._browser_doubles import GatedCloseRenderer, owned_browser_pool
-from tests._deferred_close_harnesses import close_loop_with_events, start_on_idle_loop
+from tests._deferred_close_harnesses import (
+    assert_closed_loop_retired_clean,
+    assert_reset_clean,
+    close_loop_with_events,
+    start_on_idle_loop,
+)
 from tests._timing_harnesses import await_until
 
 
@@ -99,24 +113,49 @@ async def test_superseded_close_is_visible_to_process_state_and_reset_cancels_it
     _supersede_via_public_pool(client)
     assert process_state.owner_has_state(pooled_clients.__name__) is True
     process_state.reset_all_process_state()
+    assert process_state.owner_has_state(pooled_clients.__name__) is True, (
+        "reset dropped the settling superseded close before it settled"
+    )
     await await_until(
         lambda: not process_state.owner_has_state(pooled_clients.__name__),
         "the reset to cancel and settle the superseded close",
     )
+    assert process_state.has_any_process_state() is False
     assert client.closed is False
+
+
+def _closed_loop_superseded_close() -> tuple[list[_GatedPooledClient], list[dict[str, object]]]:
+    """Schedule one superseded close on an idle loop and close the loop with events."""
+    holder = [_GatedPooledClient()]
+    loop = start_on_idle_loop(lambda: _supersede_via_public_pool(holder[0]), holder[0])
+    return holder, close_loop_with_events(loop)
 
 
 def test_closed_loop_superseded_close_reset_retires_and_records() -> None:
     """Mutant: reset drops a closed-loop superseded close without retiring it."""
     clear_declined_closes()
-    holder = [_GatedPooledClient()]
-    loop = start_on_idle_loop(lambda: _supersede_via_public_pool(holder[0]), holder[0])
-    events = close_loop_with_events(loop)
+    holder, events = _closed_loop_superseded_close()
     try:
         assert process_state.owner_has_state(pooled_clients.__name__) is True
         process_state.reset_all_process_state()
-        assert process_state.owner_has_state(pooled_clients.__name__) is False
-        assert declined_closes().get(("loop_closed", "_GatedPooledClient")) == 1
+        assert_closed_loop_retired_clean(pooled_clients.__name__, "_GatedPooledClient")
+        holder.clear()
+        gc.collect()
+        assert events == [], f"the closed loop reported task destruction: {events!r}"
+    finally:
+        clear_declined_closes()
+
+
+def test_double_reset_after_closed_loop_retirement_stays_clean() -> None:
+    """Mutant: a stale reset-time decline leaves a second reset dirty."""
+    clear_declined_closes()
+    holder, events = _closed_loop_superseded_close()
+    try:
+        process_state.reset_all_process_state()
+        assert_closed_loop_retired_clean(pooled_clients.__name__, "_GatedPooledClient")
+        process_state.reset_all_process_state()
+        assert_reset_clean(pooled_clients.__name__)
+        assert last_reset_declined_closes() == {}
         holder.clear()
         gc.collect()
         assert events == [], f"the closed loop reported task destruction: {events!r}"
@@ -196,10 +235,75 @@ async def test_browser_pool_retired_closes_visible_to_process_state_and_reset(mo
             await await_until(lambda: renderer.closed == 1, "the retired close to start")
             assert process_state.owner_has_state(browser_pool_module.__name__) is True
             process_state.reset_all_process_state()
+            assert process_state.owner_has_state(browser_pool_module.__name__) is True, (
+                "reset dropped the singleton before the cancelled retired close settled"
+            )
             await await_until(
                 lambda: not process_state.owner_has_state(browser_pool_module.__name__),
                 "the reset to cancel and settle the retired close",
             )
+            assert get_browser_pool() is None, "the settled singleton stayed retained after reset"
+            assert process_state.has_any_process_state() is False
             assert renderer.closed == 1
         finally:
             await _finish_browser_retired_closes(created, pool)
+
+
+def _retire_browser_on_closed_loop(
+    pool: BrowserPool, renderer: GatedCloseRenderer
+) -> list[dict[str, object]]:
+    """Start one retired browser close on an idle loop, then close the loop."""
+    loop = start_on_idle_loop(lambda: _retire_one_renderer(pool), renderer)
+    return close_loop_with_events(loop)
+
+
+def test_closed_loop_browser_pool_reset_retires_and_records_without_events() -> None:
+    """Mutant: reset drops a closed-loop browser retired close without retiring it."""
+    clear_declined_closes()
+    renderer = GatedCloseRenderer("r0")
+    pool = BrowserPool.for_testing([renderer])
+    try:
+        with owned_browser_pool(pool):
+            events = _retire_browser_on_closed_loop(pool, renderer)
+            assert process_state.owner_has_state(browser_pool_module.__name__) is True
+            process_state.reset_all_process_state()
+            assert_closed_loop_retired_clean(browser_pool_module.__name__, "GatedCloseRenderer")
+            assert get_browser_pool() is None
+        assert renderer.closed == 1
+        del pool, renderer
+        gc.collect()
+        assert events == [], f"the closed loop reported task destruction: {events!r}"
+    finally:
+        clear_declined_closes()
+
+
+class _RetiresOnClosePool(BrowserPool):
+    """A pool whose close leaves one freshly retired renderer close pending."""
+
+    async def close(self) -> None:
+        renderer = await self.acquire(timeout=1.0)
+        await super().close()
+        self.release(renderer)
+
+
+async def test_close_browser_pool_retains_singleton_until_retired_close_settles() -> None:
+    """Mutant: close drops the global pool while a retired close is still pending."""
+    clear_declined_closes()
+    renderer = GatedCloseRenderer("pending")
+    pool = _RetiresOnClosePool.for_testing([renderer])
+    try:
+        set_browser_pool(pool)
+        await close_browser_pool()
+        assert get_browser_pool() is pool, "close dropped the singleton while a retired close was pending"
+        assert process_state.owner_has_state(browser_pool_module.__name__) is True
+        renderer.gate.set()
+        await await_until(
+            lambda: get_browser_pool() is None,
+            "the retained singleton to drop when the retired close settles",
+        )
+        assert process_state.owner_has_state(browser_pool_module.__name__) is False
+        assert renderer.closed == 1
+    finally:
+        renderer.gate.set()
+        set_browser_pool(None)
+        clear_declined_closes()

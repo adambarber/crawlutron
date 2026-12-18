@@ -52,6 +52,16 @@ def _record_retired_close_abandoned(renderer: BrowserRenderer) -> None:
     record_declined_close("retired_close_abandoned", type(renderer).__name__)
 
 
+def _drop_retained_singleton(owner: DeferredClose[BrowserRenderer]) -> None:
+    """Drop the global pool once reset-retained retired closes reach zero."""
+    global _browser_pool_singleton, _RETAINED_RETIRED_CLOSES
+    if _RETAINED_RETIRED_CLOSES is not owner or owner.pending_count != 0:
+        return
+    _RETAINED_RETIRED_CLOSES = None
+    if _browser_pool_singleton is not None and _browser_pool_singleton._retired_closes is owner:
+        _browser_pool_singleton = None
+
+
 class BrowserPool:
     """Pool of persistent BrowserRenderer instances.
 
@@ -84,6 +94,7 @@ class BrowserPool:
             max_pending=self._pool_size,
             on_evict=_record_retired_close_evicted,
             on_abandon=_record_retired_close_abandoned,
+            on_empty=_drop_retained_singleton,
         )
         self._lock = asyncio.Lock()
         self._initialized = False
@@ -383,6 +394,20 @@ class PooledBrowserWorker:
 
 # Global pool instance (initialized at startup)
 _browser_pool_singleton: BrowserPool | None = None
+_RETAINED_RETIRED_CLOSES: DeferredClose[BrowserRenderer] | None = None
+
+
+def _retain_or_drop_singleton(pool: BrowserPool | None) -> None:
+    """Drop the global pool when its retired closes are clean, else retain it."""
+    global _browser_pool_singleton, _RETAINED_RETIRED_CLOSES
+    if pool is None:
+        return
+    if pool._retired_closes.pending_count > 0:
+        _RETAINED_RETIRED_CLOSES = pool._retired_closes
+        return
+    _RETAINED_RETIRED_CLOSES = None
+    if _browser_pool_singleton is pool:
+        _browser_pool_singleton = None
 
 
 def get_browser_pool() -> BrowserPool | None:
@@ -395,15 +420,18 @@ def get_browser_pool() -> BrowserPool | None:
 
 def set_browser_pool(pool: BrowserPool | None) -> BrowserPool | None:
     """Set the global browser pool (for testing). Returns previous pool."""
-    global _browser_pool_singleton
+    global _browser_pool_singleton, _RETAINED_RETIRED_CLOSES
     old = _browser_pool_singleton
+    if pool is not _browser_pool_singleton:
+        _RETAINED_RETIRED_CLOSES = None
     _browser_pool_singleton = pool
     return old
 
 
 async def initialize_browser_pool(settings: CrawlerSettings | None = None) -> BrowserPool:
     """Initialize the global browser pool with settings."""
-    global _browser_pool_singleton
+    global _browser_pool_singleton, _RETAINED_RETIRED_CLOSES
+    _RETAINED_RETIRED_CLOSES = None
     _browser_pool_singleton = BrowserPool(settings=settings)
     await _browser_pool_singleton.initialize()
     return _browser_pool_singleton
@@ -411,23 +439,19 @@ async def initialize_browser_pool(settings: CrawlerSettings | None = None) -> Br
 
 async def close_browser_pool() -> None:
     """Close the global browser pool, keeping it tracked while retired closes settle."""
-    global _browser_pool_singleton
     pool = _browser_pool_singleton
     if pool is not None:
         await pool.close()
-        if pool._retired_closes.pending_count == 0:
-            _browser_pool_singleton = None
+        _retain_or_drop_singleton(pool)
 
 
 def _reset() -> None:
     """Settle the process-wide pool's retired closes and drop it once clean."""
-    global _browser_pool_singleton
     pool = _browser_pool_singleton
     if pool is None:
         return
     pool._retired_closes.cancel_and_settle()
-    if pool._retired_closes.pending_count == 0:
-        _browser_pool_singleton = None
+    _retain_or_drop_singleton(pool)
 
 
 def _has() -> bool:

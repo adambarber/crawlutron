@@ -101,6 +101,7 @@ _DECLARED_EXTRAS: dict[str, dict[str, str]] = {
         "closed": "counts the closes the sweep performed",
         "gate": "the event the shared arrange holds close() open on",
         "name": "the renderer's label in sweep reports",
+        "started": "event set when close() enters, for the idle-loop harness",
     },
     "InstrumentedJobStore": {
         "status_bus": "the bus every store write is published to",

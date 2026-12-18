@@ -1,6 +1,7 @@
 """The resource lifecycle doubles: renderers that record or gate their closes."""
 
 import asyncio
+import threading
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import NoReturn, Protocol, cast
@@ -50,9 +51,11 @@ class GatedCloseRenderer(BrowserRenderer):
         self.name = name
         self.closed = 0
         self.gate = asyncio.Event()
+        self.started = threading.Event()
 
     async def close(self) -> None:
         self.closed += 1
+        self.started.set()
         await self.gate.wait()
 
 

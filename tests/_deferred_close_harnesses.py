@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+from crawlutron.runtime import process_state
+from crawlutron.runtime.resource_lifecycle import declined_closes, last_reset_declined_closes
 from tests._clocks import HANG_GUARD_SECONDS, await_until
 
 
@@ -69,6 +71,21 @@ class StubbornClose(WedgedClose):
         self.finished = True
 
 
+def assert_closed_loop_retired_clean(owner: str, kind: str) -> None:
+    """Assert a reset retired a closed-loop close, recorded it, and left live state clean."""
+    assert process_state.owner_has_state(owner) is False
+    assert process_state.has_any_process_state() is False
+    assert declined_closes() == {}
+    assert last_reset_declined_closes().get(("loop_closed", kind)) == 1
+
+
+def assert_reset_clean(owner: str) -> None:
+    """Assert a reset left live process state and the decline record clean."""
+    assert process_state.has_any_process_state() is False
+    assert process_state.owner_has_state(owner) is False
+    assert declined_closes() == {}
+
+
 def close_loop_with_events(loop: asyncio.AbstractEventLoop) -> list[dict[str, object]]:
     """Install a loop exception-event collector, close the loop, return the events."""
     events: list[dict[str, object]] = []
@@ -78,13 +95,18 @@ def close_loop_with_events(loop: asyncio.AbstractEventLoop) -> list[dict[str, ob
 
 
 def start_on_idle_loop(
-    schedule: Callable[[], None], resource: Started, *, guard: float = HANG_GUARD_SECONDS
+    schedule: Callable[[], Awaitable[None] | None],
+    resource: Started,
+    *,
+    guard: float = HANG_GUARD_SECONDS,
 ) -> asyncio.AbstractEventLoop:
-    """Schedule one close on a fresh idle loop and stop once it has started."""
+    """Schedule one close (sync or async setup) on a fresh idle loop and stop once it has started."""
     loop = asyncio.new_event_loop()
 
     async def _start() -> None:
-        schedule()
+        pending = schedule()
+        if pending is not None:
+            await pending
         await await_until(resource.started.is_set, "the close to start on the idle loop", guard=guard)
 
     coro = _start()

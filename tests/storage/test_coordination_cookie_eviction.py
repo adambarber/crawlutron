@@ -197,7 +197,7 @@ def test_tampered_ciphertext_byte_fails_closed(tmp_path: Path) -> None:
     _seeded_keyed_store(path)
 
     # The header is version 1 + key id 4 + nonce 16 + tag 32 = 53 bytes.
-    _rewrite_sealed_frame(path, lambda frame: frame.__setitem__(53, 0xFF))
+    _rewrite_sealed_frame(path, lambda frame: frame.__setitem__(53, frame[53] ^ 0xFF))
 
     _expect_rejected(path, "tampered")
 

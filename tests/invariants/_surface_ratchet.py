@@ -436,7 +436,8 @@ DECLARED_SURFACE_RATCHET = {
     # size are readable doors; the three names are the bound, the size, the admission.
     "packages/core/src/crawlutron/storage/url_admission_memo.py": (3, 2),
     "packages/core/src/crawlutron/storage/job_store_state.py": (2, 1),
-    "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (5, 5),
+    # #2414: last_reset_declined_closes is the snapshot door for reset-time declines.
+    "packages/core/src/crawlutron/runtime/resource_lifecycle.py": (6, 6),
     "packages/core/src/crawlutron/storage/migrations/runner.py": (5, 4),
     # The live-schema drift half split off manifest at the file ceiling; both
     # functions are runner entry points re-exported by the package door.

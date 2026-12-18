@@ -19,24 +19,35 @@ __all__ = [
 ]
 
 _Pairs: dict[str, tuple[Callable[[], None], Callable[[], bool]]] = {}
+_Finalizers: dict[str, Callable[[], None]] = {}
 _Gate = threading.Lock()
 
 
-def register(owner: str, reset: Callable[[], None], probe: Callable[[], bool]) -> None:
+def register(
+    owner: str,
+    reset: Callable[[], None],
+    probe: Callable[[], bool],
+    *,
+    finalizer: Callable[[], None] | None = None,
+) -> None:
     """Store ``owner``'s reset/probe pair, replacing any earlier entry for it.
 
-    The probe reports whether ``owner`` still holds state after a reset; a probe
-    that says ``False`` over populated state certifies a failed reset.
+    A probe that says ``False`` over populated state certifies a failed reset;
+    an optional finalizer runs after every owner's reset has completed.
     """
     with _Gate:
         _Pairs[owner] = (reset, probe)
+        if finalizer is None:
+            _Finalizers.pop(owner, None)
+        else:
+            _Finalizers[owner] = finalizer
 
 
 def reset_all_process_state() -> None:
-    """Run every registered reset, then re-raise the first failure, attributed to its owner.
+    """Run every registered reset, then every finalizer, then re-raise the first failure.
 
-    Every reset runs even when one fails, so a failure never strands its siblings (#643);
-    an empty registry refuses outright, since a sweep of nothing certifies nothing (#1989).
+    Every reset and finalizer runs even when one fails, so a failure never strands
+    its siblings (#643); an empty registry refuses outright (#1989).
     """
     if not _Pairs:
         raise RuntimeError(
@@ -47,6 +58,14 @@ def reset_all_process_state() -> None:
     for owner, (drop, _) in list(_Pairs.items()):
         try:
             drop()
+        except Exception as exc:
+            if failing is None:
+                failing = (owner, exc)
+    for owner, finalize in list(_Finalizers.items()):
+        if owner not in _Pairs:
+            continue
+        try:
+            finalize()
         except Exception as exc:
             if failing is None:
                 failing = (owner, exc)
@@ -65,6 +84,7 @@ def unregister(owner: str) -> bool:
     with _Gate:
         if owner in _Pairs:
             del _Pairs[owner]
+            _Finalizers.pop(owner, None)
             return True
     return False
 

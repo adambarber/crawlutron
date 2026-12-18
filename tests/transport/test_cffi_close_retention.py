@@ -15,6 +15,7 @@ from tests._async_harnesses import collected_loop_failures
 from tests._deferred_close_harnesses import (
     StubbornClose,
     WedgedClose,
+    assert_closed_loop_retired_clean,
     close_loop_with_events,
     run_under_running_loop,
     start_on_idle_loop,
@@ -152,14 +153,16 @@ def test_closed_loop_reset_releases_owner_and_records_loop_closed() -> None:
     clear_declined_closes()
     stream, loop = _idle_wedged_stream()
     events = close_loop_with_events(loop)
-    process_state.reset_all_process_state()
-    assert process_state.owner_has_state(cffi_module.__name__) is False
-    assert declined_closes().get(("loop_closed", "WedgedClose")) == 1
-    assert stream.cancelled is False
-    del stream
-    gc.collect()
-    assert events == [], f"the closed loop reported task destruction: {events!r}"
-    assert "Task was destroyed" not in repr(events)
+    try:
+        process_state.reset_all_process_state()
+        assert_closed_loop_retired_clean(cffi_module.__name__, "WedgedClose")
+        assert stream.cancelled is False
+        del stream
+        gc.collect()
+        assert events == [], f"the closed loop reported task destruction: {events!r}"
+        assert "Task was destroyed" not in repr(events)
+    finally:
+        clear_declined_closes()
 
 
 def test_idle_loop_sync_reset_cancels_and_settles_the_close() -> None:
