@@ -7,18 +7,32 @@ through :func:`redact_url`. Bounded decoding masks nested encodings (#659, #2386
 from __future__ import annotations
 
 from collections.abc import Callable
-from urllib.parse import unquote, unquote_plus, urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
+from safe_url import _url_redaction_scan as _scan
+from safe_url._url_redaction_scan import (
+    _NESTED_PAIR_CHARS,
+    _beyond_cap_holds,
+    _bounded_secret_pair_name,
+    _carries_a_nested_secret_pair,
+    _carries_secret_beyond_cap,
+    _carries_secret_pair,
+    _decoded,
+    _decoded_for_detection,
+    _name_is_secret_beyond_cap,
+    _query_chunks,
+    _secret_check,
+)
 from safe_url.secret_name_opinion import NameSink
 from safe_url.secret_name_opinion import is_secret_name as _opinion_is_secret_name
 
 _REDACTED = "[REDACTED]"
 
-_SEPARATORS = frozenset("&;")
+_SEPARATORS = _scan._SEPARATORS
 
-_DECODE_PASSES = 3
+_DECODE_PASSES = _scan._DECODE_PASSES
 
-_DETECT_PASSES = 16
+_DETECT_PASSES = _scan._DETECT_PASSES
 
 
 def redacted_marker() -> str:
@@ -34,83 +48,32 @@ def is_secret_name(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
     return _opinion_is_secret_name(name.strip(), sink=sink)
 
 
-def _decoded(text: str, *, plus: bool, passes: int = _DECODE_PASSES) -> str:
-    """Decode percent escapes at most ``passes`` times, stopping once stable."""
-    decode = unquote_plus if plus else unquote
-    for _ in range(passes):
-        decoded = decode(text)
-        if decoded == text:
-            return decoded
-        text = decoded
-    return text
-
-
 def _redact_query(query: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> str:
     """The query string with every secret-named parameter's value masked.
 
     Only a secret value is rewritten: a caller's encoding, separators and valueless
     flags survive byte for byte, and a decoded value carrying a secret pair masks it.
     """
-    pieces: list[str] = []
-    start = 0
-    for index, char in enumerate(query):
-        if char not in _SEPARATORS:
-            continue
-        pieces.append(_redacted_pair(query[start:index], sink=sink, depth=depth))
-        pieces.append(char)
-        start = index + 1
-    pieces.append(_redacted_pair(query[start:], sink=sink, depth=depth))
-    return "".join(pieces)
-
-
-def _decoded_for_detection(text: str, *, plus: bool) -> tuple[str, bool]:
-    """Decode to stability for detection, bounded by ``_DETECT_PASSES``.
-
-    The flag is False when escapes still change the text at the bound (fail closed).
-    """
-    decode = unquote_plus if plus else unquote
-    current = text
-    for _ in range(_DETECT_PASSES):
-        decoded = decode(current)
-        if decoded == current:
-            return current, True
-        current = decoded
-    return current, decode(current) == current
-
-
-def _beyond_cap_holds(text: str, *, depth: int, predicate: Callable[[str], bool]) -> bool:
-    """Whether successive decodes past ``depth`` satisfy ``predicate`` or stay encoded."""
-    decoded = _decoded(text, plus=True, passes=depth)
-    for _ in range(_DETECT_PASSES):
-        if predicate(decoded):
-            return True
-        further = unquote_plus(decoded)
-        if further == decoded:
-            return False
-        decoded = further
-    return True
-
-
-def _name_is_secret_beyond_cap(name: str, *, sink: NameSink, depth: int) -> bool:
-    """Whether decoding a name past ``depth`` makes it secret, or cannot settle it."""
-    return _beyond_cap_holds(name, depth=depth, predicate=lambda decoded: is_secret_name(decoded, sink=sink))
-
-
-def _carries_secret_beyond_cap(value: str, *, sink: NameSink, depth: int) -> bool:
-    """Whether decoding a value past ``depth`` reveals a secret pair or stays encoded."""
-    return _beyond_cap_holds(
-        value, depth=depth, predicate=lambda decoded: _carries_secret_pair(decoded, sink=sink)
+    return "".join(
+        f"{_redacted_pair(chunk, sink=sink, depth=depth)}{separator}"
+        for chunk, separator in _query_chunks(query)
     )
 
 
 def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
     """One raw ``name=value`` chunk: the value masked when its decoded name is secret.
 
-    A name-less chunk is a flag with nothing to mask, so it stays as written.
+    A name embedding a secret pair fails closed whole, never preserving the name.
     """
     raw_name, equals, raw_value = chunk.partition("=")
     if not equals:
         return _redacted_unpaired(chunk, sink=sink, depth=depth)
+    if not _NESTED_PAIR_CHARS.isdisjoint(raw_name) and (
+        _carries_secret_pair(raw_name, sink=sink)
+        or _carries_a_nested_secret_pair(raw_name, sink=sink, depth=depth)
+        or _carries_secret_beyond_cap(raw_name, sink=sink, depth=depth)
+    ):
+        return _REDACTED
     if is_secret_name(_decoded(raw_name, plus=True, passes=depth), sink=sink) or _name_is_secret_beyond_cap(
         raw_name, sink=sink, depth=depth
     ):
@@ -139,37 +102,6 @@ def _masked_nested(raw_name: str, raw_value: str, *, sink: NameSink, depth: int)
     if not _carries_a_nested_secret_pair(raw_value, sink=sink, depth=depth):
         return None
     return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink, depth=depth - 1)}"
-
-
-def _carries_a_nested_secret_pair(value: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> bool:
-    """Whether a bounded-decoded value holds a ``name=value`` pair whose name is secret.
-
-    Punctuation alone is not a pair: a lone separator leaves a chunk with no ``=``, and a
-    chunk with no ``=`` has no value to mask.
-    """
-    if _NESTED_PAIR_CHARS.isdisjoint(value):
-        return False
-    decoded = value
-    for _ in range(depth):
-        decoded = unquote_plus(decoded)
-        if _carries_secret_pair(decoded, sink=sink):
-            return True
-    return False
-
-
-def _carries_secret_pair(decoded: str, *, sink: NameSink) -> bool:
-    """Whether a decoded value holds any ``name=value`` chunk whose name is secret."""
-    return any(is_secret_name(name, sink=sink) for name in _nested_pair_names(decoded))
-
-
-def _nested_pair_names(decoded: str) -> list[str]:
-    """The names of the pairs a decoded value holds, skipping empty and valueless chunks."""
-    names: list[str] = []
-    for chunk in decoded.replace(";", "&").replace("?", "&").replace("#", "&").split("&"):
-        if chunk == "" or "=" not in chunk:
-            continue
-        names.append(chunk.partition("=")[0])
-    return names
 
 
 def _masked_netloc(netloc: str) -> str:
@@ -219,8 +151,7 @@ def redact_url(
     fragment = ""
     if keep_fragment and parts.fragment:
         masked_fragment = _mask_pairs_in_text("&" + parts.fragment, sink=sink)
-        shown = _REDACTED if masked_fragment == _REDACTED else masked_fragment[1:]
-        fragment = f"#{shown}"
+        fragment = f"#{masked_fragment.removeprefix('&')}"
     return f"{parts.scheme}://{netloc}{path}{suffix}{fragment}"
 
 
@@ -241,8 +172,6 @@ def _escaped(ch: str) -> str:
 
 
 _PAIR_MARKERS = frozenset("?&#;")  # a fragment's pairs are pairs too (`#token=x`)
-
-_NESTED_PAIR_CHARS = frozenset("%=&;?#")
 
 #: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
 _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
@@ -328,10 +257,11 @@ def _masked_path(path: str, *, mask_path: bool, sink: NameSink) -> str:
     """The path with matrix-secret pairs masked; encoded secrets fail closed whole."""
     if mask_path and path.strip("/"):
         return f"/{_REDACTED}"
-    masked = _mask_pairs_in_text(path, sink=sink)
+    prefix = "/" if path.startswith("/") else ""
+    masked = _mask_pairs_in_text(path[len(prefix) :], sink=sink)
     if masked == _REDACTED:
-        return f"/{_REDACTED}"
-    return masked
+        return f"{prefix or '/'}{_REDACTED}"
+    return f"{prefix}{masked}"
 
 
 _URL_TERMINATORS = frozenset("\"'<|`{}\\^")  # never part of a URL, so they end a span
@@ -446,10 +376,72 @@ def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameS
     return _mask_pairs_in_text("".join(pieces), sink=sink)
 
 
+def _secret_parameter_name(
+    chunk: str,
+    *,
+    sink: NameSink,
+    depth: int,
+    check: Callable[[str], bool] | None,
+) -> str | None:
+    """The secret parameter a raw query chunk carries, or None when quiet."""
+    raw_name, equals, raw_value = chunk.partition("=")
+    if not equals:
+        nested = _bounded_secret_pair_name(chunk, sink=sink, depth=depth, check=check)
+        if nested is not None:
+            return nested
+        decoded = _decoded(chunk, plus=True, passes=depth)
+        if _secret_check(decoded, sink=sink, check=check):
+            return decoded
+        if _beyond_cap_holds(
+            chunk,
+            depth=depth,
+            predicate=lambda candidate: (
+                _secret_check(candidate, sink=sink, check=check)
+                or _bounded_secret_pair_name(candidate, sink=sink, depth=1, check=check) is not None
+            ),
+        ):
+            return _REDACTED
+        return None
+    nested = _bounded_secret_pair_name(raw_name, sink=sink, depth=depth, check=check)
+    if nested is not None:
+        return nested
+    decoded = _decoded(raw_name, plus=True, passes=depth)
+    if _secret_check(decoded, sink=sink, check=check):
+        return decoded
+    if _name_is_secret_beyond_cap(raw_name, sink=sink, depth=depth, check=check):
+        return _REDACTED
+    nested = _bounded_secret_pair_name(raw_value, sink=sink, depth=depth, check=check)
+    if nested is not None:
+        return nested
+    if _carries_secret_beyond_cap(raw_value, sink=sink, depth=depth, check=check):
+        return _REDACTED
+    return None
+
+
+def secret_query_parameter(
+    query: str,
+    *,
+    sink: NameSink = NameSink.LOG,
+    check: Callable[[str], bool] | None = None,
+) -> str | None:
+    """The first secret-named raw query parameter under bounded decoding, or None.
+
+    Returns only a parameter name, never a value; callers refuse on a truthy answer.
+    """
+    for chunk, _separator in _query_chunks(query):
+        if not chunk:
+            continue
+        found = _secret_parameter_name(chunk, sink=sink, depth=_DECODE_PASSES, check=check)
+        if found is not None:
+            return found
+    return None
+
+
 __all__ = [
     "is_secret_name",
     "mask_urls_for_display",
     "redact_url",
     "redact_urls_in_text",
     "redacted_marker",
+    "secret_query_parameter",
 ]

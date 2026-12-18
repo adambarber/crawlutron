@@ -290,6 +290,23 @@ async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch
     assert await watch_store.alist_watches() == []
 
 
+@pytest.mark.parametrize(
+    "query",
+    ["x%3Ftoken%3Dabc=1", "x%3F%2574oken%3Dabc=1", "x%3F%252574oken%3Dabc=1"],
+)
+async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_store, query):
+    """Kills mutant: one-decode watch admission admitting a nested encoded secret name."""
+    response = await _register(
+        watch_store,
+        url=f"https://watcher.example.com/feed?{query}",
+        interval_seconds=INTERVAL,
+    )
+
+    assert response.status_code == 422, response.text
+    assert "token" in response.text and "abc" not in response.text
+    assert await watch_store.alist_watches() == []
+
+
 async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):
     """#723: a typo'd key was silently discarded, registering a watch that never notifies."""
     response = await _register(

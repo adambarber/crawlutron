@@ -3,10 +3,21 @@ admission: it would persist plaintext at rest (watches.webhook_url) and leave
 at delivery time; webhook auth is policy.credentials, never URL params.
 """
 
+from urllib.parse import quote
+
 import pytest
 
 from crawlutron.models.webhook_target import WebhookTarget
 from safe_url.host_policy import HostPolicy
+from safe_url.normalized_url import NormalizedUrl
+
+
+def _refusal_message(query: str) -> str:
+    """The admission refusal message for one raw query, never echoing its value."""
+    url = f"https://receiver.example/hook?{query}"
+    with pytest.raises(ValueError, match="credential-shaped vocabulary") as caught:
+        WebhookTarget.admit(url, host_policy=HostPolicy.unrestricted())
+    return str(caught.value)
 
 
 def test_admit_refuses_secret_named_query_parameter():
@@ -16,8 +27,85 @@ def test_admit_refuses_secret_named_query_parameter():
         )
 
 
-def test_admit_still_admits_innocuous_query_parameters():
+@pytest.mark.parametrize(
+    "query",
+    [
+        "%74oken=abc",
+        "%2574oken=abc",
+        "%252574oken=abc",
+        "x%3Ftoken%3Dabc=1",
+        "x%3F%2574oken%3Dabc=1",
+        "x%3F%252574oken%3Dabc=1",
+    ],
+)
+def test_admit_refuses_encoded_and_name_embedded_secret_parameters(query):
+    """Kills mutant: one-decode admission letting double/triple/nested names through."""
+    message = _refusal_message(query)
+    assert "token" in message and "abc" not in message
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "token",
+        "%2574oken",
+        "x%3Ftoken%3Dabc",
+        "q=%3Ftoken%3Dabc",
+    ],
+)
+def test_admit_refuses_unpaired_encoded_and_value_nested_secret_parameters(query):
+    """Kills mutants: unpaired and value-nested secret names slipping past admission."""
+    assert "abc" not in _refusal_message(query)
+
+
+def _deeply_encode(payload: str, layers: int) -> str:
+    """Percent-encode ``payload`` ``layers`` times for over-cap admission rows."""
+    encoded = payload
+    for _ in range(layers):
+        encoded = quote(encoded, safe="")
+    return encoded
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        _deeply_encode("token", 17) + "=abc",
+        f"q={_deeply_encode('?token=abc', 17)}",
+        _deeply_encode("%74oken", 17) + "=abc",
+        _deeply_encode("?%74oken=abc", 17),
+    ],
+)
+def test_admit_refuses_over_cap_encoded_secret_names_and_values(query):
+    """Kills mutants: over-cap name/value branches returning an admit instead of fail-closed."""
+    assert "abc" not in _refusal_message(query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["feed=rss&id=7", "x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1", "q=%3Ffoo%3Dbar"],
+)
+def test_admit_still_admits_innocuous_query_parameters(query):
     target = WebhookTarget.admit(
-        "https://receiver.example/hook?feed=rss&id=7", host_policy=HostPolicy.unrestricted()
+        f"https://receiver.example/hook?{query}", host_policy=HostPolicy.unrestricted()
     )
-    assert target.delivery_url() == "https://receiver.example/hook?feed=rss&id=7"
+    assert target.delivery_url() == f"https://receiver.example/hook?{query}"
+
+
+def test_admit_still_admits_an_unpaired_non_secret_flag():
+    """Quiet row: a valueless ordinary flag is not refused by bounded decoding."""
+    target = WebhookTarget.admit("https://receiver.example/hook?flag", host_policy=HostPolicy.unrestricted())
+    assert target.delivery_url().startswith("https://receiver.example/hook?")
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["x%3Ftoken%3Dabc=1", "x%3F%2574oken%3Dabc=1", "x%3F%252574oken%3Dabc=1"],
+)
+def test_redacted_projection_masks_name_embedded_secret_pairs(query):
+    """Defense in depth: a target built past admission still projects no secret."""
+    target = WebhookTarget(
+        target=NormalizedUrl(f"https://receiver.example/hook?{query}", policy=HostPolicy.unrestricted())
+    )
+    assert target.redacted() == "https://receiver.example/[REDACTED]?[REDACTED]"
+    assert "abc" not in target.redacted()
+    assert "abc" not in str(target) and "abc" not in repr(target)

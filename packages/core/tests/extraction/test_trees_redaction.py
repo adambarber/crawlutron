@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 from crawlutron.extraction.trees import FrameCollector, frames_from, html_diagnostics, walkable
 from crawlutron_extract import extract
 from safe_url import HostPolicy, NormalizedUrl
@@ -87,3 +89,26 @@ def test_secret_named_form_action_parameters_stay_masked_at_both_doors():
     assert diagnostics["password"] == extracted["password"] == "[REDACTED]"
     assert diagnostics["session_id"] == extracted["session_id"] == "[REDACTED]"
     assert diagnostics["zipcode"] == extracted["zipcode"] == "90210"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%3Ftoken%3Dabc=1",
+        "x%3F%2574oken%3Dabc=1",
+        "x%3F%252574oken%3Dabc=1",
+    ],
+)
+def test_form_action_masks_name_embedded_secret_pairs(query):
+    """Kills mutant: caller-visible form diagnostics keeping a name-embedded secret pair."""
+    diagnostics = html_diagnostics(f'<form action="/go?{query}"></form>', _SOURCE)
+    form = diagnostics["forms"][0]
+    assert form["action"] == "https://example.test/go?[REDACTED]"
+    assert form["normalized_action"] == "https://example.test/go?[REDACTED]"
+    assert "abc" not in json.dumps(diagnostics)
+
+
+def test_ordinary_encoded_form_action_names_survive_verbatim():
+    """Quiet row: an encoded non-secret pair in a form action stays byte-identical."""
+    diagnostics = html_diagnostics('<form action="/go?x%3Fmode%3Dgrid=1"></form>', _SOURCE)
+    assert diagnostics["forms"][0]["action"] == "https://example.test/go?x%3Fmode%3Dgrid=1"

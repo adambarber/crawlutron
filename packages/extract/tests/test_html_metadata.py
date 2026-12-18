@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from crawlutron_extract import Quality, extract
 
 
@@ -168,6 +170,40 @@ def test_a_benign_metadata_url_survives_verbatim():
     html = b'<html><head><link rel="canonical" href="/x?zipcode=90210"></head><body>hi</body></html>'
     result = extract(html, "text/html", url="https://e.test/page")
     assert result.metadata["canonical_url"] == "https://e.test/x?zipcode=90210"
+
+
+def _metadata_with_query(query):
+    """Metadata for a page whose canonical and og:url both carry ``query``."""
+    html = (
+        f'<html><head><link rel="canonical" href="/p?{query}">'
+        f'<meta property="og:url" content="https://e.test/p?{query}">'
+        "</head><body>hi</body></html>"
+    ).encode()
+    return extract(html, "text/html", url="https://e.test/page").metadata
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%3Ftoken%3Dabc=1",
+        "x%3F%2574oken%3Dabc=1",
+        "x%3F%252574oken%3Dabc=1",
+    ],
+)
+def test_canonical_and_og_url_mask_name_embedded_secret_pairs(query):
+    """Kills mutant: metadata caller-visible projection keeping an embedded secret pair."""
+    metadata = _metadata_with_query(query)
+    assert metadata["canonical_url"] == "https://e.test/p?[REDACTED]"
+    assert metadata["og_url"] == "https://e.test/p?[REDACTED]"
+    assert "abc" not in metadata["canonical_url"] and "abc" not in metadata["og_url"]
+
+
+@pytest.mark.parametrize("query", ["x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1"])
+def test_encoded_non_secret_metadata_names_survive_verbatim(query):
+    """Quiet row: encoded non-secret pairs in metadata query names stay untouched."""
+    metadata = _metadata_with_query(query)
+    assert metadata["canonical_url"] == f"https://e.test/p?{query}"
+    assert metadata["og_url"] == f"https://e.test/p?{query}"
 
 
 def test_a_canonical_without_a_document_url_is_dropped():

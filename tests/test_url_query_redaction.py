@@ -6,11 +6,18 @@ parameter must never decode, re-encode or re-split a value that holds no secret.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import pytest
 
 from safe_url import url_redaction
 from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import is_secret_name, mask_urls_for_display, redact_url
+from safe_url.url_redaction import (
+    is_secret_name,
+    mask_urls_for_display,
+    redact_url,
+    redact_urls_in_text,
+)
 
 AN_ENCODED_QUERY_WITHOUT_A_SECRET = "https://e.test/p?a=b%26c=d&q=a+b&flag&n=1%3B2"
 
@@ -197,8 +204,8 @@ def test_a_long_matrix_path_pair_checks_scale_linearly(monkeypatch):
     assert large - small <= 2 * (400 - 200) + 10
 
 
-def test_masked_nested_short_circuits_values_without_pair_characters(monkeypatch):
-    """Kills mutant: dropping the no-pair-character fast path so plain values decode."""
+def test_a_plain_query_value_skips_the_nested_pair_detector(monkeypatch):
+    """Public-door seam kills dropping the short-circuit so plain values decode."""
     seen: list[str] = []
 
     def detector(value: str, *, sink: NameSink, depth: int) -> bool:
@@ -206,12 +213,92 @@ def test_masked_nested_short_circuits_values_without_pair_characters(monkeypatch
         return False
 
     monkeypatch.setattr(url_redaction, "_carries_a_nested_secret_pair", detector)
-    assert url_redaction._masked_nested("?q", "plain-value", sink=NameSink.LOG, depth=3) is None
+    assert redact_url("https://e.test/p?q=plain-value") == "https://e.test/p?q=plain-value"
     assert seen == []
-    for marker in "% = & ; ? #".split():
+    for marker in "% = ?".split():
         seen.clear()
-        url_redaction._masked_nested("?q", f"x{marker}y", sink=NameSink.LOG, depth=3)
+        url = f"https://e.test/p?q=x{marker}y"
+        assert redact_url(url) == url
         assert seen == [f"x{marker}y"], marker
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("token=abc", "https://e.test/p?token=[REDACTED]"),
+        ("%74oken=abc", "https://e.test/p?%74oken=[REDACTED]"),
+        ("%2574oken=abc", "https://e.test/p?%2574oken=[REDACTED]"),
+        ("%252574oken=abc", "https://e.test/p?%252574oken=[REDACTED]"),
+        ("x%3Ftoken%3Dabc=1", "https://e.test/p?[REDACTED]"),
+        ("x%3F%2574oken%3Dabc=1", "https://e.test/p?[REDACTED]"),
+        ("x%3F%252574oken%3Dabc=1", "https://e.test/p?[REDACTED]"),
+    ],
+)
+@pytest.mark.parametrize("sink", [NameSink.LOG, NameSink.CALLER_VISIBLE], ids=["log", "caller"])
+def test_secret_names_and_name_embedded_pairs_mask_whole_or_value(query, expected, sink):
+    """Kills mutant: preserving a raw name that itself embeds a secret pair."""
+    redacted = redact_url(f"https://e.test/p?{query}", sink=sink)
+    assert redacted == expected
+    assert "abc" not in redacted
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%3Fmode%3Dgrid=1",
+        "x%253Fmode%253Dgrid=1",
+        "x%3Ffoo%3Dbar=1",
+        "x%253Ffoo%253Dbar=1",
+    ],
+)
+def test_ordinary_encoded_pairs_inside_query_names_stay_byte_identical(query):
+    """Quiet row: a non-secret pair hidden in a query name is not over-masked."""
+    url = f"https://e.test/p?{query}"
+    for sink in (NameSink.LOG, NameSink.CALLER_VISIBLE):
+        assert redact_url(url, sink=sink) == url, (query, sink)
+
+
+def test_name_embedded_and_value_embedded_pairs_fail_closed_differently():
+    """Name-embedded pairs drop the chunk; value-embedded keep the outer name."""
+    assert redact_url("https://e.test/p?x%3Ftoken%3Dabc=1") == "https://e.test/p?[REDACTED]"
+    assert redact_url("https://e.test/p?q=x%3Ftoken%3Dabc") == "https://e.test/p?q=x?token=[REDACTED]"
+
+
+def _deep_pair_encoding(layers: int) -> str:
+    """The ``?token=abc`` pair percent-encoded ``layers`` times."""
+    encoded = "?token=abc"
+    for _ in range(layers):
+        encoded = quote(encoded, safe="")
+    return encoded
+
+
+@pytest.mark.parametrize("layers", [17, 18, 19, 20])
+def test_nesting_past_the_detection_cap_fails_closed_at_every_door(layers):
+    """Kills mutants: over-cap raw return, unstable decode accept, unpaired over-cap leak."""
+    encoded = _deep_pair_encoding(layers)
+    assert redact_url(f"https://e.test/p?q={encoded}") == "https://e.test/p?q=[REDACTED]"
+    assert redact_url(f"https://e.test/p#{encoded}", keep_fragment=True) == "https://e.test/p#[REDACTED]"
+    assert redact_url(f"https://e.test/p?{encoded}") == "https://e.test/p?[REDACTED]"
+    assert url_redaction._masked_pair_token(encoded, sink=NameSink.LOG, depth=3) == "[REDACTED]"
+    assert redact_urls_in_text(f"logged /p{encoded} here") == "logged [REDACTED] here"
+    assert mask_urls_for_display(f"logged /p{encoded} here") == "logged [REDACTED] here"
+
+
+def test_mask_path_on_an_unparseable_url_still_masks_the_path():
+    """Kills mutant: the unparseable fallback ignoring ``mask_path``."""
+    assert redact_url("https://[bad/p", mask_path=True) == "https://[bad/[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("url", "keep_fragment", "expected"),
+    [
+        ("https://e.test/p%3Btoken%3Dabc ok", False, "https://e.test/[REDACTED] ok"),
+        ("https://e.test/p#x%3Btoken%3Dabc ok", True, "https://e.test/p#[REDACTED] ok"),
+    ],
+)
+def test_a_whitespace_fail_closed_token_keeps_its_structural_prefix(url, keep_fragment, expected):
+    """Kills mutant: slicing a leading marker that fail-closed replacement dropped."""
+    assert redact_url(url, keep_fragment=keep_fragment) == expected
 
 
 @pytest.mark.parametrize(

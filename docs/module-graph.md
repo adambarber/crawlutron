@@ -2203,6 +2203,7 @@ graph LR
     safe_url --> scope_match
     safe_url --> secret_name_opinion
     safe_url --> url_redaction
+    _url_redaction_scan --> secret_name_opinion
     host_policy --> address_class
     host_policy --> egress_context
     host_policy --> host_canonical
@@ -2219,5 +2220,6 @@ graph LR
     registrable_domain --> host_canonical
     safe_regex --> regex
     scope_match --> normalized_url
+    url_redaction --> _url_redaction_scan
     url_redaction --> secret_name_opinion
 ```

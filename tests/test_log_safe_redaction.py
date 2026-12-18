@@ -141,6 +141,32 @@ def test_an_over_cap_encoded_secret_pair_in_free_text_fails_closed():
     assert redact_urls_in_text("logged /p%2525253Btoken%2525253Dabc here") == "logged [REDACTED] here"
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%3Ftoken%3Dabc=1",
+        "x%3F%2574oken%3Dabc=1",
+        "x%3F%252574oken%3Dabc=1",
+    ],
+)
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_a_name_embedded_secret_pair_masks_in_text_and_display_doors(door, query):
+    """Kills mutant: a URL span keeping a raw name that embeds its secret pair."""
+    url = f"https://e.test/p?{query}"
+    expected = "https://e.test/p?[REDACTED]"
+    assert door(url) == expected
+    assert door(f"see {url} ok") == f"see {expected} ok"
+    assert "abc" not in door(f"see {url} ok")
+
+
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_ordinary_encoded_pairs_in_query_names_stay_quiet_in_text_doors(door):
+    """Quiet row: encoded non-secret names are untouched by both text doors."""
+    for query in ("x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1"):
+        url = f"https://e.test/p?{query}"
+        assert door(url) == url, query
+
+
 def test_caller_visible_encoded_secret_pair_in_free_text_is_masked():
     """Kills mutant: display text taking a path around the shared fail-closed pair scan."""
     assert mask_urls_for_display("logged /p%3Btoken%3Dabc here") == "logged [REDACTED] here"
