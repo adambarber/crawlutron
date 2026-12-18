@@ -10,6 +10,7 @@ from crawlutron.models.content_validators import ContentValidators
 from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.vocabulary.taxonomy import CrawlClassification
+from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_url
 
 if TYPE_CHECKING:
@@ -44,6 +45,11 @@ class WatchState(BaseModel):
         str | None,
         Field(description="Change-notification target; absent means a poll-only watch."),
     ] = None
+
+    @field_serializer("url", when_used="always")
+    def _serialize_url(self, value: str) -> str:
+        """The watched page URL's wire projection masks secret query pairs."""
+        return redact_url(value, sink=NameSink.CALLER_VISIBLE)
 
     @field_serializer("webhook_url", when_used="always")
     def _serialize_webhook_url(self, value: str | None) -> str | None:

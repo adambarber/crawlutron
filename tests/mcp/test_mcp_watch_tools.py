@@ -13,6 +13,8 @@ import pytest
 from fastapi import Request
 
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron_mcp.constants import META_SERVER_INFO
+from crawlutron_mcp.protocol import server_info
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_rest.api.dependencies import get_settings, get_shutdown_event, get_watch_store
 from crawlutron_rest.api.mcp_router import router as mcp_router
@@ -27,10 +29,11 @@ from tests._nested_secret_fixtures import (
     QUIET_QUERIES,
     SECRET_NAMES,
     invalid_utf8_insertion_queries,
+    matrix_chunks,
     punctuation_leak_queries,
 )
 from tests._quota_harness import keyed_client, stores
-from tests.mcp._tool_calls import KeyedToolCaller
+from tests.mcp._tool_calls import KeyedToolCaller, tool_call
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -38,21 +41,24 @@ if TYPE_CHECKING:
 
     from httpx import AsyncClient
 
+    from crawlutron.storage.watch_store import WatchStore
+
 TARGET = "http://example.com/feed.xml"
 INTERVAL = 900
 
 
 class WatchHarness(KeyedToolCaller):
-    """One keyed harness: the client and the caller's secret."""
+    """One keyed harness: the client, the caller's secret, and the shared store."""
 
-    def __init__(self, client: AsyncClient, secret: str) -> None:
+    def __init__(self, client: AsyncClient, secret: str, watch_store: WatchStore) -> None:
         self.client = client
         self.secret = secret
+        self.watch_store = watch_store
 
 
 async def other_caller(h: WatchHarness) -> WatchHarness:
     """A second keyed caller on the same harness client (the cross-visibility actor)."""
-    return WatchHarness(client=h.client, secret=await issue_key(h.client))
+    return WatchHarness(client=h.client, secret=await issue_key(h.client), watch_store=h.watch_store)
 
 
 @pytest.fixture
@@ -73,7 +79,7 @@ async def watch_harness(tmp_path: Path) -> AsyncGenerator[WatchHarness]:
     }
     try:
         async with keyed_client(app, keys=keys, overrides=overrides) as client:
-            yield WatchHarness(client=client, secret=await issue_key(client))
+            yield WatchHarness(client=client, secret=await issue_key(client), watch_store=watch_store)
     finally:
         for owned in (jobs, results, keys, watch_store):
             await asyncio.to_thread(owned.close)
@@ -210,12 +216,20 @@ async def test_register_watch_refuses_malformed_percent_secret_names(watch_harne
 
 
 async def _assert_watch_query_refused(watch_harness, query: str) -> None:
-    """Assert one MCP watch query is refused with the exact validation message."""
-    text = await watch_harness.error_text(
+    """Assert one MCP watch query is refused with the exact wire result and no stored watch."""
+    result = await tool_call(
+        watch_harness.client,
         "register_watch",
         {"url": f"https://watcher.example.com/feed?{query}", "interval_seconds": INTERVAL},
+        key=watch_harness.secret,
     )
-    assert text == "Request validation failed"
+    assert result == {
+        "resultType": "complete",
+        "content": [{"type": "text", "text": "Request validation failed"}],
+        "isError": True,
+        "_meta": {META_SERVER_INFO: server_info()},
+    }
+    assert "SECVAL7" not in str(result)
 
 
 @pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
@@ -227,16 +241,38 @@ async def test_register_watch_admits_quiet_malformed_percent_queries_byte_identi
     assert structured["url"] == expected
 
 
-async def test_register_watch_refuses_percent_insertion_secret_names(watch_harness):
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "?tail=SECVAL7",
+        ";tail=SECVAL7",
+        "&quot;&gt;SECVAL7&lt;/a&gt;",
+        "&#34;SECVAL7",
+        "&#x22;SECVAL7",
+        "&gt;SECVAL7",
+        "&amp;SECVAL7",
+    ],
+)
+async def test_register_watch_refuses_secret_value_subdelimiter_and_entity_tails(watch_harness, tail):
+    """Kills mutants: MCP watch admission dropping a secret whose value continues past ?/;/entity (#2386)."""
+    await _assert_watch_query_refused(watch_harness, f"token=SECVAL7{tail}")
+    assert await watch_harness.watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize("queries", matrix_chunks(PERCENT_INSERTION_QUERIES))
+async def test_register_watch_refuses_percent_insertion_secret_names(watch_harness, queries):
     """Kills mutant: whole-escape drop hiding every roster name with a % insertion over MCP."""
-    for query in PERCENT_INSERTION_QUERIES:
+    for query in queries:
         await _assert_watch_query_refused(watch_harness, query)
+    assert await watch_harness.watch_store.alist_watches() == []
 
 
-async def test_register_watch_refuses_invalid_utf8_escape_insertions(watch_harness):
+@pytest.mark.parametrize("queries", matrix_chunks(invalid_utf8_insertion_queries()))
+async def test_register_watch_refuses_invalid_utf8_escape_insertions(watch_harness, queries):
     """Kills mutant: MCP admission diverging from REST on invalid UTF-8 escape insertions."""
-    for query in invalid_utf8_insertion_queries():
+    for query in queries:
         await _assert_watch_query_refused(watch_harness, query)
+    assert await watch_harness.watch_store.alist_watches() == []
 
 
 class TestRegisterWatchSchemaHonesty:

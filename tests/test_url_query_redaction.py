@@ -149,12 +149,12 @@ def test_a_nested_secret_pair_after_a_nested_equals_is_masked(query):
         ("https://e.test/p/x;ke%79=abc", "https://e.test/p/x;ke%79=[REDACTED]"),
         (
             "https://e.test/p;token=abc;mode=grid",
-            "https://e.test/p;token=[REDACTED];mode=grid",
+            "https://e.test/p;token=[REDACTED]",
         ),
     ],
 )
-def test_a_path_matrix_param_is_masked_and_stops_at_the_next_semicolon(url, expected):
-    """Kills mutant: omitting ``;`` from the pair markers or the value terminators."""
+def test_a_path_matrix_param_masks_through_the_following_semicolon(url, expected):
+    """Kills mutant: a secret matrix value stopping before a following ``;`` tail."""
     assert redact_url(url) == expected
 
 

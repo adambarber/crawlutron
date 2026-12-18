@@ -3,7 +3,7 @@ admission: it would persist plaintext at rest (watches.webhook_url) and leave
 at delivery time; webhook auth is policy.credentials, never URL params.
 """
 
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -13,25 +13,44 @@ from safe_url.normalized_url import NormalizedUrl
 from safe_url.secret_name_opinion import SECRET_NAME_ROSTER
 from tests._nested_secret_fixtures import (
     INVALID_UTF8_ESCAPES,
+    NESTED_SECRET_REFUSALS,
     PUNCTUATION_LEAK_CASES,
     QUIET_QUERIES,
     punctuation_leak_queries,
 )
 
 
+def _expected_refusal(secret: str) -> str:
+    """The exact webhook admission refusal text for one secret parameter name."""
+    return (
+        f"webhook URL query parameter {secret!r} carries credential-shaped vocabulary"
+        " and is refused; webhook auth is policy credentials, never URL params"
+    )
+
+
 def _refusal_message(query: str) -> str:
     """The admission refusal message for one raw query, never echoing its value."""
     url = f"https://receiver.example/hook?{query}"
-    with pytest.raises(ValueError, match="credential-shaped vocabulary") as caught:
+    with pytest.raises(ValueError) as caught:
         WebhookTarget.admit(url, host_policy=HostPolicy.unrestricted())
     return str(caught.value)
 
 
+def _expected_punctuation_secret(prefix: str, name: str, query: str) -> str:
+    """The exact secret parameter name a punctuation-prefixed query reports."""
+    if prefix in {"&", ";", "="}:
+        return name
+    if query.startswith("q=") and prefix in {"?", "%23", "%26", "%3B", "%3D", "%3F"}:
+        return name
+    decoded = unquote(prefix) if prefix.startswith("%") else prefix
+    if prefix == "+":
+        decoded = " "
+    stem = "x" if query.startswith("x") else "a"
+    return f"{stem}{decoded}{name}"
+
+
 def test_admit_refuses_secret_named_query_parameter():
-    with pytest.raises(ValueError, match="token"):
-        WebhookTarget.admit(
-            "https://receiver.example/hook?token=secret123", host_policy=HostPolicy.unrestricted()
-        )
+    assert _refusal_message("token=secret123") == _expected_refusal("token")
 
 
 @pytest.mark.parametrize(
@@ -48,7 +67,7 @@ def test_admit_refuses_secret_named_query_parameter():
 def test_admit_refuses_encoded_and_name_embedded_secret_parameters(query):
     """Kills mutant: one-decode admission letting double/triple/nested names through."""
     message = _refusal_message(query)
-    assert "token" in message and "abc" not in message
+    assert message == _expected_refusal("token")
 
 
 @pytest.mark.parametrize(
@@ -62,7 +81,7 @@ def test_admit_refuses_encoded_and_name_embedded_secret_parameters(query):
 )
 def test_admit_refuses_unpaired_encoded_and_value_nested_secret_parameters(query):
     """Kills mutants: unpaired and value-nested secret names slipping past admission."""
-    assert "abc" not in _refusal_message(query)
+    assert _refusal_message(query) == _expected_refusal("token")
 
 
 def _deeply_encode(payload: str, layers: int) -> str:
@@ -74,44 +93,36 @@ def _deeply_encode(payload: str, layers: int) -> str:
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "expected_secret"),
     [
-        _deeply_encode("token", 17) + "=abc",
-        f"q={_deeply_encode('?token=abc', 17)}",
-        _deeply_encode("%74oken", 17) + "=abc",
-        _deeply_encode("?%74oken=abc", 17),
+        (_deeply_encode("token", 17) + "=abc", "token"),
+        (f"q={_deeply_encode('?token=abc', 17)}", "[REDACTED]"),
+        (_deeply_encode("%74oken", 17) + "=abc", "[REDACTED]"),
+        (_deeply_encode("?%74oken=abc", 17), "[REDACTED]"),
     ],
 )
-def test_admit_refuses_over_cap_encoded_secret_names_and_values(query):
+def test_admit_refuses_over_cap_encoded_secret_names_and_values(query, expected_secret):
     """Kills mutants: over-cap name/value branches returning an admit instead of fail-closed."""
-    assert "abc" not in _refusal_message(query)
+    assert _refusal_message(query) == _expected_refusal(expected_secret)
+
+
+@pytest.mark.parametrize(("query", "expected_secret"), NESTED_SECRET_REFUSALS)
+def test_admit_refuses_every_nested_secret_pair_shape(query, expected_secret):
+    """Kills mutant: recursive admission missing name-embedded or value-nested pairs."""
+    assert _refusal_message(query) == _expected_refusal(expected_secret)
 
 
 @pytest.mark.parametrize(
     "query",
     [
-        "x%3Dtoken%3Dabc=1",
-        "%3Dtoken%3Dabc=1",
-        "x%2Ftoken%3Dabc=1",
-        "x%3Atoken%3Dabc=1",
-        "x%3Dtoken%3Dabc",
-        "q=%3Dtoken%3Dabc",
-        "q=a%3Dtoken%3Dabc",
-        "q=a%3Dtoken%3Dabc=1",
-        "q=a=token=abc",
-        "q==token=abc",
-        "q=x%3Dtoken%3Dabc",
+        "feed=rss&id=7",
+        "x%3Fmode%3Dgrid=1",
+        "x%253Ffoo%253Dbar=1",
+        "q=%3Ffoo%3Dbar",
+        "design%2",
+        "bypass%zz",
+        "shipping%2",
     ],
-)
-def test_admit_refuses_every_nested_secret_pair_shape(query):
-    """Kills mutant: recursive admission missing name-embedded or value-nested pairs."""
-    message = _refusal_message(query)
-    assert "token" in message and "abc" not in message
-
-
-@pytest.mark.parametrize(
-    "query",
-    ["feed=rss&id=7", "x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1", "q=%3Ffoo%3Dbar"],
 )
 def test_admit_still_admits_innocuous_query_parameters(query):
     target = WebhookTarget.admit(
@@ -172,7 +183,8 @@ def test_admit_refuses_punctuation_prefixed_secret_names(prefix, name):
             assert "SECVAL7" not in target.redacted()
             continue
         message = _refusal_message(query)
-        assert name in message and "SECVAL7" not in message, message
+        assert message == _expected_refusal(_expected_punctuation_secret(prefix, name, query))
+        assert "SECVAL7" not in message
 
 
 @pytest.mark.parametrize("escape", INVALID_UTF8_ESCAPES)

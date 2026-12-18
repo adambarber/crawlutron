@@ -9,6 +9,7 @@ import ipaddress
 from urllib.parse import quote_plus, urlencode, urljoin, urlparse, urlunparse
 
 from safe_url._query_decoding import decode_query_component, has_malformed_percent
+from safe_url._url_redaction_scan import _split_query_fields
 from safe_url.host_canonical import idna_host
 from safe_url.host_policy import HostPolicy, host_egress_reason, host_policy_reason
 from safe_url.port_policy import PORT_SPACE
@@ -138,7 +139,7 @@ def _reject_raw_wire_controls(url: str, *, scheme: str) -> None:
 
 def _parse_query_pairs(query: str) -> list[tuple[str, str, str]]:
     """Raw query fields as (decoded name, decoded value, canonical rendered field)."""
-    fields = [field for field in query.split("&") if field]
+    fields = _split_query_fields(query)
     if len(fields) > _MAX_QUERY_FIELDS:
         raise ValueError("invalid_url")
     marker = redacted_marker()

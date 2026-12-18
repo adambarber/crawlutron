@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_validator
 
 from crawlutron.vocabulary.limits import MAX_DISCOVERED_LINKS
 from safe_url.secret_name_opinion import NameSink
@@ -60,9 +60,10 @@ class PolicyDecision(BaseModel):
         str | None, Field(description="The recorded refusal classification, when one exists.")
     ] = None
 
-    @field_serializer("url")
-    def _serialize_url(self, value: str) -> str:
-        """The wire form masks secret query pairs a decision URL may carry."""
+    @field_validator("url", mode="after")
+    @classmethod
+    def _mask_url(cls, value: str) -> str:
+        """Mask secret query pairs at construction so every projection is safe."""
         return redact_url(value, sink=NameSink.CALLER_VISIBLE)
 
 

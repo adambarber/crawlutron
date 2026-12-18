@@ -6,6 +6,8 @@ masking must reach every nesting depth without rewriting quiet nested values.
 
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 import pytest
 
 from safe_url.host_policy import HostPolicy
@@ -83,14 +85,16 @@ def _assert_quiet_at_redaction_doors(url: str, query: str) -> None:
     assert secret_query_parameter(query) is None
 
 
-def _assert_marker_secret_hidden(url: str, query: str) -> tuple[tuple[NameSink, str], ...]:
-    """Both sinks hide the marker secret; return the sink and its redaction."""
-    redactions = []
-    for sink in _SINKS:
-        redacted = redact_url(url, sink=sink)
-        assert "SECVAL7" not in redacted, (query, sink, redacted)
-        redactions.append((sink, redacted))
-    return tuple(redactions)
+def _expected_punctuation_url(prefix: str, name: str, query: str) -> str:
+    """The exact redacted URL for one punctuation-prefixed secret query."""
+    if prefix == "#":
+        return f"https://e.test/p?{query.split('#', 1)[0]}"
+    if query.startswith("q="):
+        decoded = unquote(prefix)
+        if decoded == "#":
+            decoded = "%23"
+        return f"https://e.test/p?q=a{decoded}{name}=[REDACTED]"
+    return f"https://e.test/p?x{prefix}{name}=[REDACTED]"
 
 
 @pytest.mark.parametrize(
@@ -130,11 +134,17 @@ def test_punctuation_prefixed_secret_names_mask_at_every_redaction_door(prefix, 
     """Kills mutant: a hand-typed separator list narrower than the punctuation class (#2386)."""
     for query in punctuation_leak_queries(prefix, name):
         url = f"https://e.test/p?{query}"
-        _assert_marker_secret_hidden(url, query)
-        assert "SECVAL7" not in redact_urls_in_text(url)
-        assert "SECVAL7" not in mask_urls_for_display(url)
-        assert "SECVAL7" not in redact_urls_in_text(f"see {url} ok")
-        assert "SECVAL7" not in mask_urls_for_display(f"see {url} ok")
+        expected = _expected_punctuation_url(prefix, name, query)
+        for sink in _SINKS:
+            assert redact_url(url, sink=sink) == expected, (query, sink)
+        if prefix in {'"', "'", "<", "\\", "^", "`", "{", "|", "}"}:
+            text_expected = f"https://e.test/p?{query.split(prefix, 1)[0]}[REDACTED]"
+        else:
+            text_expected = expected
+        assert redact_urls_in_text(url) == text_expected
+        assert mask_urls_for_display(url) == text_expected
+        assert redact_urls_in_text(f"see {url} ok") == f"see {text_expected} ok"
+        assert mask_urls_for_display(f"see {url} ok") == f"see {text_expected} ok"
 
 
 @pytest.mark.parametrize("query", QUIET_QUERIES)
@@ -147,23 +157,21 @@ def test_quiet_punctuation_prefixes_stay_byte_identical_at_redaction_doors(query
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "expected"),
     [
-        "https://e.test/p/x%3Dtoken%3DSECVAL7",
-        "https://e.test/p/x=token=SECVAL7",
-        "https://e.test/p%5Ckey%3DSECVAL7",
-        "https://e.test/p%2Ctoken%3DSECVAL7",
-        "https://[bad%3Dtoken%3DSECVAL7",
+        ("https://e.test/p/x%3Dtoken%3DSECVAL7", "https://e.test/[REDACTED]"),
+        ("https://e.test/p/x=token=SECVAL7", "https://e.test/[REDACTED]"),
+        ("https://e.test/p%5Ckey%3DSECVAL7", "https://e.test/[REDACTED]"),
+        ("https://e.test/p%2Ctoken%3DSECVAL7", "https://e.test/[REDACTED]"),
+        ("https://[bad%3Dtoken%3DSECVAL7", "https://[REDACTED]"),
     ],
 )
-def test_markerless_secret_pairs_mask_in_paths_and_unparseable_urls(url):
+def test_markerless_secret_pairs_mask_in_paths_and_unparseable_urls(url, expected):
     """Kills mutant: token scanning relying only on ?&#; pair markers (#2386)."""
     for sink in _SINKS:
-        redacted = redact_url(url, sink=sink)
-        assert "SECVAL7" not in redacted, (url, sink, redacted)
-        assert "[REDACTED]" in redacted, (url, sink, redacted)
-    assert "SECVAL7" not in redact_urls_in_text(url)
-    assert "SECVAL7" not in mask_urls_for_display(url)
+        assert redact_url(url, sink=sink) == expected, (url, sink)
+    assert redact_urls_in_text(url) == expected
+    assert mask_urls_for_display(url) == expected
 
 
 @pytest.mark.parametrize(
@@ -213,23 +221,24 @@ def test_semicolon_and_query_marker_rows_stay_red(url, expected):
 
 
 @pytest.mark.parametrize(
-    "query",
+    ("query", "expected_url", "expected_secret"),
     [
-        "x%card_number=SECVAL7",
-        "q=a%card_number=SECVAL7",
-        "x%25cardnumber=SECVAL7",
-        "q=a%25card_number=SECVAL7",
+        ("x%card_number=SECVAL7", "https://e.test/p?x%card_number=[REDACTED]", "x%card_number"),
+        ("q=a%card_number=SECVAL7", "https://e.test/p?q=a%card_number=[REDACTED]", "a%card_number"),
+        ("x%25cardnumber=SECVAL7", "https://e.test/p?x%25cardnumber=[REDACTED]", "x%cardnumber"),
+        ("q=a%25card_number=SECVAL7", "https://e.test/p?q=a%card_number=[REDACTED]", "a%card_number"),
     ],
 )
-def test_malformed_percent_prefix_secret_names_mask(query):
+def test_malformed_percent_prefix_secret_names_mask(query, expected_url, expected_secret):
     """Kills mutant: invalid percent escapes corrupting the raw name before segmentation."""
     url = f"https://e.test/p?{query}"
-    for sink, redacted in _assert_marker_secret_hidden(url, query):
-        assert redact_url(redacted, sink=sink) == redacted
-    assert "SECVAL7" not in redact_urls_in_text(url)
-    assert "SECVAL7" not in mask_urls_for_display(url)
-    found = secret_query_parameter(query)
-    assert found is not None and "SECVAL7" not in found
+    for sink in _SINKS:
+        redacted = redact_url(url, sink=sink)
+        assert redacted == expected_url, (query, sink)
+        assert redact_url(redacted, sink=sink) == expected_url, (query, sink)
+    assert redact_urls_in_text(url) == expected_url
+    assert mask_urls_for_display(url) == expected_url
+    assert secret_query_parameter(query) == expected_secret
 
 
 @pytest.mark.parametrize(
@@ -315,7 +324,7 @@ def test_already_masked_value_with_tail_fails_closed_at_every_redaction_door(tai
     fragment = f"https://e.test/p#token=[REDACTED]{tail}SECVAL7"
     fragment_expected = (
         "https://e.test/p#[REDACTED]"
-        if tail in {";", "}", ">", '"', "'", "|", "`", "{", "\\", "^"}
+        if tail in {"}", ">", '"', "'", "|", "`", "{", "\\", "^"}
         else "https://e.test/p#token=[REDACTED]"
     )
     for sink in _SINKS:

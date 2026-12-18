@@ -384,6 +384,7 @@ graph LR
     models_watch_state --> models_webhook_target
     models_watch_state --> vocabulary_taxonomy
     models_watch_state --> pydantic
+    models_watch_state --> secret_name_opinion
     models_watch_state --> url_redaction
     models_webhook_target --> host_policy
     models_webhook_target --> normalized_url
@@ -2220,6 +2221,7 @@ graph LR
     host_policy --> url_redaction
     normalized_url --> pydantic_core
     normalized_url --> _query_decoding
+    normalized_url --> _url_redaction_scan
     normalized_url --> host_canonical
     normalized_url --> host_policy
     normalized_url --> port_policy

@@ -48,7 +48,13 @@ MALFORMED_SECRET_QUERIES = tuple(
 )
 
 #: Malformed-percent quiet rows: admitted and byte-identical (#2386).
-MALFORMED_QUIET_QUERIES = ("%zzmode=grid", "%2Fmode%3Dgrid")
+MALFORMED_QUIET_QUERIES = (
+    "%zzmode=grid",
+    "%2Fmode%3Dgrid",
+    "design%2",
+    "bypass%zz",
+    "shipping%2",
+)
 
 #: Invalid UTF-8 escapes in lowercase and uppercase hex, mid-name and leading insertion (#2386).
 INVALID_UTF8_ESCAPES = (
@@ -92,7 +98,13 @@ PERCENT_INSERTION_QUERIES = tuple(
 )
 
 #: Canonical query text for the quiet malformed rows (base valueless gets ``=``).
-QUIET_CANONICAL_QUERY = {"%zzmode=grid": "%zzmode=grid", "%2Fmode%3Dgrid": "%2Fmode%3Dgrid="}
+QUIET_CANONICAL_QUERY = {
+    "%zzmode=grid": "%zzmode=grid",
+    "%2Fmode%3Dgrid": "%2Fmode%3Dgrid=",
+    "design%2": "design%2",
+    "bypass%zz": "bypass%zz",
+    "shipping%2": "shipping%2",
+}
 
 
 def expected_secret_name(query: str) -> str:
@@ -100,6 +112,30 @@ def expected_secret_name(query: str) -> str:
     if query.startswith("x%"):
         return query.rsplit("=", 1)[0]
     return query.split("=", 1)[1].rsplit("=", 1)[0]
+
+
+def matrix_chunks(queries: tuple[str, ...], size: int = 120) -> tuple[tuple[str, ...], ...]:
+    """Split one matrix into per-test chunks so no single test exceeds a few seconds."""
+    return tuple(queries[index : index + size] for index in range(0, len(queries), size))
+
+
+#: Name-embedded/value-nested secret pairs with the exact refusal name each reports.
+NESTED_SECRET_REFUSALS = (
+    ("x%3Ftoken%3Dabc=1", "token"),
+    ("x%3F%2574oken%3Dabc=1", "token"),
+    ("x%3F%252574oken%3Dabc=1", "token"),
+    ("x%3Dtoken%3Dabc=1", "token"),
+    ("%3Dtoken%3Dabc=1", "token"),
+    ("x%2Ftoken%3Dabc=1", "x/token"),
+    ("x%3Atoken%3Dabc=1", "x:token"),
+    ("x%3Dtoken%3Dabc", "token"),
+    ("q=%3Dtoken%3Dabc", "token"),
+    ("q=a%3Dtoken%3Dabc", "token"),
+    ("q=a%3Dtoken%3Dabc=1", "token"),
+    ("q=a=token=abc", "token"),
+    ("q==token=abc", "token"),
+    ("q=x%3Dtoken%3Dabc", "token"),
+)
 
 
 #: Raw and percent-encoded delimiters after an already-masked value (#2386).

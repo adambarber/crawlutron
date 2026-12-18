@@ -13,6 +13,7 @@ from tests._assertions import block_private_targets
 from tests._nested_secret_fixtures import (
     MALFORMED_QUIET_QUERIES,
     MALFORMED_SECRET_QUERIES,
+    NESTED_SECRET_REFUSALS,
     PERCENT_INSERTION_QUERIES,
     PUNCTUATION_PREFIXES,
     QUIET_CANONICAL_QUERY,
@@ -20,6 +21,7 @@ from tests._nested_secret_fixtures import (
     SECRET_NAMES,
     expected_secret_name,
     invalid_utf8_insertion_queries,
+    matrix_chunks,
     punctuation_leak_queries,
 )
 from tests._policy_factories import canonical
@@ -329,35 +331,38 @@ async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch
     )
 
     assert response.status_code == 422, response.text
-    assert "token" in response.text, response.text
+    assert response.json() == _watch_refusal_body("token")
     assert await watch_store.alist_watches() == []
 
 
-@pytest.mark.parametrize(
-    "query",
-    [
-        "x%3Ftoken%3Dabc=1",
-        "x%3F%2574oken%3Dabc=1",
-        "x%3F%252574oken%3Dabc=1",
-        "x%3Dtoken%3Dabc=1",
-        "%3Dtoken%3Dabc=1",
-        "x%2Ftoken%3Dabc=1",
-        "x%3Atoken%3Dabc=1",
-        "x%3Dtoken%3Dabc",
-        "q=%3Dtoken%3Dabc",
-        "q=a%3Dtoken%3Dabc",
-        "q=a%3Dtoken%3Dabc=1",
-        "q=a=token=abc",
-        "q==token=abc",
-        "q=x%3Dtoken%3Dabc",
-    ],
-)
-async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_store, query):
+@pytest.mark.parametrize(("query", "expected_secret"), NESTED_SECRET_REFUSALS)
+async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_store, query, expected_secret):
     """Kills mutant: one-decode watch admission admitting a nested encoded secret name."""
     _url, response = await _post_query(watch_store, query)
 
     assert response.status_code == 422, response.text
-    assert "token" in response.text and "abc" not in response.text
+    assert response.json() == _watch_refusal_body(expected_secret)
+    assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "?tail=SECVAL7",
+        ";tail=SECVAL7",
+        "&quot;&gt;SECVAL7&lt;/a&gt;",
+        "&#34;SECVAL7",
+        "&#x22;SECVAL7",
+        "&gt;SECVAL7",
+        "&amp;SECVAL7",
+    ],
+)
+async def test_a_watch_url_with_a_subdelimiter_or_entity_secret_value_tail_is_refused(watch_store, tail):
+    """Kills mutants: watch admission dropping a secret whose value continues past ?/;/entity (#2386)."""
+    _url, response = await _post_query(watch_store, f"token=SECVAL7{tail}")
+    assert response.status_code == 422, response.text
+    assert response.json() == _watch_refusal_body("token")
+    assert "SECVAL7" not in response.text
     assert await watch_store.alist_watches() == []
 
 
@@ -428,11 +433,12 @@ async def _assert_watch_queries_refused(watch_store, queries, monkeypatch) -> No
                 headers={"x-forwarded-for": f"198.51.100.{201 + index % 20}"},
             )
             assert response.json() == _watch_refusal_body(raw_name)
+    assert await watch_store.alist_watches() == []
 
 
-def _query_chunks(queries: tuple[str, ...], size: int = 120) -> tuple[tuple[str, ...], ...]:
+def _query_chunks(queries: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
     """Split one matrix into per-test chunks so no single test exceeds a few seconds."""
-    return tuple(queries[index : index + size] for index in range(0, len(queries), size))
+    return matrix_chunks(queries, size=120)
 
 
 @pytest.mark.parametrize("queries", _query_chunks(PERCENT_INSERTION_QUERIES))
