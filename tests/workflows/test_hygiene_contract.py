@@ -446,6 +446,7 @@ def test_the_coverage_door_measures_every_declared_member() -> None:
         action_coverage_flags,
         derived_flags,
         derived_sources,
+        documented_coverage_command,
         literal_cov_flags,
         makefile_coverage_flags,
     )
@@ -463,7 +464,10 @@ def test_the_coverage_door_measures_every_declared_member() -> None:
     assert not literal_cov_flags(read_file_text(MAKEFILE))
     pyproject_text = read_file_text(PYPROJECT)
     assert not literal_cov_flags(pyproject_text)
-    assert "scripts.coverage_source_pkgs" in pyproject_text
+    assert documented_coverage_command() == (
+        "python -m coverage run --branch --dynamic-context=test_function -m pytest -q "
+        "$(python -m scripts.coverage_source_pkgs --cov-args)"
+    )
     assert "prints every consumer's --cov flags" in pyproject_text
 
 

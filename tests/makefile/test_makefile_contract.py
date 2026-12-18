@@ -68,3 +68,22 @@ def test_coverage_report_contract_bites_on_copied_flags() -> None:
         }
     )
     assert _coverage_report_findings(broken)
+
+
+def test_coverage_report_refuses_empty_cov_args_before_running_pytest() -> None:
+    """Mutant: deleting the guard line lets make coverage-report COV_ARGS= exit zero."""
+    from scripts.executables import require_executable
+    from tests._subprocess_helpers import run_cmd
+
+    completed = run_cmd(
+        [
+            require_executable("make"),
+            "coverage-report",
+            "COV_ARGS=",
+            f"PYTHON={require_executable('true')}",
+        ],
+        cwd=MAKEFILE_PATH.parent,
+    )
+    assert completed.returncode != 0
+    output_lines = [line.strip() for line in (completed.stdout + completed.stderr).splitlines()]
+    assert "coverage-report: coverage source helper emitted no flags" in output_lines

@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+import pytest
+
 from tests._coverage_contract import (
     action_coverage_flags,
     action_exec_lines,
@@ -69,13 +71,25 @@ def test_door_emits_a_hidden_coverage_fragment() -> None:
     assert "github.job" in fragment, f"the fragment must stay per job, got {fragment!r}"
 
 
-def test_door_shell_expands_the_derived_cov_args_into_pytest_argv(tmp_path) -> None:
-    """Mutant: dropping the COV_ARGS splice leaves pytest argv without the derived flags."""
+@pytest.mark.parametrize("browser", [False, True])
+def test_door_shell_expands_the_derived_cov_args_into_pytest_argv(tmp_path, browser: bool) -> None:
+    """Mutant: dropping COV_ARGS from either exec leg leaves pytest argv without derived flags."""
     from tests.workflows._door import door_argv
 
-    argv = door_argv(tmp_path, marker="not (browser or slow or real_pbkdf2)")
+    argv = door_argv(tmp_path, marker="not (browser or slow or real_pbkdf2)", browser=browser)
     flags = tuple(token for token in argv if token.startswith("--cov="))
     assert flags == derived_flags()
+
+
+def test_door_refuses_an_empty_helper_result_before_running_pytest(tmp_path) -> None:
+    """Mutant: removing the guard's exit 1 lets empty COV_ARGS run pytest and exit success."""
+    from tests.workflows._door import door_process
+
+    completed = door_process(tmp_path, helper_stdout="")
+    expected = "run-tests: refusing success: coverage source helper emitted no --cov flags"
+    assert completed.returncode != 0
+    assert completed.stderr.strip() == expected
+    assert not (tmp_path / "calls.log").exists()
 
 
 def test_producer_uploads_the_door_fragment() -> None:

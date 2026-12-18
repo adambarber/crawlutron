@@ -20,6 +20,14 @@ HELPER_MODULE = "scripts.coverage_source_pkgs"
 HELPER_FLAG = "--cov-args"
 _HELPER_IN_ACTION = re.compile(r'cov_args="\$\((?P<command>[^)]*)\)"')
 _LITERAL_COV = re.compile(r"--cov=[^\s\"']+")
+_DOCUMENTED_COVERAGE = re.compile(r"^#\s+(python -m coverage run .*)$", re.MULTILINE)
+
+
+def documented_coverage_command() -> str:
+    """The exact documented `python -m coverage run` command line from pyproject."""
+    matches = _DOCUMENTED_COVERAGE.findall(read_file_text(PYPROJECT))
+    assert len(matches) == 1, f"expected one documented coverage run command, got {matches}"
+    return matches[0].strip()
 
 
 def derived_sources() -> tuple[str, ...]:
@@ -78,7 +86,6 @@ def action_coverage_flags() -> tuple[str, ...]:
     tokens = action_helper_invocation()
     assert tokens[1:] == ("-m", HELPER_MODULE, HELPER_FLAG), f"unexpected door helper invocation: {tokens}"
     run = action_run_step()
-    assert 'if [ -z "$cov_args" ]' in run, "door must refuse an empty helper result"
     assert 'read -r -a COV_ARGS <<< "$cov_args"' in run, "door must parse helper output into COV_ARGS"
     assert '"${COV_ARGS[@]}"' in run, "door must splice the COV_ARGS array"
     for line in action_exec_lines():

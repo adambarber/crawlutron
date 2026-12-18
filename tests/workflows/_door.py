@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import shlex
 import shutil
 import sys
 from pathlib import Path
+from subprocess import CompletedProcess
+from typing import TypedDict, Unpack
 
 from scripts.executables import BASH, require_executable
 from scripts.walk_primitives import read_file_text
@@ -15,6 +18,20 @@ from tests.workflows._model import parse_document
 
 ACTION_PATH = REPO_ROOT / ".github/actions/run-tests/action.yml"
 PROBE_NAME = "test_marker_probe.py"
+
+
+class _DoorCallKwargs(TypedDict, total=False):
+    """Optional keyword arguments for the door's Run pytest step."""
+
+    marker: str
+    shard: str
+    splits: str
+    collect_out: str
+    dist: str
+    browser: bool
+    helper_stdout: str | None
+
+
 _PROBE = """import pytest
 
 
@@ -44,7 +61,7 @@ def marker_default() -> str:
     return str(marker["default"])
 
 
-def door_calls(
+def _run_door(
     tmp_path: Path,
     *,
     marker: str = "not (browser or slow or real_pbkdf2)",
@@ -53,8 +70,9 @@ def door_calls(
     collect_out: str = "",
     dist: str = "",
     browser: bool = False,
-) -> list[list[str]]:
-    """Every pytest invocation the door's Run pytest step makes, from a stub that logs its argv."""
+    helper_stdout: str | None = None,
+) -> CompletedProcess[str]:
+    """Run the door's Run pytest step against stub binaries and return the process."""
     document, _ = parse_document(ACTION_PATH)
     assert isinstance(document, dict)
     steps = document["runs"]["steps"]
@@ -66,10 +84,10 @@ def door_calls(
     python = tmp_path / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True, exist_ok=True)
     log_line = f'printf "ARG:%s\\n" "$@" >> "{log}"\nprintf "END\\n" >> "{log}"\n'
-    flags = " ".join(derived_flags())
+    flags = " ".join(derived_flags()) if helper_stdout is None else helper_stdout
     helper = (
         f'if [ "$1" = "-m" ] && [ "$2" = "scripts.coverage_source_pkgs" ] && [ "$3" = "--cov-args" ]; then\n'
-        f"  printf '%s\\n' '{flags}'\n  exit 0\nfi\n"
+        f"  printf '%s\\n' {shlex.quote(flags)}\n  exit 0\nfi\n"
     )
     python.write_text(f"#!/bin/sh\n{helper}{log_line}", encoding="utf-8")
     python.chmod(0o755)
@@ -89,8 +107,19 @@ def door_calls(
         "DIST": dist,
     }
     script = str(step["run"]).replace("${{ github.job }}", "battery")
-    completed = run_cmd([require_executable(BASH), "-e", "-c", script], cwd=tmp_path, env=env)
+    return run_cmd([require_executable(BASH), "-e", "-c", script], cwd=tmp_path, env=env)
+
+
+def door_process(tmp_path: Path, *, helper_stdout: str | None = None) -> CompletedProcess[str]:
+    """Run the door's Run pytest step against stub binaries and return the process."""
+    return _run_door(tmp_path, helper_stdout=helper_stdout)
+
+
+def door_calls(tmp_path: Path, **kwargs: Unpack[_DoorCallKwargs]) -> list[list[str]]:
+    """Every pytest invocation the door's Run pytest step makes, from a stub that logs its argv."""
+    completed = _run_door(tmp_path, **kwargs)
     assert completed.returncode == 0, completed.stderr
+    log = tmp_path / "calls.log"
     calls: list[list[str]] = []
     current: list[str] = []
     for line in read_file_text(log).splitlines() if log.exists() else []:
@@ -114,9 +143,17 @@ def door_argv(
     shard: str = "",
     splits: str = "",
     browser: bool = False,
+    helper_stdout: str | None = None,
 ) -> list[str]:
     """The argv of the door's final (run) invocation, via stub binaries."""
-    calls = door_calls(tmp_path, marker=marker, shard=shard, splits=splits, browser=browser)
+    calls = door_calls(
+        tmp_path,
+        marker=marker,
+        shard=shard,
+        splits=splits,
+        browser=browser,
+        helper_stdout=helper_stdout,
+    )
     assert calls
     return calls[-1]
 
