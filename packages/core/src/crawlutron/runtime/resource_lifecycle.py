@@ -116,6 +116,17 @@ class DeferredClose[T]:
         if not task.done() and not task.get_loop().is_closed():
             task.cancel()
 
+    def _drop_owned(self, task: asyncio.Task[None], resource: T) -> None:
+        """Drop ownership of one task, retiring a closed-loop pending task.
+
+        Closed-loop tasks are retired and recorded loop_closed so dropping them
+        cannot emit a pending-task destruction diagnostic.
+        """
+        self._forget(task)
+        if not task.done() and task.get_loop().is_closed():
+            _retire_dead_loop_task(task)
+            _record_loop_closed(resource)
+
     def _evict_oldest_pending(self) -> None:
         """Move the oldest live close into settling, cancelling and recording it.
 
@@ -123,10 +134,16 @@ class DeferredClose[T]:
         drop ownership of a close that is still live.
         """
         task, resource = next(iter(self._pending.items()))
-        del self._pending[task]
         if task.done():
             self._name_failures([task])
+            self._drop_owned(task, resource)
             return
+        if task.get_loop().is_closed():
+            self._drop_owned(task, resource)
+            if self._on_evict is not None:
+                self._on_evict(resource)
+            return
+        del self._pending[task]
         self._settling[task] = resource
         self._request_cancel(task)
         if self._on_evict is not None:
@@ -135,7 +152,7 @@ class DeferredClose[T]:
     def _abandon_oldest_settling(self) -> None:
         """Release the oldest cancelled close that has not settled and record it."""
         task, resource = next(iter(self._settling.items()))
-        del self._settling[task]
+        self._drop_owned(task, resource)
         if self._on_abandon is not None:
             self._on_abandon(resource)
 
@@ -211,12 +228,10 @@ class DeferredClose[T]:
         for task, resource in [*self._pending.items(), *self._settling.items()]:
             if task.done():
                 self._name_failures([task])
-                self._forget(task)
+                self._drop_owned(task, resource)
                 continue
             if task.get_loop().is_closed():
-                self._forget(task)
-                _retire_dead_loop_task(task)
-                _record_loop_closed(resource)
+                self._drop_owned(task, resource)
                 continue
             live.append((task, resource))
         return live

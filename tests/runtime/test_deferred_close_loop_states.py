@@ -25,7 +25,7 @@ from tests._deferred_close_harnesses import (
     run_under_running_loop,
     start_on_idle_loop,
 )
-from tests._timing_harnesses import await_until
+from tests._timing_harnesses import HANG_GUARD_SECONDS, await_until
 
 _LOGGER_NAME = "crawlutron.runtime.resource_lifecycle"
 
@@ -71,12 +71,15 @@ def _logged_failures(caplog) -> list[object]:
     ]
 
 
-def _settle_loop(loop: asyncio.AbstractEventLoop, owner: _PendingOwner) -> None:
+def _settle_loop(
+    loop: asyncio.AbstractEventLoop, owner: _PendingOwner, *, guard: float = HANG_GUARD_SECONDS
+) -> None:
     """Drive an idle loop until the owner has forgotten its settled tasks."""
 
     async def _settle() -> None:
-        while owner.pending_count:
-            await asyncio.sleep(0)
+        await await_until(
+            lambda: owner.pending_count == 0, "the owner to forget its settled closes", guard=guard
+        )
 
     loop.run_until_complete(_settle())
 
@@ -161,7 +164,9 @@ def test_cancel_and_settle_keeps_a_close_on_another_threads_running_loop_tracked
         assert cancelled_before_release is False
     finally:
         loop.call_soon_threadsafe(owner.cancel_pending)
-        asyncio.run_coroutine_threadsafe(_await_forgotten(owner), loop).result(timeout=5)
+        asyncio.run_coroutine_threadsafe(_await_forgotten(owner), loop).result(
+            timeout=HANG_GUARD_SECONDS + 1.0
+        )
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=5)
         loop.close()
@@ -170,10 +175,9 @@ def test_cancel_and_settle_keeps_a_close_on_another_threads_running_loop_tracked
     assert owner.pending_count == 0
 
 
-async def _await_forgotten(owner: _PendingOwner) -> None:
+async def _await_forgotten(owner: _PendingOwner, *, guard: float = HANG_GUARD_SECONDS) -> None:
     """Yield on a running loop until the owner has no pending close."""
-    while owner.pending_count:
-        await asyncio.sleep(0)
+    await await_until(lambda: owner.pending_count == 0, "the owner to forget its pending closes", guard=guard)
 
 
 @pytest.mark.parametrize("method", ["cancel_and_settle", "cancel_pending"])
@@ -209,25 +213,25 @@ def test_cancel_and_settle_reraises_a_worker_loop_failure(monkeypatch) -> None:
 
 
 def test_nested_cancel_settle_reissues_cancel_for_a_stubborn_close() -> None:
-    """A cancellation-ignoring close stays owned after the reissued bounded cancel."""
+    """A cancellation-ignoring close receives the reissued bounded cancel and settles."""
     owner: DeferredClose[StubbornClose] = DeferredClose(aclose=StubbornClose.aclose, drain_budget_seconds=0.0)
-    resource = StubbornClose()
+    resource = StubbornClose(max_cancels=1)
     loop = start_on_idle_loop(lambda: owner.schedule(resource), resource)
     try:
         owner.cancel_and_settle()
         assert resource.finished is False
-        assert owner.pending_count == 1
+        assert owner.pending_count == 0
         assert resource.cancellations == 2, "the bounded settle round did not reissue cancellation"
     finally:
         resource.release.set()
         _settle_loop(loop, owner)
         loop.close()
-    assert resource.finished is True
+    assert resource.task is not None and resource.task.cancelled()
 
 
 async def test_bounded_owner_abandons_settling_closes_past_the_ceiling() -> None:
     """Cancellation-ignoring closes stay bounded and abandonment is recorded."""
-    resources = [StubbornClose() for _ in range(4)]
+    resources = [StubbornClose(max_cancels=1) for _ in range(4)]
     evicted: list[StubbornClose] = []
     abandoned: list[StubbornClose] = []
     owner: DeferredClose[StubbornClose] = DeferredClose(
@@ -285,9 +289,9 @@ def test_failing_assertion_in_a_stubborn_close_test_exits_without_teardown_hang(
     async def _failing_case() -> None:
         owner: DeferredClose[StubbornClose] = DeferredClose(aclose=StubbornClose.aclose)
         resource = StubbornClose()
-        owner.schedule(resource)
-        await await_until(lambda: resource.started.is_set(), "the stubborn close to start")
         try:
+            owner.schedule(resource)
+            await await_until(lambda: resource.started.is_set(), "the stubborn close to start")
             raise AssertionError("simulated failing assertion")
         finally:
             resource.release.set()
@@ -340,7 +344,7 @@ async def test_raising_abandon_callback_keeps_bookkeeping_complete() -> None:
     owner: DeferredClose[StubbornClose] = DeferredClose(
         aclose=StubbornClose.aclose, max_pending=1, on_abandon=_raise
     )
-    first = StubbornClose()
+    first = StubbornClose(max_cancels=1)
     replacement = StubbornClose()
     owner.schedule(first)
     try:
@@ -370,3 +374,92 @@ async def test_make_room_logs_a_done_failure_when_evicting_it(caplog) -> None:
     assert good.events == ["closed"]
     assert owner.pending_count == 0
     assert _logged_failures(caplog) == ["fatal close"]
+
+
+def _drive_closed_loop_replacement[T: WedgedClose](
+    owner: DeferredClose[T],
+    destroyed: list[T],
+    holder: list[T],
+    replacement: T,
+    events: list[dict[str, object]],
+) -> None:
+    """Schedule a replacement on a live loop and prove the dead-loop task is retired."""
+    drive_loop = asyncio.new_event_loop()
+
+    async def _drive() -> None:
+        owner.schedule(replacement)
+        assert owner.pending_count == 1
+        assert destroyed == holder
+        assert declined_closes().get(("loop_closed", type(replacement).__name__)) == 1
+        destroyed.clear()
+        holder.clear()
+        gc.collect()
+        assert events == [], f"the closed loop reported task destruction: {events!r}"
+        replacement.release.set()
+        await await_until(lambda: owner.pending_count == 0, "the replacement close to finish")
+
+    try:
+        drive_loop.run_until_complete(_drive())
+    finally:
+        replacement.release.set()
+        if not drive_loop.is_closed():
+            drive_loop.close()
+        clear_declined_closes()
+
+
+def test_closed_loop_eviction_retires_the_displaced_task_without_events() -> None:
+    """Mutant: dropping a closed-loop pending close without retirement destroys it."""
+    clear_declined_closes()
+    evicted: list[WedgedClose] = []
+    owner: DeferredClose[WedgedClose] = DeferredClose(
+        aclose=WedgedClose.aclose, max_pending=1, on_evict=evicted.append
+    )
+    holder = [WedgedClose()]
+    loop = start_on_idle_loop(lambda: owner.schedule(holder[0]), holder[0])
+    events = close_loop_with_events(loop)
+    _drive_closed_loop_replacement(owner, evicted, holder, WedgedClose(), events)
+
+
+def test_closed_loop_abandon_retires_the_settling_task_without_events() -> None:
+    """Mutant: removing retirement from abandon destroys a closed-loop settling task."""
+    clear_declined_closes()
+    abandoned: list[StubbornClose] = []
+    owner: DeferredClose[StubbornClose] = DeferredClose(
+        aclose=StubbornClose.aclose, max_pending=1, on_abandon=abandoned.append
+    )
+    holder = [StubbornClose(max_cancels=1)]
+    loop = start_on_idle_loop(lambda: owner.schedule(holder[0]), holder[0])
+    owner.cancel_pending()
+    events = close_loop_with_events(loop)
+    _drive_closed_loop_replacement(owner, abandoned, holder, StubbornClose(max_cancels=1), events)
+
+
+class _StuckOwner:
+    """An owner whose done callback was dropped: pending_count never clears."""
+
+    @property
+    def pending_count(self) -> int:
+        return 1
+
+
+def test_start_on_idle_loop_raises_fast_when_schedule_stalls() -> None:
+    """Mutant: a stalled schedule must fail bounded, not hang the harness."""
+    resource = WedgedClose()
+    with pytest.raises(AssertionError, match="never became true"):
+        start_on_idle_loop(lambda: None, resource, guard=0.05)
+
+
+def test_settle_loop_raises_fast_when_a_done_callback_is_dropped() -> None:
+    """Mutant: a dropped done callback must fail bounded, not hang teardown."""
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(AssertionError, match="never became true"):
+            _settle_loop(loop, _StuckOwner(), guard=0.05)
+    finally:
+        loop.close()
+
+
+async def test_await_forgotten_raises_fast_when_a_done_callback_is_dropped() -> None:
+    """Mutant: the cross-thread join must fail bounded when pending_count stays set."""
+    with pytest.raises(AssertionError, match="never became true"):
+        await _await_forgotten(_StuckOwner(), guard=0.05)

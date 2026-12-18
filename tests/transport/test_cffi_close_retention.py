@@ -188,7 +188,7 @@ async def test_stubborn_closes_stay_bounded_and_abandonment_is_recorded() -> Non
     """Mutant: unbounded settling retains every cancellation-ignoring close."""
     clear_declined_closes()
     cap = pooled_clients.PENDING_CLIENT_CLOSE_MAX
-    streams = [StubbornClose() for _ in range(cap + 8)]
+    streams = [StubbornClose(max_cancels=1) for _ in range(cap + 8)]
     scheduled: list[StubbornClose] = []
 
     def _schedule(batch: list[StubbornClose]) -> None:

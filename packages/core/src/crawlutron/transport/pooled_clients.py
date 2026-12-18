@@ -454,6 +454,7 @@ def _reset() -> None:
         else:
             close_on_fresh_loop(drain_pending_client_closes)
     clear_pending_client_closes()
+    _SUPERSEDED_CLOSE.cancel_and_settle()
 
 
 def http_singleton() -> LoopBoundPooledClient:
@@ -462,8 +463,9 @@ def http_singleton() -> LoopBoundPooledClient:
 
 
 def _has() -> bool:
-    """Whether a lazily-created client, a queued close, or a proxy is still held."""
-    return _DEFAULT_HTTP_CLIENT is not None or bool(PENDING_CLIENT_CLOSE) or has_egress_proxy()
+    """Whether a client, queued close, superseded close, or proxy is still held."""
+    held = _DEFAULT_HTTP_CLIENT is not None or bool(PENDING_CLIENT_CLOSE) or has_egress_proxy()
+    return held or _SUPERSEDED_CLOSE.pending_count > 0
 
 
 process_state.register(__name__, _reset, _has)

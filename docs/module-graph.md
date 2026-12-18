@@ -1194,6 +1194,7 @@ graph LR
     transport_browser_pool --> models_taxonomy
     transport_browser_pool --> runtime_pool
     transport_browser_pool --> runtime_pressure_sizing
+    transport_browser_pool --> runtime_process_state
     transport_browser_pool --> runtime_resource_budget
     transport_browser_pool --> runtime_resource_lifecycle
     transport_browser_pool --> transport_browser

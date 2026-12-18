@@ -7,6 +7,8 @@ import threading
 from collections.abc import Callable
 from typing import Protocol
 
+from tests._clocks import HANG_GUARD_SECONDS, await_until
+
 
 class Started(Protocol):
     """A close double that exposes a cross-thread started hand-off."""
@@ -46,7 +48,7 @@ class WedgedClose:
 class StubbornClose(WedgedClose):
     """A close that ignores a bounded number of cancels before giving up."""
 
-    def __init__(self, *, max_cancels: int = 2) -> None:
+    def __init__(self, *, max_cancels: int = 0) -> None:
         super().__init__()
         self.finished = False
         self.cancellations = 0
@@ -75,16 +77,23 @@ def close_loop_with_events(loop: asyncio.AbstractEventLoop) -> list[dict[str, ob
     return events
 
 
-def start_on_idle_loop(schedule: Callable[[], None], resource: Started) -> asyncio.AbstractEventLoop:
+def start_on_idle_loop(
+    schedule: Callable[[], None], resource: Started, *, guard: float = HANG_GUARD_SECONDS
+) -> asyncio.AbstractEventLoop:
     """Schedule one close on a fresh idle loop and stop once it has started."""
     loop = asyncio.new_event_loop()
 
     async def _start() -> None:
         schedule()
-        while not resource.started.is_set():
-            await asyncio.sleep(0)
+        await await_until(resource.started.is_set, "the close to start on the idle loop", guard=guard)
 
-    loop.run_until_complete(_start())
+    coro = _start()
+    try:
+        loop.run_until_complete(coro)
+    except BaseException:
+        coro.close()
+        loop.close()
+        raise
     return loop
 
 

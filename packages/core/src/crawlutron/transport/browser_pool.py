@@ -18,6 +18,7 @@ from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 from crawlutron.models.crawl_job import CrawlJob
 from crawlutron.models.crawl_result import CrawlResult
 from crawlutron.models.taxonomy import CrawlStrategyName
+from crawlutron.runtime import process_state
 from crawlutron.runtime.pool import AsyncPool
 from crawlutron.runtime.pressure_sizing import (
     derive_browser_pool_size as derive_browser_pool_size,
@@ -409,8 +410,29 @@ async def initialize_browser_pool(settings: CrawlerSettings | None = None) -> Br
 
 
 async def close_browser_pool() -> None:
-    """Close the global browser pool."""
+    """Close the global browser pool, keeping it tracked while retired closes settle."""
     global _browser_pool_singleton
-    if _browser_pool_singleton is not None:
-        await _browser_pool_singleton.close()
+    pool = _browser_pool_singleton
+    if pool is not None:
+        await pool.close()
+        if pool._retired_closes.pending_count == 0:
+            _browser_pool_singleton = None
+
+
+def _reset() -> None:
+    """Settle the process-wide pool's retired closes and drop it once clean."""
+    global _browser_pool_singleton
+    pool = _browser_pool_singleton
+    if pool is None:
+        return
+    pool._retired_closes.cancel_and_settle()
+    if pool._retired_closes.pending_count == 0:
         _browser_pool_singleton = None
+
+
+def _has() -> bool:
+    """Whether the process-wide pool still owns pending retired closes."""
+    return _browser_pool_singleton is not None and _browser_pool_singleton._retired_closes.pending_count > 0
+
+
+process_state.register(__name__, _reset, _has)
