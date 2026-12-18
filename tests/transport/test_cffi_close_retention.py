@@ -15,6 +15,7 @@ from tests._async_harnesses import collected_loop_failures
 from tests._deferred_close_harnesses import (
     StubbornClose,
     WedgedClose,
+    close_loop_with_events,
     run_under_running_loop,
     start_on_idle_loop,
 )
@@ -150,11 +151,15 @@ def test_closed_loop_reset_releases_owner_and_records_loop_closed() -> None:
     """Mutant: cancelling a closed-loop task raises and leaves the owner dirty."""
     clear_declined_closes()
     stream, loop = _idle_wedged_stream()
-    loop.close()
+    events = close_loop_with_events(loop)
     process_state.reset_all_process_state()
     assert process_state.owner_has_state(cffi_module.__name__) is False
     assert declined_closes().get(("loop_closed", "WedgedClose")) == 1
     assert stream.cancelled is False
+    del stream
+    gc.collect()
+    assert events == [], f"the closed loop reported task destruction: {events!r}"
+    assert "Task was destroyed" not in repr(events)
 
 
 def test_idle_loop_sync_reset_cancels_and_settles_the_close() -> None:
@@ -184,24 +189,30 @@ async def test_stubborn_closes_stay_bounded_and_abandonment_is_recorded() -> Non
     clear_declined_closes()
     cap = pooled_clients.PENDING_CLIENT_CLOSE_MAX
     streams = [StubbornClose() for _ in range(cap + 8)]
-    for stream in streams[:cap]:
-        release_stream_noblock(stream)
-    await await_until(
-        lambda: sum(stream.started.is_set() for stream in streams[:cap]) == cap,
-        "the capped closes to start",
-    )
-    for stream in streams[cap:]:
-        release_stream_noblock(stream)
-    await await_until(
-        lambda: sum(stream.started.is_set() for stream in streams) == len(streams),
-        "every stubborn close to start",
-    )
-    assert declined_closes().get(("stream_close_evicted", "StubbornClose")) == 8
-    assert declined_closes().get(("stream_close_abandoned", "StubbornClose")) == 8
-    for stream in streams:
-        stream.release.set()
-    await await_until(lambda: all(stream.finished for stream in streams), "the stubborn closes to finish")
-    await await_until(
-        lambda: not process_state.owner_has_state(cffi_module.__name__),
-        "the owned stubborn closes to be forgotten",
-    )
+    scheduled: list[StubbornClose] = []
+
+    def _schedule(batch: list[StubbornClose]) -> None:
+        for stream in batch:
+            release_stream_noblock(stream)
+            scheduled.append(stream)
+
+    async def _await_started(expected: int, what: str) -> None:
+        await await_until(lambda: sum(stream.started.is_set() for stream in streams) >= expected, what)
+
+    try:
+        _schedule(streams[:cap])
+        await _await_started(cap, "the capped closes to start")
+        _schedule(streams[cap:])
+        await _await_started(len(streams), "every stubborn close to start")
+        assert declined_closes().get(("stream_close_evicted", "StubbornClose")) == 8
+        assert declined_closes().get(("stream_close_abandoned", "StubbornClose")) == 8
+    finally:
+        for stream in scheduled:
+            stream.release.set()
+        await await_until(
+            lambda: all(stream.finished for stream in scheduled), "the stubborn closes to finish"
+        )
+        await await_until(
+            lambda: not process_state.owner_has_state(cffi_module.__name__),
+            "the owned stubborn closes to be forgotten",
+        )

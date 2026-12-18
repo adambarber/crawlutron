@@ -10,7 +10,7 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Iterable
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from crawlutron.runtime import process_state
 
@@ -53,6 +53,15 @@ def _record_loop_closed(resource: object) -> None:
     record_declined_close("loop_closed", type(resource).__name__)
 
 
+def _retire_dead_loop_task(task: asyncio.Task[None]) -> None:
+    """Release a pending task whose owning loop is already closed.
+
+    CPython has no public abandon API; dropping the task makes Task.__del__
+    report destruction, so this one documented carve-out silences that event.
+    """
+    cast("Any", task)._log_destroy_pending = False
+
+
 @runtime_checkable
 class ResourceLifecycle(Protocol):
     """A resource the service holds that a caller must be able to release."""
@@ -80,6 +89,8 @@ class DeferredClose[T]:
         on_evict: Callable[[T], None] | None = None,
         on_abandon: Callable[[T], None] | None = None,
     ) -> None:
+        if max_pending is not None and max_pending < 1:
+            raise ValueError(f"max_pending must be None or >= 1, got {max_pending}")
         self._aclose = aclose
         self._is_closed = is_closed
         self._log = log
@@ -106,16 +117,20 @@ class DeferredClose[T]:
             task.cancel()
 
     def _evict_oldest_pending(self) -> None:
-        """Move the oldest live close into settling, cancelling and recording it."""
+        """Move the oldest live close into settling, cancelling and recording it.
+
+        Bookkeeping completes before the callback, so a raising callback cannot
+        drop ownership of a close that is still live.
+        """
         task, resource = next(iter(self._pending.items()))
         del self._pending[task]
         if task.done():
             self._name_failures([task])
             return
+        self._settling[task] = resource
+        self._request_cancel(task)
         if self._on_evict is not None:
             self._on_evict(resource)
-        self._request_cancel(task)
-        self._settling[task] = resource
 
     def _abandon_oldest_settling(self) -> None:
         """Release the oldest cancelled close that has not settled and record it."""
@@ -179,27 +194,64 @@ class DeferredClose[T]:
         done, _unsettled = await asyncio.wait(tasks, timeout=self._drain_budget_seconds)
         self._name_failures(done)
 
-    def cancel_pending(self) -> None:
-        """Cancel every live close, keeping its task owned until it settles.
-
-        The state probe stays true over cancelled-but-unsettled tasks, so a reset
-        never claims clean over a task the loop has not reaped yet.
-        """
-        for task, resource in list(self._pending.items()):
-            del self._pending[task]
-            if task.done():
-                self._name_failures([task])
-                self._forget(task)
-                continue
-            self._settling[task] = resource
-            self._request_cancel(task)
-
     def _running_loop(self) -> asyncio.AbstractEventLoop | None:
         """The loop running on this thread, or None when the thread has none."""
         try:
             return asyncio.get_running_loop()
         except RuntimeError:
             return None
+
+    def _retire_done_and_closed(self) -> list[tuple[asyncio.Task[None], T]]:
+        """Drop finished and closed-loop owned closes; return the live ones.
+
+        Both reset doors share this partition: failures are logged, closed loops
+        release ownership with a recorded loop_closed decline.
+        """
+        live: list[tuple[asyncio.Task[None], T]] = []
+        for task, resource in [*self._pending.items(), *self._settling.items()]:
+            if task.done():
+                self._name_failures([task])
+                self._forget(task)
+                continue
+            if task.get_loop().is_closed():
+                self._forget(task)
+                _retire_dead_loop_task(task)
+                _record_loop_closed(resource)
+                continue
+            live.append((task, resource))
+        return live
+
+    def _begin_cancel(self, task: asyncio.Task[None], resource: T) -> None:
+        """Move one live close into settling and request its cancellation."""
+        self._pending.pop(task, None)
+        self._settling[task] = resource
+        self._request_cancel(task)
+
+    def cancel_pending(self) -> None:
+        """Cancel every live close, keeping its task owned until it settles.
+
+        Shares the loop-state partition with cancel_and_settle: closed loops
+        record loop_closed, and another thread's running loop stays tracked.
+        """
+        self._cancel_live_closes()
+
+    def _cancel_live_closes(
+        self,
+    ) -> tuple[
+        asyncio.AbstractEventLoop | None,
+        list[tuple[asyncio.AbstractEventLoop, asyncio.Task[None]]],
+    ]:
+        """Cancel live closes this thread may touch; return running loop and idle targets."""
+        running = self._running_loop()
+        targets: list[tuple[asyncio.AbstractEventLoop, asyncio.Task[None]]] = []
+        for task, resource in self._retire_done_and_closed():
+            loop = task.get_loop()
+            if loop.is_running() and loop is not running:
+                continue
+            self._begin_cancel(task, resource)
+            if not loop.is_running():
+                targets.append((loop, task))
+        return running, targets
 
     def cancel_and_settle(self, *, budget_seconds: float | None = None) -> None:
         """Sync reset door: partition owned closes by loop state before cancel.
@@ -208,26 +260,10 @@ class DeferredClose[T]:
         loops stay tracked; idle loops settle here or on a worker thread.
         """
         budget = self._drain_budget_seconds if budget_seconds is None else budget_seconds
-        running = self._running_loop()
+        running, targets = self._cancel_live_closes()
         idle: dict[asyncio.AbstractEventLoop, list[asyncio.Task[None]]] = {}
         worker: dict[asyncio.AbstractEventLoop, list[asyncio.Task[None]]] = {}
-        for task, resource in [*self._pending.items(), *self._settling.items()]:
-            loop = task.get_loop()
-            if task.done():
-                self._name_failures([task])
-                self._forget(task)
-                continue
-            if loop.is_closed():
-                self._forget(task)
-                _record_loop_closed(resource)
-                continue
-            if loop.is_running() and loop is not running:
-                continue
-            self._pending.pop(task, None)
-            self._settling[task] = resource
-            self._request_cancel(task)
-            if loop.is_running():
-                continue
+        for loop, task in targets:
             if running is None:
                 idle.setdefault(loop, []).append(task)
             else:

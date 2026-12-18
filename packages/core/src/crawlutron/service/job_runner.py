@@ -7,11 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Final, cast
 
-from crawlutron.admission.admission import (
-    JobAdmissionContext,
-    admit_job_links,
-    fetch_job_sitemap_candidates,
-)
+from crawlutron.admission.admission import JobAdmissionContext, admit_job_links, fetch_job_sitemap_candidates
 from crawlutron.admission.occupied import OccupiedSet
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest

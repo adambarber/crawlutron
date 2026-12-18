@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import threading
 from collections.abc import Coroutine
@@ -20,6 +21,7 @@ from tests._deferred_close_harnesses import (
     ClosingResource,
     StubbornClose,
     WedgedClose,
+    close_loop_with_events,
     run_under_running_loop,
     start_on_idle_loop,
 )
@@ -47,19 +49,16 @@ class _FatalClose(ClosingResource):
 
 
 def _reset_before_done_callback(owner, resource, reset) -> None:
-    """Run a failed close, then reset in the same batch before its done callback."""
+    """Run a failed close to done, then stop the loop before its done callback."""
     loop = asyncio.new_event_loop()
 
     def _start() -> None:
         owner.schedule(resource)
-        loop.call_soon(_trigger)
-
-    def _trigger() -> None:
-        reset()
         loop.call_soon(loop.stop)
 
     loop.call_soon(_start)
     loop.run_forever()
+    reset()
     loop.close()
 
 
@@ -125,15 +124,23 @@ def test_cancel_and_settle_uses_a_worker_for_an_idle_loop_while_another_runs() -
         loop.close()
 
 
-def test_cancel_and_settle_releases_a_closed_loop_and_records_the_decline() -> None:
+@pytest.mark.parametrize("method", ["cancel_and_settle", "cancel_pending"])
+def test_cancel_and_settle_releases_a_closed_loop_and_records_the_decline(method) -> None:
     """A closed loop is never cancelled or driven; ownership is released and recorded."""
     clear_declined_closes()
     owner, resource, loop = _idle_wedged()
-    loop.close()
-    owner.cancel_and_settle()
-    assert owner.pending_count == 0
-    assert resource.cancelled is False
-    assert declined_closes().get(("loop_closed", "WedgedClose")) == 1
+    events = close_loop_with_events(loop)
+    try:
+        getattr(owner, method)()
+        assert owner.pending_count == 0
+        assert resource.cancelled is False
+        assert declined_closes().get(("loop_closed", "WedgedClose")) == 1
+        del resource
+        gc.collect()
+        assert events == [], f"the closed loop reported task destruction: {events!r}"
+        assert "Task was destroyed" not in repr(events)
+    finally:
+        clear_declined_closes()
 
 
 def test_cancel_and_settle_keeps_a_close_on_another_threads_running_loop_tracked() -> None:
@@ -148,6 +155,8 @@ def test_cancel_and_settle_keeps_a_close_on_another_threads_running_loop_tracked
         assert resource.started.wait(timeout=5), "the close never started on the running loop"
         owner.cancel_and_settle()
         assert owner.pending_count == 1
+        assert resource.task is not None
+        assert resource.task.cancelling() == 0
         cancelled_before_release = resource.cancelled
         assert cancelled_before_release is False
     finally:
@@ -169,7 +178,7 @@ async def _await_forgotten(owner: _PendingOwner) -> None:
 
 @pytest.mark.parametrize("method", ["cancel_and_settle", "cancel_pending"])
 def test_done_failed_task_is_logged_not_dropped(caplog, method) -> None:
-    """A finished non-cancelled failure still mapped at reset is retrieved and logged."""
+    """A finished failure whose done callback cannot run is retrieved, logged and forgotten."""
     owner: DeferredClose[_FatalClose] = DeferredClose(aclose=_FatalClose.aclose)
     reset = owner.cancel_and_settle if method == "cancel_and_settle" else owner.cancel_pending
     with caplog.at_level(logging.WARNING, logger=_LOGGER_NAME):
@@ -200,7 +209,7 @@ def test_cancel_and_settle_reraises_a_worker_loop_failure(monkeypatch) -> None:
 
 
 def test_nested_cancel_settle_reissues_cancel_for_a_stubborn_close() -> None:
-    """A cancellation-ignoring close stays owned after the bounded settle round."""
+    """A cancellation-ignoring close stays owned after the reissued bounded cancel."""
     owner: DeferredClose[StubbornClose] = DeferredClose(aclose=StubbornClose.aclose, drain_budget_seconds=0.0)
     resource = StubbornClose()
     loop = start_on_idle_loop(lambda: owner.schedule(resource), resource)
@@ -208,9 +217,10 @@ def test_nested_cancel_settle_reissues_cancel_for_a_stubborn_close() -> None:
         owner.cancel_and_settle()
         assert resource.finished is False
         assert owner.pending_count == 1
+        assert resource.cancellations == 2, "the bounded settle round did not reissue cancellation"
+    finally:
         resource.release.set()
         _settle_loop(loop, owner)
-    finally:
         loop.close()
     assert resource.finished is True
 
@@ -226,20 +236,123 @@ async def test_bounded_owner_abandons_settling_closes_past_the_ceiling() -> None
         on_evict=evicted.append,
         on_abandon=abandoned.append,
     )
-    for resource in resources[:2]:
-        owner.schedule(resource)
-    await await_until(
-        lambda: all(resource.started.is_set() for resource in resources[:2]), "the first closes to start"
-    )
-    for resource in resources[2:]:
-        owner.schedule(resource)
-    assert owner.pending_count == 2
-    assert evicted == resources[:2]
-    assert abandoned == resources[:2]
-    for resource in resources:
+    scheduled: list[StubbornClose] = []
+    try:
+        for resource in resources[:2]:
+            owner.schedule(resource)
+            scheduled.append(resource)
+        await await_until(
+            lambda: all(resource.started.is_set() for resource in resources[:2]), "the first closes to start"
+        )
+        for resource in resources[2:]:
+            owner.schedule(resource)
+            scheduled.append(resource)
+        assert owner.pending_count == 2
+        assert evicted == resources[:2]
+        assert abandoned == resources[:2]
+    finally:
+        for resource in scheduled:
+            resource.release.set()
+        await await_until(
+            lambda: all(resource.finished for resource in scheduled),
+            "the scheduled stubborn closes to finish",
+        )
+        await await_until(lambda: owner.pending_count == 0, "the owned closes to be forgotten")
+
+
+async def test_stubborn_close_cancellation_ignore_is_bounded() -> None:
+    """Mutant: an unbounded stubborn double hangs teardown after it stops releasing."""
+    owner: DeferredClose[StubbornClose] = DeferredClose(aclose=StubbornClose.aclose)
+    resource = StubbornClose(max_cancels=1)
+    owner.schedule(resource)
+    try:
+        await await_until(lambda: resource.started.is_set(), "the stubborn close to start")
+        owner.cancel_pending()
+        await await_until(lambda: resource.cancellations == 1, "the first cancel to be ignored")
+        assert owner.pending_count == 1
+        owner.cancel_pending()
+        await await_until(lambda: owner.pending_count == 0, "the bounded stubborn close to cancel")
+    finally:
         resource.release.set()
-    await await_until(lambda: all(resource.finished for resource in resources), "the closes to finish")
-    await await_until(lambda: owner.pending_count == 0, "the owned closes to be forgotten")
+        await await_until(lambda: owner.pending_count == 0, "the bounded stubborn close to settle")
+    assert resource.task is not None and resource.task.cancelled()
+    assert resource.cancellations == 2
+
+
+def test_failing_assertion_in_a_stubborn_close_test_exits_without_teardown_hang() -> None:
+    """A failing assertion releases stubborn closes in finally, so Runner teardown returns."""
+
+    async def _failing_case() -> None:
+        owner: DeferredClose[StubbornClose] = DeferredClose(aclose=StubbornClose.aclose)
+        resource = StubbornClose()
+        owner.schedule(resource)
+        await await_until(lambda: resource.started.is_set(), "the stubborn close to start")
+        try:
+            raise AssertionError("simulated failing assertion")
+        finally:
+            resource.release.set()
+            await await_until(lambda: resource.finished, "the stubborn close to finish in finally")
+            await await_until(lambda: owner.pending_count == 0, "the owner to forget in finally")
+
+    with asyncio.Runner() as runner:
+        with pytest.raises(AssertionError, match="simulated failing assertion"):
+            runner.run(_failing_case())
+
+
+def test_max_pending_rejects_zero_or_negative_values() -> None:
+    """Mutant: max_pending=0 slips past construction and raises StopIteration on schedule."""
+    for bad in (0, -1):
+        with pytest.raises(ValueError, match="None or >= 1"):
+            DeferredClose(aclose=StubbornClose.aclose, max_pending=bad)
+
+
+async def test_raising_eviction_callback_keeps_bookkeeping_complete() -> None:
+    """Mutant: running on_evict before moving the close loses it when the callback raises."""
+
+    def _raise(_resource: WedgedClose) -> None:
+        raise RuntimeError("evict boom")
+
+    owner: DeferredClose[WedgedClose] = DeferredClose(
+        aclose=WedgedClose.aclose, max_pending=1, on_evict=_raise
+    )
+    first = WedgedClose()
+    replacement = WedgedClose()
+    owner.schedule(first)
+    await await_until(lambda: first.started.is_set(), "the first close to start")
+    try:
+        with pytest.raises(RuntimeError, match="evict boom"):
+            owner.schedule(replacement)
+        assert owner.pending_count == 1
+        assert replacement.started.is_set() is False
+        await await_until(lambda: first.cancelled, "the evicted close to cancel")
+        await await_until(lambda: owner.pending_count == 0, "the evicted close to settle")
+    finally:
+        first.release.set()
+        replacement.release.set()
+
+
+async def test_raising_abandon_callback_keeps_bookkeeping_complete() -> None:
+    """Mutant: running on_abandon before deleting the entry leaves it owned on a raise."""
+
+    def _raise(_resource: StubbornClose) -> None:
+        raise RuntimeError("abandon boom")
+
+    owner: DeferredClose[StubbornClose] = DeferredClose(
+        aclose=StubbornClose.aclose, max_pending=1, on_abandon=_raise
+    )
+    first = StubbornClose()
+    replacement = StubbornClose()
+    owner.schedule(first)
+    try:
+        await await_until(lambda: first.started.is_set(), "the first close to start")
+        with pytest.raises(RuntimeError, match="abandon boom"):
+            owner.schedule(replacement)
+        assert owner.pending_count == 0
+        assert replacement.started.is_set() is False
+    finally:
+        first.release.set()
+        replacement.release.set()
+        await await_until(lambda: first.finished, "the abandoned stubborn close to finish")
 
 
 async def test_make_room_logs_a_done_failure_when_evicting_it(caplog) -> None:

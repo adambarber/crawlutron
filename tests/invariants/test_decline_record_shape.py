@@ -17,9 +17,9 @@ from tests.rules import Bites, Registry, Rule
 
 _RECORD_CALL = "record_declined_close"
 
-#: Derived by running the gate over the live tree: six call sites decline a
-#: close, one per module; a seventh site must be added here deliberately.
-_EXPECTED_SITES = 6
+#: Derived by running the gate over the live tree: ten call sites decline a
+#: close across seven modules; a new one must be added here deliberately.
+_EXPECTED_SITES = 10
 
 
 def _is_type_name(expr: ast.expr) -> bool:
@@ -95,8 +95,8 @@ RULES = Registry((DECLINE_RECORD_TYPE_NAMES_ONLY,))
 test_rules_clean, test_rules_bite = RULES.as_tests()
 
 
-def test_the_decline_record_has_six_call_sites():
-    """The six decline sites are the whole population; a new one edits this gate."""
+def test_the_decline_record_has_ten_call_sites():
+    """The ten decline sites are the whole population; a new one edits this gate."""
     sites = [call for _path, tree in app_trees() for call, _kind in _record_sites(tree)]
     assert len(sites) == _EXPECTED_SITES, (
         f"the decline-record call-site count drifted: {len(sites)}, expected {_EXPECTED_SITES}"

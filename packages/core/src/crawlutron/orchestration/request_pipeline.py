@@ -167,9 +167,12 @@ def _resolved_content_cache(state: PipelineState) -> ContentCache | None:
 
 async def _run_job(state: PipelineState, job: CrawlTask) -> tuple[int, EngineCrawlResult]:
     robots_sitemaps = (
-        robots_policy.cached_sitemaps(job.normalized_url, policy=state.host_policy)
-        if state.respect_robots
-        else []
+        []
+        if not state.respect_robots
+        else robots_policy.cached_sitemaps(
+            job.normalized_url,
+            policy=state.host_policy,
+        )
     )
     budget = state.policy.limits.total_url_budget_seconds
     try:

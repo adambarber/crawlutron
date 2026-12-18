@@ -25,7 +25,7 @@ from crawlutron.runtime.pressure_sizing import (
 from crawlutron.runtime.resource_budget import (
     BROWSER_RAM_FRACTION,
 )
-from crawlutron.runtime.resource_lifecycle import DeferredClose
+from crawlutron.runtime.resource_lifecycle import DeferredClose, record_declined_close
 from crawlutron.transport.browser import BrowserRenderer
 from crawlutron.transport.results import crawl_result_from_exception
 from crawlutron.vocabulary.strategies import BROWSER_HEADED_WARMED, BROWSER_HEADLESS
@@ -39,6 +39,16 @@ BROWSER_POOL_ACQUIRE_TIMEOUT_SECONDS: float = 60.0
 
 # --- RAM-budget-aware browser pool sizing ---
 # Each renderer holds ~600-900 MiB; sizing lives in derive_browser_pool_size.
+
+
+def _record_retired_close_evicted(renderer: BrowserRenderer) -> None:
+    """Record a retired renderer close displaced by the pool-size ceiling."""
+    record_declined_close("retired_close_evicted", type(renderer).__name__)
+
+
+def _record_retired_close_abandoned(renderer: BrowserRenderer) -> None:
+    """Record a retired renderer close released unsettled past the ceiling."""
+    record_declined_close("retired_close_abandoned", type(renderer).__name__)
 
 
 class BrowserPool:
@@ -68,7 +78,12 @@ class BrowserPool:
         # Renderers whose close is scheduled: the single ownership chokepoint,
         # neither release() nor the sweep may close one of these again (#590).
         self._close_owned: set[BrowserRenderer] = set()
-        self._retired_closes = DeferredClose[BrowserRenderer](aclose=lambda r: r.close())
+        self._retired_closes = DeferredClose[BrowserRenderer](
+            aclose=lambda r: r.close(),
+            max_pending=self._pool_size,
+            on_evict=_record_retired_close_evicted,
+            on_abandon=_record_retired_close_abandoned,
+        )
         self._lock = asyncio.Lock()
         self._initialized = False
         # Acquires suspended on the queue: close() wakes each with a clean
