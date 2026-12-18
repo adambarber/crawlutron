@@ -80,7 +80,7 @@ def test_concrete_paths_resolve_through_their_route_templates(
 
 
 def test_parent_template_does_not_shadow_a_nested_literal_route() -> None:
-    """A nested route keeps its own posture even when a parent template is mounted first."""
+    """A literal nested route wins over a parent template; nested templates still resolve."""
     from crawlutron_rest.api.route_layer import caller_work_router, operator_router
     from crawlutron_rest.api.route_postures import build_route_postures
     from tests._app_harnesses import harness_app
@@ -93,13 +93,36 @@ def test_parent_template_does_not_shadow_a_nested_literal_route() -> None:
 
     nested = caller_work_router(prefix="/v1/items")
 
+    @nested.get("/special")
+    async def special() -> None:
+        """A true literal nested route under the parent parameterized template."""
+
     @nested.get("/{item_id}/detail")
     async def detail() -> None:
-        """A nested literal route under another parameterized template."""
+        """A nested parameterized route under another parameterized template."""
 
     postures = build_route_postures(harness_app(operator, nested))
+    assert postures[("get", "/v1/items/special")] == RoutePolicy.CALLER_WORK
+    assert postures[("get", "/v1/items/{item_id}")] == RoutePolicy.OPERATOR
+    assert postures.get(("get", "/v1/items/special")) == RoutePolicy.CALLER_WORK
     assert postures.get(("get", "/v1/items/a1")) == RoutePolicy.OPERATOR
     assert postures.get(("get", "/v1/items/a1/detail")) == RoutePolicy.CALLER_WORK
+
+
+def test_posture_map_membership_is_exact_while_get_resolves_templates() -> None:
+    """Membership and item access stay exact-key only; get alone resolves templates."""
+    from tests._app_factory import close_fresh_app
+
+    app = fresh_app()
+    try:
+        postures = app.state.route_postures
+        assert ("delete", "/v1/keys/abc123") not in postures
+        with pytest.raises(KeyError):
+            _ = postures[("delete", "/v1/keys/abc123")]
+        assert postures.get(("delete", "/v1/keys/abc123")) == RoutePolicy.OPERATOR
+        assert postures[("delete", "/v1/keys/{key_id}")] == RoutePolicy.OPERATOR
+    finally:
+        close_fresh_app(app)
 
 
 def _meter_spy() -> tuple[Throttle, list[str | None]]:

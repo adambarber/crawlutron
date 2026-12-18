@@ -23,7 +23,11 @@ _T = TypeVar("_T")
 
 
 class _RoutePostureMap(dict[tuple[str, str], RoutePolicy]):
-    """The derived posture map with template resolution for concrete paths."""
+    """The derived posture map with template resolution for concrete paths.
+
+    ``get()`` resolves an exact key first, then matches mounted path templates;
+    ``in`` and ``[]`` stay exact-key only, as route-boot membership checks require.
+    """
 
     def __init__(self, postures: dict[tuple[str, str], RoutePolicy]) -> None:
         super().__init__(postures)
