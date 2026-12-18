@@ -436,10 +436,20 @@ def test_the_release_ref_expression_is_whitespace_normalized() -> None:
 
 
 def test_the_coverage_door_measures_every_declared_member() -> None:
-    """`--cov=crawlutron` does not narrow the surface: config `source_pkgs` still applies."""
+    """The door keeps every member source_pkg and every config `source` path."""
+    import tomllib
+
     import coverage
 
     cov = coverage.Coverage(source=["crawlutron"], config_file=True)
     assert len(cov.config.source_pkgs) >= 8, cov.config.source_pkgs
     for member in ("crawlutron_cli", "crawlutron_mcp", "crawlutron_sdk", "safe_url"):
         assert member in cov.config.source_pkgs
+
+    pyproject = tomllib.loads(read_file_text(REPO_ROOT / "pyproject.toml"))
+    declared = pyproject["tool"]["coverage"]["run"]["source"]
+    migrations = "packages/core/src/crawlutron/storage/migrations"
+    assert migrations in declared, f"pyproject coverage source lost migrations: {declared}"
+    action = read_file_text(REPO_ROOT / ".github/actions/run-tests/action.yml")
+    for path in ["crawlutron", *declared]:
+        assert f"--cov={path}" in action, f"coverage door drops declared source path {path}"
