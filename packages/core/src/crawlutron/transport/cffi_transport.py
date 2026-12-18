@@ -17,7 +17,7 @@ from curl_cffi.requests.exceptions import RequestException
 from curl_cffi.requests.models import STREAM_END
 
 from crawlutron.runtime import process_state
-from crawlutron.runtime.resource_lifecycle import record_declined_close
+from crawlutron.runtime.resource_lifecycle import DeferredClose, record_declined_close
 from crawlutron.safety.bounded_io import BodyTooLarge, read_capped_async
 from crawlutron.transport import http_client_pool, pinned_transport, pooled_clients
 from crawlutron.transport.timeouts import Timeouts, stream_read_wait_seconds
@@ -67,44 +67,56 @@ async def _cffi_chunks(
         yield cast(bytes, chunk)
 
 
-_PENDING_CLOSES: set[asyncio.Task[None]] = set()
+#: One abandoned stream close gets this long before it is cancelled and recorded.
+STREAM_CLOSE_TIMEOUT_SECONDS = 10.0
+
+
+def _record_stream_close(reason: str, response: Closeable) -> None:
+    record_declined_close(reason, type(response).__name__)
+
+
+async def _bounded_stream_close(response: Closeable) -> None:
+    """Close one abandoned stream under a hard budget, recording either failure."""
+    try:
+        async with asyncio.timeout(STREAM_CLOSE_TIMEOUT_SECONDS):
+            await response.aclose()
+    except TimeoutError:
+        _record_stream_close("stream_close_timeout", response)
+    except Exception:
+        _record_stream_close("stream_close_failed", response)
+
+
+def _record_evicted_close(response: Closeable) -> None:
+    _record_stream_close("stream_close_evicted", response)
+
+
+_STREAM_CLOSES: DeferredClose[Closeable] = DeferredClose(
+    aclose=_bounded_stream_close,
+    max_pending=pooled_clients.PENDING_CLIENT_CLOSE_MAX,
+    on_evict=_record_evicted_close,
+)
 
 
 def _reset() -> None:
-    """Drop the retained close tasks between process-state resets."""
-    _PENDING_CLOSES.clear()
+    """Cancel and settle retained stream closes between process-state resets."""
+    _STREAM_CLOSES.cancel_and_settle()
 
 
 def _has() -> bool:
     """Whether any released stream close task is still retained."""
-    return bool(_PENDING_CLOSES)
+    return _STREAM_CLOSES.pending_count > 0
 
 
 process_state.register(__name__, _reset, _has)
 
 
-def _stream_close_failure_recorder(response: Closeable) -> Callable[[asyncio.Task[None]], None]:
-    def record(task: asyncio.Task[None]) -> None:
-        _PENDING_CLOSES.discard(task)
-        if not task.cancelled() and task.exception() is not None:
-            record_declined_close("stream_close_failed", type(response).__name__)
-
-    return record
-
-
 def release_stream_noblock(response: Closeable) -> None:
     """Schedule a best-effort stream close without awaiting it -- the caller is
     abandoning a live or wedged producer, and awaiting ``aclose`` would join that
-    task and hang. The done callback swallows a failed close."""
-    try:
-        aclose = getattr(response, "aclose", None)
-        if aclose is None:  # queue-contract fakes carry no close handle
-            return
-        task = asyncio.ensure_future(aclose())
-    except RuntimeError:  # no running loop (tests driving the helper raw)
+    task and hang. The bounded owner cancels a wedged close and records why."""
+    if getattr(response, "aclose", None) is None:  # queue-contract fakes carry no close handle
         return
-    _PENDING_CLOSES.add(task)
-    task.add_done_callback(_stream_close_failure_recorder(response))
+    _STREAM_CLOSES.schedule(response, skip_if_closed=False)
 
 
 class CffiTransport:

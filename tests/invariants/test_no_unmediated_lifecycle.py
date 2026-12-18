@@ -23,10 +23,10 @@ from tests.invariants._lifecycle_census import (
 )
 from tests.invariants._lifecycle_door import DOOR_TEST_FILES
 
-# Wider detection (receivers, aliases, path doors) is the re-seed baseline; #2014 counts door
-# cancels, #1492 six consumers, #2258 delete/teardown retire, #2361 deferred drain cancel.
+# Wider detection (receivers, aliases, path doors) is the re-seed baseline; #2014 door cancels,
+# #1492 six consumers, #2258 delete/teardown retire, #2361 drain, #2404 cffi close owner.
 _RATCHET = {
-    "spawn.load_bearing": 10,
+    "spawn.load_bearing": 9,
     "spawn.removable": 67,
     "retire.load_bearing": 12,
     "retire.removable": 73,

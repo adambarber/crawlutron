@@ -467,6 +467,7 @@ graph LR
     orchestration_request_pipeline --> orchestration_crawl_robots
     orchestration_request_pipeline --> orchestration_recursive
     orchestration_request_pipeline --> orchestration_resource_governor
+    orchestration_request_pipeline --> orchestration_sitemap_seed_filter
     orchestration_request_pipeline --> orchestration_strategy_chain
     orchestration_request_pipeline --> runtime_pressure_sizing
     orchestration_request_pipeline --> runtime_resource_budget
@@ -489,6 +490,8 @@ graph LR
     orchestration_resource_governor --> vocabulary_limits
     orchestration_resource_governor --> sensing_pressure_gates
     orchestration_resource_governor --> sensing_pressure_memory
+    orchestration_sitemap_seed_filter --> normalized_url
+    orchestration_sitemap_seed_filter --> url_redaction
     orchestration_strategy_chain --> models_cooldown_diagnostics
     orchestration_strategy_chain --> models_crawl_strategy
     orchestration_strategy_chain --> models_taxonomy
@@ -1319,6 +1322,7 @@ graph LR
     transport_driver_pages --> transport_driver_config
     transport_driver_pages --> transport_render_page
     transport_driver_pages --> transport_timeouts
+    transport_egress_proxy --> safety_header_authority
     transport_egress_proxy --> transport_pinned_dns
     transport_egress_proxy --> process_state
     transport_egress_proxy_runtime --> config_settings_cache

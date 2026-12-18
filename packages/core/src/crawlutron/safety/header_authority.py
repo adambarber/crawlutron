@@ -7,6 +7,15 @@ from __future__ import annotations
 
 from crawlutron.vocabulary.identity import DEFAULT_USER_AGENT
 
+#: Proxy request headers the egress forwarder strips before the origin sees them;
+#: shared with the policy refusal table so the two lists cannot drift.
+_PROXY_AUTHORIZATION: frozenset[str] = frozenset({"proxy-authorization"})
+_PROXY_CONNECTION: frozenset[str] = frozenset({"proxy-connection"})
+PROXY_FORWARD_STRIP_HEADERS: frozenset[str] = _PROXY_AUTHORIZATION | _PROXY_CONNECTION
+PROXY_FORWARD_STRIP_PREFIXES: tuple[bytes, ...] = tuple(
+    f"{name}:".encode("ascii") for name in sorted(PROXY_FORWARD_STRIP_HEADERS)
+)
+
 #: Header classes a caller may not nominate in ``policy.headers``; each class
 #: carries the refusal reason its members share.
 _HEADER_CLASSES: tuple[tuple[frozenset[str], str], ...] = (
@@ -24,7 +33,7 @@ _HEADER_CLASSES: tuple[tuple[frozenset[str], str], ...] = (
         "Host is owned by the pinned-request chokepoint and is never forwarded verbatim",
     ),
     (
-        frozenset({"proxy-authorization"}),
+        _PROXY_AUTHORIZATION,
         "proxy credentials are not a crawl input",
     ),
     (
@@ -61,7 +70,7 @@ _HEADER_CLASSES: tuple[tuple[frozenset[str], str], ...] = (
         "hop-by-hop header; protocol upgrade is not a crawl input",
     ),
     (
-        frozenset({"proxy-connection", "expect", "proxy-authenticate"}),
+        _PROXY_CONNECTION | frozenset({"expect", "proxy-authenticate"}),
         "hop-by-hop header; the connection is not the caller's to describe",
     ),
     (

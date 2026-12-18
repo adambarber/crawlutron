@@ -25,6 +25,7 @@ from crawlutron.orchestration.admission_stall import spill_result, undispatched_
 from crawlutron.orchestration.crawl_robots import load_crawl_robots, robots_disallowed_result
 from crawlutron.orchestration.recursive import run_recursive_crawl
 from crawlutron.orchestration.resource_governor import ResourceGovernor
+from crawlutron.orchestration.sitemap_seed_filter import fresh_sitemap_seeds
 from crawlutron.orchestration.strategy_chain import execute_crawl_chain
 from crawlutron.runtime.pressure_sizing import (
     derive_browser_pool_size,
@@ -230,19 +231,12 @@ async def _seeds_for_job(state: PipelineState, job: CrawlTask) -> list[Normalize
             scope=state.scope,
             decisions=state.decisions,
         )
-        if candidates:
-            fresh = await asyncio.to_thread(
-                state.dependencies.fresh_seeds,
-                candidates,
-                _resolved_content_cache(state),
-                state.policy,
-                settings=state.settings,
-            )
-        else:
-            fresh = set()
     except Exception:
         _logger.warning("sitemap_seed_fetch_failed", extra={"job": job.index})
         return []
+    if not candidates:
+        return []
+    fresh = await fresh_sitemap_seeds(candidates, _resolved_content_cache(state), state, job.index)
     return [url for url, _lastmod in candidates if url not in fresh]
 
 

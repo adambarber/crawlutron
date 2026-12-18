@@ -1,4 +1,4 @@
-"""The unreferenced cffi close task stays retained until it completes (#2404)."""
+"""The unreferenced cffi close task is retained, bounded and reset truthfully (#2404)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,11 @@ import weakref
 
 import crawlutron.transport.cffi_transport as cffi_module
 from crawlutron.runtime import process_state
+from crawlutron.runtime.resource_lifecycle import clear_declined_closes, declined_closes
+from crawlutron.transport import pooled_clients
 from crawlutron.transport.cffi_transport import release_stream_noblock
 from tests._async_harnesses import collected_loop_failures
+from tests._timing_harnesses import await_until
 
 
 class _PendingCloseStream:
@@ -61,3 +64,87 @@ async def test_two_released_close_tasks_both_survive_gc_and_complete() -> None:
     second = _PendingCloseStream()
     await _survive_gc_and_settle([first, second])
     assert (first.closed, second.closed) == (True, True)
+
+
+class _WedgedCloseStream:
+    """A stream whose aclose waits forever unless cancellation releases it."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.cancelled = False
+
+    async def aclose(self) -> None:
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+
+async def test_a_wedged_close_is_cancelled_by_its_budget_and_recorded(monkeypatch) -> None:
+    """Mutant: removing the close timeout retains a wedged aclose forever."""
+    monkeypatch.setattr(cffi_module, "STREAM_CLOSE_TIMEOUT_SECONDS", 0.0)
+    clear_declined_closes()
+    stream = _WedgedCloseStream()
+    release_stream_noblock(stream)
+    await await_until(
+        lambda: not process_state.owner_has_state(cffi_module.__name__),
+        "the wedged close to time out and settle",
+    )
+    assert stream.started.is_set(), "the close never started"
+    assert stream.cancelled is True, "the wedged close was not cancelled"
+    assert declined_closes().get(("stream_close_timeout", "_WedgedCloseStream")) == 1
+
+
+async def test_pending_closes_are_capped_and_evictions_are_recorded() -> None:
+    """Mutant: removing the pending cap retains every wedged close until timeout."""
+    clear_declined_closes()
+    cap = pooled_clients.PENDING_CLIENT_CLOSE_MAX
+    streams = [_WedgedCloseStream() for _ in range(cap + 2)]
+    for stream in streams:
+        release_stream_noblock(stream)
+    await await_until(
+        lambda: sum(stream.started.is_set() for stream in streams) == cap,
+        "only the capped number of closes to start",
+    )
+    assert declined_closes().get(("stream_close_evicted", "_WedgedCloseStream")) == 2
+    assert process_state.owner_has_state(cffi_module.__name__) is True
+    process_state.reset_all_process_state()
+    await await_until(
+        lambda: not process_state.owner_has_state(cffi_module.__name__),
+        "the capped closes to be cancelled by reset",
+    )
+    assert sum(stream.cancelled for stream in streams) == cap
+
+
+async def test_reset_cancels_live_pending_closes_without_destroy_warning() -> None:
+    """Mutant: clearing refs without cancelling lets gc destroy a pending close task."""
+    stream = _WedgedCloseStream()
+    release_stream_noblock(stream)
+    await await_until(lambda: stream.started.is_set(), "the wedged close to start")
+    with collected_loop_failures() as captured:
+        process_state.reset_all_process_state()
+        await await_until(
+            lambda: not process_state.owner_has_state(cffi_module.__name__),
+            "the cancelled close to settle",
+        )
+        gc.collect()
+        assert [entry for entry in captured if "destroyed" in repr(entry)] == []
+    assert stream.cancelled is True, "reset dropped the close without cancelling it"
+
+
+async def test_reset_probe_stays_true_until_the_cancelled_close_settles() -> None:
+    """Mutant: clearing the pending map makes the probe claim clean over live tasks."""
+    stream = _WedgedCloseStream()
+    release_stream_noblock(stream)
+    await await_until(lambda: stream.started.is_set(), "the wedged close to start")
+    process_state.reset_all_process_state()
+    assert process_state.owner_has_state(cffi_module.__name__) is True, (
+        "the reset reported clean before the cancelled task settled"
+    )
+    await await_until(
+        lambda: not process_state.owner_has_state(cffi_module.__name__),
+        "the cancelled close to settle",
+    )
+    assert stream.cancelled is True

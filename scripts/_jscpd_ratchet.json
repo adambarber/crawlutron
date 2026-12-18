@@ -228,7 +228,6 @@
     "tests/release_bites/test_install_graph_retry_probe.py | tests/release_bites/test_required_aggregate_middle_failure.py | 2d3d5e5b6b0c58b4": 1,
     "tests/release_bites/test_multi_tag_election.py | tests/release_bites/test_tag_tree_parity.py | 02fd0b52eb2cba12": 1,
     "tests/release_bites/test_workflow_input_gate.py | tests/release_bites/test_workflow_input_gate.py | 93e722cce1d818dc": 1,
-    "tests/sdk/deadline_harness.py | tests/sdk/deadline_harness.py | 5ba6ce9b5fea969a": 1,
     "tests/sdk/test_deadline_budget.py | tests/sdk/test_deadline_budget.py | 3f5b05f1b653750b": 1,
     "tests/sdk/test_deadline_budget.py | tests/sdk/test_deadline_budget.py | 4a628ad1eaf04534": 1,
     "tests/sdk/test_deadline_budget.py | tests/sdk/test_deadline_budget.py | 7d1f4be8f6b9edca": 1,
@@ -343,5 +342,5 @@
     "tests/workflows/test_battery_shards.py | tests/workflows/test_battery_shards.py | 398deef2edda5809": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1
   },
-  "count": 344
+  "count": 343
 }

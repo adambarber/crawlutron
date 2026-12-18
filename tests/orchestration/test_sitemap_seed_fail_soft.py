@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
@@ -110,6 +111,27 @@ async def test_successful_sitemap_seed_is_returned_unchanged(tmp_path, monkeypat
     monkeypatch.setattr(rp, "fetch_sitemap_urls", fake_fetch)
     envelope = await rp.run_crawl_request(state)
     assert seed.raw in _crawled_urls(envelope)
+
+
+async def test_seed_filter_failure_logs_its_own_event_and_keeps_candidates(tmp_path, monkeypatch, caplog):
+    """Mutant: borrowing the fetch event hides a freshness failure and drops its seeds."""
+    state = _state(tmp_path, ["site.example"])
+    seed = canonical("http://site.example/filter-failed")
+
+    async def fake_fetch(fetcher, sitemap_url, timeout_seconds, *, host_policy, **_kwargs):
+        return {(seed, "2024-01-01T00:00:00Z")}
+
+    def raising_filter(*_args, **_kwargs):
+        raise RuntimeError("freshness cache read exploded")
+
+    state.dependencies = replace(state.dependencies, fresh_seeds=raising_filter)
+    monkeypatch.setattr(rp, "fetch_sitemap_urls", fake_fetch)
+    with caplog.at_level("WARNING"):
+        envelope = await rp.run_crawl_request(state)
+    assert seed.raw in _crawled_urls(envelope), "filter failure dropped every candidate seed"
+    messages = [record.getMessage() for record in caplog.records]
+    assert "sitemap_seed_filter_failed" in messages
+    assert "sitemap_seed_fetch_failed" not in messages
 
 
 async def test_empty_sitemap_result_still_crawls_the_root_without_seeds(tmp_path, monkeypatch):

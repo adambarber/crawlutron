@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import cast
 from urllib.parse import urlsplit
 
+from crawlutron.safety.header_authority import PROXY_FORWARD_STRIP_PREFIXES
 from crawlutron.transport.pinned_dns import bounded_thread_resolve, resolve_and_pin_host
 from safe_url import HostPolicy, NormalizedUrl, is_loopback_bind, process_state
 
@@ -214,7 +215,7 @@ def _with_logical_host(raw: bytes, host: str, port: int, scheme: str) -> bytes:
     kept = [
         f"Host: {value}\r\n".encode("ascii") if line.lower().startswith(b"host:") else line + b"\r\n"
         for line in lines
-        if not line.lower().startswith((b"proxy-authorization:", b"proxy-connection:"))
+        if not line.lower().startswith(PROXY_FORWARD_STRIP_PREFIXES)
     ]
     if not any(line.lower().startswith(b"host:") for line in lines):
         kept.insert(0, f"Host: {value}\r\n".encode("ascii"))

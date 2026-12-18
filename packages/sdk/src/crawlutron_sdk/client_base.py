@@ -67,6 +67,23 @@ class _ClientBase:
         """Raise typed errors for a response with no body to return."""
         self._raise_for_status(response.status_code, json_body(response))
 
+    def _invalid_response(self, response: httpx.Response, model_name: str) -> CrawlutronError:
+        return CrawlutronError(
+            f"invalid {model_name} response with status {response.status_code}",
+            code="invalid_response",
+            status_code=response.status_code,
+        )
+
+    def _success_body(self, response: httpx.Response, model_name: str) -> dict[str, object]:
+        """Decode a 2xx body strictly: non-JSON or a non-object body is invalid."""
+        try:
+            payload = response.json()
+        except ValueError:
+            raise self._invalid_response(response, model_name) from None
+        if not isinstance(payload, dict):
+            raise self._invalid_response(response, model_name)
+        return {str(key): value for key, value in payload.items()}
+
     def _finish(
         self,
         response: httpx.Response,
@@ -75,16 +92,15 @@ class _ClientBase:
         accepted_if_pending: bool = False,
     ) -> _ModelT:
         """Validate one response body against ``model`` after status checking."""
-        body = json_body(response)
-        self._raise_for_status(response.status_code, body, accepted_if_pending=accepted_if_pending)
+        if response.status_code >= 400 or (accepted_if_pending and response.status_code == 202):
+            self._raise_for_status(
+                response.status_code, json_body(response), accepted_if_pending=accepted_if_pending
+            )
+        body = self._success_body(response, model.__name__)
         try:
             return model.model_validate(body)
         except ValidationError:
-            raise CrawlutronError(
-                f"invalid {model.__name__} response with status {response.status_code}",
-                code="invalid_response",
-                status_code=response.status_code,
-            ) from None
+            raise self._invalid_response(response, model.__name__) from None
 
     def _transport_error(self, error: httpx.HTTPError) -> CrawlutronTransportError:
         return CrawlutronTransportError(str(error), status_code=None)

@@ -6,7 +6,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from crawlutron_sdk import CrawlutronClient, CrawlutronClientSync
+from crawlutron_sdk import CrawlutronClient, CrawlutronClientSync, MapRequest
 from crawlutron_sdk.errors import (
     CrawlutronAcceptedError,
     CrawlutronError,
@@ -120,3 +120,44 @@ async def test_valid_200_still_validates_normally():
     async with _async_client(handler) as client:
         response = await client.get_crawl_result("abc")
     assert response.request_id == "abc"
+
+
+_DEFAULTABLE_ENDPOINTS = (
+    (
+        "map_snapshot",
+        "SiteMapResponse",
+        lambda client: client.map_snapshot(MapRequest(url="https://example.test/")),
+    ),
+    ("list_jobs", "JobListResponse", lambda client: client.list_jobs()),
+    ("list_watches", "WatchListResponse", lambda client: client.list_watches()),
+    ("health", "HealthResponse", lambda client: client.health()),
+)
+
+_MALFORMED_SUCCESS_BODIES = (
+    pytest.param({"content": b"<html>secret-body</html>"}, id="non-json"),
+    pytest.param({"json": ["not", "an", "object"]}, id="non-object-json"),
+    pytest.param({"json": "text-body"}, id="json-string"),
+)
+
+
+def _malformed_handler(response_kwargs):
+    return lambda _request: httpx.Response(200, **response_kwargs)
+
+
+@pytest.mark.parametrize("door", ["sync", "async"])
+@pytest.mark.parametrize("response_kwargs", _MALFORMED_SUCCESS_BODIES)
+@pytest.mark.parametrize(("endpoint", "model_name", "call"), _DEFAULTABLE_ENDPOINTS)
+async def test_defaultable_endpoint_malformed_200_raises_typed(
+    door, response_kwargs, endpoint, model_name, call
+):
+    """Mutant: empty-object fallback or skipped strict decode succeeds for defaultable models."""
+    del endpoint
+    handler = _malformed_handler(response_kwargs)
+    if door == "sync":
+        with _sync_client(handler) as client, pytest.raises(CrawlutronError) as caught:
+            call(client)
+    else:
+        async with _async_client(handler) as client:
+            with pytest.raises(CrawlutronError) as caught:
+                await call(client)
+    _assert_invalid_response(caught.value, model_name)

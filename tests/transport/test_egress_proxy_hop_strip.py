@@ -51,3 +51,19 @@ def test_header_authority_refuses_both_proxy_hop_names() -> None:
     """Mutant: removing a proxy hop header from the refusal table admits it as policy input."""
     assert refusal_reason("proxy-authorization") is not None
     assert refusal_reason("proxy-connection") is not None
+
+
+def test_authority_proxy_strip_list_names_both_headers() -> None:
+    """Mutant: weakening the shared strip source lets one proxy header drift back in."""
+    from crawlutron.safety.header_authority import PROXY_FORWARD_STRIP_HEADERS
+
+    assert PROXY_FORWARD_STRIP_HEADERS == frozenset({"proxy-authorization", "proxy-connection"})
+
+
+def test_egress_strip_prefixes_are_derived_from_header_authority() -> None:
+    """Mutant: hardcoding the strip list in egress_proxy lets the two sources disagree."""
+    from crawlutron.safety.header_authority import PROXY_FORWARD_STRIP_HEADERS
+    from crawlutron.transport import egress_proxy
+
+    expected = tuple(f"{name}:".encode("ascii") for name in sorted(PROXY_FORWARD_STRIP_HEADERS))
+    assert egress_proxy.PROXY_FORWARD_STRIP_PREFIXES == expected
