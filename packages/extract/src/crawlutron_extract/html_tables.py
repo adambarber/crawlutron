@@ -9,11 +9,13 @@ from crawlutron_extract.limits import CappedText, ExtractLimits
 
 
 class TableBudget:
-    """One expanded table-grid character budget shared across nested srcdoc frames."""
+    """One expanded table-grid and table-count budget shared across srcdoc frames."""
 
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, tables_limit: int) -> None:
         self.limit = limit
+        self.tables_limit = tables_limit
         self.used = 0
+        self.tables_used = 0
         self.exhausted = False
         self.capped = False
 
@@ -21,6 +23,18 @@ class TableBudget:
     def remaining(self) -> int:
         """Characters still available in the shared table grid budget."""
         return max(0, self.limit - self.used)
+
+    def admit_table(self) -> bool:
+        """Reserve one slot under the shared ``max_tables`` ceiling."""
+        if self.tables_used >= self.tables_limit:
+            self.capped = True
+            return False
+        self.tables_used += 1
+        return True
+
+    def release_table(self) -> None:
+        """Return a reserved slot whose table was never stored."""
+        self.tables_used = max(0, self.tables_used - 1)
 
 
 def _push_table_markdown(parts: list[str], piece: str, state: list[int], capped: list[bool]) -> None:
@@ -78,7 +92,8 @@ class TableCollector:
 
     def __init__(self, limits: ExtractLimits, budget: TableBudget | None = None) -> None:
         self._limits = limits
-        self._grid = TableBudget(limits.max_table_chars) if budget is None else budget
+        self._grid = TableBudget(limits.max_table_chars, limits.max_tables) if budget is None else budget
+        self._reserved_table = False
         self._tables: list[list[list[str]]] = []
         self._table_headers: list[bool] = []
         self._current_table: list[list[str]] | None = None
@@ -161,9 +176,10 @@ class TableCollector:
             self._nested_table_flattened = True
             self._in_table += 1
             return
-        if len(self._tables) >= self._limits.max_tables:
+        if not self._grid.admit_table():
             self._truncated = True
             return
+        self._reserved_table = True
         self._in_table = 1
         self._current_table = []
         self._table_first_row_header = False
@@ -180,9 +196,15 @@ class TableCollector:
             self._pad_and_store_table()
             self._current_table = None
 
+    def _release_reserved(self) -> None:
+        if self._reserved_table:
+            self._grid.release_table()
+            self._reserved_table = False
+
     def _pad_and_store_table(self) -> None:
         """Pad ragged rows to the table width, charging every added slot."""
         if not self._current_table:
+            self._release_reserved()
             return
         width = max(len(row) for row in self._current_table)
         missing = sum(width - len(row) for row in self._current_table)
@@ -191,6 +213,7 @@ class TableCollector:
                 self._truncated = True
                 self._grid.capped = True
                 self._grid.exhausted = True
+                self._release_reserved()
                 return
             self._grid.used += missing
             for row in self._current_table:
@@ -198,6 +221,7 @@ class TableCollector:
                     row.extend([""] * (width - len(row)))
         self._tables.append(self._current_table)
         self._table_headers.append(self._table_first_row_header)
+        self._reserved_table = False
 
     def _prune_stale(self) -> None:
         """Drop bookings and rowspan carries whose rows are already settled."""
@@ -217,7 +241,7 @@ class TableCollector:
             self._current_row = None
             self._current_row_header = False
             return
-        self._apply_rowspan_spans()
+        self._apply_rowspan_spans(self._current_row)
         if self._current_row:
             self._current_table.append(self._current_row)
             if self._current_row_header and len(self._current_table) == 1:
@@ -321,14 +345,12 @@ class TableCollector:
             return
         self._write_cell(row, capped_text, kind, col, colspan, rowspan)
 
-    def _apply_rowspan_spans(self) -> None:
+    def _apply_rowspan_spans(self, row: list[str]) -> None:
         """Fill pending rowspan cells into the row about to be closed.
 
         Carries text across the full spanned width, charging every carried slot.
         """
         if self._grid.exhausted:
-            return
-        if self._current_row is None or self._current_table is None:
             return
         row_idx = self._current_row_idx
         pending: dict[tuple[int, int], tuple[int, str, int, int]] = {}
@@ -343,10 +365,10 @@ class TableCollector:
                     self._rowspan_pending = {}
                     return
                 self._grid.used += cost
-                while len(self._current_row) < c + width:
-                    self._current_row.append("")
+                while len(row) < c + width:
+                    row.append("")
                 for col_offset in range(width):
-                    self._current_row[c + col_offset] = text
+                    row[c + col_offset] = text
                 if remaining - 1 > 0:
                     pending[(r, c)] = (remaining - 1, text, span_cols, end_row)
             elif remaining > 0:

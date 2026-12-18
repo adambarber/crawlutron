@@ -97,6 +97,9 @@ def cap_attr(value: str, limits: ExtractLimits) -> str:
     return value[: limits.max_attr_chars] if len(value) > limits.max_attr_chars else value
 
 
+_SCAN_WINDOW = 4096
+
+
 class CappedText:
     """Streams collapsed text into a capped buffer with exact split-join semantics."""
 
@@ -109,27 +112,57 @@ class CappedText:
         self.capped = False
 
     def append(self, text: str) -> None:
+        """Consume one chunk lazily in bounded windows, stopping at the cap."""
         if self.capped or not text:
             return
-        tokens = text.split()
-        if not tokens:
+        n = len(text)
+        remaining = self._cap - self._length
+        first_sep = self._has_token and (self._last_ws or text[0].isspace())
+        pieces: list[str] = []
+        overflow = False
+        saw_token = False
+        pos = 0
+        while pos < n:
+            window = text[pos : pos + _SCAN_WINDOW]
+            tokens = window.split()
+            if tokens:
+                piece = " ".join(tokens)
+                if not saw_token:
+                    prefix = " " if first_sep else ""
+                elif pos > 0 and not text[pos - 1].isspace() and not window[0].isspace():
+                    prefix = ""
+                else:
+                    prefix = " "
+                total = len(prefix) + len(piece)
+                if total > remaining:
+                    if remaining > 0:
+                        if prefix:
+                            pieces.append(" ")
+                            remaining -= 1
+                        if remaining > 0:
+                            pieces.append(piece[:remaining])
+                    overflow = True
+                    saw_token = True
+                    break
+                if prefix:
+                    pieces.append(prefix)
+                pieces.append(piece)
+                remaining -= total
+                saw_token = True
+            pos += _SCAN_WINDOW
+        if not saw_token:
             self._last_ws = True
             return
-        piece = " ".join(tokens)
-        if self._has_token and (self._last_ws or text[0].isspace()):
-            piece = " " + piece
-        remaining = self._cap - self._length
-        if len(piece) > remaining:
-            if remaining > 0:
-                self._parts.append(piece[:remaining])
-                self._length += remaining
-            self.capped = True
-            self._has_token = True
-            return
-        self._parts.append(piece)
-        self._length += len(piece)
+        if pieces:
+            joined = "".join(pieces)
+            if joined:
+                self._parts.append(joined)
+                self._length += len(joined)
         self._has_token = True
-        self._last_ws = text[-1].isspace()
+        if overflow:
+            self.capped = True
+        else:
+            self._last_ws = text[-1].isspace()
 
     def result(self) -> str:
         return "".join(self._parts)

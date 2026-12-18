@@ -326,7 +326,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `selector_invalid` | a selector was outside the supported CSS/XPath subset |
 | `selector_no_match` | a valid selector resolved against the DOM and matched nothing |
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
-| `table_capped` | expanded table grid characters/slots hit `max_table_chars` (including ragged-row padding and shared nested srcdoc budgets) |
+| `table_capped` | expanded table grid characters/slots hit `max_table_chars` (including ragged-row padding and shared nested srcdoc budgets), or tables past `max_tables` were dropped |
 | `table_cell_capped` | a table cell hit `max_table_cell_chars` |
 | `table_cols_capped` | columns past `max_table_cols` were dropped |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |

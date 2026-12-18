@@ -50,6 +50,11 @@ class FormFrameCollector:
         return self._frames_capped
 
     @property
+    def frames_full(self) -> bool:
+        """True when the frame list already holds ``max_frames`` entries."""
+        return len(self._frames) >= self._limits.max_frames
+
+    @property
     def value_withheld(self) -> bool:
         """True when a value was withheld, by the control's name or by its declared type."""
         return self._value_withheld

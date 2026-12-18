@@ -106,7 +106,8 @@ class TextSink:
             self._list_stack.pop()
 
     def handle_data(self, data: str) -> None:
-        data = data.replace("\x00", "")
+        if "\x00" in data:
+            data = data.replace("\x00", "")
         if self._link_collector is not None and self._in_link:
             self._link_text.append(data)
             return
