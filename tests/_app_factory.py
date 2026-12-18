@@ -3,11 +3,17 @@ global as ``FastAPI | None`` (right for a module that may lack FastAPI), but a
 caller needs a real app, so the narrowing lives here once instead of per site.
 """
 
+from __future__ import annotations
+
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 from httpx import AsyncClient
+
+if TYPE_CHECKING:
+    from crawlutron.config.settings import CrawlerSettings
 
 
 def service_app() -> FastAPI:
@@ -43,16 +49,19 @@ def close_fresh_app(app: FastAPI) -> None:
 
 
 @asynccontextmanager
-async def serve_fresh_app() -> AsyncGenerator[tuple[FastAPI, AsyncClient], None]:
+async def serve_fresh_app(
+    settings: CrawlerSettings | None = None,
+) -> AsyncGenerator[tuple[FastAPI, AsyncClient], None]:
     """Serve a fresh app over ASGI, then close the stores create_app opened.
 
     ASGITransport never runs lifespan, so without this door a fresh app's
     sqlite handles survive until GC and can trip the session leak ledger.
     """
     from crawlutron.service.store_shutdown import close_app_stores
+    from crawlutron_rest.main import create_app
     from tests._async_harnesses import serve
 
-    app = fresh_app()
+    app = create_app(settings)
     try:
         async with serve(app) as client:
             yield app, client
