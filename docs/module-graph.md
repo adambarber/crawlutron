@@ -1691,6 +1691,7 @@ graph LR
     links --> limits
     office --> limits
     office --> office_notes
+    office --> office_zip
     office --> pdf_inflate
     office --> safe_regex
     office_notes --> safe_regex

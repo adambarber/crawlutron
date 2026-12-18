@@ -5,12 +5,12 @@ Regex-based XML parsing; DTD/DOCTYPE refused; outputs bounded by limits.
 
 from __future__ import annotations
 
-import io
 import zipfile
 from collections.abc import Callable, Iterator
 
 from crawlutron_extract.limits import ExtractLimits, apply_caps, empty_result
 from crawlutron_extract.office_notes import notes_member_name
+from crawlutron_extract.office_zip import open_zip
 from crawlutron_extract.pdf_inflate import ZLIB_DAMAGE_ERRORS
 from safe_url.safe_regex import (
     DEFAULT_MATCH_TIMEOUT_SECONDS,
@@ -61,14 +61,6 @@ _XML_DECL_RE = compile_bounded(r"<\?xml[^<>]*\?>")
 _PI_RE = compile_bounded(r"<\?(?:[^<>]|<(?![?]))*\?>")
 _COMMENT_RE = compile_bounded(r"<!--(?:[^<>]|<(?!!))*-->")
 _TAG_RE = compile_bounded(r"<[^<>]*>")
-
-
-def _open_zip(content: bytes) -> zipfile.ZipFile | None:
-    """Open a zip file from bytes, returning None if corrupt."""
-    try:
-        return zipfile.ZipFile(io.BytesIO(content))
-    except (zipfile.BadZipFile, OSError):
-        return None
 
 
 #: Raised internally when a zip member is refused: over a cap, or undecodable
@@ -202,12 +194,12 @@ def _zip_frame(
     Security: entry-count cap, no ``../`` traversal, duplicate-entry last-wins,
     ratio-bomb refusal, per-member cap, cumulative budget, undecodable member.
     """
-    zf = _open_zip(content)
+    zf, refusal = open_zip(content, limits.max_zip_entries)
     if zf is None:
-        return empty_result("corrupt_container", ["corrupt_container"])
+        return empty_result("corrupt_container", [refusal or "corrupt_container"])
 
     names = zf.namelist()
-    # Entry-count cap
+    # Entry-count cap: retained for a lying EOCD that declared a smaller count.
     if len(names) > limits.max_zip_entries:
         return empty_result("corrupt_container", ["zip_bomb_refused"])
     # Duplicate-entry detection: last entry wins (zipfile default behavior)

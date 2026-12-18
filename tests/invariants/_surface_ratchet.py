@@ -152,6 +152,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/limits.py": (8, 6),
     "packages/extract/src/crawlutron_extract/models.py": (2, 0),
     "packages/extract/src/crawlutron_extract/office.py": (1, 1),
+    # #2385: bounded EOCD/Zip64 entry-count preflight before ZipFile parses.
+    "packages/extract/src/crawlutron_extract/office_zip.py": (1, 1),
     # #2093: notes_member_name resolves a slide's notes part through its OPC relationship.
     "packages/extract/src/crawlutron_extract/office_notes.py": (1, 1),
     # #2419: is_html_content_type is the one HTML content-type predicate shared by
