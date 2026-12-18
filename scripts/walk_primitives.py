@@ -10,8 +10,9 @@ import fnmatch
 import hashlib
 import os
 import pathlib
+import threading
 from collections import OrderedDict
-from functools import cache, lru_cache
+from functools import lru_cache
 from typing import Literal, overload
 
 from scripts.git_files import run_git
@@ -46,8 +47,11 @@ def discovered_files(
 
 
 def clear_discovery_cache() -> None:
-    """Drop every memoized entry, so a row can poison ambient git state safely."""
-    _discovered_files.cache_clear()
+    """Drop every discovery memo entry and its byte accounting."""
+    global _DISCOVERY_CACHE_BYTES
+    with _DISCOVERY_CACHE_LOCK:
+        _DISCOVERY_CACHE.clear()
+        _DISCOVERY_CACHE_BYTES = 0
 
 
 def files_on_disk(root: pathlib.Path, pattern: str) -> tuple[pathlib.Path, ...]:
@@ -100,11 +104,28 @@ def _index_is_empty(root: pathlib.Path) -> bool:
     return listed is not None and not [name for name in listed.split(b"\0") if name]
 
 
-@cache
+# Discovery memo bounds: entries LRU-evict oldest first; content sweeps are byte-capped.
+DISCOVERY_CACHE_MAX_ENTRIES = 256
+DISCOVERY_CACHE_MAX_CONTENT_BYTES = 16_777_216
+_DISCOVERY_CACHE: OrderedDict[
+    tuple[pathlib.Path, str, bool],
+    tuple[tuple[pathlib.Path, ...] | dict[pathlib.Path, str], int],
+] = OrderedDict()
+_DISCOVERY_CACHE_BYTES = 0
+_DISCOVERY_CACHE_LOCK = threading.Lock()
+
+
 def _discovered_files(
     root: pathlib.Path, pattern: str, *, content: bool
 ) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
-    """Cached body behind the overloads; only ``clear_discovery_cache`` reaches it."""
+    """Bounded memo body behind the overloads; only ``clear_discovery_cache`` empties it."""
+    global _DISCOVERY_CACHE_BYTES
+    key = (root, pattern, content)
+    with _DISCOVERY_CACHE_LOCK:
+        cached = _DISCOVERY_CACHE.get(key)
+        if cached is not None:
+            _DISCOVERY_CACHE.move_to_end(key)
+            return cached[0]
     keep = _matching_files_on_disk(root, pattern)
     if not (root / ".git").exists():
         selected = tuple(sorted(keep))
@@ -123,8 +144,28 @@ def _discovered_files(
             selected = tuple(sorted(p for p in keep if p.relative_to(root).as_posix() in tracked))
     if content:
         # Content sweeps survive undecodable bytes: the read door replaces them.
-        return {path: read_file_text(path, errors="replace") for path in selected}
-    return selected
+        content_result = {path: read_file_text(path, errors="replace") for path in selected}
+        result: tuple[pathlib.Path, ...] | dict[pathlib.Path, str] = content_result
+        cost = sum(len(text.encode("utf-8")) for text in content_result.values())
+    else:
+        result = selected
+        cost = 0
+    if cost > DISCOVERY_CACHE_MAX_CONTENT_BYTES:
+        return result
+    with _DISCOVERY_CACHE_LOCK:
+        existing = _DISCOVERY_CACHE.get(key)
+        if existing is not None:
+            _DISCOVERY_CACHE.move_to_end(key)
+            return existing[0]
+        _DISCOVERY_CACHE[key] = (result, cost)
+        _DISCOVERY_CACHE_BYTES += cost
+        while (
+            len(_DISCOVERY_CACHE) > DISCOVERY_CACHE_MAX_ENTRIES
+            or _DISCOVERY_CACHE_BYTES > DISCOVERY_CACHE_MAX_CONTENT_BYTES
+        ):
+            _, (_, evicted_cost) = _DISCOVERY_CACHE.popitem(last=False)
+            _DISCOVERY_CACHE_BYTES -= evicted_cost
+    return result
 
 
 def read_file_text(path: pathlib.Path, *, errors: str = "strict") -> str:
@@ -148,7 +189,7 @@ def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -
 
 # One canonical AST per (path, source digest); keyed on content, never (mtime, size).
 # Rewrite preserving size/mtime re-parses from fresh bytes. Bounded LRU: oldest out.
-PARSE_CACHE_MAX_ENTRIES = 2048
+PARSE_CACHE_MAX_ENTRIES = 1536
 _PARSE_CACHE: OrderedDict[tuple[str, str], tuple[ast.Module, dict[str, str]]] = OrderedDict()
 
 # AST schema version - increment when AST structure expectations change
