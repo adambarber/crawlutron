@@ -70,8 +70,70 @@ def _full_cap_allow_rules() -> tuple[NormalizedUrl, list[tuple[bool, str]]]:
     return target, rules
 
 
+def _rules_with_last(first: tuple[bool, str], last: tuple[bool, str]) -> list[tuple[bool, str]]:
+    """``first`` at index 0, filler Allows, and ``last`` at the final retained index."""
+    filler = [(True, f"/public-{index}") for index in range(ROBOTS_MAX_RULES - 2)]
+    return [first, *filler, last]
+
+
+def _full_cap_deny_rules() -> tuple[NormalizedUrl, list[tuple[bool, str]]]:
+    """A denied target plus exactly the Allow rules the cap retains."""
+    target = canonical("http://cap-match.test/blocked")
+    return target, _rules_with_last((False, "/blocked"), (True, f"/public-{ROBOTS_MAX_RULES - 2}"))
+
+
 class TestTheMatcherFailsClosedAtAndPastTheCap:
     """The matcher bounds retained rules and fails closed for dropped Disallows."""
+
+    def test_a_short_allow_at_the_last_retained_index_honors_its_target(self) -> None:
+        """Kills retained_cap_minus_one: index 999's Allow still overrides a denial."""
+        target = canonical("http://cap-match.test/blocked")
+        rules = _rules_with_last((False, "/blocked"), (True, "/blocked"))
+        assert len(rules) == ROBOTS_MAX_RULES
+        assert rules[ROBOTS_MAX_RULES - 1] == (True, "/blocked")
+        assert robots_allows(target, rules) is True
+
+    def test_an_exact_length_allow_at_the_last_retained_index_honors_its_target(self) -> None:
+        """Kills retained_cap_minus_one: index 999's exact-length Allow overrides a denial."""
+        exact = "/" + "a" * (ROBOTS_MAX_PATTERN_CHARS - 1)
+        target = canonical(f"http://cap-match.test{exact}")
+        rules = _rules_with_last((False, "/"), (True, exact))
+        assert rules[ROBOTS_MAX_RULES - 1] == (True, exact)
+        assert robots_allows(target, rules) is True
+
+    def test_an_overlong_allow_at_the_last_retained_index_is_ignored(self) -> None:
+        """Quiet row: index 999's over-long Allow stays ignored and the short denial holds."""
+        target = canonical("http://cap-match.test/blocked")
+        huge_allow = "/" + "a" * 2500
+        rules = _rules_with_last((False, "/"), (True, huge_allow))
+        assert len(rules) == ROBOTS_MAX_RULES
+        assert rules[ROBOTS_MAX_RULES - 1] == (True, huge_allow)
+        assert robots_allows(target, rules) is False
+
+    def test_a_short_disallow_at_the_last_retained_index_denies_its_target(self) -> None:
+        """Kills retained_cap_minus_one: the Disallow at index 999 still matches its path."""
+        target = canonical("http://cap-match.test/blocked")
+        rules = _rules_with_last((True, "/"), (False, "/blocked"))
+        assert rules[ROBOTS_MAX_RULES - 1] == (False, "/blocked")
+        assert robots_allows(target, rules) is False
+        assert robots_allows(canonical("http://cap-match.test/other"), rules) is True
+
+    def test_an_exact_length_disallow_at_the_last_retained_index_denies_its_target(self) -> None:
+        """Kills retained_cap_minus_one: index 999's exact-length Disallow still matches."""
+        exact = "/" + "a" * (ROBOTS_MAX_PATTERN_CHARS - 1)
+        target = canonical(f"http://cap-match.test{exact}")
+        rules = _rules_with_last((True, "/"), (False, exact))
+        assert rules[ROBOTS_MAX_RULES - 1] == (False, exact)
+        assert robots_allows(target, rules) is False
+        assert robots_allows(canonical("http://cap-match.test/other"), rules) is True
+
+    def test_an_overlong_disallow_at_the_last_retained_index_denies_every_path(self) -> None:
+        """Kills retained_cap_minus_one: index 999's over-long Disallow fails closed everywhere."""
+        huge = "/" + "a" * 2500
+        rules = _rules_with_last((True, "/"), (False, huge))
+        assert rules[ROBOTS_MAX_RULES - 1] == (False, huge)
+        assert robots_allows(canonical("http://cap-match.test/blocked"), rules) is False
+        assert robots_allows(canonical("http://cap-match.test/other"), rules) is False
 
     def test_a_disallow_at_the_cap_boundary_fails_closed_for_every_path(self) -> None:
         """Kills a cap+1 mutant that admits the Disallow at index ROBOTS_MAX_RULES
@@ -81,6 +143,15 @@ class TestTheMatcherFailsClosedAtAndPastTheCap:
         assert robots_allows(target, rules) is True
         at_cap = [*rules, (False, "/blocked")]
         assert at_cap[ROBOTS_MAX_RULES] == (False, "/blocked")
+        assert robots_allows(target, at_cap) is False
+        assert robots_allows(canonical("http://cap-match.test/other"), at_cap) is False
+
+    def test_an_exact_length_disallow_at_the_cap_boundary_fails_closed_for_every_path(self) -> None:
+        """Kills a cap+1 mutant that scopes a past-cap exact-length Disallow to its match."""
+        target, rules = _full_cap_allow_rules()
+        exact = "/" + "a" * (ROBOTS_MAX_PATTERN_CHARS - 1)
+        at_cap = [*rules, (False, exact)]
+        assert at_cap[ROBOTS_MAX_RULES] == (False, exact)
         assert robots_allows(target, at_cap) is False
         assert robots_allows(canonical("http://cap-match.test/other"), at_cap) is False
 
@@ -94,12 +165,19 @@ class TestTheMatcherFailsClosedAtAndPastTheCap:
         assert robots_allows(target, at_cap) is False
         assert robots_allows(canonical("http://cap-match.test/other"), at_cap) is False
 
-    def test_a_disallow_past_the_cap_fails_closed_while_allow_is_ignored(self) -> None:
-        """Kills the mutant that ignores rules past the cap. A past-cap Allow stays
-        ignored; a past-cap non-empty Disallow denies every path."""
+    def test_a_past_cap_allow_does_not_flip_a_denial(self) -> None:
+        """Kills retained_cap_plus_one: a past-cap Allow matching a denied target stays ignored."""
+        target, rules = _full_cap_deny_rules()
+        assert len(rules) == ROBOTS_MAX_RULES
+        assert robots_allows(target, rules) is False
+        beyond_cap = [*rules, (True, "/blocked")]
+        assert beyond_cap[ROBOTS_MAX_RULES] == (True, "/blocked")
+        assert robots_allows(target, beyond_cap) is False
+
+    def test_a_disallow_past_the_cap_fails_closed_for_every_path(self) -> None:
+        """Kills the mutant that ignores rules past the cap: a past-cap Disallow denies all."""
         target, rules = _full_cap_allow_rules()
         beyond_cap = [*rules, (True, "/extra"), (False, "/blocked")]
-        assert robots_allows(target, [*rules, (True, "/extra")]) is True
         assert robots_allows(target, beyond_cap) is False
         assert robots_allows(canonical("http://cap-match.test/other"), beyond_cap) is False
 

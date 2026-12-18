@@ -242,7 +242,7 @@ policy decisions. Current diagnostics may include:
 - `retry`: attempt count and transient error evidence.
 - `cooldown`: `Retry-After`-derived per-domain cooldown hints.
 - `runtime`: elapsed time and final URL.
-- `robots`: robots URL, crawl delay, and sitemap hints; `truncated` marks a capped rule set (a dropped Disallow fails closed).
+- `robots`: robots URL, crawl delay, and sitemap hints. On a robots denial (crawl diagnostics and render refusal metadata) it also carries `truncated` (true when the rule set was capped; a dropped Disallow fails closed); `/v1/admit` reports the same capped state as `robots_truncated` when `check_robots` runs, null otherwise.
 - `discovery`: sitemap URLs and feed links discovered from robots, common sitemap locations, or HTML alternate links.
 - `browser_profile`: browser state, viewport, resource mode, cookie jar hints, and the `auto_accept_cookie_consent` opt-in (default false).
 - `content_metrics`: visible text length, HTML length, link count, frame count, form count, frameset presence, and text-to-HTML ratio.

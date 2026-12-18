@@ -149,13 +149,19 @@ class TestRobotsOptIn:
         return _fake_loader
 
     async def _admit_with_robots(
-        self, monkeypatch, admit_settings, *, allowed: bool, truncated: bool = False
+        self,
+        monkeypatch,
+        admit_settings,
+        *,
+        allowed: bool,
+        truncated: bool = False,
+        check_robots: bool = True,
     ) -> dict[str, object]:
         """One shared harness: opt-in check with a scripted robots policy."""
         loader = self._loader_for(allowed=allowed, truncated=truncated)
         monkeypatch.setattr("crawlutron.service.admit_endpoint.load_robots_rules", loader)
         async with serve_admit(_admit_app(admit_settings)) as client:
-            return await _post_admit(client, {"url": "https://example.com/x", "check_robots": True})
+            return await _post_admit(client, {"url": "https://example.com/x", "check_robots": check_robots})
 
     async def test_disallowed_url(self, monkeypatch, admit_settings):
         body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=False)
@@ -200,17 +206,25 @@ class TestRobotsOptIn:
             "robots": "refused:robots_disallowed",
         }
 
-    async def test_a_truncated_robots_denial_surfaces_robots_truncated_true(
-        self, monkeypatch, admit_settings
-    ):
+    async def test_robots_denial_reports_truncated_true(self, monkeypatch, admit_settings):
         body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=False, truncated=True)
-        assert body["admitted"] is False
-        assert body["robots_truncated"] is True
+        assert (body["admitted"], body["robots_truncated"]) == (False, True)
 
-    async def test_a_plain_robots_denial_surfaces_robots_truncated_false(self, monkeypatch, admit_settings):
+    async def test_plain_robots_denial_reports_truncated_false(self, monkeypatch, admit_settings):
         body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=False, truncated=False)
-        assert body["admitted"] is False
-        assert body["robots_truncated"] is False
+        assert (body["admitted"], body["robots_truncated"]) == (False, False)
+
+    async def test_allowed_robots_check_reports_truncated_true(self, monkeypatch, admit_settings):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=True, truncated=True)
+        assert (body["admitted"], body["robots_truncated"]) == (True, True)
+
+    async def test_allowed_robots_check_reports_truncated_false(self, monkeypatch, admit_settings):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=True, truncated=False)
+        assert (body["admitted"], body["robots_truncated"]) == (True, False)
+
+    async def test_base_check_reports_robots_truncated_null(self, monkeypatch, admit_settings):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=True, check_robots=False)
+        assert (body["admitted"], body["robots_truncated"]) == (True, None)
 
     def test_robots_loader_is_the_shared_one(self):
         """The cache lives inside load_robots_rules; sharing it is sharing the function."""
