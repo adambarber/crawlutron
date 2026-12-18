@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Iterable
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from crawlutron.runtime import process_state
 
@@ -47,6 +48,11 @@ def clear_declined_closes() -> None:
     _DECLINED_CLOSES.clear()
 
 
+def _record_loop_closed(resource: object) -> None:
+    """Count a close declined because its owning loop is closed."""
+    record_declined_close("loop_closed", type(resource).__name__)
+
+
 @runtime_checkable
 class ResourceLifecycle(Protocol):
     """A resource the service holds that a caller must be able to release."""
@@ -72,6 +78,7 @@ class DeferredClose[T]:
         drain_budget_seconds: float = _DRAIN_BUDGET_SECONDS,
         max_pending: int | None = None,
         on_evict: Callable[[T], None] | None = None,
+        on_abandon: Callable[[T], None] | None = None,
     ) -> None:
         self._aclose = aclose
         self._is_closed = is_closed
@@ -79,6 +86,7 @@ class DeferredClose[T]:
         self._drain_budget_seconds = drain_budget_seconds
         self._max_pending = max_pending
         self._on_evict = on_evict
+        self._on_abandon = on_abandon
         self._pending: dict[asyncio.Task[None], T] = {}
         self._settling: dict[asyncio.Task[None], T] = {}
 
@@ -94,22 +102,40 @@ class DeferredClose[T]:
 
     def _request_cancel(self, task: asyncio.Task[None]) -> None:
         """Cancel one live task through the single deferral cancel site."""
-        if not task.done():
+        if not task.done() and not task.get_loop().is_closed():
             task.cancel()
 
+    def _evict_oldest_pending(self) -> None:
+        """Move the oldest live close into settling, cancelling and recording it."""
+        task, resource = next(iter(self._pending.items()))
+        del self._pending[task]
+        if task.done():
+            self._name_failures([task])
+            return
+        if self._on_evict is not None:
+            self._on_evict(resource)
+        self._request_cancel(task)
+        self._settling[task] = resource
+
+    def _abandon_oldest_settling(self) -> None:
+        """Release the oldest cancelled close that has not settled and record it."""
+        task, resource = next(iter(self._settling.items()))
+        del self._settling[task]
+        if self._on_abandon is not None:
+            self._on_abandon(resource)
+
     def _make_room(self) -> None:
-        """Evict the oldest live close when the bounded owner is full."""
+        """Keep owned closes under the ceiling before another is added.
+
+        Live closes are evicted into settling; unsettled cancelled entries are
+        abandoned and recorded instead of retained without bound.
+        """
         if self._max_pending is None:
             return
-        while len(self._pending) >= self._max_pending and self._pending:
-            task, resource = next(iter(self._pending.items()))
-            del self._pending[task]
-            if task.done():
-                continue
-            self._settling[task] = resource
-            if self._on_evict is not None:
-                self._on_evict(resource)
-            self._request_cancel(task)
+        if len(self._pending) >= self._max_pending:
+            self._evict_oldest_pending()
+        while self._settling and self.pending_count >= self._max_pending:
+            self._abandon_oldest_settling()
 
     def schedule(self, resource: T, *, skip_if_closed: bool = True) -> None:
         """Schedule ``aclose(resource)`` on the running loop; no loop, or a loop
@@ -124,7 +150,7 @@ class DeferredClose[T]:
             record_declined_close("no_loop", type(resource).__name__)
             return
         if loop.is_closed():
-            record_declined_close("loop_closed", type(resource).__name__)
+            _record_loop_closed(resource)
             return
         self._make_room()
         task = loop.create_task(self._guarded(resource))
@@ -162,35 +188,78 @@ class DeferredClose[T]:
         for task, resource in list(self._pending.items()):
             del self._pending[task]
             if task.done():
+                self._name_failures([task])
                 self._forget(task)
                 continue
             self._settling[task] = resource
             self._request_cancel(task)
 
-    def cancel_and_settle(self, *, budget_seconds: float | None = None) -> None:
-        """Sync reset door: cancel every close and settle those that can run here.
+    def _running_loop(self) -> asyncio.AbstractEventLoop | None:
+        """The loop running on this thread, or None when the thread has none."""
+        try:
+            return asyncio.get_running_loop()
+        except RuntimeError:
+            return None
 
-        A task on a loop running on another thread stays tracked until that loop
-        settles it; a dead loop's stranded task is cancelled and released.
+    def cancel_and_settle(self, *, budget_seconds: float | None = None) -> None:
+        """Sync reset door: partition owned closes by loop state before cancel.
+
+        Closed loops release ownership with a recorded decline; running-here
+        loops stay tracked; idle loops settle here or on a worker thread.
         """
-        self.cancel_pending()
         budget = self._drain_budget_seconds if budget_seconds is None else budget_seconds
-        by_loop: dict[asyncio.AbstractEventLoop, list[asyncio.Task[None]]] = {}
-        for task in [*self._pending, *self._settling]:
+        running = self._running_loop()
+        idle: dict[asyncio.AbstractEventLoop, list[asyncio.Task[None]]] = {}
+        worker: dict[asyncio.AbstractEventLoop, list[asyncio.Task[None]]] = {}
+        for task, resource in [*self._pending.items(), *self._settling.items()]:
             loop = task.get_loop()
             if task.done():
                 self._name_failures([task])
                 self._forget(task)
-            elif loop.is_closed():
-                self._request_cancel(task)
-                cast("Any", task)._log_destroy_pending = False
-                self._forget(task)
-            elif loop.is_running():
                 continue
+            if loop.is_closed():
+                self._forget(task)
+                _record_loop_closed(resource)
+                continue
+            if loop.is_running() and loop is not running:
+                continue
+            self._pending.pop(task, None)
+            self._settling[task] = resource
+            self._request_cancel(task)
+            if loop.is_running():
+                continue
+            if running is None:
+                idle.setdefault(loop, []).append(task)
             else:
-                by_loop.setdefault(loop, []).append(task)
-        for loop, tasks in by_loop.items():
+                worker.setdefault(loop, []).append(task)
+        for loop, tasks in idle.items():
             loop.run_until_complete(self._settle_cancelled(tasks, budget))
+        for loop, tasks in worker.items():
+            self._settle_on_worker(loop, tasks, budget)
+
+    def _settle_on_worker(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        tasks: list[asyncio.Task[None]],
+        budget: float,
+    ) -> None:
+        """Run an idle loop on a worker thread while another loop runs on this thread."""
+        failures: list[BaseException] = []
+        done = threading.Event()
+
+        def _run() -> None:
+            try:
+                loop.run_until_complete(self._settle_cancelled(tasks, budget))
+            except BaseException as error:  # surface worker failures to the reset caller
+                failures.append(error)
+            finally:
+                done.set()
+
+        worker = threading.Thread(target=_run, daemon=True, name="deferred-close-settle")
+        worker.start()
+        done.wait()
+        if failures:
+            raise failures[0]
 
     async def _settle_cancelled(self, tasks: list[asyncio.Task[None]], budget: float) -> None:
         """Join already-cancelled closes bounded, then run their done callbacks."""

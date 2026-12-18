@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **225** support modules in **19** directories.
+The tree holds **226** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -38,6 +38,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_cookie_helpers` | Writer for the legacy on-disk cookie jar format. |
 | `_cookie_retry_chain` | The one cookie-retry chain scenario the cffi-retry tests share. |
 | `_crawl_runners` | Crawl runners: payloads, pages, chains and strategy entry. |
+| `_deferred_close_harnesses` | Reusable deferred-close doubles and loop drivers shared by runtime and transport rows. |
 | `_delivery_gate_harness` | Shared rig for the delivery gate tests: scratch repositories, gh shims, and gate runs. |
 | `_dependency_overrides` | Shared FastAPI dependency-override installs for the harness apps. |
 | `_double_fidelity` | Real-class fidelity for harness doubles: a double may not invent a member. |

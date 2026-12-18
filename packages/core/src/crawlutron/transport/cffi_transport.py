@@ -90,10 +90,15 @@ def _record_evicted_close(response: Closeable) -> None:
     _record_stream_close("stream_close_evicted", response)
 
 
+def _record_abandoned_close(response: Closeable) -> None:
+    _record_stream_close("stream_close_abandoned", response)
+
+
 _STREAM_CLOSES: DeferredClose[Closeable] = DeferredClose(
     aclose=_bounded_stream_close,
     max_pending=pooled_clients.PENDING_CLIENT_CLOSE_MAX,
     on_evict=_record_evicted_close,
+    on_abandon=_record_abandoned_close,
 )
 
 

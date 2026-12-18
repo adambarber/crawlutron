@@ -177,7 +177,7 @@ async def test_job_candidates_propagate_cancellation(monkeypatch):
 
 
 async def test_recursive_crawl_continues_when_sitemap_seeds_raises():
-    """Mutant: removing the catch in _seed_recursive_frontier aborts the whole crawl."""
+    """Mutant: removing the catch in _start_recursive_state aborts the whole crawl."""
 
     async def raising_seeds():
         raise RuntimeError("sitemap fetch failed")
@@ -198,7 +198,7 @@ async def test_recursive_crawl_continues_when_sitemap_seeds_raises():
 
 
 async def test_recursive_crawl_propagates_sitemap_seed_cancellation():
-    """Mutant: catching BaseException in _seed_recursive_frontier swallows cancellation."""
+    """Mutant: catching BaseException in _start_recursive_state swallows cancellation."""
 
     async def cancelled_seeds():
         raise asyncio.CancelledError
