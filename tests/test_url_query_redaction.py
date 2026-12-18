@@ -108,10 +108,23 @@ def test_a_double_encoded_query_name_is_still_masked(url, expected):
     assert redact_url(url) == expected
 
 
-def test_the_bounded_decode_cap_leaves_a_triple_encoded_pair_untouched():
-    """Kills mutant: an unbounded decode loop, which would reach a third layer."""
-    url = "https://e.test/p?q=%25253Ftoken%25253Dabc"
-    assert redact_url(url) == url
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("q=%25253Ftoken%25253Dabc", "https://e.test/p?q=?token=[REDACTED]"),
+        ("q=%25253F%252574oken%25253Dabc", "https://e.test/p?q=?token=[REDACTED]"),
+    ],
+)
+def test_a_triple_encoded_nested_secret_pair_is_still_masked(query, expected):
+    """Kills mutant: a strict two-pass cap that leaves a triple-encoded secret pair raw."""
+    assert redact_url(f"https://e.test/p?{query}") == expected
+
+
+def test_an_over_cap_encoded_secret_pair_fails_closed_instead_of_leaking():
+    """Kills mutant: a bounded decode cap that returns over-cap encoded text raw."""
+    redacted = redact_url("https://e.test/p?q=%2525253Ftoken%2525253Dabc")
+    assert redacted == "https://e.test/p?q=[REDACTED]"
+    assert "abc" not in redacted
 
 
 @pytest.mark.parametrize("query", ["q=a%3D1%3Ftoken%3Dabc", "q=a%3D1%23token%3Dabc"])
@@ -150,6 +163,42 @@ def test_an_encoded_path_separator_carrying_a_secret_masks_the_path_whole():
     assert "token" not in redacted and "abc" not in redacted
 
 
+def test_a_long_matrix_path_scans_linearly_and_masks_only_the_secret_pair():
+    """Kills mutant: a per-pair rescan or regex backtracking over long matrix paths."""
+    prefix = "https://e.test/" + ";mode=grid" * 2_000
+    assert redact_url(f"{prefix};token=abc") == f"{prefix};token=[REDACTED]"
+    encoded = "https://e.test/" + "p%3Bmode%3Dgrid" * 2_000 + "%3Btoken%3Dabc"
+    assert redact_url(encoded) == "https://e.test/[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://[bad/p%3Btoken%3Dabc",
+        "https://[bad/p%3Ftoken%3Dabc",
+        "https://[bad/p%253Btoken%253Dabc",
+        "https://[bad/p%3B%2574oken%3Dabc",
+    ],
+)
+def test_an_unparseable_url_masks_encoded_secret_pairs(url):
+    """Kills mutant: raw-only pair scan in the unparseable fallback leaking encoded pairs."""
+    assert redact_url(url) == "https://[bad/[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        "x%3Btoken%3Dabc",
+        "x%3Ftoken%3Dabc",
+        "x%253Btoken%253Dabc",
+        "x%3B%2574oken%3Dabc",
+    ],
+)
+def test_a_kept_fragment_masks_encoded_secret_pairs(fragment):
+    """Kills mutant: scanning kept fragments without the decoded fail-closed layer."""
+    assert redact_url(f"https://e.test/p#{fragment}", keep_fragment=True) == "https://e.test/p#[REDACTED]"
+
+
 def test_a_kept_fragment_masks_semicolon_and_double_encoded_secret_pairs():
     """Kills mutant: dropping ``;`` or the decode cap from the fragment pair scan."""
     assert redact_url("https://e.test/p#a=1;token=abc", keep_fragment=True) == (
@@ -158,6 +207,26 @@ def test_a_kept_fragment_masks_semicolon_and_double_encoded_secret_pairs():
     assert redact_url("https://e.test/p#%256Bey=abc", keep_fragment=True) == (
         "https://e.test/p#%256Bey=[REDACTED]"
     )
+
+
+def test_a_caller_visible_encoded_secret_pair_in_a_kept_fragment_is_masked():
+    """Kills mutant: sending display fragments around the fail-closed pair scan."""
+    assert mask_urls_for_display("https://e.test/p#x%3Btoken%3Dabc", keep_fragment=True) == (
+        "https://e.test/p#[REDACTED]"
+    )
+
+
+def test_encoded_non_secret_paths_fragments_and_queries_stay_byte_identical():
+    """Quiet rows: kills over-masking of encoded non-secret pairs in every URL layer."""
+    for url in (
+        "https://e.test/p%3Bmode%3Dgrid",
+        "https://e.test/p%C3%A9%C3%A9a.b~c%3B",
+        "https://e.test/p?q=%253Ffoo%253Dbar",
+        "https://e.test/p?q=%25253Ffoo%25253Dbar",
+    ):
+        assert redact_url(url) == url, url
+    fragment = "https://e.test/p#x%3Bmode%3Dgrid"
+    assert redact_url(fragment, keep_fragment=True) == fragment
 
 
 def test_a_caller_visible_nested_secret_name_is_masked():

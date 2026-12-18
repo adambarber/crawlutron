@@ -117,24 +117,43 @@ def test_a_nested_secret_inside_a_plain_text_pair_value_is_masked():
     redacted = redact_urls_in_text("job?q=%3Ftoken%3Dabc")
     assert redacted == "job?q=?token=[REDACTED]"
     assert redact_urls_in_text("job?q=%253Ftoken%253Dabc") == "job?q=?token=[REDACTED]"
+    assert redact_urls_in_text("job?q=%25253Ftoken%25253Dabc") == "job?q=?token=[REDACTED]"
     assert redact_urls_in_text("job?q=a%3D1%23token%3Dabc") == "job?q=a=1#token=[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("logged /p%3Btoken%3Dabc here", "logged [REDACTED] here"),
+        ("logged /p%3Ftoken%3Dabc here", "logged [REDACTED] here"),
+        ("logged /p%253Btoken%253Dabc here", "logged [REDACTED] here"),
+        ("logged /p%3B%2574oken%3Dabc here", "logged [REDACTED] here"),
+        ("logged /p;token%3Dabc here", "logged [REDACTED] here"),
+    ],
+)
+def test_encoded_secret_pairs_in_free_text_are_masked(text, expected):
+    """Kills mutant: a final free-text pair scan blind to encoded separators and names."""
+    assert redact_urls_in_text(text) == expected
+
+
+def test_an_over_cap_encoded_secret_pair_in_free_text_fails_closed():
+    """Kills mutant: an over-cap nested encoding leaking through the final scan."""
+    assert redact_urls_in_text("logged /p%2525253Btoken%2525253Dabc here") == "logged [REDACTED] here"
+
+
+def test_caller_visible_encoded_secret_pair_in_free_text_is_masked():
+    """Kills mutant: display text taking a path around the shared fail-closed pair scan."""
+    assert mask_urls_for_display("logged /p%3Btoken%3Dabc here") == "logged [REDACTED] here"
 
 
 def test_ordinary_semicolon_prose_and_double_encoded_non_secret_stay_byte_identical():
     """Quiet rows: kills over-masking of ordinary semicolons and a non-secret nested value."""
     assert redact_urls_in_text(";mode=grid;page=2") == ";mode=grid;page=2"
+    for text in (
+        "logged /p%3Bmode%3Dgrid here",
+        "logged /p%253Ffoo%253Dbar here",
+    ):
+        assert redact_urls_in_text(text) == text, text
     url = "https://e.test/p?q=%253Ffoo%253Dbar"
     assert redact_url(url) == url
     assert redact_urls_in_text(url) == url
-
-
-def test_caller_visible_path_matrix_and_free_query_secret_are_masked():
-    """Kills mutant: caller-visible sink skipping the path scan or a bare ``?token`` name."""
-    assert mask_urls_for_display("https://e.test/p;token=abc") == "https://e.test/p;token=[REDACTED]"
-    assert mask_urls_for_display("?token=abc") == "?token=[REDACTED]"
-
-
-def test_an_unparseable_url_masks_a_semicolon_matrix_pair_in_its_remainder():
-    """Kills mutant: an unparseable fallback that scans the query but not a matrix path."""
-    assert redact_url("https://[bad/p;token=abc") == "https://[bad/p;token=[REDACTED]"
-    assert redact_url("https://[bad/p;token=abc", mask_path=True) == "https://[bad/[REDACTED]"
