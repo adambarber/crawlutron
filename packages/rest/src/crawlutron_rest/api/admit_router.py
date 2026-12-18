@@ -10,7 +10,7 @@ from fastapi import Request
 
 from crawlutron.models.admit_request import AdmitRequest
 from crawlutron.models.admit_response import AdmitResponse
-from crawlutron.service.admit_endpoint import admit_url
+from crawlutron.service._admit_gate import gated_admit_url
 from crawlutron_rest.api._depends_singletons import settings_dep
 from crawlutron_rest.api.caller_auth import quota_denials
 from crawlutron_rest.api.dependencies import (
@@ -50,15 +50,16 @@ async def admit(
 ) -> AdmitResponse:
     """The robots arm is outbound egress: every caller spends one admission slot.
 
-    The pure arm resolves no store, so an app that wires none still answers it;
-    the metered arm resolves the strict seams on demand and fails closed.
+    The shared gate keeps the pure arm store-free; the metered arm resolves the
+    strict seams on demand and fails closed.
     """
-    if not payload.check_robots:
-        return await admit_url(payload, settings=settings)
-    admission = get_caller_quota(request)
-    tracking = get_tracking(request, get_job_store(request), get_concurrency_tracker(request))
-    async with admission.admit(caller, 0, tracking=tracking):
-        return await admit_url(payload, settings=settings)
+    return await gated_admit_url(
+        payload,
+        settings=settings,
+        caller=caller,
+        admission=lambda: get_caller_quota(request),
+        tracking=lambda: get_tracking(request, get_job_store(request), get_concurrency_tracker(request)),
+    )
 
 
 __all__ = ["router"]

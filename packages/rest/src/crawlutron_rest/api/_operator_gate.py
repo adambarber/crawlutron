@@ -13,8 +13,8 @@ from crawlutron_rest.api.throttle import shared_throttle
 async def evaluate_operator_gate(request: Request) -> bool:
     """The soft operator gate: negatives pace the remote-scoped admin ladder.
 
-    A presented token is paced BEFORE the compare (#659); a live caller key never
-    feeds the shared admin failure ladder (#2387), keeping the soft 200-on-miss (#209).
+    A presented token is paced BEFORE compare (#659); live caller keys never mount
+    the admin ladder (#2387); a cooling bucket refuses a cold key before body proof.
     """
     secret = presented_key(request)
     if not secret:

@@ -208,6 +208,11 @@ def _assert_ref_refused(monkeypatch, capsys, argv, flag, marker, example):
         (".ghcr.io/img", "registry must be"),
         ("registry.example.com:/img", "registry must be"),
         ("registry.example.com:70000/img", "registry must be"),
+        ("registry..example.com/img", "registry must be"),
+        ("registry.example.com:²/img", "registry must be"),
+        ("registry.example.com:١٢/img", "registry must be"),
+        ("registry.example.com:" + "9" * 5000 + "/img", "registry must be"),
+        ("a" * 64 + ".example.com/img", "registry must be"),
         ("ghcr.io/adambarber/crawlutron/../evil", "Docker-safe names"),
     ],
 )

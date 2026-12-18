@@ -20,7 +20,7 @@ from crawlutron.models.crawl_pending import CrawlPendingError
 from crawlutron.models.policy_suggestions_response import PolicySuggestionsResponse
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.search.endpoint import search as search_endpoint_handler
-from crawlutron.service.admit_endpoint import admit_url
+from crawlutron.service._admit_gate import gated_admit_url
 from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION, CallerQuotaAdmission, Tracking
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.service.crawl_endpoint_cores import delta_context_for
@@ -410,7 +410,15 @@ async def dispatch(spec, payload: BaseModel, **door: Unpack[_DoorKwargs]) -> Too
     tool_door = _ToolDoor(**door)
     kind = door_data.kind
     if kind is DoorKind.admit:
-        return await tool_result(admit_url(cast("AdmitRequest", payload), settings=tool_door.settings))
+        return await tool_result(
+            gated_admit_url(
+                cast("AdmitRequest", payload),
+                settings=tool_door.settings,
+                caller=caller_for(tool_door.caller),
+                admission=lambda: _port(tool_door),
+                tracking=lambda: _tracking(tool_door),
+            )
+        )
     if kind is DoorKind.crawl:
         return await _crawl_door(payload, tool_door, CrawlProjection.from_crawl)
     if kind is DoorKind.crawl_and_extract:

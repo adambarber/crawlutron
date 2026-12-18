@@ -1,6 +1,7 @@
 """The derived (method, path) -> RoutePolicy map, built from the mounted app (#915).
 
-Paths the map does not name default to PUBLIC in the middleware.
+Only APIRoute leaves inherit a router policy; framework docs and a PUBLIC bare
+Starlette Route are explicitly PUBLIC; every other non-APIRoute leaf is absent.
 """
 
 from __future__ import annotations
@@ -16,26 +17,34 @@ __all__ = ["build_route_postures"]
 
 
 def build_route_postures(app: FastAPI) -> dict[tuple[str, str], RoutePolicy]:
-    """The (method, path) -> posture map over every mounted route.
-
-    Included routers carry the stamp; bare Starlette routes inherit their
-    router's policy, and framework docs URLs are PUBLIC.
-    """
+    """The (method, path) -> posture map over every mounted leaf."""
     from fastapi.routing import APIRoute
+    from starlette.routing import Route
 
     from crawlutron_rest.api.route_layer import PosturedRouter
     from crawlutron_rest.api.route_policy import RoutePolicy
-    from crawlutron_rest.api.route_walk import collect_mounted, docs_paths
+    from crawlutron_rest.api.route_walk import (
+        collect_leaves,
+        framework_docs_allowlist,
+        is_framework_docs_route,
+        route_entries,
+    )
 
-    mounted: dict[tuple[str, str], object] = {}
-    owners: dict[int, object] = {}
-    collect_mounted(app.router.routes, mounted, owners)
-    docs = docs_paths(app)
+    docs = framework_docs_allowlist(app)
     postures: dict[tuple[str, str], RoutePolicy] = {}
-    for key, route in mounted.items():
-        owner = owners.get(id(route))
-        if isinstance(owner, PosturedRouter):
-            postures[key] = owner.policy
-        elif not isinstance(route, APIRoute) and key[1] in docs:
-            postures[key] = RoutePolicy.PUBLIC
+    for route, owner in collect_leaves(app.router.routes):
+        if is_framework_docs_route(route, docs):
+            policy = RoutePolicy.PUBLIC
+        elif isinstance(route, APIRoute) and isinstance(owner, PosturedRouter):
+            policy = owner.policy
+        elif (
+            isinstance(route, Route)
+            and isinstance(owner, PosturedRouter)
+            and owner.policy == RoutePolicy.PUBLIC
+        ):
+            policy = RoutePolicy.PUBLIC
+        else:
+            continue
+        for key in route_entries(route):
+            postures.setdefault(key, policy)
     return postures

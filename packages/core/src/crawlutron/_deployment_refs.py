@@ -5,7 +5,8 @@ from __future__ import annotations
 from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 
 _IMAGE_COMPONENT_RE = compile_bounded(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
-_REGISTRY_HOST_RE = compile_bounded(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
+_REGISTRY_LABEL_RE = compile_bounded(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+_PORT_RE = compile_bounded(r"[0-9]{1,5}")
 _TAG_RE = compile_bounded(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 
 
@@ -20,12 +21,19 @@ def _unsafe_ref_reason(flag: str, value: str) -> str | None:
     return None
 
 
-def _valid_registry(component: str) -> bool:
-    """Whether a leading component is a registry host with an optional valid port."""
-    host, sep, port = component.partition(":")
-    if not match_bounded(_REGISTRY_HOST_RE, host, op="fullmatch"):
+def _valid_registry_host(host: str) -> bool:
+    """Whether host is a dot-separated registry hostname (no empty labels)."""
+    if not host:
         return False
-    if sep and (not port.isdigit() or not 1 <= int(port) <= 65535):
+    return all(match_bounded(_REGISTRY_LABEL_RE, label, op="fullmatch") for label in host.split("."))
+
+
+def _valid_registry(component: str) -> bool:
+    """Whether a leading component is a registry host with an optional ASCII port."""
+    host, sep, port = component.partition(":")
+    if not _valid_registry_host(host):
+        return False
+    if sep and (not match_bounded(_PORT_RE, port, op="fullmatch") or not 1 <= int(port) <= 65535):
         return False
     return bool(sep or "." in host or host == "localhost")
 

@@ -107,3 +107,15 @@ async def test_a_wrong_body_for_a_live_key_id_still_arms_the_shared_admin_ladder
             "/v1/keys", json={"label": "operator-a"}, headers={"X-API-Key": TEST_ADMIN_TOKEN}
         )
         assert keys_door.status_code == 429, keys_door.text
+
+
+async def test_a_cooling_admin_bucket_precedes_a_cold_live_caller_key(tmp_path):
+    """Documented residual (#2387): an armed admin cooldown refuses a cold caller key first."""
+    async with _same_ip_metrics_keys(tmp_path) as (client, keys):
+        issued = await keys.aissue_key("agent-a")
+        throttle = shared_throttle()
+        for _ in range(Throttle.MAX_FAILURES):
+            await throttle.arecord_admin_failure("198.51.100.8")
+        response = await client.get("/metrics", headers={"X-API-Key": issued.secret})
+        assert response.status_code == 429, response.text
+        assert response.json()["code"] == "key_verify_throttled"

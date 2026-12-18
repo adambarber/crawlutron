@@ -574,6 +574,7 @@ graph LR
     search_providers_html --> search_providers
     search_providers_html --> lxml
     search_providers_html --> host_policy
+    service__admit_gate --> service_admit_endpoint
     service_admit_endpoint --> models_admit_request
     service_admit_endpoint --> models_admit_response
     service_admit_endpoint --> transport_fetchers
@@ -1704,7 +1705,7 @@ graph LR
     handlers --> models_policy_suggestions_response
     handlers --> models_result_record
     handlers --> search_endpoint
-    handlers --> service_admit_endpoint
+    handlers --> service__admit_gate
     handlers --> service_caller_auth
     handlers --> service_caller_concurrency
     handlers --> service_crawl_endpoint_cores
@@ -1811,7 +1812,7 @@ graph LR
     api__operator_gate --> fastapi
     api_admit_router --> models_admit_request
     api_admit_router --> models_admit_response
-    api_admit_router --> service_admit_endpoint
+    api_admit_router --> service__admit_gate
     api_admit_router --> api__depends_singletons
     api_admit_router --> api_caller_auth
     api_admit_router --> api_dependencies
@@ -1978,8 +1979,12 @@ graph LR
     api_policy_router --> api_exceptions
     api_policy_router --> api_route_layer
     api_policy_router --> fastapi
+    api_route_boot --> api_route_layer
+    api_route_boot --> api_route_policy
     api_route_boot --> api_route_postures
     api_route_boot --> api_route_walk
+    api_route_boot --> fastapi
+    api_route_boot --> starlette
     api_route_layer --> models_caller_identity
     api_route_layer --> api__operator_gate
     api_route_layer --> api_caller_auth
@@ -1990,7 +1995,7 @@ graph LR
     api_route_postures --> api_route_policy
     api_route_postures --> api_route_walk
     api_route_postures --> fastapi
-    api_route_walk --> api_route_layer
+    api_route_postures --> starlette
     api_route_walk --> fastapi
     api_route_walk --> starlette
     api_security_headers --> pydantic
