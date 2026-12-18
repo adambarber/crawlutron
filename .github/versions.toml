@@ -7,7 +7,7 @@
 "actions/attest-sbom" = { version = "4.1.0", sha = "c604332985a26aa8cf1bdc465b92731239ec6b9e" }
 "actions/cache" = { version = "6.1.0", sha = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9" }
 "actions/checkout" = { version = "7.0.1", sha = "3d3c42e5aac5ba805825da76410c181273ba90b1" }
-"actions/create-github-app-token" = { version = "3.4.0", sha = "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" }
+"actions/create-github-app-token" = { version = "3.5.0", sha = "acaece7d8da19e4b5d04e168913c70a76932682e" }
 "actions/dependency-review-action" = { version = "5.0.1", sha = "bbc44d14a204704ccc493733616cd1e93a0321ec" }
 "actions/download-artifact" = { version = "8.0.2", sha = "9000827ccba6bdab643e8b6fd33ac0654aef8333" }
 "actions/setup-python" = { version = "7.1.0", sha = "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0" }
@@ -23,7 +23,7 @@
 "github/codeql-action" = { version = "4.39.7", sha = "536ab0cf61cdc964bbc218ac93b5274e7c297b2c" }
 "github/issue-labeler" = { version = "3.5", sha = "ccca1e16fcb66762200e616fc29b57b940c1cb67" }
 "gitleaks/gitleaks-action" = { version = "3.0.0", sha = "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e" }
-"googleapis/release-please-action" = { version = "5.0.3", sha = "551209b7dd10cb61b2fbcdce28aa097d1e689759" }
+"googleapis/release-please-action" = { version = "5.0.4", sha = "27f1e904f8f8f51ba798e71484ab92895a74d0dc" }
 "ossf/scorecard-action" = { version = "2.6.0", sha = "23f22cd43608bae7a1f1fa2603d7314dee9538a5" }
 "pypa/gh-action-pypi-publish" = { version = "1.14.3", sha = "7245906fb61fa33a13554f9d5fb856fe61758086" }
 "sigstore/cosign-installer" = { version = "4.1.4", sha = "881c63bd87e38389154debd8331404ce7ca8a3ab" }

@@ -191,8 +191,8 @@
       "description": "The level of permission to grant the access token to update GitHub Actions workflow files. Can be set to 'write'."
     },
     "private-key": {
-      "description": "GitHub App private key",
-      "required": true
+      "description": "GitHub App private key. If omitted, authenticate using GitHub Actions OIDC (requires client-id and id-token: write, and a private app owned by the workflow repository's organization).",
+      "required": false
     },
     "repositories": {
       "description": "Comma or newline-separated list of repositories to grant the token access to (defaults to current repository if owner is unset)",
@@ -205,5 +205,5 @@
     }
   },
   "manifest": "action.yml",
-  "sha": "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+  "sha": "acaece7d8da19e4b5d04e168913c70a76932682e"
 }
