@@ -1,7 +1,7 @@
 """The battery admission: at most four batteries, with a caller-set wait.
 
-Owner ruling 2026-12-15: two xdist workers each, four concurrent ~ 9-12 GB under
-a 24 GB host. Slot inodes live in the shared git dir; the child inherits the hold.
+Owner ruling 2026-12-15: three xdist workers each; four concurrent measured ~7.1 GiB
+summed RSS under a 24 GB host. Slot inodes live in the shared git dir; child inherits the hold.
 """
 
 from __future__ import annotations

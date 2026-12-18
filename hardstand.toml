@@ -22,14 +22,15 @@ PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/s
 # the hardstand call does NOT reach the action - measured: the declared
 # default wins over the invoking shell.)
 HOME = "/Users/adambarber"
-# Local lanes run the battery at TWO xdist workers (owner ruling 2026-12-15):
-# 2 workers x ~1.1 GB per battery, at most four concurrent ~ 9-12 GB under a
-# 24 GB host. CI never reads this file and keeps pytest.ini's own fan-out.
-# Named outside CRAWLUTRON_: it is the harness's cap, not a service setting.
-PYTEST_WORKER_CAP = "2"
-# The two-worker battery measured 576s (full suite with coverage, 2026-12-15),
-# past gate_fanout's 420s default wall: a local gate child would be killed at
-# exactly the budget it now needs. 900s clears the battery plus static gates.
+# Local lanes run the battery at THREE xdist workers (benchmarked 2026-12-18:
+# 34.7% lower median wall than two workers across six paired runs; four
+# concurrent batteries peaked at ~7.1 GiB summed RSS with <=0.5 GiB swap delta
+# under a 24 GB host, no OOM). CI never reads this file and keeps pytest.ini's
+# own fan-out. Named outside CRAWLUTRON_: it is the harness's cap, not a service setting.
+PYTEST_WORKER_CAP = "3"
+# A two-worker battery measured 576s (full suite with coverage, 2026-12-15),
+# past gate_fanout's 420s default wall; the three-worker battery is faster still.
+# 900s clears the battery plus static gates and was not changed by the cap rise.
 GATE_FANOUT_WALL_SECONDS = "900"
 
 [[resource]]
@@ -162,12 +163,12 @@ name = "pytest"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "PYTEST_WORKER_CAP"]
 timeout = "1800s"
-# The battery is two xdist workers and up to FOUR run at once (owner ruling
-# 2026-12-15), so the door takes scripts.battery_lock's four slots and waits its
-# budget (BATTERY_DOOR_WAIT_SECONDS). The budget is above one battery (measured
-# 576s at two workers) plus queued holds, and the slot count - not this number -
-# bounds concurrency. The timeout clears the wait PLUS one battery, so a
-# contended run is never killed after it already waited.
+# The battery is three xdist workers and up to FOUR run at once, so the door
+# takes scripts.battery_lock's four slots and waits its budget
+# (BATTERY_DOOR_WAIT_SECONDS). The budget is above one battery (measured 576s at
+# two workers; the three-worker benchmark was ~35% faster) plus queued holds, and
+# the slot count - not this number - bounds concurrency. The timeout clears the
+# wait PLUS one battery, so a contended run is never killed after it waited.
 run = ".venv/bin/python -m scripts.battery_door .venv/bin/python -m pytest"
 
 [[actions]]

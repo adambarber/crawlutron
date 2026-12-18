@@ -1,4 +1,4 @@
-"""The local lane's xdist cap: two workers, armed by the workspace env, never a switch.
+"""The local lane's xdist cap: three workers, armed by the workspace env, never a switch.
 
 CI reads pytest.ini and keeps its own fan-out; a local lane reads hardstand.toml and
 is capped by PYTEST_WORKER_CAP, which only ever lowers the resolved plan.
@@ -41,7 +41,7 @@ def _config(numprocesses: int, *, worker: bool = False) -> pytest.Config:
 
 @pytest.mark.parametrize(
     ("declared", "resolved", "expected"),
-    [("2", 8, 2), ("2", 2, 2), ("2", 1, 1), ("5", 8, 5), ("0", 8, 0)],
+    [("2", 8, 2), ("2", 2, 2), ("2", 1, 1), ("3", 8, 3), ("3", 2, 2), ("5", 8, 5), ("0", 8, 0)],
 )
 def test_the_cap_lowers_the_resolved_plan_and_never_raises_it(
     monkeypatch, declared, resolved, expected
@@ -65,9 +65,10 @@ def test_unset_leaves_the_ini_worker_count(monkeypatch) -> None:
     assert config.option.tx == ["popen"] * ini
 
 
-def test_a_worker_process_is_never_capped(monkeypatch) -> None:
+@pytest.mark.parametrize("declared", ["2", "3"])
+def test_a_worker_process_is_never_capped(monkeypatch, declared) -> None:
     """Kills the cap-in-every-process mutant: xdist workers inherit the controller's plan."""
-    monkeypatch.setenv(WORKERS_ENV, "2")
+    monkeypatch.setenv(WORKERS_ENV, declared)
     config = _config(8, worker=True)
     apply_worker_cap(config)
     assert config.option.numprocesses == 8
@@ -98,15 +99,28 @@ def _battery_actions(actions: dict[str, dict[str, object]]) -> list[str]:
     return sorted(name for name, action in actions.items() if _spawns_battery(str(action.get("run", ""))))
 
 
-def test_local_lanes_arm_the_two_worker_cap() -> None:
+def test_local_lanes_arm_the_three_worker_cap() -> None:
     """The dead module is the defect: every local action that can run the battery carries the cap."""
     document = tomllib.loads(read_file_text(REPO_ROOT / "hardstand.toml"))
-    assert document["env"][WORKERS_ENV] == "2", "the local lane env does not cap the battery at two workers"
+    assert document["env"][WORKERS_ENV] == "3", "the local lane env does not cap the battery at three workers"
     actions = {action["name"]: action for action in document["actions"]}
     spawning = _battery_actions(actions)
     assert spawning, "no hardstand action can run the battery: the census would be vacuous"
     missing = [name for name in spawning if WORKERS_ENV not in actions[name].get("env", [])]
     assert missing == [], f"actions that run the battery without the cap: {missing}"
+
+
+def test_declared_local_cap_lowers_the_ini_fanout_exactly(monkeypatch) -> None:
+    """Kills the ignored-cap and hardcoded-worker mutants: hardstand's 3 reaches xdist."""
+    document = tomllib.loads(read_file_text(REPO_ROOT / "hardstand.toml"))
+    declared = document["env"][WORKERS_ENV]
+    assert declared == "3"
+    monkeypatch.setenv(WORKERS_ENV, declared)
+    config = _config(_ini_workers())
+    apply_worker_cap(config)
+    assert config.option.numprocesses == 3
+    assert config.option.tx == ["popen"] * 3
+    assert config.option.dist == "worksteal"
 
 
 def test_ci_keeps_its_own_worker_count() -> None:

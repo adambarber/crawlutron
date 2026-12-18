@@ -1,4 +1,4 @@
-"""The second door onto the battery admission: two ~1 GB xdist workers, up to four.
+"""The second door onto the battery admission: three ~1.1 GB xdist workers, up to four.
 
 Every door funnels here, and the owner ruling of 2026-12-15 is what bounds it:
 at most four batteries at once (``scripts.gate_fanout`` admits the commit battery).
@@ -19,7 +19,7 @@ from utils.paths import REPO_ROOT
 
 WAIT_ENV = "BATTERY_DOOR_WAIT_SECONDS"
 #: Seconds a door waits for a slot before refusing: above one contended battery
-#: (measured 576s at two workers) with headroom for the queue ahead of it.
+#: (measured 576s at two workers; 3-worker ~35% faster) plus queue headroom.
 DEFAULT_WAIT_SECONDS = "900"
 EXIT_REFUSED = 2
 
