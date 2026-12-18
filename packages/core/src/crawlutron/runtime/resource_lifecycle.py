@@ -113,19 +113,25 @@ class DeferredClose[T]:
         self._pending: dict[asyncio.Task[None], T] = {}
         self._settling: dict[asyncio.Task[None], T] = {}
         self._on_empty = on_empty
+        self._scheduling = False
 
     @property
     def pending_count(self) -> int:
         """Closes still owned: live tasks plus cancelled tasks awaiting settlement."""
         return len(self._pending) + len(self._settling)
 
+    def _notify_empty(self) -> None:
+        """Notify ``on_empty`` only at a stable zero outside schedule's make-room window."""
+        if not self._scheduling and self.pending_count == 0 and self._on_empty is not None:
+            self._on_empty(self)
+
     def _forget(self, task: asyncio.Task[None]) -> None:
         """Drop a finished task from both live and settling ownership."""
         owned = task in self._pending or task in self._settling
         self._pending.pop(task, None)
         self._settling.pop(task, None)
-        if owned and self.pending_count == 0 and self._on_empty is not None:
-            self._on_empty(self)
+        if owned:
+            self._notify_empty()
 
     def _request_cancel(self, task: asyncio.Task[None]) -> None:
         """Cancel one live task through the single deferral cancel site."""
@@ -200,10 +206,17 @@ class DeferredClose[T]:
         if loop.is_closed():
             _record_loop_closed(resource)
             return
-        self._make_room()
-        task = loop.create_task(self._guarded(resource))
-        self._pending[task] = resource
-        task.add_done_callback(self._forget)
+        previous_scheduling = self._scheduling
+        self._scheduling = True
+        try:
+            self._make_room()
+            task = loop.create_task(self._guarded(resource))
+            self._pending[task] = resource
+            task.add_done_callback(self._forget)
+        finally:
+            self._scheduling = previous_scheduling
+            if not previous_scheduling:
+                self._notify_empty()
 
     async def _guarded(self, resource: T) -> None:
         try:

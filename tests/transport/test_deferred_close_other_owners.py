@@ -307,3 +307,68 @@ async def test_close_browser_pool_retains_singleton_until_retired_close_settles(
         renderer.gate.set()
         set_browser_pool(None)
         clear_declined_closes()
+
+
+async def test_reset_then_synchronous_late_browser_schedule_keeps_singleton(monkeypatch) -> None:
+    """Mutant: on_empty drops the singleton while a late replacement close is scheduled."""
+    clear_declined_closes()
+    pool, created = _gated_browser_pool(monkeypatch)
+    try:
+        with owned_browser_pool(pool):
+            await pool.initialize()
+            first = await pool.acquire(timeout=1.0)
+            await pool.close()
+            await pool.initialize()
+            second = await pool.acquire(timeout=1.0)
+            await pool.close()
+            pool.release(first)
+            assert len(created) == 2
+            await await_until(lambda: created[0].started.is_set(), "the first retired close to start")
+            process_state.reset_all_process_state()
+            assert process_state.owner_has_state(browser_pool_module.__name__) is True
+            pool.release(second)
+            assert get_browser_pool() is pool, (
+                "the replacement schedule dropped the retained singleton before owning the new close"
+            )
+            assert process_state.owner_has_state(browser_pool_module.__name__) is True
+            created[1].gate.set()
+            await await_until(
+                lambda: get_browser_pool() is None,
+                "the settled replacement close to drop the singleton",
+            )
+            assert process_state.owner_has_state(browser_pool_module.__name__) is False
+            assert created[1].closed == 1
+    finally:
+        _open_renderer_gates(created)
+        await _finish_browser_retired_closes(created, pool)
+
+
+async def test_other_pool_settling_does_not_clear_another_retained_singleton() -> None:
+    """Mutant: an unconditional empty drop lets another pool drop the retained singleton."""
+    clear_declined_closes()
+    first_renderer = GatedCloseRenderer("first")
+    other_renderer = GatedCloseRenderer("other")
+    first_pool = _RetiresOnClosePool.for_testing([first_renderer])
+    other_pool = _RetiresOnClosePool.for_testing([other_renderer])
+    try:
+        set_browser_pool(first_pool)
+        await close_browser_pool()
+        assert get_browser_pool() is first_pool
+        assert process_state.owner_has_state(browser_pool_module.__name__) is True
+        await other_pool.close()
+        other_renderer.gate.set()
+        await other_pool.wait_for_retired_closes()
+        assert get_browser_pool() is first_pool
+        first_renderer.gate.set()
+        await await_until(
+            lambda: get_browser_pool() is None,
+            "the retained singleton to drop when its own close settles",
+        )
+        assert process_state.owner_has_state(browser_pool_module.__name__) is False
+    finally:
+        first_renderer.gate.set()
+        other_renderer.gate.set()
+        await first_pool.wait_for_retired_closes()
+        await other_pool.wait_for_retired_closes()
+        set_browser_pool(None)
+        clear_declined_closes()

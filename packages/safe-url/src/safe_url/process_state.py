@@ -18,8 +18,7 @@ __all__ = [
     "unregister",
 ]
 
-_Pairs: dict[str, tuple[Callable[[], None], Callable[[], bool]]] = {}
-_Finalizers: dict[str, Callable[[], None]] = {}
+_Entries: dict[str, tuple[Callable[[], None], Callable[[], bool], Callable[[], None] | None]] = {}
 _Gate = threading.Lock()
 
 
@@ -36,11 +35,7 @@ def register(
     an optional finalizer runs after every owner's reset has completed.
     """
     with _Gate:
-        _Pairs[owner] = (reset, probe)
-        if finalizer is None:
-            _Finalizers.pop(owner, None)
-        else:
-            _Finalizers[owner] = finalizer
+        _Entries[owner] = (reset, probe, finalizer)
 
 
 def reset_all_process_state() -> None:
@@ -49,20 +44,21 @@ def reset_all_process_state() -> None:
     Every reset and finalizer runs even when one fails, so a failure never strands
     its siblings (#643); an empty registry refuses outright (#1989).
     """
-    if not _Pairs:
+    if not _Entries:
         raise RuntimeError(
             "process-state reset: no owner is registered, so the sweep would certify "
             "state it never touched (import the stateful owners before resetting)"
         )
+    entries = list(_Entries.items())
     failing: tuple[str, BaseException] | None = None
-    for owner, (drop, _) in list(_Pairs.items()):
+    for owner, (drop, _, _) in entries:
         try:
             drop()
         except Exception as exc:
             if failing is None:
                 failing = (owner, exc)
-    for owner, finalize in list(_Finalizers.items()):
-        if owner not in _Pairs:
+    for owner, (_, _, finalize) in entries:
+        if finalize is None:
             continue
         try:
             finalize()
@@ -76,22 +72,21 @@ def reset_all_process_state() -> None:
 
 def has_any_process_state() -> bool:
     """True when at least one registered owner still holds state."""
-    return any(probe() for _, probe in _Pairs.values())
+    return any(probe() for _, probe, _ in _Entries.values())
 
 
 def unregister(owner: str) -> bool:
     """Drop ``owner``'s registration; True when it was present."""
     with _Gate:
-        if owner in _Pairs:
-            del _Pairs[owner]
-            _Finalizers.pop(owner, None)
+        if owner in _Entries:
+            del _Entries[owner]
             return True
     return False
 
 
 def owner_has_state(owner: str) -> bool:
     """Return ``owner``'s probe result, or raise when it never registered."""
-    entry = _Pairs.get(owner)
+    entry = _Entries.get(owner)
     if entry is None:
         raise KeyError(f"{owner} never registered a process-state pair")
     return entry[1]()
@@ -99,4 +94,4 @@ def owner_has_state(owner: str) -> bool:
 
 def registered_owners() -> tuple[str, ...]:
     """The registered owner names, in registration order."""
-    return tuple(_Pairs)
+    return tuple(_Entries)

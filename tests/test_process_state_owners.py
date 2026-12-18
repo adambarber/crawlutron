@@ -178,6 +178,20 @@ def test_one_failing_reset_cannot_strand_the_rest() -> None:
     assert "test-fake-failing" in str(raised), f"the failure named no owner: {raised}"
 
 
+def _reset_capturing_failure(owners: tuple[str, ...]) -> RuntimeError | None:
+    """Run one sweep, unregister the synthetic owners, and return the surfaced failure."""
+    raised: RuntimeError | None = None
+    try:
+        try:
+            process_state.reset_all_process_state()
+        except RuntimeError as error:
+            raised = error
+    finally:
+        for owner in owners:
+            process_state.unregister(owner)
+    return raised
+
+
 def test_finalizer_runs_after_every_owner_reset_even_when_one_fails() -> None:
     """Mutant: a finalizer runs in registration order instead of after every sweep."""
     calls: list[str] = []
@@ -189,15 +203,7 @@ def test_finalizer_runs_after_every_owner_reset_even_when_one_fails() -> None:
         "test-finalizer-failing", _boom, lambda: False, finalizer=lambda: calls.append("final")
     )
     process_state.register("test-finalizer-later", lambda: calls.append("later"), lambda: False)
-    raised: RuntimeError | None = None
-    try:
-        try:
-            process_state.reset_all_process_state()
-        except RuntimeError as error:
-            raised = error
-    finally:
-        process_state.unregister("test-finalizer-failing")
-        process_state.unregister("test-finalizer-later")
+    raised = _reset_capturing_failure(("test-finalizer-failing", "test-finalizer-later"))
     assert raised is not None and "test-finalizer-failing" in str(raised)
     assert calls == ["later", "final"]
 
@@ -214,6 +220,68 @@ def test_finalizer_is_dropped_with_its_owner() -> None:
     assert process_state.unregister("test-finalizer-gone") is True
     process_state.reset_all_process_state()
     assert calls == []
+
+
+def test_unregister_then_reset_runs_neither_reset_nor_finalizer() -> None:
+    """Mutant: unregister leaves a stale owner/finalizer entry in the registry."""
+    calls: list[str] = []
+    process_state.register(
+        "test-finalizer-unregistered",
+        lambda: calls.append("reset"),
+        lambda: False,
+        finalizer=lambda: calls.append("final"),
+    )
+    process_state.register("test-finalizer-survivor", lambda: None, lambda: False)
+    try:
+        assert process_state.unregister("test-finalizer-unregistered") is True
+        process_state.reset_all_process_state()
+    finally:
+        process_state.unregister("test-finalizer-unregistered")
+        process_state.unregister("test-finalizer-survivor")
+    assert calls == [], f"an unregistered owner's hooks still ran: {calls}"
+
+
+def test_reregister_without_finalizer_drops_previous_finalizer() -> None:
+    """Mutant: re-registering without a finalizer preserves the replaced owner's finalizer."""
+    calls: list[str] = []
+    owner = "test-finalizer-replaced"
+    process_state.register(
+        owner,
+        lambda: calls.append("reset"),
+        lambda: False,
+        finalizer=lambda: calls.append("stale-final"),
+    )
+    process_state.register(owner, lambda: calls.append("reset"), lambda: False)
+    try:
+        process_state.reset_all_process_state()
+    finally:
+        process_state.unregister(owner)
+    assert calls == ["reset"], f"a replaced owner kept its stale finalizer: {calls}"
+
+
+def test_a_failing_finalizer_does_not_strand_later_finalizers() -> None:
+    """Mutant: deleting the finalizer exception handler aborts later finalizers."""
+    calls: list[str] = []
+
+    def _boom() -> None:
+        calls.append("boom")
+        raise RuntimeError("finalizer boom")
+
+    process_state.register("test-finalizer-boom", lambda: None, lambda: False, finalizer=_boom)
+    process_state.register(
+        "test-finalizer-after",
+        lambda: None,
+        lambda: False,
+        finalizer=lambda: calls.append("after"),
+    )
+    raised = _reset_capturing_failure(("test-finalizer-boom", "test-finalizer-after"))
+    assert raised is not None, "a failing finalizer's failure vanished instead of surfacing"
+    assert calls == ["boom", "after"], f"a failing finalizer stranded its later sibling: {calls}"
+    assert "process-state reset failed for test-finalizer-boom" in str(raised), (
+        f"the failure named no owner: {raised}"
+    )
+    assert "test-finalizer-boom" not in process_state.registered_owners()
+    assert "test-finalizer-after" not in process_state.registered_owners()
 
 
 def test_unregister_drops_only_its_owner() -> None:
@@ -261,13 +329,13 @@ def test_an_empty_registry_refuses_to_certify_an_all_clear_sweep() -> None:
     """
     from safe_url import process_state as leaf
 
-    saved = dict(leaf._Pairs)  # the test constructs the empty registry it guards
+    saved = dict(leaf._Entries)  # the test constructs the empty registry it guards
     try:
-        leaf._Pairs.clear()
+        leaf._Entries.clear()
         with pytest.raises(RuntimeError) as caught:
             process_state.reset_all_process_state()
     finally:
-        leaf._Pairs.update(saved)
+        leaf._Entries.update(saved)
     message = str(caught.value)
     assert "no owner is registered" in message, f"the refusal named no cause: {message}"
     assert "reset failed for" not in message, f"emptiness was reported as an owner failure: {message}"
@@ -278,12 +346,12 @@ def test_one_registration_is_enough_to_let_the_sweep_run() -> None:
     from safe_url import process_state as leaf
 
     calls: list[str] = []
-    saved = dict(leaf._Pairs)  # the boundary is exactly one registration
+    saved = dict(leaf._Entries)  # the boundary is exactly one registration
     try:
-        leaf._Pairs.clear()
+        leaf._Entries.clear()
         leaf.register("only-owner", lambda: calls.append("only"), lambda: False)
         process_state.reset_all_process_state()
     finally:
-        leaf._Pairs.clear()
-        leaf._Pairs.update(saved)
+        leaf._Entries.clear()
+        leaf._Entries.update(saved)
     assert calls == ["only"], f"the sweep ran {calls}, not the single registration"

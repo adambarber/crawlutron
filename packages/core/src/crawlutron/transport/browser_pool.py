@@ -55,7 +55,7 @@ def _record_retired_close_abandoned(renderer: BrowserRenderer) -> None:
 def _drop_retained_singleton(owner: DeferredClose[BrowserRenderer]) -> None:
     """Drop the global pool once reset-retained retired closes reach zero."""
     global _browser_pool_singleton, _RETAINED_RETIRED_CLOSES
-    if _RETAINED_RETIRED_CLOSES is not owner or owner.pending_count != 0:
+    if _RETAINED_RETIRED_CLOSES is not owner:
         return
     _RETAINED_RETIRED_CLOSES = None
     if _browser_pool_singleton is not None and _browser_pool_singleton._retired_closes is owner:
@@ -397,11 +397,9 @@ _browser_pool_singleton: BrowserPool | None = None
 _RETAINED_RETIRED_CLOSES: DeferredClose[BrowserRenderer] | None = None
 
 
-def _retain_or_drop_singleton(pool: BrowserPool | None) -> None:
+def _retain_or_drop_singleton(pool: BrowserPool) -> None:
     """Drop the global pool when its retired closes are clean, else retain it."""
     global _browser_pool_singleton, _RETAINED_RETIRED_CLOSES
-    if pool is None:
-        return
     if pool._retired_closes.pending_count > 0:
         _RETAINED_RETIRED_CLOSES = pool._retired_closes
         return

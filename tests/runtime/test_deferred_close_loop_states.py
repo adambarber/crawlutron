@@ -336,13 +336,19 @@ async def test_raising_eviction_callback_keeps_bookkeeping_complete() -> None:
 
 
 async def test_raising_abandon_callback_keeps_bookkeeping_complete() -> None:
-    """Mutant: running on_abandon before deleting the entry leaves it owned on a raise."""
+    """Mutant: running on_abandon before deleting the entry leaves it owned;
+    an aborted schedule also skips the stable-zero empty notice.
+    """
 
     def _raise(_resource: StubbornClose) -> None:
         raise RuntimeError("abandon boom")
 
+    emptied: list[int] = []
     owner: DeferredClose[StubbornClose] = DeferredClose(
-        aclose=StubbornClose.aclose, max_pending=1, on_abandon=_raise
+        aclose=StubbornClose.aclose,
+        max_pending=1,
+        on_abandon=_raise,
+        on_empty=lambda current: emptied.append(current.pending_count),
     )
     first = StubbornClose(max_cancels=1)
     replacement = StubbornClose()
@@ -353,10 +359,37 @@ async def test_raising_abandon_callback_keeps_bookkeeping_complete() -> None:
             owner.schedule(replacement)
         assert owner.pending_count == 0
         assert replacement.started.is_set() is False
+        assert emptied == [0], f"an aborted schedule skipped its stable-zero empty notice: {emptied}"
     finally:
         first.release.set()
         replacement.release.set()
         await await_until(lambda: first.finished, "the abandoned stubborn close to finish")
+
+
+async def test_on_empty_is_not_notified_during_a_replacement_schedule() -> None:
+    """Mutant: on_empty fires inside _make_room before the replacement task is owned."""
+    empty_calls: list[int] = []
+    owner: DeferredClose[StubbornClose] = DeferredClose(
+        aclose=StubbornClose.aclose,
+        max_pending=1,
+        on_empty=lambda current: empty_calls.append(current.pending_count),
+    )
+    first = StubbornClose(max_cancels=1)
+    replacement = StubbornClose(max_cancels=1)
+    try:
+        owner.schedule(first)
+        await await_until(lambda: first.started.is_set(), "the first close to start")
+        owner.schedule(replacement)
+        assert empty_calls == [], f"on_empty fired while scheduling replacement: {empty_calls}"
+        assert owner.pending_count == 1
+        await await_until(lambda: replacement.started.is_set(), "the replacement close to start")
+        replacement.release.set()
+        await await_until(lambda: owner.pending_count == 0, "the replacement close to settle")
+        assert empty_calls == [0], f"on_empty did not fire once at stable zero: {empty_calls}"
+    finally:
+        first.release.set()
+        replacement.release.set()
+        await await_until(lambda: owner.pending_count == 0, "the deferred closes to settle")
 
 
 async def test_make_room_logs_a_done_failure_when_evicting_it(caplog) -> None:
