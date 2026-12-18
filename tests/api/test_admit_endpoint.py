@@ -137,20 +137,22 @@ class TestRobotsOptIn:
     """check_robots=true is the only I/O path, through the shared robots cache."""
 
     @staticmethod
-    def _loader_for(allowed: bool):
+    def _loader_for(allowed: bool, *, truncated: bool = False):
         from crawlutron.transport.robots import RobotsRules
         from crawlutron.vocabulary.robots import RobotsSource
 
         rules = [] if allowed else [(False, "/")]
 
         async def _fake_loader(target, fetcher, timeout_seconds, *, fetch_and_decode=None, policy=None):
-            return RobotsRules(rules, [], None, RobotsSource.policy)
+            return RobotsRules(rules, [], None, RobotsSource.policy, truncated=truncated)
 
         return _fake_loader
 
-    async def _admit_with_robots(self, monkeypatch, admit_settings, *, allowed: bool) -> dict[str, object]:
+    async def _admit_with_robots(
+        self, monkeypatch, admit_settings, *, allowed: bool, truncated: bool = False
+    ) -> dict[str, object]:
         """One shared harness: opt-in check with a scripted robots policy."""
-        loader = self._loader_for(allowed=allowed)
+        loader = self._loader_for(allowed=allowed, truncated=truncated)
         monkeypatch.setattr("crawlutron.service.admit_endpoint.load_robots_rules", loader)
         async with serve_admit(_admit_app(admit_settings)) as client:
             return await _post_admit(client, {"url": "https://example.com/x", "check_robots": True})
@@ -197,6 +199,18 @@ class TestRobotsOptIn:
             "egress": "pass",
             "robots": "refused:robots_disallowed",
         }
+
+    async def test_a_truncated_robots_denial_surfaces_robots_truncated_true(
+        self, monkeypatch, admit_settings
+    ):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=False, truncated=True)
+        assert body["admitted"] is False
+        assert body["robots_truncated"] is True
+
+    async def test_a_plain_robots_denial_surfaces_robots_truncated_false(self, monkeypatch, admit_settings):
+        body = await self._admit_with_robots(monkeypatch, admit_settings, allowed=False, truncated=False)
+        assert body["admitted"] is False
+        assert body["robots_truncated"] is False
 
     def test_robots_loader_is_the_shared_one(self):
         """The cache lives inside load_robots_rules; sharing it is sharing the function."""

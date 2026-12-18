@@ -20,11 +20,16 @@ if TYPE_CHECKING:
     from crawlutron.models.result_record import RenderEnvelope
 
 
-def _disallow_fetcher() -> object:
-    """A fetcher that disallows /secret and serves the home page."""
-    _robots = (200, "User-agent: *\nDisallow: /secret\n", "text/plain")
+def _robots_body_fetcher(robots_body: str) -> object:
+    """A fetcher serving one robots body and the home page."""
+    _robots = (200, robots_body, "text/plain")
     _home = (200, b"<html><body>ok</body></html>", "text/html")
     return FetcherDouble(lambda url, _sent_headers, *_: _robots if "/robots.txt" in url.raw else _home)
+
+
+def _disallow_fetcher() -> object:
+    """A fetcher that disallows /secret and serves the home page."""
+    return _robots_body_fetcher("User-agent: *\nDisallow: /secret\n")
 
 
 async def _render(monkeypatch: pytest.MonkeyPatch, *, url: str, respect_robots: bool) -> RenderEnvelope:
@@ -45,6 +50,14 @@ def _robots_evaluation(result: CrawlResult) -> object:
     robots = meta.get("robots")
     assert isinstance(robots, dict)
     return robots.get("evaluation")
+
+
+def _robots_truncated(result: CrawlResult) -> object:
+    """The ``metadata["robots"]["truncated"]`` flag, narrowed once per assert site."""
+    meta = result.metadata
+    robots = meta.get("robots")
+    assert isinstance(robots, dict)
+    return robots.get("truncated")
 
 
 def _status_fetcher(status: int) -> object:
@@ -122,6 +135,32 @@ async def test_render_robots_5xx_says_unreachable(monkeypatch):
     assert result.classification == "robots_disallowed"
     assert result.error == "robots_txt_unreachable"
     assert _robots_evaluation(result) == "unreachable"
+    assert _robots_truncated(result) is False
+
+
+async def test_a_truncated_disallow_render_denial_surfaces_truncated_true(monkeypatch):
+    body = "User-agent: *\nDisallow: /" + "a" * 2100 + "\n"
+    result = _first_result(
+        await _render_raw(
+            monkeypatch,
+            url="http://render-trunc-deny.test/secret",
+            fetcher=_robots_body_fetcher(body),
+        )
+    )
+    assert result.classification == "robots_disallowed"
+    assert _robots_truncated(result) is True
+
+
+async def test_a_plain_disallow_render_denial_surfaces_truncated_false(monkeypatch):
+    result = _first_result(
+        await _render_raw(
+            monkeypatch,
+            url="http://render-plain-deny.test/secret",
+            fetcher=_robots_body_fetcher("User-agent: *\nDisallow: /secret\n"),
+        )
+    )
+    assert result.classification == "robots_disallowed"
+    assert _robots_truncated(result) is False
 
 
 async def test_a_chunk_deadline_origin_is_unreachable_and_its_sibling_renders(monkeypatch):

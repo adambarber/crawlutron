@@ -81,6 +81,18 @@ class TestRobotsDenialSaysWhy:
         item = await _crawl_page("robots-refused.test", _make_fetcher(403))
         assert item.diagnostics["robots"]["evaluation"] == "refused"
 
+    async def test_a_truncated_disallow_denial_surfaces_truncated_true(self):
+        body = "User-agent: *\nDisallow: /" + "a" * 2100 + "\n"
+        item = await _crawl_page("robots-trunc-deny.test", _make_fetcher(200, body))
+        assert item.classification == "robots_disallowed"
+        assert item.diagnostics["robots"]["truncated"] is True
+
+    async def test_a_plain_disallow_denial_surfaces_truncated_false(self):
+        body = "User-agent: *\nDisallow: /page\n"
+        item = await _crawl_page("robots-plain-deny.test", _make_fetcher(200, body))
+        assert item.classification == "robots_disallowed"
+        assert item.diagnostics["robots"]["truncated"] is False
+
 
 class TestEmptyDisallowDoesNotEraseItsGroup:
     """RFC 9309 2.2.2: an empty ``Disallow`` value is a rule to ignore, not a verdict."""

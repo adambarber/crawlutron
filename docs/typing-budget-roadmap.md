@@ -142,7 +142,7 @@ or holds forces an edit there. Every module below is marked **doable now** or
 - `doc_pool.py:88` (1) — forbidden.
 - `robots_parse.py:74..140` (5): robots directives parse arbitrary text lines; the
   `list[Any]`/`tuple` positions are parse-internal records → TypedDict or JsonValue
-  per site. `request_pipeline.py:64`, `render_result.py:36`,
+  per site. `request_pipeline.py:60`, `render_result.py:36`,
   `strategy_chain.py:143`, `engine.py:390` (records / JsonValue). Check engine
   consumers.
 - `fetch_helpers.py`, `scheduler.py` — check for forbidden entanglement (metrics is forbidden).

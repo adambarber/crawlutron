@@ -89,7 +89,11 @@ def _slot_for(reason: str | None) -> str:
 
 
 def _refuse(
-    checks: AdmitChecks, states: AdmitCheckStates, *, canonical: NormalizedUrl | None
+    checks: AdmitChecks,
+    states: AdmitCheckStates,
+    *,
+    canonical: NormalizedUrl | None,
+    robots_truncated: bool | None = None,
 ) -> AdmitResponse:
     """The breakdown IS the verdict: the first refused check names the outcome."""
     reason: AdmitReason = "invalid_url"
@@ -103,6 +107,7 @@ def _refuse(
         canonical_url=canonical,
         checks=checks,
         check_states=states,
+        robots_truncated=robots_truncated,
     )
 
 
@@ -156,7 +161,7 @@ async def admit_url(payload: AdmitRequest, *, settings) -> AdmitResponse:
     if not robots_allows(normalized, rules.rules):
         checks["robots"] = _reason("robots_disallowed")
         states["robots"] = _state(checks["robots"])
-        return _refuse(checks, states, canonical=normalized)
+        return _refuse(checks, states, canonical=normalized, robots_truncated=rules.truncated)
     states["robots"] = "pass"
     return AdmitResponse(
         admitted=True,
@@ -164,6 +169,7 @@ async def admit_url(payload: AdmitRequest, *, settings) -> AdmitResponse:
         canonical_url=normalized,
         checks=checks,
         check_states=states,
+        robots_truncated=rules.truncated,
     )
 
 

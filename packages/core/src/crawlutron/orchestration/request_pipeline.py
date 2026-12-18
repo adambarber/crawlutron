@@ -36,11 +36,7 @@ from crawlutron.transport import robots as robots_policy
 from crawlutron.transport.cache import HttpCache
 from crawlutron.transport.content_cache import ContentCache
 from crawlutron.transport.fetch_helpers import fetch_sitemap_urls
-from crawlutron.transport.results import (
-    TerminalResult,
-    engine_result_from_exception,
-    skipped_engine_result,
-)
+from crawlutron.transport.results import TerminalResult, engine_result_from_exception, skipped_engine_result
 from crawlutron.transport.robots import FetchAndDecode, RobotsRules
 from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_STRATEGIES
@@ -247,6 +243,7 @@ async def _robots_disallowed(state: PipelineState, job: CrawlTask) -> EngineCraw
                     "allowed": False,
                     "sitemaps": [],
                     "evaluation": loaded.source.value,
+                    "truncated": loaded.truncated,
                 }
             },
         )

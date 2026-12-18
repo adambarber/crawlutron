@@ -55,6 +55,15 @@ class AdmitResponse(BaseModel):
     check_states: AdmitCheckStates = Field(
         ..., description="Per-check tri-state: pass, refused:<reason>, or not_run."
     )
+    robots_truncated: Annotated[
+        bool | None,
+        Field(
+            description=(
+                "Whether the robots rule set was capped when check_robots ran; "
+                "null when the check did not run."
+            ),
+        ),
+    ] = None
 
 
 __all__ = [

@@ -209,7 +209,13 @@ def _terminal_robot_refusals(
             elapsed_ms=int((time.monotonic() - started) * 1000),
             domain=url.origin,
             error=loaded.source.error_code,
-            metadata={"robots": {"allowed": False, "evaluation": loaded.source.value}},
+            metadata={
+                "robots": {
+                    "allowed": False,
+                    "evaluation": loaded.source.value,
+                    "truncated": loaded.truncated,
+                }
+            },
         )
     return by_index
 

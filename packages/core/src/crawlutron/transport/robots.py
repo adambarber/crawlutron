@@ -9,6 +9,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from itertools import islice
 
 from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.runtime import process_state
@@ -301,7 +302,7 @@ def robots_allows(target_url: NormalizedUrl, rules: list[tuple[bool, str]]) -> b
     for is_allow, pattern in retained:
         if not is_allow and len(pattern) > ROBOTS_MAX_PATTERN_CHARS:
             return False
-    for is_allow, pattern in rules[ROBOTS_MAX_RULES:]:
+    for is_allow, pattern in islice(rules, ROBOTS_MAX_RULES, None):
         if not is_allow and pattern:
             return False
     allowed = True

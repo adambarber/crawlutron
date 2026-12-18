@@ -150,6 +150,7 @@ class AdmitResponse(BaseModel):
     canonical_url: Annotated[str | None, Field(default=None)] = None
     checks: dict[str, str | None] = Field(default_factory=dict)
     check_states: dict[str, str] = Field(default_factory=dict)
+    robots_truncated: bool | None = None
 
 
 class MapRequest(BaseModel):

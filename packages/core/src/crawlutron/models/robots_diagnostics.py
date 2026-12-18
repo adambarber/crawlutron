@@ -9,7 +9,7 @@ class RobotsDiagnostics(TypedDict):
     """The ``diagnostics["robots"]`` block: how one robots answer was reached.
 
     ``url``/``crawl_delay``/``error`` appear only on the branch that fetched;
-    ``sitemaps`` is always present."""
+    ``sitemaps`` is always present; ``truncated`` reports a capped rule set."""
 
     url: NotRequired[str | None]
     allowed: bool
@@ -18,3 +18,4 @@ class RobotsDiagnostics(TypedDict):
     reused_from_engine: NotRequired[bool]
     evaluation: str
     error: NotRequired[JsonValue]
+    truncated: NotRequired[bool]
