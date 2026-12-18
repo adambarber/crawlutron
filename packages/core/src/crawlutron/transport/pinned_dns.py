@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import socket
+import threading
 from collections.abc import Callable
 
 from crawlutron.runtime import process_state
@@ -47,11 +48,9 @@ async def bounded_thread_resolve[T](work: Callable[[], T], *, timeout_seconds: f
     that outlasts the wait raises the classifiable failure. Registered in the SAME
     saturation registry as the sync path (#C10): one chokepoint, every entry point."""
     wait_for = dns_wait_for(timeout_seconds)
-    _refuse_if_saturated()
     # The CONCURRENT future is what stays undone until the worker thread returns
     # (the asyncio wrapper is cancelled by the wait timeout).
-    concurrent_future = _DNS_EXECUTOR.submit(work)
-    _register_dns_future(concurrent_future)
+    concurrent_future = _submit_dns(work)
     future = asyncio.wrap_future(concurrent_future)
     try:
         return await asyncio.wait_for(future, timeout=wait_for)
@@ -70,6 +69,8 @@ _DNS_CACHE: BoundedTTLCache[str, list[str]] = BoundedTTLCache(max_entries=_DNS_C
 # every worker and hold the request path hostage (#C10) -- refusals stay fast.
 _DnsFuture = concurrent.futures.Future | asyncio.Future
 _dns_futures: set[_DnsFuture] = set()
+_DNS_LOCK = threading.RLock()
+_dns_pending = 0
 
 # Dedicated thread pool for blocking DNS: width follows the CPU allowance (four per
 # core within [4, 32]) so a big host resolves more and a container does not spawn 32.
@@ -79,21 +80,35 @@ _DNS_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
 )
 
 
-def _refuse_if_saturated() -> None:
-    """The saturation law, ONE copy (#C10): all workers inside live resolves =>
-    a new resolve refuses FAST instead of queueing behind uncancellable threads."""
-    if len(_dns_futures) >= DNS_WORKERS:
-        raise ResolverBudgetExceeded(
-            f"DNS resolver saturated ({DNS_WORKERS} workers busy); refusing to queue"
-        )
+def _submit_dns[T](work: Callable[[], T]) -> concurrent.futures.Future[T]:
+    """Reserve a slot under the lock, submit outside it, then register or roll back.
 
+    Reserving before submit closes the check-then-submit window; the lock is not
+    held across submit so a racing caller refuses fast instead of waiting.
+    """
+    global _dns_pending
+    with _DNS_LOCK:
+        if len(_dns_futures) + _dns_pending >= DNS_WORKERS:
+            raise ResolverBudgetExceeded(
+                f"DNS resolver saturated ({DNS_WORKERS} workers busy); refusing to queue"
+            )
+        _dns_pending += 1
+    try:
+        future = _DNS_EXECUTOR.submit(work)
+    except BaseException:
+        with _DNS_LOCK:
+            _dns_pending -= 1
+        raise
+    with _DNS_LOCK:
+        _dns_pending -= 1
+        _dns_futures.add(future)
 
-def _register_dns_future(future: _DnsFuture) -> None:
-    """Account a resolve until its RESOLVER THREAD completes, not until the caller's
-    wait times out (wave-3 N1): a getaddrinfo still running inside a worker is
-    exactly the saturation the chokepoint must keep counting."""
-    _dns_futures.add(future)
-    future.add_done_callback(_dns_futures.discard)
+        def _discarded(_completed: _DnsFuture) -> None:
+            with _DNS_LOCK:
+                _dns_futures.discard(future)
+
+        future.add_done_callback(_discarded)
+    return future
 
 
 def bounded_addrinfo(hostname: str) -> list[str]:
@@ -101,15 +116,14 @@ def bounded_addrinfo(hostname: str) -> list[str]:
     resolve that outlasts the budget raises the classifiable ResolverBudgetExceeded
     instead of waiting unbounded on the caller's thread. Saturated => refuse fast (#C10)."""
     wait_for = dns_wait_for(None)
-    _refuse_if_saturated()
-    future = _DNS_EXECUTOR.submit(socket.getaddrinfo, hostname, None)
-    _register_dns_future(future)
+    future = _submit_dns(lambda: socket.getaddrinfo(hostname, None))
     try:
         done, _ = concurrent.futures.wait({future}, timeout=wait_for)
     except BaseException:
         # Symmetry with the callback: a synchronous failure (KeyboardInterrupt,
         # event teardown) must not leave a stale future holding a registry slot.
-        _dns_futures.discard(future)
+        with _DNS_LOCK:
+            _dns_futures.discard(future)
         raise
     if not done:
         future.cancel()
@@ -180,9 +194,10 @@ def _reset() -> None:
     """Drop every memoized DNS resolution: the cache is process-wide with a 60s
     TTL, so a test that resolves once is served the same answer all session."""
     _DNS_CACHE.clear()
-    for future in list(_dns_futures):
-        future.cancel()
-    _dns_futures.clear()
+    with _DNS_LOCK:
+        for future in list(_dns_futures):
+            future.cancel()
+        _dns_futures.clear()
 
 
 def _has() -> bool:
@@ -200,8 +215,10 @@ def dns_in_flight_resolves() -> int:
     see tests._transport_doubles.ParkedResolver); this door only observes.
     """
     # The callback may discard from the completing thread mid-iteration, so
-    # the accounting iterates over a snapshot.
-    return sum(1 for f in tuple(_dns_futures) if not f.done())
+    # the accounting iterates over a snapshot captured under the lock.
+    with _DNS_LOCK:
+        snapshot = tuple(_dns_futures)
+    return sum(1 for f in snapshot if not f.done())
 
 
 # The DNS wait posture: the ceiling on the resolver wait, derived from
