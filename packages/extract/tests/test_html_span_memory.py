@@ -61,7 +61,7 @@ def test_text_sink_bounds_parts_while_collecting():
             sink.handle_data(f"{index} " + "x" * 1000)
         return sink.result()
 
-    peak, (text, markdown, _title) = _peak_of(feed)
+    peak, (text, markdown) = _peak_of(feed)
     assert len(text) == 100
     assert len(markdown) == 200
     assert sink.text_capped is True
@@ -197,6 +197,55 @@ def test_span_booking_is_sparse_and_stops_at_row_cap():
     assert len(collector._rowspan_pending) <= 1
 
 
+def test_rowspan_colspan_carries_full_width_every_row():
+    """Kills: applying rowspan carries only at the origin column, or skipping empty rows."""
+    html = b'<table><tr><td colspan="2" rowspan="2">x</td></tr><tr></tr></table>'
+    result = extract(html, "text/html")
+    assert result.tables == [[["x", "x"], ["x", "x"]]]
+    assert "| x | x |" in result.markdown
+
+
+def test_saturated_rowspan_row_keeps_full_width_and_no_empty_rows():
+    """Kills: early-returning from rowspan carry when the explicit cell was dropped at the col cap."""
+    limits = ExtractLimits(max_table_cols=2)
+    html = b'<table><tr><td colspan="2" rowspan="2">x</td></tr><tr><td>y</td></tr></table>'
+    result = extract(html, "text/html", limits=limits)
+    assert result.tables == [[["x", "x"], ["x", "x"]]]
+    assert "table_cols_capped" in result.flags
+    assert result.truncated is True
+
+
+def test_span_bomb_grid_is_rectangular_and_markdown_is_bounded():
+    """Kills: appending empty span-saturated rows and dropping the carried span width."""
+    result = extract(_probe_html(rows=10, cell_len=7), "text/html")
+    table = result.tables[0]
+    assert len(table) == 10
+    assert all(len(row) == 100 for row in table)
+    assert all(row[0] == "AAAAAAA" and row[-1] == "AAAAAAA" for row in table)
+    assert "table_cols_capped" in result.flags
+    assert len(result.markdown) <= 200_000
+    assert "| AAAAAAA | AAAAAAA" in result.markdown
+
+
+def test_ragged_rows_pad_to_table_width():
+    """Kills: leaving a table with rows of differing widths."""
+    html = b"<table><tr><td>a</td></tr><tr><td>b</td><td>c</td></tr></table>"
+    assert extract(html, "text/html").tables == [[["a", ""], ["b", "c"]]]
+
+
+def test_colspan_over_col_cap_sets_table_cols_capped():
+    """Kills: clamping colspan at max_table_cols without a truthful flag or exact boundary."""
+    limits = ExtractLimits(max_table_cols=2)
+    over = extract(b'<table><tr><td colspan="5">x</td></tr></table>', "text/html", limits=limits)
+    assert over.tables == [[["x", "x"]]]
+    assert over.truncated is True
+    assert "table_cols_capped" in over.flags
+    exact = extract(b'<table><tr><td colspan="2">x</td></tr></table>', "text/html", limits=limits)
+    assert exact.tables == [[["x", "x"]]]
+    assert exact.truncated is False
+    assert "table_cols_capped" not in exact.flags
+
+
 def test_table_rows_cap_sets_table_rows_capped():
     rows = b"".join(b"<tr><td>c</td></tr>" for _ in range(5))
     result = extract(b"<table>" + rows + b"</table>", "text/html", limits=ExtractLimits(max_table_rows=2))
@@ -210,7 +259,7 @@ def test_span_clamps_at_row_and_col_caps():
         b'<table><tr><td rowspan="3">s</td></tr><tr><td>b</td></tr><tr><td>c</td></tr></table>',
         "text/html",
     )
-    assert multi_row.tables == [[["s"], ["s", "b"], ["s", "c"]]]
+    assert multi_row.tables == [[["s", ""], ["s", "b"], ["s", "c"]]]
     row_span = extract(
         b'<table><tr><td>a</td></tr><tr><td rowspan="10">b</td></tr></table>',
         "text/html",

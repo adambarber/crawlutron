@@ -152,7 +152,11 @@ result = extract_records(html_bytes, schema, url="https://example.com/", limits=
 
 `FieldKind.LINK` resolves and admits each `href` through `crawlutron-safe-url`; refused
 links are dropped. `NUMBER`/`INTEGER` coerce text; a missing required field sets
-`schema_required_missing`. Output is bounded by `max_records` and `max_fields_per_record`.
+`schema_required_missing`. Output is bounded by `max_records` and `max_fields_per_record`;
+`TEXT` fields are capped at `max_text_chars` (`text_capped`), `MARKDOWN` at
+`max_markdown_chars` (`markdown_capped`), and `ATTR` at `max_attr_chars` (`attr_capped`),
+with any cap setting `truncated`. `metadata.description` and other metadata attributes are
+capped at `max_attr_chars` and JSON-LD at `max_text_chars`, setting `metadata_capped` when cut.
 
 ## CSS subset (closed — refused outside)
 
@@ -258,6 +262,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | Flag | Meaning |
 |---|---|
 | `<container>_unsupported` | the container subtype has no extraction path; result is empty |
+| `attr_capped` | a schema `ATTR` field hit `max_attr_chars` |
 | `charset_lossy` | text had to be lossily re-encoded |
 | `corrupt_container` | the container, or a member the reader opens, is damaged or unreadable |
 | `csv_input_capped` | CSV text exceeded `max_input_bytes` before parsing |
@@ -281,6 +286,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `jsonl_parse_error` | a JSONL line could not be parsed |
 | `links_refused` | one or more links were refused by the URL policy |
 | `markdown_capped` | `markdown` hit `max_markdown_chars` |
+| `metadata_capped` | a metadata attribute hit `max_attr_chars` or JSON-LD hit `max_text_chars` |
 | `nested_table_flattened` | a nested table was flattened into the enclosing cell |
 | `pdf_deadline_exceeded` | the document deadline stopped the PDF sweep; output is truncated |
 | `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
@@ -303,9 +309,10 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `srcdoc_depth_refused` | `srcdoc` nesting exceeded the depth bound |
 | `table_capped` | total table cell characters hit `max_table_chars` |
 | `table_cell_capped` | a table cell hit `max_table_cell_chars` |
+| `table_cols_capped` | columns past `max_table_cols` were dropped |
 | `table_grid_degraded` | rows were kept as text instead of a rectangular grid |
 | `table_rows_capped` | rows past `max_table_rows` were dropped |
-| `text_capped` | `text` hit `max_text_chars` |
+| `text_capped` | `text` or a schema `TEXT` field hit `max_text_chars` |
 | `title_capped` | `metadata.title` hit `max_text_chars` |
 | `xml_dtd_refused` | DOCTYPE or entity markup was refused |
 | `xml_input_capped` | XML text exceeded `max_input_bytes` |

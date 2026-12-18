@@ -19,7 +19,7 @@ from crawlutron_extract.css_select import (
 )
 from crawlutron_extract.html_dom import DOMNode, build_dom
 from crawlutron_extract.html_text import render_markdown
-from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.limits import ExtractLimits, apply_caps, cap_attr
 from crawlutron_extract.models import Extraction, Quality
 from crawlutron_extract.url_carrier import (
     DOCUMENT_ATTRIBUTES,
@@ -31,6 +31,8 @@ from safe_url.url_redaction import mask_urls_for_display
 
 #: One parsed selector chain, taken from the parser so the two cannot drift.
 _Chain = SelectorChain
+#: Flag on a schema ATTR field whose value hit max_attr_chars.
+ATTR_CAPPED_FLAG = "attr_capped"
 
 
 class FieldKind(StrEnum):
@@ -125,7 +127,8 @@ def _extract_field_value(
 ) -> object | None:
     """Extract a single field value from a matched node."""
     if field.kind == FieldKind.TEXT:
-        return node.get_text()
+        value, _truncated = apply_caps(node.get_text(), limits, cap_flags)
+        return value
     elif field.kind == FieldKind.MARKDOWN:
         return render_markdown(node, limits, cap_flags)
     elif field.kind == FieldKind.ATTR:
@@ -133,9 +136,12 @@ def _extract_field_value(
         if value is None:
             return None
         if field.attribute in URL_ATTRIBUTES:
-            return caller_visible_url(value)
-        if field.attribute in DOCUMENT_ATTRIBUTES:
-            return mask_urls_for_display(value, keep_fragment=True)
+            value = caller_visible_url(value)
+        elif field.attribute in DOCUMENT_ATTRIBUTES:
+            value = mask_urls_for_display(value, keep_fragment=True)
+        if len(value) > limits.max_attr_chars:
+            value = cap_attr(value, limits)
+            cap_flags.append(ATTR_CAPPED_FLAG)
         return value
     elif field.kind == FieldKind.LINK:
         href = node.get_attribute(field.attribute or "href")
@@ -292,7 +298,7 @@ def extract_records(
         flags.append("records_truncated")
     if fields_truncated:
         flags.append("fields_truncated")
-    flags.extend(cap_flags)
+    flags.extend(flag for flag in cap_flags if flag not in flags)
     return Extraction(
         quality=quality,
         flags=flags,

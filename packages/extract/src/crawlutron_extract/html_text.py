@@ -24,7 +24,6 @@ class TextSink:
     def __init__(self, link_collector=None, limits: ExtractLimits | None = None) -> None:
         self._limits = ExtractLimits() if limits is None else limits
         self._text = CappedText(self._limits.max_text_chars)
-        self._title = CappedText(self._limits.max_text_chars)
         self._link_cap = max(self._limits.max_text_chars, self._limits.max_markdown_chars)
         self._link_text = CappedText(self._link_cap)
         self._md_parts: list[str] = []
@@ -34,7 +33,6 @@ class TextSink:
         self._in_em = 0
         self._in_strong = 0
         self._in_blockquote = 0
-        self._in_title = False
         self._in_link = False
         self._link_href = ""
         self._list_stack: list[tuple[str, int]] = []
@@ -47,10 +45,6 @@ class TextSink:
     @property
     def markdown_capped(self) -> bool:
         return self._markdown_capped
-
-    @property
-    def title_capped(self) -> bool:
-        return self._title.capped
 
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "strong":
@@ -118,13 +112,8 @@ class TextSink:
             return
         if self._link_collector is not None and self._link_collector.is_in_link():
             return
-        if self._in_title:
-            self._title.append(data)
-        else:
-            self._text.append(data)
-        free_text = not self._in_title
-        if free_text:
-            self.append_md(data)
+        self._text.append(data)
+        self.append_md(data)
 
     def _open_strong(self) -> None:
         self._in_strong += 1
@@ -184,13 +173,12 @@ class TextSink:
         self._in_link = False
         self._link_href = ""
         self._link_text = CappedText(self._link_cap)
-        if not link_text:
-            return
-        self.append_text(link_text)
-        if href:
-            self.append_md(f"[{link_text}]({href})")
-        else:
-            self.append_md(link_text)
+        if link_text:
+            self.append_text(link_text)
+            if href:
+                self.append_md(f"[{link_text}]({href})")
+            else:
+                self.append_md(link_text)
         if link_capped:
             self._text.capped = True
             self._markdown_capped = True
@@ -232,11 +220,10 @@ class TextSink:
         self.append_text(text)
         self.append_md(text)
 
-    def result(self) -> tuple[str, str, str]:
+    def result(self) -> tuple[str, str]:
         text = self._text.result()
         markdown = "".join(self._md_parts)
-        title = self._title.result()
-        return text, markdown, title
+        return text, markdown
 
 
 def _emit_subtree(sink: TextSink, node: DOMNode, skip: Skip | None) -> TextSink:
@@ -257,7 +244,6 @@ def _append_cap_flags(flags: list[str], sink: TextSink) -> None:
     for flag, capped in (
         ("text_capped", sink.text_capped),
         ("markdown_capped", sink.markdown_capped),
-        ("title_capped", sink.title_capped),
     ):
         if capped and flag not in flags:
             flags.append(flag)
@@ -275,7 +261,7 @@ def render_both(
     same suppression the whole-page pass applies instead of inventing its own.
     """
     sink = TextSink(limits=limits)
-    text, markdown, _title = _emit_subtree(sink, node, skip).result()
+    text, markdown = _emit_subtree(sink, node, skip).result()
     if flags is not None:
         _append_cap_flags(flags, sink)
     return text, markdown

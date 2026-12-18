@@ -370,14 +370,14 @@ class _HTMLExtractor(html_parser.HTMLParser):
             flags.append("table_cell_capped")
         if table_flags & 8:
             flags.append("table_capped")
+        if table_flags & 32:
+            flags.append("table_cols_capped")
         flags.extend(flag for flag in self._nested_flags if flag not in flags)
         return flags
 
     def result(self) -> _HtmlResult:
         self._end_secret_body()
-        text, markdown, title = self._text.result()
-        if title:
-            self._meta.set_title(title)
+        text, markdown = self._text.result()
         tables, _, table_flags, tables_truncated = self._tables.result()
         tables = tables + self._nested_tables
         forms, frames = self._forms_frames.result()
@@ -402,6 +402,7 @@ class _HTMLExtractor(html_parser.HTMLParser):
             or text_capped
             or markdown_capped
             or title_capped
+            or self._meta.metadata_capped
         )
         flags = self._flags(forms_capped, fields_capped, frames_capped, table_flags)
         if text_capped and "text_capped" not in flags:
@@ -410,6 +411,8 @@ class _HTMLExtractor(html_parser.HTMLParser):
             flags.append("markdown_capped")
         if title_capped and "title_capped" not in flags:
             flags.append("title_capped")
+        if self._meta.metadata_capped and "metadata_capped" not in flags:
+            flags.append("metadata_capped")
         return {
             "text": text,
             "markdown": markdown,

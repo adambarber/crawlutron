@@ -29,6 +29,7 @@ class TableCollector:
         self._table_grid_degraded = False
         self._table_cell_capped = False
         self._table_capped = False
+        self._table_cols_capped = False
         self._rows_capped = False
         self._total_chars = 0
         self._markdown_capped = False
@@ -40,10 +41,6 @@ class TableCollector:
     @property
     def in_table(self) -> int:
         return self._in_table
-
-    @property
-    def markdown_capped(self) -> bool:
-        return self._markdown_capped
 
     def handle_starttag(self, tag: str, attrs: dict[str, str]) -> None:
         if tag == "table":
@@ -66,6 +63,10 @@ class TableCollector:
                 declared_colspan = int(attrs.get("colspan", "1") or "1")
             except ValueError:
                 declared_colspan = 1
+            if declared_colspan > self._limits.max_table_cols:
+                self._table_cols_capped = True
+                self._truncated = True
+                self._table_grid_degraded = True
             self._colspan = min(max(1, declared_colspan), self._limits.max_table_cols)
             try:
                 declared_rowspan = int(attrs.get("rowspan", "1") or "1")
@@ -113,6 +114,10 @@ class TableCollector:
         self._in_table -= 1
         if self._in_table == 0:
             if self._current_table:
+                width = max(len(row) for row in self._current_table)
+                for row in self._current_table:
+                    if len(row) < width:
+                        row.extend([""] * (width - len(row)))
                 self._tables.append(self._current_table)
                 self._table_headers.append(self._table_first_row_header)
             self._current_table = None
@@ -136,9 +141,10 @@ class TableCollector:
             self._current_row_header = False
             return
         self._apply_rowspan_spans()
-        self._current_table.append(self._current_row)
-        if self._current_row_header and len(self._current_table) == 1:
-            self._table_first_row_header = True
+        if self._current_row:
+            self._current_table.append(self._current_row)
+            if self._current_row_header and len(self._current_table) == 1:
+                self._table_first_row_header = True
         self._current_row = None
         self._current_row_header = False
 
@@ -161,6 +167,7 @@ class TableCollector:
         available = self._limits.max_table_cols - col
         if colspan > available:
             colspan = available
+            self._table_cols_capped = True
             self._table_grid_degraded = True
             self._truncated = True
         remaining_rows = self._limits.max_table_rows - self._current_row_idx
@@ -218,6 +225,7 @@ class TableCollector:
         row = self._current_row
         col = self._free_column(self._current_row_idx)
         if col >= self._limits.max_table_cols:
+            self._table_cols_capped = True
             self._truncated = True
             return
         colspan, rowspan = self._resolve_span(col, colspan, rowspan)
@@ -229,17 +237,19 @@ class TableCollector:
     def _apply_rowspan_spans(self) -> None:
         """Fill pending rowspan cells into the row about to be closed.
 
-        Carries text down spanned rows; exhausted carries are dropped.
+        Carries text across the full spanned width and decrements active spans; exhausted carries drop.
         """
-        if not self._current_row or self._current_table is None:
+        if self._current_row is None or self._current_table is None:
             return
-        row_idx = len(self._current_table)
+        row_idx = self._current_row_idx
         pending: dict[tuple[int, int], tuple[int, str, int, int]] = {}
         for (r, c), (remaining, text, span_cols, end_row) in self._rowspan_pending.items():
             if r < row_idx and remaining > 0:
-                while len(self._current_row) <= c:
+                width = min(span_cols, self._limits.max_table_cols - c)
+                while len(self._current_row) < c + width:
                     self._current_row.append("")
-                self._current_row[c] = text
+                for col_offset in range(width):
+                    self._current_row[c + col_offset] = text
                 if remaining - 1 > 0:
                     pending[(r, c)] = (remaining - 1, text, span_cols, end_row)
             elif remaining > 0:
@@ -299,7 +309,14 @@ class TableCollector:
             flags |= 8
         if self._rows_capped:
             flags |= 16
+        if self._table_cols_capped:
+            flags |= 32
         return self._tables, self._table_headers, flags, self._truncated
+
+    @property
+    def markdown_capped(self) -> bool:
+        """True when table markdown hit its cap."""
+        return self._markdown_capped
 
     def markdown(self, budget: int | None = None) -> str:
         """Render collected tables as markdown within ``budget`` characters."""
