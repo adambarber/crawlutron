@@ -118,6 +118,15 @@ def test_every_row_is_a_log_injection_barrier() -> None:
         assert row[2] == REQUIRED_KIND, f"row {row} must be kind {REQUIRED_KIND}"
 
 
+def test_the_pack_models_both_text_doors_as_barriers() -> None:
+    """Kills mutant: dropping a door lets CodeQL trace its output into the log sink."""
+    members = {row[1] for row in _rows()}
+    assert members == {
+        "Member[url_redaction].Member[redact_urls_in_text].ReturnValue",
+        "Member[url_redaction].Member[mask_urls_for_display].ReturnValue",
+    }
+
+
 def test_every_row_names_a_symbol_the_door_defines() -> None:
     door = read_file_text(DOOR_PATH)
     for row in _rows():

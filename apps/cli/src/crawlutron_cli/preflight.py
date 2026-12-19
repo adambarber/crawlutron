@@ -9,9 +9,8 @@ from contextlib import contextmanager
 
 import httpx
 
-from crawlutron.console import masked_text, resolve_api_key, resolve_base_url
+from crawlutron.console import redacted_text, resolve_api_key, resolve_base_url
 from crawlutron.deployment import DEFAULT_BASE_URL
-from crawlutron.service.error_rendering import mask_urls_for_display
 
 from .client import CrawlClient
 from .exits import EXIT_USAGE
@@ -139,4 +138,4 @@ def opened_client(
 def unusable_accepted_report(body: bytes) -> bytes:
     """The redacted stderr line echoing an accepted body that names no request id."""
     echoed = body.decode("utf-8", errors="surrogateescape")
-    return mask_urls_for_display(masked_text(echoed)).encode("utf-8", errors="surrogateescape")
+    return redacted_text(echoed, preserve_controls=True).encode("utf-8", errors="surrogateescape")

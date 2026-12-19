@@ -491,7 +491,7 @@ DECLARED_SURFACE_RATCHET = {
     "apps/mcp/src/crawlutron_mcp_app/__main__.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/http_transport.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/server.py": (2, 2),
-    # #1003: the one console door -- the parser builder, the flag dataclass, and the
-    # caller-side ladder; #2079/#2080 add the safe parser, the mask and the strip.
-    "packages/core/src/crawlutron/console.py": (8, 7),
+    # #1003: console door -- parser builder, flag dataclass, caller-side ladder; #2079/#2080
+    # add SafeArgumentParser/mask/strip; #2435 adds redacted_text, the diagnostic seam.
+    "packages/core/src/crawlutron/console.py": (9, 8),
 }

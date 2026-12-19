@@ -78,6 +78,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_log_payloads` | A log record's EMITTED payload: message plus the app's extra fields. |
 | `_log_sink` | The one service-sink harness: attach the real JSONL sink into a temp path. |
 | `_loop_liveness` | A liveness probe shared by the event-loop discipline tests. |
+| `_malformed_matrix` | Shared malformed-percent matrix helpers for the #2435 suites. |
 | `_manifest_contract` | Manifest and dependency derivation helpers moved out of _ci_contract.py to hold the file-size gate. |
 | `_map_render_helpers` | Shared test-client helper for the map/render quota doors. |
 | `_mask_oracle` | The pre-rewrite ``masked_text`` algorithm, frozen as an oracle: verbatim from ``packages/core/src/crawlutron/console.py`` at ``40be4e3bd``, so the one-pass version is proven against the shipped behaviour rather than a re-derivation. |

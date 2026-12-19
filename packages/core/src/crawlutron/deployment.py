@@ -17,7 +17,7 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from crawlutron._deployment_refs import docker_ref_refusal
-from crawlutron.console import Flag, console_parser, without_userinfo
+from crawlutron.console import Flag, console_parser, redacted_text, without_userinfo
 from crawlutron.deployment_docker import run_docker
 from crawlutron.deployment_errors import (
     DockerBinaryMissing,
@@ -122,7 +122,8 @@ def _host_port(base_url: str) -> int:
     try:
         port = urlparse(base_url).port
     except ValueError as exc:
-        raise MalformedBaseUrl(f"malformed base URL {without_userinfo(base_url)!r}: {exc}") from exc
+        shown = redacted_text(without_userinfo(base_url))
+        raise MalformedBaseUrl(f"malformed base URL {shown!r}: {exc}") from exc
     return port if port is not None else _SERVICE_PORT
 
 
@@ -252,7 +253,7 @@ def _report_started(
         sys.stdout.write(f"service started: {image_ref}\n")
         return EXIT_SUCCESS
     if not _wait_for_health(args.base_url, args.health_timeout, run):
-        sys.stderr.write(f"service at {args.base_url} did not become healthy\n")
+        sys.stderr.write(redacted_text(f"service at {args.base_url} did not become healthy") + "\n")
         return EXIT_SERVER_OR_TRANSPORT
     sys.stdout.write("service up and healthy\n")
     return EXIT_SUCCESS
@@ -278,7 +279,7 @@ def run_up(
     try:
         host_port = _host_port(args.base_url)
     except MalformedBaseUrl as error:
-        sys.stderr.write(f"crawlutron up: {error}; pass a URL like {DEFAULT_BASE_URL}\n")
+        sys.stderr.write(redacted_text(f"crawlutron up: {error}; pass a URL like {DEFAULT_BASE_URL}") + "\n")
         return EXIT_USAGE
     args.base_url = _base_origin(args.base_url, host_port)
 
@@ -292,7 +293,7 @@ def run_up(
             return EXIT_USAGE
         return _report_started(args, run, image_ref)
     except (DockerBinaryMissing, DockerBuildContextMissing) as error:
-        sys.stderr.write(f"crawlutron up: {error}\n")
+        sys.stderr.write(redacted_text(f"crawlutron up: {error}") + "\n")
         return EXIT_USAGE
     except (
         DockerDaemonUnreachable,
@@ -302,5 +303,5 @@ def run_up(
         ImageMissing,
         DockerStartError,
     ) as error:
-        sys.stderr.write(f"crawlutron up: {error}\n")
+        sys.stderr.write(redacted_text(f"crawlutron up: {error}") + "\n")
         return EXIT_SERVER_OR_TRANSPORT

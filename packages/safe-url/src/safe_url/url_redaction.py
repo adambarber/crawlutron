@@ -38,13 +38,29 @@ def _redact_query(query: str, *, sink: NameSink) -> str:
     pieces: list[str] = []
     start = 0
     for index, char in enumerate(query):
-        if char not in _SEPARATORS:
+        if char not in _SEPARATORS or (char == ";" and not _semicolon_separates(query, index)):
             continue
         pieces.append(_redacted_pair(query[start:index], sink=sink))
         pieces.append(char)
         start = index + 1
     pieces.append(_redacted_pair(query[start:], sink=sink))
     return "".join(pieces)
+
+
+def _semicolon_separates(text: str, index: int) -> bool:
+    """True when the semicolon at ``index`` precedes a real ``name=value`` pair."""
+    scan = index + 1
+    while scan < len(text) and text[scan] not in "&;":
+        if text[scan] == "=":
+            return True
+        scan += 1
+    return False
+
+
+def _wire_name_is_secret(raw_name: str, *, sink: NameSink, plus: bool) -> bool:
+    """Whether a wire query name is secret raw or after its one decode."""
+    decoded = unquote_plus(raw_name) if plus else unquote(raw_name)
+    return is_secret_name(raw_name, sink=sink) or is_secret_name(decoded, sink=sink)
 
 
 def _redacted_pair(chunk: str, *, sink: NameSink) -> str:
@@ -55,10 +71,11 @@ def _redacted_pair(chunk: str, *, sink: NameSink) -> str:
     raw_name, equals, raw_value = chunk.partition("=")
     if not equals:
         return chunk
-    if is_secret_name(unquote_plus(raw_name), sink=sink):
+    if _wire_name_is_secret(raw_name, sink=sink, plus=True):
         return f"{raw_name}={_REDACTED}"
     if _carries_a_nested_secret_pair(raw_value, sink=sink):
-        return f"{raw_name}={_redact_query(unquote_plus(raw_value), sink=sink)}"
+        decoded_value = _decode_percent_lenient(raw_value, plus=True)
+        return f"{raw_name}={_redact_query(decoded_value, sink=sink)}"
     return chunk
 
 
@@ -68,7 +85,80 @@ def _carries_a_nested_secret_pair(value: str, *, sink: NameSink) -> bool:
     Punctuation alone is not a pair: a lone separator leaves a chunk with no ``=``, and a
     chunk with no ``=`` has no value to mask.
     """
-    return any(is_secret_name(name, sink=sink) for name in _nested_pair_names(unquote_plus(value)))
+    decoded = _decode_percent_lenient(value, plus=True)
+    return any(is_secret_name(name, sink=sink) for name in _nested_pair_names(decoded))
+
+
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
+def _percent_byte(text: str, scan: int) -> int | None:
+    """The byte of a percent triad at ``scan``, or None for malformed hex."""
+    pair = text[scan + 1 : scan + 3]
+    if any(digit not in _HEX_DIGITS for digit in pair):
+        return None
+    return int(pair, 16)
+
+
+def _utf8_run_length(first: int) -> int | None:
+    """The UTF-8 run length a leading byte starts, or None when invalid."""
+    if first < 0x80:
+        return 1
+    if 0xC2 <= first <= 0xDF:
+        return 2
+    if 0xE0 <= first <= 0xEF:
+        return 3
+    if 0xF0 <= first <= 0xF4:
+        return 4
+    return None
+
+
+def _decode_percent_lenient(text: str, *, plus: bool) -> str:
+    """Decode one UTF-8 sequence per position with <=4 byte lookahead, linearly."""
+    pieces: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "+" and plus:
+            pieces.append(" ")
+            index += 1
+            continue
+        if char != "%" or index + 2 >= length:
+            pieces.append(char)
+            index += 1
+            continue
+        first = _percent_byte(text, index)
+        size = None if first is None else _utf8_run_length(first)
+        if first is None or size is None:
+            pieces.append(char)
+            index += 1
+            continue
+        if size == 1:
+            pieces.append(chr(first))
+            index += 3
+            continue
+        run = bytearray([first])
+        scan = index + 3
+        while len(run) < size and scan + 2 < length and text[scan] == "%":
+            value = _percent_byte(text, scan)
+            if value is None:
+                break
+            run.append(value)
+            scan += 3
+        if len(run) < size:
+            pieces.append(char)
+            index += 1
+            continue
+        try:
+            decoded = bytes(run).decode("utf-8")
+        except UnicodeDecodeError:
+            pieces.append(char)
+            index += 1
+            continue
+        pieces.append(decoded)
+        index += size * 3
+    return "".join(pieces)
 
 
 def _nested_pair_names(decoded: str) -> list[str]:
@@ -96,11 +186,15 @@ def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
     made a second pass degrade a masked line, so the text is masked as text (#1995).
     """
     scheme, _, rest = url.partition("://")
-    authority, slash, remainder = rest.partition("/")
+    if "/" not in rest:
+        cut = min((rest.find(sep) for sep in "?#" if rest.find(sep) >= 0), default=len(rest))
+        authority, tail = rest[:cut], rest[cut:]
+        return f"{scheme}://{_masked_netloc(authority)}{_mask_pairs_in_text(tail, sink=sink)}"
+    authority, _, remainder = rest.partition("/")
     path = _mask_pairs_in_text(remainder, sink=sink)
     if mask_path and path.strip("?/"):
         path = _REDACTED
-    return f"{scheme}://{_masked_netloc(authority)}{('/' + path) if slash else ''}"
+    return f"{scheme}://{_masked_netloc(authority)}/{path}"
 
 
 def redact_url(
@@ -146,7 +240,7 @@ def _escaped(ch: str) -> str:
     return ch
 
 
-_PAIR_MARKERS = frozenset("?&#")  # a fragment's pairs are pairs too (`#token=x`)
+_PAIR_MARKERS = frozenset("?&#;")  # fragment pairs and semicolon pairs are pairs too
 
 #: A value may contain ``,`` (``#session=abc,def``), so it never ends one; a space does.
 _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
@@ -154,9 +248,63 @@ _PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
 
 def _ends_a_pair_value(char: str) -> bool:
     """True for a character that ends a pair's value rather than continuing it."""
-    if char.isspace() or char == ">" or char in "&#" or char in _PAIR_VALUE_TERMINATORS:
+    if char.isspace() or char == ">" or char in "&#;" or char in _PAIR_VALUE_TERMINATORS:
         return True
     return ord(char) < 32 or ord(char) == 127
+
+
+def _closes_after(text: str, index: int) -> bool:
+    """True when closing brackets/punctuation after a quote end terminal syntax."""
+    scan = index + 1
+    while scan < len(text) and text[scan] in "}])":
+        scan += 1
+    if scan >= len(text):
+        return True
+    char = text[scan]
+    if char.isspace() or char in ">#&":
+        return True
+    if char == ";":
+        return scan + 1 >= len(text) or text[scan + 1].isspace()
+    if char in ",.:":
+        return scan + 1 >= len(text) or text[scan + 1].isspace() or text[scan + 1] in "{[}"
+    return False
+
+
+def _terminator_closes(text: str, index: int) -> bool:
+    """True when a terminator at ``index`` closes syntax instead of continuing a value."""
+    if index + 1 >= len(text):
+        return True
+    following = text[index + 1]
+    if following.isspace() or following == ">":
+        return True
+    if text[index] not in "\"'":
+        return False
+    if following in "}]),.;:":
+        return _closes_after(text, index)
+    return False
+
+
+def _secret_value_end(text: str, start: int) -> int:
+    """Where a secret pair's value ends, consuming embedded terminator tails."""
+    end = start
+    while end < len(text):
+        char = text[end]
+        if char.isspace() or char in "&#" or ord(char) < 32 or ord(char) == 127:
+            break
+        if char == ";":
+            if _semicolon_separates(text, end):
+                break
+            end += 1
+            continue
+        if char == ":" and (end + 1 == len(text) or text[end + 1].isspace()):
+            break
+        if char in _PAIR_VALUE_TERMINATORS or char == ">":
+            if _terminator_closes(text, end):
+                break
+            end += 1
+            continue
+        end += 1
+    return end
 
 
 def _ends_a_pair_name(char: str) -> bool:
@@ -175,7 +323,7 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
     length = len(text)
     while pos < length:
         marker = text[pos]
-        if marker not in _PAIR_MARKERS:
+        if marker not in _PAIR_MARKERS or (marker == ";" and not _semicolon_separates(text, pos)):
             pieces.append(marker)
             pos += 1
             continue
@@ -191,11 +339,12 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
         value_end = scan + 1
         while value_end < length and not _ends_a_pair_value(text[value_end]):
             value_end += 1
-        if is_secret_name(unquote(name), sink=sink):
+        if _wire_name_is_secret(name, sink=sink, plus=False):
             pieces.append(f"{marker}{name}={_REDACTED}")
+            pos = _secret_value_end(text, scan + 1)
         else:
             pieces.append(text[pos:value_end])
-        pos = value_end
+            pos = value_end
     return "".join(pieces)
 
 
@@ -218,9 +367,14 @@ def _scheme_run_end(text: str, start: int) -> int:
     return scan
 
 
-def _ends_a_url_span(char: str) -> bool:
-    """True for a character no URL carries unencoded, so a span must stop before it."""
-    return char.isspace() or char in _URL_TERMINATORS or ord(char) < 32 or ord(char) == 127
+def _ends_a_url_span(text: str, index: int) -> bool:
+    """True for a character that closes a URL span, including separator colons."""
+    char = text[index]
+    if char in _URL_TERMINATORS:
+        return _terminator_closes(text, index)
+    if char.isspace() or ord(char) < 32 or ord(char) == 127:
+        return True
+    return char == ":" and (index + 1 == len(text) or text[index + 1].isspace())
 
 
 def _starts_a_nested_link(text: str, index: int) -> bool:
@@ -249,7 +403,7 @@ def _span_must_stop(text: str, index: int) -> bool:
 
     A span ends at a character no URL carries, or where a nested ``scheme://`` starts.
     """
-    if _ends_a_url_span(text[index]):
+    if _ends_a_url_span(text, index):
         return True
     return index > 0 and (_starts_a_nested_link(text, index) or _starts_protocol_relative(text, index))
 
@@ -267,13 +421,16 @@ def _masked_relative_span(span: str, *, mask_path: bool, keep_fragment: bool, si
     return masked.removeprefix(_PROBE_SCHEME)
 
 
-def redact_urls_in_text(text: str, *, mask_path: bool = False, keep_fragment: bool = False) -> str:
+def redact_urls_in_text(
+    text: str, *, mask_path: bool = False, keep_fragment: bool = False, escape_controls: bool = True
+) -> str:
     """Every URL's safe form in LOG text, with controls escaped (#660, #1995).
 
-    One linear scan rewrites only URL spans: a ``scheme://`` run, or a schemeless
-    ``//authority`` that carries userinfo; the sink is LOG by construction.
+    One linear scan rewrites only URL spans; ``escape_controls=False`` keeps caller
+    echo bytes while the LOG vocabulary still masks code/zipcode deliberately.
     """
-    return _log_safe(_masked_text(text, mask_path=mask_path, keep_fragment=keep_fragment, sink=NameSink.LOG))
+    masked = _masked_text(text, mask_path=mask_path, keep_fragment=keep_fragment, sink=NameSink.LOG)
+    return _log_safe(masked) if escape_controls else masked
 
 
 def mask_urls_for_display(text: str, *, keep_fragment: bool = False) -> str:

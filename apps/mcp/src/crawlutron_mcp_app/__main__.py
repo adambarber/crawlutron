@@ -12,7 +12,13 @@ import sys
 from collections.abc import Sequence
 
 from crawlutron.config.env_census import warn_unknown_env_names
-from crawlutron.console import CLIENT_FLAGS, console_parser, resolve_api_key, resolve_base_url
+from crawlutron.console import (
+    CLIENT_FLAGS,
+    console_parser,
+    redacted_text,
+    resolve_api_key,
+    resolve_base_url,
+)
 from crawlutron.deployment import DEFAULT_BASE_URL
 from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.constants import MCP_PROTOCOL_VERSION
@@ -72,7 +78,7 @@ async def _start(arguments: argparse.Namespace) -> int:
         await _prove_contract(transport)
         return await serve(transport)
     except Exception as error:
-        print(f"crawlutron-mcp: {error}", file=sys.stderr)
+        print(f"crawlutron-mcp: {redacted_text(str(error))}", file=sys.stderr)
         return 3
     finally:
         await transport.aclose()

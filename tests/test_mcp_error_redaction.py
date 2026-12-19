@@ -127,6 +127,23 @@ class TestMcpErrorFieldsNeverReflectCredentials:
         assert "s3cret" not in repr(rendered.details) and "leak" not in repr(rendered.details)
         assert "[REDACTED]" in repr(rendered.details)
 
+    def test_caller_visible_error_payloads_keep_code_and_zipcode_exactly(self):
+        from crawlutron.service.error_rendering import ErrorDoor, render_error
+        from crawlutron.service.errors import DomainError
+
+        url = "https://e.test/x?code=CANARY&zipcode=90210&token=SECRET"
+        rendered = render_error(DomainError(400, "bad_request", url, {"url": url}), ErrorDoor.MCP)
+        assert rendered.message == "https://e.test/x?code=CANARY&zipcode=90210&token=[REDACTED]"
+        assert rendered.details == {"url": "https://e.test/x?code=CANARY&zipcode=90210&token=[REDACTED]"}
+
+    def test_tool_result_helpers_keep_code_and_zipcode_and_strip_userinfo(self):
+        from crawlutron_mcp.tool_results import bounded_echo, validation_message
+
+        assert validation_message(ValueError("bad user:secret@host?code=CANARY&zipcode=90210")) == (
+            "bad [REDACTED]@host?code=CANARY&zipcode=90210"
+        )
+        assert bounded_echo("a?code=1") == "a?code=1"
+
     def test_value_error_is_redacted_and_coded_not_raw_text(self):
         import asyncio
         import json

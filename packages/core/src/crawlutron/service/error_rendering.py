@@ -10,10 +10,13 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from typing import cast
 
+from crawlutron.console import redacted_text
 from crawlutron.models.error_response import ErrorEnvelope
 from crawlutron.models.json_value import JsonValue
 from crawlutron.service.errors import DomainError
-from safe_url.url_redaction import mask_urls_for_display, redact_urls_in_text
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import mask_urls_for_display as mask_urls_for_display
+from safe_url.url_redaction import redact_urls_in_text
 
 
 class ErrorDoor(StrEnum):
@@ -74,12 +77,12 @@ def _masked_payload(value: dict[str, JsonValue]) -> dict[str, JsonValue]:
 
 
 def _wire_value(value: JsonValue) -> JsonValue:
-    """Map every string in a payload, keys included, through the display door.
+    """Map every string in a payload, keys included, through the shared seam.
 
-    The envelope is caller-visible text, so #1995 puts it on ``mask_urls_for_display``.
+    The envelope is caller-visible text (#1995), so controls stay and secrets mask.
     """
     if isinstance(value, str):
-        return mask_urls_for_display(value)
+        return redacted_text(value, sink=NameSink.CALLER_VISIBLE, keep_fragment=False)
     if isinstance(value, list):
         return [_wire_value(item) for item in value]
     if isinstance(value, dict):

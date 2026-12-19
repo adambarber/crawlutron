@@ -89,6 +89,7 @@ graph LR
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
     config_sidecar --> safety_safe_regex
+    console --> secret_name_opinion
     console --> url_redaction
     delta --> _time
     delta --> models_crawl_result
@@ -667,9 +668,11 @@ graph LR
     service_effects --> service_errors
     service_effects --> service_job_lease_keeper
     service_effects --> storage_coordination_store
+    service_error_rendering --> console
     service_error_rendering --> models_error_response
     service_error_rendering --> models_json_value
     service_error_rendering --> service_errors
+    service_error_rendering --> secret_name_opinion
     service_error_rendering --> url_redaction
     service_errors --> models_json_value
     service_errors --> storage_spill_store
@@ -1620,7 +1623,6 @@ graph LR
     output --> service_error_rendering
     preflight --> console
     preflight --> deployment
-    preflight --> service_error_rendering
     preflight --> httpx
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
@@ -1813,14 +1815,17 @@ graph LR
     crawlutron_mcp_server --> registry
     crawlutron_mcp_server --> tool_results
     crawlutron_mcp_server --> pydantic
+    tool_results --> console
     tool_results --> models_json_value
     tool_results --> safety_json_safe
     tool_results --> service_error_rendering
     tool_results --> service_errors
     tool_results --> constants
     tool_results --> pydantic
+    tool_results --> secret_name_opinion
+    crawlutron_mcp_transport --> console
     crawlutron_mcp_transport --> models_json_value
-    crawlutron_mcp_transport --> url_redaction
+    crawlutron_mcp_transport --> secret_name_opinion
     crawlutron_mcp_app --> http_transport
     crawlutron_mcp_app___main__ --> config_env_census
     crawlutron_mcp_app___main__ --> console

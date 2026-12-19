@@ -11,7 +11,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NoReturn
 
-from safe_url.url_redaction import redacted_marker
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import mask_urls_for_display, redact_urls_in_text, redacted_marker
 
 __all__ = [
     "CLIENT_FLAGS",
@@ -19,6 +20,7 @@ __all__ = [
     "SafeArgumentParser",
     "console_parser",
     "masked_text",
+    "redacted_text",
     "resolve_api_key",
     "resolve_base_url",
     "without_userinfo",
@@ -62,7 +64,7 @@ class SafeArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> NoReturn:
         """Mask the message, then delegate to argparse's own refusal."""
-        super().error(masked_text(message))
+        super().error(redacted_text(message))
 
 
 def masked_text(text: str) -> str:
@@ -122,6 +124,24 @@ def masked_text(text: str) -> str:
         cursor = at + 1
     result.append(text[cursor:])
     return "".join(result)
+
+
+def redacted_text(
+    text: str,
+    *,
+    sink: NameSink = NameSink.LOG,
+    preserve_controls: bool = False,
+    keep_fragment: bool = True,
+) -> str:
+    """The shared redaction seam: authority userinfo plus URL/query secrets.
+
+    ``sink`` selects LOG (masks code/zipcode, escapes controls unless
+    ``preserve_controls``) or CALLER_VISIBLE; ``keep_fragment`` gates fragments.
+    """
+    masked = masked_text(text)
+    if sink is NameSink.CALLER_VISIBLE:
+        return mask_urls_for_display(masked, keep_fragment=keep_fragment)
+    return redact_urls_in_text(masked, keep_fragment=keep_fragment, escape_controls=not preserve_controls)
 
 
 def without_userinfo(text: str) -> str:

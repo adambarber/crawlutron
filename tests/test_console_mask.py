@@ -10,7 +10,8 @@ import random
 
 import pytest
 
-from crawlutron.console import masked_text, without_userinfo
+from crawlutron.console import masked_text, redacted_text, without_userinfo
+from safe_url.secret_name_opinion import NameSink
 from tests._mask_oracle import legacy_masked_text
 from tests._probe_counters import ProbedText
 
@@ -49,6 +50,18 @@ def test_without_userinfo_strips_only_the_authority(text, expected):
 )
 def test_masked_text_masks_the_whole_authority_and_leaves_prose(text, expected):
     """The span, not the word, is the unit: a split credential masks fully, prose stays."""
+    assert masked_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("user:[REDACTED]@host", "[REDACTED]@host"),
+        ("SECRETUSER:[REDACTED]@www.example.com", "[REDACTED]@www.example.com"),
+    ],
+)
+def test_a_partial_marker_before_an_at_sign_still_masks_the_username(text, expected):
+    """Kills mutant: a pre-masked marker must never excuse the username before it."""
     assert masked_text(text) == expected
 
 
@@ -118,6 +131,18 @@ def _probe_counts(length: int) -> tuple[int, int]:
     text = ProbedText(_many_at(length))
     masked_text(text)
     return len(text.probes), sum(text.probes)
+
+
+def test_redacted_text_takes_an_explicit_sink_and_preserve_controls_flag():
+    """Kills mutant: a single hidden vocabulary over-masks caller-visible code/zipcode."""
+    text = "notaurl?code=CANARY&zipcode=90210&token=SECRET"
+    assert redacted_text(text) == "notaurl?code=[REDACTED]&zipcode=[REDACTED]&token=[REDACTED]"
+    assert redacted_text(text, sink=NameSink.CALLER_VISIBLE) == (
+        "notaurl?code=CANARY&zipcode=90210&token=[REDACTED]"
+    )
+    line = "line\nnotaurl?token=SECRET"
+    assert redacted_text(line) == "line\\nnotaurl?token=[REDACTED]"
+    assert redacted_text(line, preserve_controls=True) == "line\nnotaurl?token=[REDACTED]"
 
 
 def test_the_mask_reads_each_character_a_bounded_number_of_times():

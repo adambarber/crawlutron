@@ -95,6 +95,51 @@ def test_the_refusal_masks_retry_after_and_every_string_leaf_of_data() -> None:
     }
 
 
+def test_the_refusal_masks_malformed_percent_names_code_and_schemeless_userinfo() -> None:
+    """Kills mutants: missing shared normalization, missing code roster, display-only detail."""
+    refusal = ServiceRefusal(
+        "http://127.0.0.1:1?token%zz=CANARY&code=CANARY&zipcode=90210",
+        "detail user:secret@host?session%zz=CANARY",
+    )
+    assert refusal.base_url == ("http://127.0.0.1:1?token%zz=[REDACTED]&code=CANARY&zipcode=90210")
+    assert refusal.detail == "detail [REDACTED]@host?session%zz=[REDACTED]"
+    assert str(refusal) == (
+        "crawlutron service unreachable at "
+        "http://127.0.0.1:1?token%zz=[REDACTED]&code=CANARY&zipcode=90210: "
+        "detail [REDACTED]@host?session%zz=[REDACTED]"
+    )
+
+
+def test_the_refusal_masks_message_data_and_retry_after_with_malformed_names() -> None:
+    """Every constructor field routes through the seam once; quiet caller data stays."""
+    refusal = ServiceRefusal(
+        "http://service",
+        "detail",
+        status=429,
+        rpc_code=-31002,
+        code="throttled",
+        message="retry at http://h/?token%zz=CANARY&zipcode=90210",
+        data={
+            "hint": "user:secret@host?code=CANARY",
+            "zipcode": "90210",
+            "nested": ["notaurl?session%zz=CANARY"],
+        },
+        retry_after="http://h/?token%zz=CANARY",
+    )
+    assert refusal.message == "retry at http://h/?token%zz=[REDACTED]&zipcode=90210"
+    assert refusal.retry_after == "http://h/?token%zz=[REDACTED]"
+    assert refusal.data == {
+        "hint": "[REDACTED]@host?code=CANARY",
+        "zipcode": "90210",
+        "nested": ["notaurl?session%zz=[REDACTED]"],
+    }
+    assert str(refusal) == (
+        "crawlutron service answered 429 at http://service: "
+        "retry at http://h/?token%zz=[REDACTED]&zipcode=90210 "
+        "(Retry-After: http://h/?token%zz=[REDACTED])"
+    )
+
+
 def test_the_library_transport_module_imports_no_service_internals() -> None:
     """The port module is the seam: it may not pull in the service's cores or stores."""
     source = inspect.getsource(transport)
