@@ -53,6 +53,18 @@ _LOCK_SCOPE_PLANTS: tuple[tuple[str, list[tuple[_Violation, str]]], ...] = (
         "with _DNS_LOCK:\n    def f():\n        return _dns_futures\n",
         [(_Violation.STATE, "3: _dns_futures accessed outside with _DNS_LOCK")],
     ),
+    (
+        "x = 1\n",
+        [],
+    ),
+    (
+        "_dns_futures: set = set()\n",
+        [],
+    ),
+    (
+        "with _DNS_LOCK:\n    plain()\n",
+        [],
+    ),
 )
 
 
@@ -68,7 +80,11 @@ def test_lock_scope_planted_shapes_are_exact(source: str, expected: list[tuple[_
         ("x = 1\n", None),
         ("_DNS_LOCK = threading.RLock()\n", "threading.RLock"),
         ("_DNS_LOCK = threading.Lock()\n", "threading.Lock"),
+        ("_DNS_LOCK = modules.threading.Lock()\n", None),
+        ("_DNS_LOCK = threading.Lock\n", None),
+        ("_DNS_LOCK = 5\n", None),
         ("_DNS_LOCK = make()\n", None),
+        ("pass\n", None),
         ("_DNS_LOCK = threading.Lock()\n_DNS_LOCK = threading.Lock()\n", "threading.Lock"),
     ),
 )
@@ -84,6 +100,7 @@ def test_lock_constructor_shapes_are_exact(source: str, expected: str | None) ->
         ("_DNS_LOCK = threading.Lock()\n_DNS_LOCK = threading.Lock()\n", [1, 2]),
         ("obj._DNS_LOCK = lock\n", [1]),
         ("del _DNS_LOCK\n", [1]),
+        ("x = 1\n", []),
     ),
 )
 def test_lock_rebindings_rows_are_exact(source: str, expected: list[int]) -> None:

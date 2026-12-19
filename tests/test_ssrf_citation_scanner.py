@@ -87,7 +87,12 @@ def test_ssrf_scanner_modules_have_no_regex_imports_or_uses(relative: str) -> No
         ("obj.re\n", []),
         ('importlib.import_module("regex")\n', []),
         ('__import__("os")\n', []),
+        ("__import__(1)\n", []),
+        ("__import__(x)\n", []),
         ('getattr(x, "f")("re")\n', []),
+        ('importlib.import_module(name="re")\n', [1]),
+        ('x.other("re")\n', []),
+        ("from . import x\n", []),
     ),
 )
 def test_regex_import_shapes_are_exact(source: str, expected: list[int]) -> None:
