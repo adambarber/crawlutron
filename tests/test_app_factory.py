@@ -14,31 +14,27 @@ from crawlutron.config.settings import CrawlerSettings
 from tests import _app_factory as app_factory
 from tests._app_factory import close_fresh_app
 from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import resolved_call_name, trees_under
 
 
 def _direct_create_app_calls(tree: ast.Module) -> list[int]:
-    """Line numbers of direct create_app(...) calls in one parsed module."""
-    names = {"create_app"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "crawlutron_rest.main":
-            for alias in node.names:
-                if alias.name == "create_app":
-                    names.add(alias.asname or "create_app")
-    lines: list[int] = []
+    """Line numbers of resolved create_app(...) calls; dynamic getattr names are out of scope."""
+    lines: set[int] = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        func = node.func
-        if (isinstance(func, ast.Name) and func.id in names) or (
-            isinstance(func, ast.Attribute) and func.attr == "create_app"
-        ):
-            lines.append(node.lineno)
+        name = resolved_call_name(tree, node)
+        if name == "crawlutron_rest.main.create_app" or name.rsplit(".", 1)[-1] == "create_app":
+            lines.add(node.lineno)
     return sorted(lines)
 
 
 def test_no_direct_create_app_calls_outside_app_factory() -> None:
-    """Kills dead-check and planted-call mutants: zero direct create_app calls in tests/."""
+    """Zero resolved create_app calls in tests/; planted matrix pins aliases/rebindings/getattr.
+
+    Finite AST scope: imports, local rebindings and literal getattr names resolve;
+    computed getattr names (input()-derived) stay opaque by design.
+    """
     app_factory_path = TESTS_DIR / "_app_factory.py"
     offenders = [
         f"{path.relative_to(TESTS_DIR).as_posix()}:{line}"
@@ -47,8 +43,35 @@ def test_no_direct_create_app_calls_outside_app_factory() -> None:
         for line in _direct_create_app_calls(tree)
     ]
     assert offenders == [], f"direct create_app call outside tests/_app_factory.py: {offenders}"
-    planted = ast.parse("from crawlutron_rest.main import create_app\ncreate_app()\n")
-    assert _direct_create_app_calls(planted) == [2], "detector missed a planted direct call"
+    planted = {
+        "direct-from-import": ("from crawlutron_rest.main import create_app\ncreate_app()\n", [2]),
+        "import-as": ("from crawlutron_rest.main import create_app as ca\nca()\n", [2]),
+        "module-alias": ("import crawlutron_rest.main as m\nm.create_app()\n", [2]),
+        "from-import-module": ("from crawlutron_rest import main\nmain.create_app()\n", [2]),
+        "dotted-module": ("import crawlutron_rest.main\ncrawlutron_rest.main.create_app()\n", [2]),
+        "rebind-plain": (
+            "from crawlutron_rest.main import create_app\nmake = create_app\nmake()\n",
+            [3],
+        ),
+        "rebind-aliased": (
+            "from crawlutron_rest.main import create_app as ca\nmake = ca\nmake()\n",
+            [3],
+        ),
+        "literal-getattr": (
+            'from crawlutron_rest import main\ngetattr(main, "create_app")()\n',
+            [2],
+        ),
+        "bare-local-create_app": ("def probe():\n    create_app()\n", [2]),
+        "unrelated-call": ("def probe():\n    other()\n", []),
+    }
+    missed = [
+        label
+        for label, (source, expected) in planted.items()
+        if _direct_create_app_calls(ast.parse(source)) != expected
+    ]
+    assert missed == [], f"detector missed planted shapes: {missed}"
+    dynamic = ast.parse("from crawlutron_rest import main\nname = input()\ngetattr(main, name)()\n")
+    assert _direct_create_app_calls(dynamic) == [], "computed getattr unexpectedly resolved"
 
 
 def _app_connections(app: FastAPI) -> list[sqlite3.Connection]:
