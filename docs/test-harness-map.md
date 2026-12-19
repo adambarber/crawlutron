@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **229** support modules in **19** directories.
+The tree holds **230** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -88,6 +88,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_numeric_surface` | Shared mechanics for the numeric request-surface gates (core service and SDK). |
 | `_office_container_harnesses` | In-memory Office container builders shared by the extraction behavior tests. |
 | `_office_cost` | Counted-work instrument for the office scan bounds. |
+| `_office_zip_harnesses` | Synthetic zip preflight payloads and extract assertion helpers for office_zip tests. |
 | `_overlap_probe` | Concurrency observation as one capability, not per-test machinery: the hand-rolled racy form is replaced by arrival/departure accounting and a deterministic rendezvous; a sequential regression fails on a bounded wait -- a failure, never a… |
 | `_policy_factories` | Crawl-policy defaults, and the one way a test should admit discovered links. |
 | `_policy_file_cases` | Shared policy-file fixture text and writer for the policy-file tests. |

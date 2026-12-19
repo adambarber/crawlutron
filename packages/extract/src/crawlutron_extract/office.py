@@ -199,9 +199,6 @@ def _zip_frame(
         return empty_result("corrupt_container", [refusal or "corrupt_container"])
 
     names = zf.namelist()
-    # Entry-count cap: retained for a lying EOCD that declared a smaller count.
-    if len(names) > limits.max_zip_entries:
-        return empty_result("corrupt_container", ["zip_bomb_refused"])
     # Duplicate-entry detection: last entry wins (zipfile default behavior)
     seen: set[str] = set()
     for name in names:
