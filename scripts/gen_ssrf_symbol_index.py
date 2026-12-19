@@ -8,10 +8,20 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import re
 from functools import cache
+from types import SimpleNamespace
 
-from scripts.doc_blocks import bounds_or_problem, fenced_body, replace_fenced_body
+from scripts.doc_blocks import (
+    after_path_token,
+    before_path_token,
+    bounds_or_problem,
+    fenced_body,
+    index_symbols,
+    mention_findall,
+    mention_finditer,
+    replace_fenced_body,
+    scan_citations,
+)
 from scripts.site.entry import run_as_program
 from scripts.walk_primitives import discovered_files, read_file_text
 from utils.paths import REPO_ROOT
@@ -25,18 +35,11 @@ INDEX_DRIFT = "the rendered symbol index differs from the committed index"
 _SOURCES = ("packages", "apps", "scripts", "tests")
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
-#: The one accepted form: ``symbol`` immediately before ``(path:line)``.
-_CITATION = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s+\(`([A-Za-z0-9_./-]+\.py):(\d+)(?:-(\d+))?`\)")
 #: Every ``*.py`` mention, backticked or not, gated for resolution and span bounds.
-_MENTION = re.compile(r"`?([A-Za-z0-9_][A-Za-z0-9_./-]*\.py)(?::(\d+)(?:-(\d+))?)?`?")
-_BEFORE_PATH = re.compile(
-    r"(?<![A-Za-z0-9_])(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P=tick)(?![A-Za-z0-9_=/.]).{0,16}$"
-)
-_AFTER_PATH = re.compile(r"^.{0,16}?(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P=tick)(?![A-Za-z0-9_=/.])")
+_MENTION = SimpleNamespace(findall=mention_findall, finditer=mention_finditer)
 
 #: One attribution as the document writes it: ``(symbol, location, span)``.
 Citation = tuple[str, str, tuple[int, ...]]
-_INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 
 #: Expected line content for safety-critical citations. A shift in the cited
 #: line (e.g. an added import) reds the gate instead of silently passing.
@@ -64,7 +67,7 @@ def citation_documents() -> list[str]:
     out: list[str] = []
     for name in _live_document_names():
         text = read_file_text(REPO_ROOT / name)
-        if _CITATION.search(text):
+        if scan_citations(text):
             out.append(name)
     return sorted(out)
 
@@ -143,13 +146,6 @@ def _fenced_body_safe(document: str) -> tuple[str | None, str | None]:
     return document[:marker] + document[bounds[1] + len(FENCE) :], None
 
 
-def _span(start: str, end: str) -> tuple[int, ...]:
-    """The cited line span as one or two ints; empty when the citation carries no line."""
-    if not start:
-        return ()
-    return (int(start),) if not end else (int(start), int(end))
-
-
 def _span_text(span: tuple[int, ...]) -> str:
     """The span as the doc writes it: ``54`` or ``22-41``."""
     return "-".join(str(line) for line in span)
@@ -158,10 +154,7 @@ def _span_text(span: tuple[int, ...]) -> str:
 def citations(document: str) -> list[Citation]:
     """Every attribution the document makes, in doc order."""
     body, _ = _fenced_body_safe(document)
-    return [
-        (symbol, location, _span(start, end))
-        for symbol, location, start, end in _CITATION.findall(body or document)
-    ]
+    return [(m.symbol, m.location, m.span) for m in scan_citations(body or document)]
 
 
 def _citation_defects(citation: Citation) -> list[str]:
@@ -190,7 +183,7 @@ def _line_count(relative: str) -> int:
 def _mention_defects(body: str) -> list[str]:
     """Every ``*.py`` mention that names no single tracked file or cites past its end."""
     out: list[str] = []
-    mentions = {(path, end or start) for path, start, end in _MENTION.findall(body)}
+    mentions = {(hit.location, hit.end_line or hit.start_line) for hit in _MENTION.finditer(body)}
     for location, last_line in sorted(mentions):
         problem = _single_file(location)
         if problem is not None:
@@ -217,26 +210,23 @@ def _symbol_like(name: str, backticked: bool, relative: str, document: str) -> b
 
 def _shape_defects(document: str, body: str) -> list[str]:
     """Every line-bearing path beside a symbol that is not the exact accepted form."""
-    accepted = [(hit.start(), hit.end()) for hit in _CITATION.finditer(body)]
+    accepted = [(match.start, match.end) for match in scan_citations(body)]
     out: list[str] = []
     for hit in _MENTION.finditer(body):
-        if any(start <= hit.start() < end for start, end in accepted):
+        if any(start <= hit.start < end for start, end in accepted):
             continue
-        location, start, end = hit.group(1), hit.group(2), hit.group(3)
-        before = _BEFORE_PATH.search(body[max(0, hit.start() - 80) : hit.start()])
-        after = _AFTER_PATH.match(body[hit.end() : hit.end() + 80])
-        if not (start or end) and not (
-            (before is not None and before.group("tick")) or (after is not None and after.group("tick"))
+        before = before_path_token(body[max(0, hit.start - 80) : hit.start])
+        after = after_path_token(body[hit.end : hit.end + 80])
+        if not (hit.start_line or hit.end_line) and not (
+            (before is not None and before.ticked) or (after is not None and after.ticked)
         ):
             continue
-        matches = _tracked(location)
+        matches = _tracked(hit.location)
         if len(matches) != 1:
             continue
         for token in (before, after):
-            if token is not None and _symbol_like(
-                token.group("name"), bool(token.group("tick")), matches[0], document
-            ):
-                out.append(f"{token.group(0)!r} is not the one citation form; write `symbol` (`path:line`)")
+            if token is not None and _symbol_like(token.name, token.ticked, matches[0], document):
+                out.append(f"{token.text!r} is not the one citation form; write `symbol` (`path:line`)")
     return out
 
 
@@ -249,15 +239,14 @@ def _content_pin_defects(body: str) -> list[str]:
     out: list[str] = []
     _line_cache: dict[str, list[str]] = {}
     for hit in _MENTION.finditer(body):
-        location, start, _end = hit.group(1), hit.group(2), hit.group(3)
-        if not start:
+        if not hit.start_line:
             continue
-        matches = _tracked(location)
+        matches = _tracked(hit.location)
         if len(matches) != 1:
             continue
         relative = matches[0]
-        first = int(start)
-        last = int(_end) if _end else first
+        first = int(hit.start_line)
+        last = int(hit.end_line) if hit.end_line else first
         if not any((relative, line) in _CONTENT_PINS for line in range(first, last + 1)):
             continue
         if relative not in _line_cache:
@@ -349,8 +338,8 @@ def main(argv: list[str], document: pathlib.Path | None = None) -> int:
         if rendered is None:
             print(f"{path.name}: {HEADER!r} block is missing")
             return 1
-        before = set(_INDEX_SYMBOL.findall(index_block(text) or "")) if HEADER in text else set()
-        after = set(_INDEX_SYMBOL.findall(render_index(text)))
+        before = index_symbols(index_block(text) or "") if HEADER in text else set()
+        after = index_symbols(render_index(text))
         body, _ = _fenced_body_safe(text)
         dropped = {symbol for symbol in before - after if symbol in (body or "")} if body else set()
         if dropped:
