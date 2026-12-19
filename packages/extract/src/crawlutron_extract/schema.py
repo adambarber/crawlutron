@@ -394,8 +394,12 @@ def extract_records(
         return Extraction(quality=Quality.FAILED, flags=["schema_dom_cap"], truncated=True)
     try:
         record_selector_chains, field_selector_chains = _parse_selector_chains(schema)
-    except SelectorError:
-        return Extraction(quality=Quality.FAILED, flags=["selector_invalid"], truncated=False)
+    except (SelectorError, RecursionError, ValueError):
+        return Extraction(
+            quality=Quality.FAILED,
+            flags=["selector_invalid"],
+            truncated=False,
+        )
     if record_selector_chains is None:
         record_nodes = [dom]
     else:

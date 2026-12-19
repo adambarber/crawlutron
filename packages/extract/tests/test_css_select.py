@@ -315,3 +315,22 @@ def test_selector_chain_is_one_public_alias_of_the_parser_return() -> None:
     sources = discovered_files(package, "*.py", include_content=True)
     declaring = sorted(path.name for path, text in sources.items() if _CHAIN_SHAPE in text)
     assert declaring == ["css_select.py"], f"the chain shape is re-declared in {declaring}"
+
+
+def test_deeply_nested_not_raises_selector_error() -> None:
+    """Deeply nested :not() is refused with SelectorError, not RecursionError."""
+    selector = ":not(" * 350 + "p" + ")" * 350
+    with pytest.raises(SelectorError):
+        parse_selector_list(selector)
+
+
+def test_nested_not_within_limit_still_validates() -> None:
+    """Reasonable nesting still parses."""
+    validate_css(":not(:not(p))")
+
+
+def test_huge_nth_child_argument_raises_selector_error() -> None:
+    """A huge :nth-child() argument is refused with SelectorError, not ValueError."""
+    for argument in ("9" * 5000, "9" * 5000 + "n+1", "2n+" + "9" * 5000):
+        with pytest.raises(SelectorError):
+            validate_css(f"p:nth-child({argument})")
