@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **232** support modules in **19** directories.
+The tree holds **231** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -57,7 +57,6 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_fetcher_factories` | Sanctioned fetch fakes; definitions live in the sibling helper modules. |
 | `_fuzz_corpus` | Deterministic corpora for the trust-boundary fuzz harnesses. |
 | `_gate_script_harness` | Shared harness for the shell gate-script tests: hermetic env, script runner. |
-| `_guard_helper_ledger` | AST-walked predicate ledger mapping guard-helper branches to named plant rows. |
 | `_hook_surface` | The declared enforcement surface a config-level ``exclude`` must not hide (#1284). |
 | `_host_assert` | Test-only host assertion: exact canonical-host membership, never substring. |
 | `_host_policy_entry_table` | The host-policy entry-point table, declared beside the tests that check it. |

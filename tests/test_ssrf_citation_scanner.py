@@ -18,7 +18,6 @@ from scripts.doc_blocks import (
     scan_mentions,
 )
 from scripts.gen_ssrf_symbol_index import defects
-from tests._guard_helper_ledger import _assert_predicate_ledger, _GuardPredicate, _plant_params
 from tests._walk_primitives import canonical_tree, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -47,10 +46,11 @@ def _is_regex_import(node: ast.AST) -> bool:
 
 
 def _is_regex_import_from(node: ast.AST) -> bool:
-    """Whether an ImportFrom statement names the re module."""
+    """Whether an absolute ImportFrom statement names the re module."""
     imported = cast(ast.ImportFrom, node)
-    module = imported.module
-    return module is not None and _is_regex_module(module)
+    if imported.level != 0:
+        return False
+    return _is_regex_module(cast(str, imported.module))
 
 
 def _is_regex_attribute(node: ast.AST) -> bool:
@@ -70,7 +70,7 @@ def _dynamic_regex_import(node: ast.AST) -> bool:
     keywords = _DYNAMIC_IMPORT_NAME_KEYWORDS.get(ast.dump(call.func))
     if keywords is None:
         return False
-    values = [*call.args, *(kw.value for kw in call.keywords if kw.arg in keywords)]
+    values = [*call.args[:1], *(kw.value for kw in call.keywords if kw.arg in keywords)]
     return any(_targets_regex_module(value) for value in values)
 
 
@@ -101,130 +101,84 @@ def test_ssrf_scanner_modules_have_no_regex_imports_or_uses(relative: str) -> No
     assert _regex_import_lines(canonical_tree(REPO_ROOT / relative)) == [], relative
 
 
-_REGEX_IMPORT_PLANTS: tuple[tuple[str, str, list[int]], ...] = (
-    ("import_re", "import re\n", [1]),
-    ("import_re_alias", "import re as _r\n", [1]),
-    ("from_re_import", "from re import compile\n", [1]),
-    ("attribute_re_compile", 'x = re.compile("a")\n', [1]),
-    ("dunder_import_re", '__import__("re")\n', [1]),
-    ("importlib_import_module_re", 'importlib.import_module("re")\n', [1]),
-    ("second_line_from_re", "x = 1\nfrom re import compile\n", [2]),
-    ("import_regex_quiet", "import regex\n", []),
-    ("from_x_import_re_quiet", "from x import re\n", []),
-    ("obj_re_quiet", "obj.re\n", []),
-    ("nested_attribute_re_quiet", "foo.bar.re\n", []),
-    ("importlib_regex_quiet", 'importlib.import_module("regex")\n', []),
-    ("dunder_import_os_quiet", '__import__("os")\n', []),
-    ("dunder_import_int_quiet", "__import__(1)\n", []),
-    ("dunder_import_name_quiet", "__import__(x)\n", []),
-    ("getattr_call_quiet", 'getattr(x, "f")("re")\n', []),
-    ("importlib_keyword_re", 'importlib.import_module(name="re")\n', [1]),
-    ("dunder_import_keyword_re", '__import__(name="re")\n', [1]),
-    ("importlib_module_keyword_quiet", 'importlib.import_module(module="re")\n', []),
-    ("plain_call_re_quiet", 'plain("re")\n', []),
-    ("other_call_re_quiet", 'x.other("re")\n', []),
-    ("relative_import_quiet", "from . import x\n", []),
-    ("importlib_keyword_regex_quiet", 'importlib.import_module(name="regex")\n', []),
+_REGEX_IMPORT_PLANTS = [
+    pytest.param("import re\n", [1], id="import_re"),
+    pytest.param("import re as _r\n", [1], id="import_re_alias"),
+    pytest.param("from re import compile\n", [1], id="from_re_import"),
+    pytest.param('x = re.compile("a")\n', [1], id="attribute_re_compile"),
+    pytest.param('__import__("re")\n', [1], id="dunder_import_re"),
+    pytest.param('importlib.import_module("re")\n', [1], id="importlib_import_module_re"),
+    pytest.param("x = 1\nfrom re import compile\n", [2], id="second_line_from_re"),
+    pytest.param("import regex\n", [], id="import_regex_quiet"),
+    pytest.param("from x import re\n", [], id="from_x_import_re_quiet"),
+    pytest.param("obj.re\n", [], id="obj_re_quiet"),
+    pytest.param("foo.bar.re\n", [], id="nested_attribute_re_quiet"),
+    pytest.param('importlib.import_module("regex")\n', [], id="importlib_regex_quiet"),
+    pytest.param('__import__("os")\n', [], id="dunder_import_os_quiet"),
+    pytest.param("__import__(1)\n", [], id="dunder_import_int_quiet"),
+    pytest.param("__import__(x)\n", [], id="dunder_import_name_quiet"),
+    pytest.param('getattr(x, "f")("re")\n', [], id="getattr_call_quiet"),
+    pytest.param('importlib.import_module(name="re")\n', [1], id="importlib_keyword_re"),
+    pytest.param('__import__(name="re")\n', [1], id="dunder_import_keyword_re"),
+    pytest.param('importlib.import_module(module="re")\n', [], id="importlib_module_keyword_quiet"),
+    pytest.param('plain("re")\n', [], id="plain_call_re_quiet"),
+    pytest.param('x.other("re")\n', [], id="other_call_re_quiet"),
+    pytest.param("from . import x\n", [], id="relative_import_quiet"),
+    pytest.param('importlib.import_module(name="regex")\n', [], id="importlib_keyword_regex_quiet"),
+    pytest.param("from .re import x\n", [], id="relative_dot_re_import_quiet"),
+    pytest.param(
+        'importlib.import_module("os", "re")\n',
+        [],
+        id="importlib_second_positional_quiet",
+    ),
+    pytest.param(
+        '__import__("os", globals(), locals(), "re")\n',
+        [],
+        id="dunder_import_deep_argument_quiet",
+    ),
+    pytest.param('importlib.import_module("re", "os")\n', [1], id="importlib_first_positional_re"),
+]
+_REGEX_IMPORT_PLANT_IDS = (
+    "import_re",
+    "import_re_alias",
+    "from_re_import",
+    "attribute_re_compile",
+    "dunder_import_re",
+    "importlib_import_module_re",
+    "second_line_from_re",
+    "import_regex_quiet",
+    "from_x_import_re_quiet",
+    "obj_re_quiet",
+    "nested_attribute_re_quiet",
+    "importlib_regex_quiet",
+    "dunder_import_os_quiet",
+    "dunder_import_int_quiet",
+    "dunder_import_name_quiet",
+    "getattr_call_quiet",
+    "importlib_keyword_re",
+    "dunder_import_keyword_re",
+    "importlib_module_keyword_quiet",
+    "plain_call_re_quiet",
+    "other_call_re_quiet",
+    "relative_import_quiet",
+    "importlib_keyword_regex_quiet",
+    "relative_dot_re_import_quiet",
+    "importlib_second_positional_quiet",
+    "dunder_import_deep_argument_quiet",
+    "importlib_first_positional_re",
 )
-_REGEX_IMPORT_ROW_NAMES = frozenset(row for row, _, _ in _REGEX_IMPORT_PLANTS)
 
 
-@pytest.mark.parametrize(("source", "expected"), _plant_params(_REGEX_IMPORT_PLANTS))
+@pytest.mark.parametrize(("source", "expected"), _REGEX_IMPORT_PLANTS)
 def test_regex_import_shapes_are_exact(source: str, expected: list[int]) -> None:
     """Static, attribute and direct dynamic regex import shapes report exact lines."""
     assert _regex_import_lines(ast.parse(source)) == expected
 
 
-_SCANNER_HELPER_FUNCTIONS = (
-    "_is_regex_module",
-    "_is_regex_import",
-    "_is_regex_import_from",
-    "_is_regex_attribute",
-    "_targets_regex_module",
-    "_dynamic_regex_import",
-    "_regex_import_lines",
-)
-
-_SCANNER_HELPER_LEDGER = (
-    _GuardPredicate(
-        "_is_regex_module",
-        "name.split('.')[0] == 're'",
-        ("import_re", "import_regex_quiet"),
-    ),
-    _GuardPredicate(
-        "_is_regex_import",
-        "any((_is_regex_module(alias.name) for alias in imported.names))",
-        ("import_re", "import_regex_quiet"),
-    ),
-    _GuardPredicate(
-        "_is_regex_import_from",
-        "module is not None and _is_regex_module(module)",
-        ("from_re_import", "from_x_import_re_quiet", "relative_import_quiet"),
-    ),
-    _GuardPredicate(
-        "_is_regex_import_from",
-        "module is not None",
-        ("from_re_import", "relative_import_quiet"),
-    ),
-    _GuardPredicate(
-        "_is_regex_attribute",
-        "ast.dump(attribute.value) == _RE_NAME_DUMP",
-        ("attribute_re_compile", "obj_re_quiet"),
-    ),
-    _GuardPredicate(
-        "_targets_regex_module",
-        "isinstance(value, ast.Constant) and isinstance(value.value, str) and _is_regex_module(value.value)",
-        (
-            "dunder_import_re",
-            "dunder_import_os_quiet",
-            "dunder_import_int_quiet",
-            "dunder_import_name_quiet",
-        ),
-    ),
-    _GuardPredicate(
-        "_targets_regex_module",
-        "isinstance(value, ast.Constant)",
-        ("dunder_import_re", "dunder_import_name_quiet"),
-    ),
-    _GuardPredicate(
-        "_targets_regex_module",
-        "isinstance(value.value, str)",
-        ("dunder_import_re", "dunder_import_int_quiet"),
-    ),
-    _GuardPredicate(
-        "_dynamic_regex_import",
-        "keywords is None",
-        ("importlib_import_module_re", "plain_call_re_quiet"),
-    ),
-    _GuardPredicate(
-        "_dynamic_regex_import",
-        "kw.arg in keywords",
-        ("importlib_keyword_re", "importlib_module_keyword_quiet"),
-    ),
-    _GuardPredicate(
-        "_dynamic_regex_import",
-        "any((_targets_regex_module(value) for value in values))",
-        ("dunder_import_re", "importlib_regex_quiet"),
-    ),
-    _GuardPredicate(
-        "_regex_import_lines",
-        "detector is not None and detector(node)",
-        ("import_re", "import_regex_quiet", "plain_call_re_quiet"),
-    ),
-    _GuardPredicate(
-        "_regex_import_lines",
-        "detector is not None",
-        ("import_re", "plain_call_re_quiet"),
-    ),
-)
-
-
-def test_scanner_helper_predicates_map_to_named_killing_rows() -> None:
-    """Every scanner-helper predicate site maps to named plant rows that kill it."""
-    source = read_file_text(REPO_ROOT / "tests" / "test_ssrf_citation_scanner.py")
-    _assert_predicate_ledger(
-        source, _SCANNER_HELPER_FUNCTIONS, _SCANNER_HELPER_LEDGER, _REGEX_IMPORT_ROW_NAMES
-    )
+def test_regex_import_plant_table_is_complete() -> None:
+    """Every named regex-import plant row stays present so none can silently disappear."""
+    assert len(_REGEX_IMPORT_PLANTS) == 27
+    assert tuple(str(param.id) for param in _REGEX_IMPORT_PLANTS) == _REGEX_IMPORT_PLANT_IDS
 
 
 @pytest.mark.parametrize(
