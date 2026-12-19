@@ -185,51 +185,94 @@ def test_callbacks_and_cancels_run_outside_the_lock() -> None:
     assert not offenders, "callback or cancel under _DNS_LOCK:\n" + "\n".join(offenders)
 
 
-def _dead_cache_offenders(tree: ast.Module) -> list[str]:
-    """Every surviving reference to the deleted DNS cache or use_cache plumbing."""
-    found: list[str] = []
+def _identifier_names(tree: ast.AST) -> set[str]:
+    """Every identifier an AST can carry, read from each identifier-bearing field."""
+    names: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id in _DEAD_CACHE_NAMES:
-            found.append(f"{node.lineno}: {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr in _DEAD_CACHE_NAMES:
-            found.append(f"{node.lineno}: .{node.attr}")
-        elif isinstance(node, ast.arg) and node.arg in _DEAD_CACHE_NAMES:
-            found.append(f"{node.lineno}: argument {node.arg}")
-    return found
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.keyword) and node.arg is not None:
+            names.add(node.arg)
+        elif isinstance(node, ast.alias):
+            names.add(node.name)
+            if node.asname is not None:
+                names.add(node.asname)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.ExceptHandler) and node.name is not None:
+            names.add(node.name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name is not None:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            names.add(node.rest)
+        elif isinstance(node, ast.MatchClass):
+            names.update(node.kwd_attrs)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            names.add(node.module)
+        elif isinstance(node, ast.TypeVar):
+            names.add(node.name)
+        elif isinstance(node, (ast.TypeVarTuple, ast.ParamSpec)):
+            names.add(node.name)
+    return names
 
 
-def _bool_disjunct_names(node: ast.expr | None) -> set[str]:
-    """The bare-name disjuncts of a bool(x) or ... expression chain."""
-    if node is None:
-        return set()
-    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
-        names: set[str] = set()
-        for value in node.values:
-            names |= _bool_disjunct_names(value)
-        return names
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "bool"
-        and len(node.args) == 1
-        and isinstance(node.args[0], ast.Name)
-    ):
-        return {node.args[0].id}
-    return set()
+def _dead_cache_offenders(tree: ast.AST) -> list[str]:
+    """Every identifier in any AST identifier field matching the deleted cache surface."""
+    return sorted(name for name in _identifier_names(tree) if name in _DEAD_CACHE_NAMES)
+
+
+_EXPECTED_HAS_RETURN = ast.parse("bool(_dns_futures) or bool(_dns_pending)", mode="eval").body
 
 
 def test_the_dead_dns_cache_surface_is_gone_and_has_is_live_only() -> None:
-    """The deleted cache surface cannot return and _has has only live disjuncts.
+    """Deleted cache names are absent from every AST field and _has is exact.
 
-    Mutant killer: adding a cache disjunct to _has or any cache/use_cache name
-    fails here; there is no has_drops_cache disjunct left to drop.
+    Mutant killers cover cache/use_cache identifiers in every identifier field and
+    any _has return shape other than bool(_dns_futures) or bool(_dns_pending).
     """
     tree = canonical_tree(REPO_ROOT / _PATH)
     assert not _dead_cache_offenders(tree), _dead_cache_offenders(tree)
     has_fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_has")
     returns = [node for node in ast.walk(has_fn) if isinstance(node, ast.Return)]
     assert len(returns) == 1
-    assert _bool_disjunct_names(returns[0].value) == _STATE
+    value = returns[0].value
+    assert value is not None
+    assert ast.dump(value) == ast.dump(_EXPECTED_HAS_RETURN)
+
+
+_IDENTIFIER_SHAPE_SOURCES = (
+    "x = _DNS_CACHE\n",
+    "def f(_DNS_CACHE):\n    pass\n",
+    "f(use_cache=False)\n",
+    "obj._DNS_CACHE\n",
+    "import _DNS_CACHE\n",
+    "import ok as _DNS_CACHE\n",
+    "import _DNS_CACHE as ok\n",
+    "def _DNS_CACHE():\n    pass\n",
+    "async def _DNS_CACHE():\n    pass\n",
+    "class _DNS_CACHE:\n    pass\n",
+    "try:\n    pass\nexcept Exception as _DNS_CACHE:\n    pass\n",
+    "def f():\n    global _DNS_CACHE\n",
+    "def f():\n    nonlocal _DNS_CACHE\n",
+    "match x:\n    case _DNS_CACHE:\n        pass\n",
+    "match x:\n    case [*_DNS_CACHE]:\n        pass\n",
+    "match x:\n    case {**_DNS_CACHE}:\n        pass\n",
+    "match x:\n    case object(use_cache=1):\n        pass\n",
+    "from use_cache import x\n",
+    "def f[_DNS_CACHE]():\n    pass\n",
+)
+
+
+@pytest.mark.parametrize("source", _IDENTIFIER_SHAPE_SOURCES)
+def test_dead_cache_identifier_fields_are_all_scanned(source: str) -> None:
+    """Every identifier-bearing AST field is covered by the dead-cache scanner."""
+    assert _dead_cache_offenders(ast.parse(source))
 
 
 def test_the_dns_lock_is_a_single_plain_lock() -> None:
