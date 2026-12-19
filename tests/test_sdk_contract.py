@@ -21,7 +21,10 @@ from crawlutron_sdk.models import AdmitRequest
 
 def _new_client(tmp_path: pathlib.Path) -> tuple[FastAPI, CrawlutronClient]:
     """A fresh app and its SDK client; the caller closes both."""
-    settings = CrawlerSettings(cache_dir=str(tmp_path / "cache"))
+    settings = CrawlerSettings(
+        cache_dir=str(tmp_path / "cache"),
+        log_file=str(tmp_path / "crawlutron.log"),
+    )
     app = create_app(settings)
     transport = httpx.ASGITransport(app=app)
     return app, CrawlutronClient(transport=transport, base_url="http://test")
@@ -35,6 +38,26 @@ async def app_client(tmp_path):
     finally:
         await client.aclose()
         await close_app_stores(app)
+
+
+@pytest.mark.asyncio
+async def test_new_client_settings_are_scratch_local(tmp_path: pathlib.Path):
+    """#2456: SDK app settings keep cache and log under tmp_path, never repo ./cache or ./logs."""
+    from tests._app_factory import assert_settings_point_at, repo_artifact_snapshot
+
+    before = repo_artifact_snapshot()
+    app, client = _new_client(tmp_path)
+    try:
+        settings = app.state.crawler_settings
+        assert_settings_point_at(settings, cache_dir=tmp_path / "cache", log_file=tmp_path / "crawlutron.log")
+        assert (
+            pathlib.Path(app.state.job_store.db_path).resolve()
+            == (tmp_path / "cache" / "crawler.db").resolve()
+        )
+    finally:
+        await client.aclose()
+        await close_app_stores(app)
+    assert repo_artifact_snapshot() == before, "SDK app touched repo cache/logs"
 
 
 @pytest.mark.asyncio

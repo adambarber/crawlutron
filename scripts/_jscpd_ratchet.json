@@ -66,7 +66,6 @@
     "tests/admission/test_render_options_resolver.py | tests/admission/test_render_options_resolver.py | 4f198a183cc5fdce": 1,
     "tests/admission/test_task_scope.py | tests/admission/test_task_scope_idempotent_release.py | 55282c894d083886": 1,
     "tests/api/_asgi_base.py | tests/api/test_cookie_persistence_api.py | 69eb0e7d7f96473c": 1,
-    "tests/api/test_admin_app_store_locality.py | tests/test_app_factory.py | 9aff8f00e73bcaa5": 1,
     "tests/api/test_admit_layer.py | tests/api/test_anonymous_namespace_refusal.py | 47881c16d9456af0": 1,
     "tests/api/test_anonymous_eviction_cooldown.py | tests/api/test_anonymous_throttle_capacity.py | ecb5990211a4b899": 1,
     "tests/api/test_anonymous_throttle.py | tests/api/test_trusted_proxy_metering.py | 58f2aaa94072d205": 1,
@@ -342,5 +341,5 @@
     "tests/workflows/test_battery_shards.py | tests/workflows/test_battery_shards.py | 398deef2edda5809": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1
   },
-  "count": 343
+  "count": 342
 }

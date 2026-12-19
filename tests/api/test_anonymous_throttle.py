@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -28,6 +29,20 @@ def _app_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport, base_url="http://test")
 
 
+def _admin_app_settings():
+    """Admin-app settings with cache and log confined to the suite scratch dir."""
+    from crawlutron.config.settings import CrawlerSettings
+
+    scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
+    return CrawlerSettings.from_mapping(
+        {
+            "CRAWLUTRON_CACHE_DIR": str(scratch),
+            "CRAWLUTRON_LOG_FILE": str(scratch / "anonymous_throttle.log"),
+            "CRAWLUTRON_KEY_ADMIN_TOKEN": "test-admin-token",
+        }
+    )
+
+
 @asynccontextmanager
 async def _admin_app_client() -> AsyncGenerator[tuple[httpx.AsyncClient, CallerKeyStore]]:
     """Test app with admin token, stores closed on teardown.
@@ -35,23 +50,28 @@ async def _admin_app_client() -> AsyncGenerator[tuple[httpx.AsyncClient, CallerK
     Yields ``(client, key_store)``; callers that do not need the store
     ignore the second element.
     """
-    from crawlutron.config.settings import CrawlerSettings
     from crawlutron.service.store_shutdown import close_app_stores
     from crawlutron_rest.main import create_app
 
-    app = create_app(
-        CrawlerSettings.from_mapping(
-            {
-                "CRAWLUTRON_CACHE_DIR": os.environ["CRAWLUTRON_CACHE_DIR"],
-                "CRAWLUTRON_KEY_ADMIN_TOKEN": "test-admin-token",
-            }
-        )
-    )
+    app = create_app(_admin_app_settings())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         try:
             yield client, app.state.caller_key_store
         finally:
             await close_app_stores(app)
+
+
+async def test_admin_app_client_keeps_paths_in_scratch():
+    """#2456: admin-app settings and app build keep cache/log under scratch, not repo roots."""
+    from tests._app_factory import assert_settings_point_at, repo_artifact_snapshot
+
+    scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
+    settings = _admin_app_settings()
+    assert_settings_point_at(settings, cache_dir=scratch, log_file=scratch / "anonymous_throttle.log")
+    before = repo_artifact_snapshot()
+    async with _admin_app_client() as (_, _):
+        pass
+    assert repo_artifact_snapshot() == before, "admin app build touched repo cache/logs"
 
 
 async def test_docs_served_and_metered():

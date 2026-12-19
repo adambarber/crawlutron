@@ -7,7 +7,9 @@ unhealthy one and a cold start were indistinguishable; here the verdict is a val
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -443,14 +445,39 @@ def require_verdict(
 #: The host directories docker-compose.yml bind-mounts over the image's own.
 BIND_MOUNTS = ("cache", "logs")
 
+#: Modes and entry budget for repairing bind-mount trees before container start.
+BIND_MOUNT_DIR_MODE = 0o777
+BIND_MOUNT_FILE_MODE = 0o666
+BIND_MOUNT_ENTRY_LIMIT = 10_000
+
+
+def _repair_bind_mount_entries(mount: Path) -> None:
+    """Repair entry modes under one mount; skip symlinks and bound total entries."""
+    pending = [mount]
+    seen = 0
+    while pending:
+        directory = pending.pop()
+        for name in os.listdir(directory):
+            seen += 1
+            if seen > BIND_MOUNT_ENTRY_LIMIT:
+                raise RuntimeError(f"bind mount {mount} exceeds {BIND_MOUNT_ENTRY_LIMIT} entries")
+            entry = directory / name
+            info = entry.stat(follow_symlinks=False)
+            if stat.S_ISLNK(info.st_mode):
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                entry.chmod(BIND_MOUNT_DIR_MODE)
+                pending.append(entry)
+            if stat.S_ISREG(info.st_mode):
+                entry.chmod(BIND_MOUNT_FILE_MODE)
+
 
 def prepare_bind_mounts(root: Path) -> None:
-    """Create the stack's bind-mount dirs, writable for the container's non-root user.
-
-    A fresh checkout has neither, and Docker creates them root-owned, so the
-    service cannot open its database inside and crash-loops (#2347).
-    """
+    """Create the stack's bind-mount trees writable for the container's non-root user."""
     for name in BIND_MOUNTS:
         mount = root / name
-        mount.mkdir(exist_ok=True)
-        mount.chmod(0o777)
+        if mount.is_symlink():
+            continue
+        mount.mkdir(parents=True, exist_ok=True)
+        mount.chmod(BIND_MOUNT_DIR_MODE)
+        _repair_bind_mount_entries(mount)

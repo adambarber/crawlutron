@@ -39,11 +39,6 @@ def _admit_app(settings: CrawlerSettings | None = None) -> FastAPI:
     return admit_app(settings)
 
 
-@pytest.fixture
-def admit_settings():
-    return CrawlerSettings.from_mapping({})
-
-
 async def _post_admit(client: AsyncClient, payload: dict[str, object]) -> dict[str, object]:
     return json.loads((await client.post("/v1/admit", json=payload)).text)
 

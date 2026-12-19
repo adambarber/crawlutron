@@ -376,10 +376,21 @@ class TestStoreShutdownClosesConnections:
         from crawlutron_rest import main as main_mod
 
         settings = dataclasses.replace(
-            CrawlerSettings.from_mapping({"CRAWLUTRON_CACHE_DIR": str(tmp_path)}),
+            CrawlerSettings.from_mapping(
+                {
+                    "CRAWLUTRON_CACHE_DIR": str(tmp_path),
+                    "CRAWLUTRON_LOG_FILE": str(tmp_path / "crawlutron.log"),
+                }
+            ),
             cookie_persistence_enabled=True,
         )
+        assert Path(settings.cache_dir).resolve() == tmp_path.resolve()
+        from tests._app_factory import assert_settings_point_at, repo_artifact_snapshot
+
+        assert_settings_point_at(settings, cache_dir=tmp_path, log_file=tmp_path / "crawlutron.log")
+        before = repo_artifact_snapshot()
         app = main_mod.create_app(settings)
+        assert repo_artifact_snapshot() == before, "cookie-jar app build touched repo cache/logs"
         # Mirror the production ``_load_cookie_jar`` store through public doors.
         app.state.cookie_jar = CookieJar(SharedCookieStore(str(app.state.job_store.db_path)))
         return app

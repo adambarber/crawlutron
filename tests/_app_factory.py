@@ -5,15 +5,81 @@ caller needs a real app, so the narrowing lives here once instead of per site.
 
 from __future__ import annotations
 
+import os
+import tempfile
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from tests.chokepoint_paths import REPO_ROOT
+
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
+
+
+def _scratch_roots() -> tuple[Path, ...]:
+    """Temp root plus the env-configured cache/log homes the suite may use."""
+    roots = [Path(tempfile.gettempdir()).resolve()]
+    cache_env = os.environ.get("CRAWLUTRON_CACHE_DIR")
+    if cache_env:
+        roots.append(Path(cache_env).resolve())
+    log_env = os.environ.get("CRAWLUTRON_LOG_FILE")
+    if log_env:
+        roots.append(Path(log_env).resolve().parent)
+    return tuple(roots)
+
+
+def _refuse_unscratch_path(context: str, field: str, raw: str) -> None:
+    """Refuse a full-app settings path that would write into the repository or elsewhere."""
+    target = Path(raw).expanduser().resolve()
+    repo = REPO_ROOT.resolve()
+    if target.is_relative_to(repo):
+        raise ValueError(
+            f"{context}: {field} {target} resolves inside the repository {repo}; "
+            "use tmp_path or the suite scratch dir"
+        )
+    roots = _scratch_roots()
+    if not any(target.is_relative_to(root) for root in roots):
+        allowed = ", ".join(str(root) for root in roots)
+        raise ValueError(
+            f"{context}: {field} {target} resolves outside the suite scratch roots ({allowed}); "
+            "use tmp_path or the suite scratch dir"
+        )
+
+
+def _checked_settings(settings: CrawlerSettings | None, context: str) -> CrawlerSettings:
+    """Resolve the effective settings and refuse repo or non-scratch cache/log paths."""
+    from crawlutron.config.settings_cache import get_cached_settings
+
+    effective = settings if settings is not None else get_cached_settings()
+    _refuse_unscratch_path(context, "cache_dir", effective.cache_dir)
+    _refuse_unscratch_path(context, "log_file", effective.log_file)
+    return effective
+
+
+def repo_artifact_snapshot() -> tuple[tuple[bool, int, int], ...]:
+    """Existence, mtime and size of the repo-root cache and log artifacts tests must not touch."""
+    stamps: list[tuple[bool, int, int]] = []
+    for path in (
+        REPO_ROOT / "cache" / "crawler.db",
+        REPO_ROOT / "logs" / "crawlutron.jsonl",
+    ):
+        if path.exists():
+            info = path.stat()
+            stamps.append((True, info.st_mtime_ns, info.st_size))
+        else:
+            stamps.append((False, 0, 0))
+    return tuple(stamps)
+
+
+def assert_settings_point_at(settings: CrawlerSettings, *, cache_dir: Path, log_file: Path) -> None:
+    """Assert settings carry the exact expected cache and log paths."""
+    assert Path(settings.cache_dir).resolve() == cache_dir.resolve()
+    assert Path(settings.log_file).resolve() == log_file.resolve()
 
 
 def service_app() -> FastAPI:
@@ -33,7 +99,7 @@ def fresh_app() -> FastAPI:
     """A NEWLY constructed app (create_app), not the cached module-level one."""
     from crawlutron_rest.main import create_app
 
-    return create_app()
+    return create_app(_checked_settings(None, "fresh_app"))
 
 
 def close_fresh_app(app: FastAPI) -> None:
@@ -61,7 +127,7 @@ async def serve_fresh_app(
     from crawlutron_rest.main import create_app
     from tests._async_harnesses import serve
 
-    app = create_app(settings)
+    app = create_app(_checked_settings(settings, "serve_fresh_app"))
     try:
         async with serve(app) as client:
             yield app, client
@@ -79,5 +145,6 @@ def wired_app(monkeypatch, tmp_path) -> FastAPI:
     from tests._lifespan_doubles import stub_heavy_teardown
 
     monkeypatch.setenv("CRAWLUTRON_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("CRAWLUTRON_LOG_FILE", str(tmp_path / "crawlutron.log"))
     stub_heavy_teardown(monkeypatch)
-    return create_app()
+    return create_app(_checked_settings(None, "wired_app"))
