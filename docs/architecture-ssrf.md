@@ -62,8 +62,8 @@ validation DNS cache: `resolve_and_pin_host` (`pinned_dns.py:149`) calls
 `bounded_addrinfo` on every call, so every pinned connection is validated
 against the answer the resolver returns at that moment.
 
-Proof: `tests/transport/test_dns_cache.py:25-35` shows the pin path resolves
-fresh each call (`calls["n"] == 2`), and
+Proof: `tests/transport/test_dns_cache.py:31-41` shows the pin path resolves
+fresh each call (`calls.count == 2`), and
 `tests/transport/test_ssrf.py:118` shows a resolver fault fails closed instead of
 handing the hostname back for re-resolution.
 
@@ -154,7 +154,7 @@ admitted and the SSRF boundary is intentionally relaxed.
 | Guarantee | Where it lives | Test proving it |
 |---|---|---|
 | Address classification incl. IPv4-mapped/6to4/Teredo, resolver-numeric forms | `classify` (`packages/safe-url/src/safe_url/address_class.py:138`) | `tests/test_addresses.py:14-31`, `tests/transport/test_ssrf.py:62` |
-| Per-fetch fresh pin; no resolution cache to bypass | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:149`) | `tests/transport/test_dns_cache.py:25-35` |
+| Per-fetch fresh pin; no resolution cache to bypass | `resolve_and_pin_host` (`packages/core/src/crawlutron/transport/pinned_dns.py:149`) | `tests/transport/test_dns_cache.py:31-41` |
 | Redirect re-anchor, hop budget, credential strip | `redirect_target` (`packages/core/src/crawlutron/transport/pinned_transport.py:33`), `MAX_REDIRECT_HOPS` (`packages/core/src/crawlutron/transport/pinned_transport.py:28`), `_stripped_credentials` (`packages/core/src/crawlutron/transport/pinned_transport.py:62`), `RedirectWalker` (`packages/core/src/crawlutron/transport/redirect_walker.py:34`) | `tests/transport/test_redirect_target.py:61-142` |
 | Browser proxy-mediated egress, no browser DNS resolve | `make_ssrf_route_handler` (`packages/core/src/crawlutron/transport/browser_targets.py:47`), `browser_kwargs` (`packages/core/src/crawlutron/transport/driver_config.py:234`) | `tests/transport/test_browser_target_stability.py`, `tests/transport/test_browser_ssrf.py` |
 | Origin check, non-loopback → 403, Origin never echoed | `reject_hostile_origin` (`packages/rest/src/crawlutron_rest/api/middleware.py:136`), `origin_allowed` (`packages/rest/src/crawlutron_rest/api/middleware.py:120`) | `tests/api/test_origin_guard.py` |

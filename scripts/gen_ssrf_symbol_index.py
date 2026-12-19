@@ -38,13 +38,15 @@ _AFTER_PATH = re.compile(r"^.{0,16}?(?P<tick>`?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)
 Citation = tuple[str, str, tuple[int, ...]]
 _INDEX_SYMBOL = re.compile(r"\| `([^`]+)` \|")
 
-#: Expected line content for safety-critical recursive.py citations. A shift in
-#: the cited line (e.g. an added import) reds the gate instead of silently passing.
+#: Expected line content for safety-critical citations. A shift in the cited
+#: line (e.g. an added import) reds the gate instead of silently passing.
 _CONTENT_PINS: dict[tuple[str, int], str] = {
     ("packages/core/src/crawlutron/orchestration/recursive.py", 173): "async def admit_recursive_batch(",
     ("packages/core/src/crawlutron/orchestration/recursive.py", 188): "async def _resource_admitted_batch(",
     ("packages/core/src/crawlutron/orchestration/recursive.py", 303): "state.page_count += 1",
     ("packages/core/src/crawlutron/orchestration/recursive_state.py", 64): "class CrawlState:",
+    ("tests/transport/test_dns_cache.py", 31): "def test_resolve_pin_host_resolves_fresh_each_call(",
+    ("tests/transport/test_dns_cache.py", 40): "calls.count == 2",
 }
 
 
@@ -254,16 +256,20 @@ def _content_pin_defects(body: str) -> list[str]:
         if len(matches) != 1:
             continue
         relative = matches[0]
-        line = int(start)
-        pin = _CONTENT_PINS.get((relative, line))
-        if pin is None:
+        first = int(start)
+        last = int(_end) if _end else first
+        if not any((relative, line) in _CONTENT_PINS for line in range(first, last + 1)):
             continue
         if relative not in _line_cache:
             _line_cache[relative] = read_file_text(REPO_ROOT / relative).splitlines()
         lines = _line_cache[relative]
-        actual = lines[line - 1] if 1 <= line <= len(lines) else ""
-        if pin not in actual:
-            out.append(f"{relative}:{line} content {actual!r} does not contain pinned {pin!r}")
+        for line in range(first, last + 1):
+            pin = _CONTENT_PINS.get((relative, line))
+            if pin is None:
+                continue
+            actual = lines[line - 1] if 1 <= line <= len(lines) else ""
+            if pin not in actual:
+                out.append(f"{relative}:{line} content {actual!r} does not contain pinned {pin!r}")
     return out
 
 

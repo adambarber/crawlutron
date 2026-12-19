@@ -38,7 +38,17 @@ _LOCK_NAME = "_DNS_LOCK"
 _EXECUTOR_NAME = "_DNS_EXECUTOR"
 _LOCK_CONSTRUCTOR = "threading.Lock"
 _STATE = frozenset({"_dns_futures", "_dns_pending"})
-_DEAD_CACHE_NAMES = frozenset({"_DNS_CACHE", "_DNS_TTL", "_DNS_CACHE_MAX", "_resolve_ips", "use_cache"})
+_DEAD_CACHE_NAMES = frozenset(
+    {
+        "_DNS_CACHE",
+        "_DNS_TTL",
+        "_DNS_CACHE_MAX",
+        "_resolve_ips",
+        "use_cache",
+        "BoundedTTLCache",
+        "bounded_ttl",
+    }
+)
 
 
 class _Violation(enum.Enum):
@@ -198,7 +208,7 @@ def _identifier_names(tree: ast.AST) -> set[str]:
         elif isinstance(node, ast.keyword) and node.arg is not None:
             names.add(node.arg)
         elif isinstance(node, ast.alias):
-            names.add(node.name)
+            names.update(node.name.split("."))
             if node.asname is not None:
                 names.add(node.asname)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -214,7 +224,7 @@ def _identifier_names(tree: ast.AST) -> set[str]:
         elif isinstance(node, ast.MatchClass):
             names.update(node.kwd_attrs)
         elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            names.add(node.module)
+            names.update(node.module.split("."))
         elif isinstance(node, ast.TypeVar):
             names.add(node.name)
         elif isinstance(node, (ast.TypeVarTuple, ast.ParamSpec)):
@@ -233,8 +243,8 @@ _EXPECTED_HAS_RETURN = ast.parse("bool(_dns_futures) or bool(_dns_pending)", mod
 def test_the_dead_dns_cache_surface_is_gone_and_has_is_live_only() -> None:
     """Deleted cache names are absent from every AST field and _has is exact.
 
-    Mutant killers cover cache/use_cache identifiers in every identifier field and
-    any _has return shape other than bool(_dns_futures) or bool(_dns_pending).
+    Mutant killers cover cache/use_cache identifiers in every identifier field,
+    including dotted import components, and any other _has return shape.
     """
     tree = canonical_tree(REPO_ROOT / _PATH)
     assert not _dead_cache_offenders(tree), _dead_cache_offenders(tree)
@@ -266,6 +276,20 @@ _IDENTIFIER_SHAPE_SOURCES = (
     "match x:\n    case object(use_cache=1):\n        pass\n",
     "from use_cache import x\n",
     "def f[_DNS_CACHE]():\n    pass\n",
+    "def f[*_DNS_CACHE](): pass\n",
+    "def f[**_DNS_CACHE](): pass\n",
+    "import x._DNS_CACHE\n",
+    "from x._DNS_CACHE import y\n",
+    "import x._DNS_CACHE as ok\n",
+    "from crawlutron.safety.bounded_ttl import BoundedTTLCache\n",
+    "import crawlutron.safety.bounded_ttl\n",
+    "from x import BoundedTTLCache\n",
+)
+
+_QUIET_IDENTIFIER_SHAPE_SOURCES = (
+    "import x._DNS_CACHE_other\n",
+    "from x._DNS_CACHE_other import y\n",
+    "from x.bounded_ttl_other import BoundedTTLCacheOther\n",
 )
 
 
@@ -273,6 +297,12 @@ _IDENTIFIER_SHAPE_SOURCES = (
 def test_dead_cache_identifier_fields_are_all_scanned(source: str) -> None:
     """Every identifier-bearing AST field is covered by the dead-cache scanner."""
     assert _dead_cache_offenders(ast.parse(source))
+
+
+@pytest.mark.parametrize("source", _QUIET_IDENTIFIER_SHAPE_SOURCES)
+def test_dead_cache_scanner_spares_other_suffix_components(source: str) -> None:
+    """A longer dotted component is not the deleted cache name."""
+    assert _dead_cache_offenders(ast.parse(source)) == []
 
 
 def test_the_dns_lock_is_a_single_plain_lock() -> None:
