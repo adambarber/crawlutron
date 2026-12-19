@@ -26,17 +26,24 @@ def _stopped_wire(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _REACHABLE)
 
 
-async def test_fallback_log_record_carries_the_redacted_url(_stopped_wire, caplog):
-    """A query secret in the fetched URL never reaches the log record."""
+async def _logged_fallback_url(url, caplog) -> str:
+    """Fetch ``url`` into the cffi fallback and return the logged URL field."""
     with caplog.at_level(logging.WARNING, logger="crawlutron.transport.fetchers"):
-        result = await cffi_fetch(
-            canonical("http://example.com/feed?api_key=sk-live-123"),
-            {},
-            10,
-            64 * 1024,
-        )
+        result = await cffi_fetch(url, {}, 10, 64 * 1024)
     assert result is None
     records = [r for r in caplog.records if r.getMessage() == "cffi_fetch_fallback"]
     assert records, "the fallback error path did not log"
-    logged = records[0].__dict__["url"]
+    return records[0].__dict__["url"]
+
+
+async def test_fallback_log_record_carries_the_redacted_url(_stopped_wire, caplog):
+    """A query secret in the fetched URL never reaches the log record."""
+    logged = await _logged_fallback_url(canonical("http://example.com/feed?api_key=sk-live-123"), caplog)
     assert logged == "http://example.com/feed?api_key=[REDACTED]", logged
+
+
+async def test_fallback_log_record_masks_authority_pairs(_stopped_wire, caplog):
+    """Authority pair credentials in a fetched URL never reach the log record."""
+    logged = await _logged_fallback_url(canonical("http://example.com;token=sk-live-123/feed"), caplog)
+    assert "sk-live-123" not in logged and "[REDACTED]" in logged
+    assert logged == "http://example.com;token=[REDACTED]/feed", logged

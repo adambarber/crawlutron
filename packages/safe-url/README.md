@@ -78,20 +78,29 @@ meant to catch by name.
 
 ## Redaction is part of the contract
 
-`redact_url()`, `redact_urls_in_text()` and `mask_urls_for_display()` mask query, path
-and fragment components through a bounded decode closure (`unquote_plus`, `unquote`,
-`html.unescape`, bound 4): an unstable closure or changed pair structure fails closed
-with the whole-component mask, free-text `name=value`/`;name=` tokens and well-formed
-protocol-relative URLs use the same chokepoint, and malformed/no-scheme URLs return
-`<unparseable-url>` (never a fabricated scheme). `secret_query_parameter()` shares that
-predicate for admission, so quiet names survive byte-identically (`page=2`, `/p/q=hello`)
-while a refusal can be logged verbatim:
+`redact_url()`, `redact_urls_in_text()` and `mask_urls_for_display()` mask query, path,
+fragment and authority components through a bounded decode closure (`unquote_plus`,
+`unquote`, `html.unescape`, bound 4): an unstable closure or changed pair structure
+fails closed with the whole-component mask. Free-text `name=value`/`;name=` tokens,
+authority hostport pair syntax (`host;token=...`, encoded `;token%3D...`) and well-formed
+protocol-relative URLs use the same chokepoint. Inputs with no usable scheme return
+`<unparseable-url>` (never a fabricated scheme), while a malformed protocol-relative URL
+runs the same component predicate and stays schemeless. Fragments are dropped by default
+(`keep_fragment=False`), including through the unparseable branch; a kept fragment is
+masked by its own component predicate. `secret_query_parameter()` shares that predicate
+for admission, so quiet names survive byte-identically (`host;page=2`, `page=2`,
+`/p/q=hello`) while a refusal can be logged verbatim:
 
 ```python
 from safe_url import redact_url
 
 redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?token=[REDACTED]&a=1'
-redact_url("//[::1?token=abc")  # '<unparseable-url>'
+redact_url("https://host;token=abc")  # 'https://host;token=[REDACTED]'
+redact_url("https://host;token%3Dabc")  # 'https://[REDACTED]'
+redact_url("//[::1?token=abc")  # '//[::1?token=[REDACTED]'
+redact_url("not a url at all")  # '<unparseable-url>'
+redact_url("https://x.test/p#frag")  # 'https://x.test/p'
+redact_url("https://x.test/p#frag", keep_fragment=True)  # 'https://x.test/p#frag'
 ```
 
 ## Where it sits

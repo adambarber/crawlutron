@@ -146,7 +146,7 @@ def redacted_text(
     *,
     sink: NameSink = NameSink.LOG,
     preserve_controls: bool = False,
-    keep_fragment: bool = True,
+    keep_fragment: bool = False,
 ) -> str:
     """The shared redaction seam: authority userinfo plus URL/query secrets.
 

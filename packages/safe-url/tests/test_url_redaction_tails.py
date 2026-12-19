@@ -225,7 +225,8 @@ def test_mask_path_on_unparseable_bracketed_netloc_masks_path_and_query() -> Non
         "https://[REDACTED]@[::1/[REDACTED]"
     )
     assert redact_url("https://user:secret@[::1?token=CANARY") == ("https://[REDACTED]@[::1?token=[REDACTED]")
-    assert redact_url("https://[::1#session=CANARY") == "https://[::1#session=[REDACTED]"
+    assert redact_url("https://[::1#session=CANARY") == "https://[::1"
+    assert redact_url("https://[::1#session=CANARY", keep_fragment=True) == "https://[::1#session=[REDACTED]"
 
 
 @pytest.mark.parametrize("unit", ["%", "%z", "%zz", "%25z", "%z%zz"])

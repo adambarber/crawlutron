@@ -161,11 +161,11 @@ def test_a_service_error_body_keeps_every_non_url_byte(monkeypatch):
         ),
         (
             b'{"error":"https://ok.example/p?q=hello&page=2&zipcode=90210#frag"}',
-            b'{"error":"https://ok.example/p?q=hello&page=2&zipcode=[REDACTED]#frag"}\n',
+            b'{"error":"https://ok.example/p?q=hello&page=2&zipcode=[REDACTED]"}\n',
         ),
         (
             b'{"error":"https://ok.example/p?q=hello&page=2#frag"}',
-            b'{"error":"https://ok.example/p?q=hello&page=2#frag"}\n',
+            b'{"error":"https://ok.example/p?q=hello&page=2"}\n',
         ),
         (
             b'{"error":"cannot reach user:hunter2@host"}',
@@ -382,15 +382,23 @@ def test_the_help_text_survives_a_text_only_error_sink(monkeypatch):
 def _digit_tokens(raw: bytes) -> set[int]:
     """Whole-number tokens bounded by non-word bytes, without regex matching."""
     printed: set[int] = set()
-    current = bytearray()
+    digits = bytearray()
+    valid = False
+    previous_is_word = False
     for byte in raw + b" ":
-        if 48 <= byte <= 57:
-            current.append(byte)
-        elif 65 <= byte <= 90 or 97 <= byte <= 122 or byte == 95:
-            current.clear()
-        elif current:
-            printed.add(int(current))
-            current.clear()
+        is_digit = 48 <= byte <= 57
+        is_word = is_digit or 65 <= byte <= 90 or 97 <= byte <= 122 or byte == 95
+        if is_digit:
+            if not digits:
+                valid = not previous_is_word
+            digits.append(byte)
+        else:
+            if digits:
+                if valid and not is_word:
+                    printed.add(int(digits))
+                digits.clear()
+                valid = False
+        previous_is_word = is_word
     return printed
 
 
@@ -401,6 +409,21 @@ def test_the_help_table_names_every_documented_exit_code(monkeypatch):
     sys.stderr.flush()
     printed = _digit_tokens(raw.getvalue())
     assert printed == DOCUMENTED_EXIT_CODES, printed
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"a1", set()),
+        (b"x12 y", set()),
+        (b"1_2", set()),
+        (b"a1 x12 y 1_2 42 007", {42, 7}),
+        (b"12-a 0", {12, 0}),
+    ],
+)
+def test_digit_tokens_require_word_boundaries(raw, expected):
+    """Kills mutant: accepting a digit run after a word char or inside 1_2."""
+    assert _digit_tokens(raw) == expected
 
 
 def test_the_public_surface_keeps_these_two_names_private():

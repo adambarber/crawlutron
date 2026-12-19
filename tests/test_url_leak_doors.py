@@ -65,9 +65,8 @@ def test_console_redacted_text_masks_every_url_leak_for_both_sinks() -> None:
     """Kills mutant: console.redacted_text delegates only userinfo or only one sink."""
     for sink in (NameSink.LOG, NameSink.CALLER_VISIBLE):
         for url, shown in _URLS:
-            expected = f"{shown}#[REDACTED]" if "#" in url else shown
             out = redacted_text(url, sink=sink)
-            assert out == expected, (url, sink, out)
+            assert out == shown, (url, sink, out)
             assert redacted_text(out, sink=sink) == out
             assert _CANARY not in out
 
@@ -180,6 +179,62 @@ def test_mcp_services_mask_free_text_pairs_in_every_field_and_echo_prefix() -> N
         assert validation_message(ValueError(text)) == shown
         assert bounded_echo(text) == echo
         assert "SECRETVAL" not in echo
+
+
+def test_direct_callers_mask_authority_pairs_and_refuse_secret_admission() -> None:
+    """Kills mutant: any direct caller exposes authority pair values or admits them."""
+    from crawlutron.models.watch_state import WatchState
+    from safe_url.normalized_url import NormalizedUrl
+
+    policy = HostPolicy.unrestricted()
+    secret_url = "https://user:pass@host;token=SECRETVAL/p"
+    watch = WatchState(
+        watch_id="w1",
+        url=secret_url,
+        webhook_url=secret_url,
+        interval_seconds=60,
+        next_check_at=1.0,
+        created_at=0.0,
+        updated_at=0.0,
+    )
+    dumped = watch.model_dump()
+    assert dumped["webhook_url"] == "https://[REDACTED]@host;token=[REDACTED]/[REDACTED]"
+    assert watch.redacted_url() == "https://[REDACTED]@host;token=[REDACTED]/p"
+    assert "SECRETVAL" not in repr(watch)
+    for bad in ("https://host;token=SECRETVAL", "https://host;token%3DSECRETVAL"):
+        with pytest.raises(ValueError) as caught:
+            WebhookTarget.admit(bad, host_policy=policy)
+        assert "SECRETVAL" not in str(caught.value)
+        assert "token" in str(caught.value) or "[REDACTED]" in str(caught.value)
+    quiet = WebhookTarget.admit("https://host;page=2", host_policy=policy)
+    assert quiet.redacted() == "https://host;page=2"
+    normalized = NormalizedUrl("https://host;token=secretval", policy=policy)
+    assert repr(normalized) == "NormalizedUrl('https://host;token=[REDACTED]')"
+    admitted = WebhookTarget(normalized)
+    assert admitted.redacted() == "https://host;token=[REDACTED]"
+    assert "secretval" not in repr(admitted) and "secretval" not in str(admitted)
+
+
+async def test_direct_log_callers_mask_authority_pairs(caplog) -> None:
+    """Kills mutant: a direct log caller logging an authority pair URL leaks it."""
+    import logging
+
+    from crawlutron.admission.admission_scope import gather_robots_decisions
+    from safe_url.normalized_url import NormalizedUrl
+
+    url = NormalizedUrl("https://host;token=secretval/path", policy=HostPolicy.unrestricted())
+
+    async def fails(_url):
+        raise RuntimeError("boom")
+
+    with caplog.at_level(logging.WARNING, logger="crawlutron.admission.admission_scope"):
+        decisions = await gather_robots_decisions([url], fails, timeout_seconds=1.0)
+    assert decisions[0][0] is False
+    records = [r for r in caplog.records if r.getMessage() == "robots_check_failed"]
+    assert records
+    logged = records[0].__dict__["url"]
+    assert logged == "https://host;token=[REDACTED]/path"
+    assert "secretval" not in logged
 
 
 def test_webhook_admission_shares_the_component_predicate_on_encoded_queries() -> None:

@@ -31,14 +31,15 @@ class WebhookTarget:
         Userinfo is refused by NormalizedUrl's ``userinfo_refused`` law; a secret-
         named query parameter is refused too (it would persist plaintext at rest).
         """
+        target = NormalizedUrl(raw, policy=host_policy)
         parsed = urlsplit(raw)
-        secret = secret_query_parameter(parsed.query)
+        secret = secret_query_parameter(parsed.query) or secret_query_parameter(parsed.netloc)
         if secret:
             raise ValueError(
                 f"webhook URL query parameter {secret!r} carries credential-shaped vocabulary"
                 " and is refused; webhook auth is policy credentials, never URL params"
             )
-        return cls(target=NormalizedUrl(raw, policy=host_policy))
+        return cls(target=target)
 
     def delivery_url(self) -> str:
         """The raw admitted URL, ONLY for the code that actually delivers."""

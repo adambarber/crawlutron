@@ -179,7 +179,7 @@ def test_scope_allows_matches_typed_components():
 
 
 def test_readme_public_surface_count_and_redaction_semantics_match_live_all():
-    """Doc-sync: the README count derives from live safe_url.__all__, not a hand-typed value."""
+    """Doc-sync: README count and exact redaction examples match live outputs."""
     readme_path = REPO_ROOT / "packages" / "safe-url" / "README.md"
     texts = discovered_files(REPO_ROOT / "packages" / "safe-url", "README.md", include_content=True)
     assert readme_path in texts
@@ -188,6 +188,46 @@ def test_readme_public_surface_count_and_redaction_semantics_match_live_all():
     assert expected in normalized
     for phrase in ("bounded decode closure", "secret_query_parameter", "<unparseable-url>"):
         assert phrase in normalized
+    rows = (
+        (
+            'redact_url("https://x.test/p?token=abc&a=1")',
+            "https://x.test/p?token=[REDACTED]&a=1",
+            redact_url("https://x.test/p?token=abc&a=1"),
+        ),
+        (
+            'redact_url("https://host;token=abc")',
+            "https://host;token=[REDACTED]",
+            redact_url("https://host;token=abc"),
+        ),
+        (
+            'redact_url("https://host;token%3Dabc")',
+            "https://[REDACTED]",
+            redact_url("https://host;token%3Dabc"),
+        ),
+        (
+            'redact_url("//[::1?token=abc")',
+            "//[::1?token=[REDACTED]",
+            redact_url("//[::1?token=abc"),
+        ),
+        (
+            'redact_url("not a url at all")',
+            "<unparseable-url>",
+            redact_url("not a url at all"),
+        ),
+        (
+            'redact_url("https://x.test/p#frag")',
+            "https://x.test/p",
+            redact_url("https://x.test/p#frag"),
+        ),
+        (
+            'redact_url("https://x.test/p#frag", keep_fragment=True)',
+            "https://x.test/p#frag",
+            redact_url("https://x.test/p#frag", keep_fragment=True),
+        ),
+    )
+    for call, documented, actual in rows:
+        assert actual == documented
+        assert f"{call} # {documented!r}" in normalized
 
 
 def test_manifest_declares_regex_and_psl_as_hard_dependencies():

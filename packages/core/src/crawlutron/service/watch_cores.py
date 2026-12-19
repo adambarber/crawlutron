@@ -37,7 +37,8 @@ def _refuse_credential_shaped_query(url: str) -> None:
     The raw spelling is echoed to webhook receivers, so a secret-named query
     value would leave at delivery time; refusal at creation keeps it out.
     """
-    secret = secret_query_parameter(urlsplit(url).query)
+    parsed = urlsplit(url)
+    secret = secret_query_parameter(parsed.query) or secret_query_parameter(parsed.netloc)
     if secret:
         msg = f"watch URL query parameter {secret!r} carries credential-shaped vocabulary and is refused"
         raise ValidationRefusal(

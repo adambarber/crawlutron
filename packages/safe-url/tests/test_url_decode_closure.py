@@ -38,17 +38,23 @@ _WHOLE_QUERY_LEAKS = (
 )
 
 
+def _assert_both_doors(url: str, expected: str, *, keep: bool = False) -> None:
+    """Assert both sinks and both text doors yield one exact masked form."""
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == expected
+        if keep:
+            assert redact_url(url, keep_fragment=True, sink=sink) == expected
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(url, keep_fragment=True) == expected
+
+
 @pytest.mark.parametrize("query", _WHOLE_QUERY_LEAKS)
 def test_a_failing_closure_masks_the_whole_query_for_both_sinks_and_doors(query: str) -> None:
     """Kills mutant: partial pair masking leaves a nested or entity-shifted secret tail."""
     url = f"https://e.test/p?{query}"
     expected = "https://e.test/p?[REDACTED]"
-    for sink in _SINKS:
-        assert redact_url(url, sink=sink) == expected
-        assert redact_url(url, keep_fragment=True, sink=sink) == expected
-        assert redact_url(expected, sink=sink) == expected
-    assert redact_urls_in_text(url, keep_fragment=True) == expected
-    assert mask_urls_for_display(url, keep_fragment=True) == expected
+    _assert_both_doors(url, expected, keep=True)
+    assert redact_url(expected) == expected
     assert "SECRETVAL" not in redact_url(url) and "SECRETVAL" not in redact_urls_in_text(url)
     assert secret_query_parameter(query) == "[REDACTED]"
 
@@ -168,26 +174,108 @@ def test_secret_query_parameter_shares_the_component_predicate(query: str, expec
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "expected"),
     [
-        "//[::1?token=SECRETVAL",
-        "//user:pass@[::1/p?token=SECRETVAL",
-        "//[::1#token=SECRETVAL",
-        "//[::1;token=SECRETVAL",
-        "//a[b?token=SECRETVAL",
-        "//a[b/p?token=SECRETVAL",
+        ("https://user:pass@[::1;token=SECRETVAL", "https://[REDACTED]@[::1;token=[REDACTED]"),
+        ("https://[::1;token=SECRETVAL", "https://[::1;token=[REDACTED]"),
+        ("https://user:pass@[::1&token=SECRETVAL", "https://[REDACTED]@[::1&token=[REDACTED]"),
+        ("https://host;token=SECRETVAL", "https://host;token=[REDACTED]"),
+        ("https://user:pass@host;token=SECRETVAL/p", "https://[REDACTED]@host;token=[REDACTED]/p"),
+        ("https://host;token%3DSECRETVAL", "https://[REDACTED]"),
+        ("https://user:pass@host;token%3DSECRETVAL/p", "https://[REDACTED]@[REDACTED]/p"),
+        ("https://[::1&token=SECRETVAL", "https://[::1&token=[REDACTED]"),
+        ("https://host;code=9", "https://host;code=[REDACTED]"),
+        (
+            "https://user:pass@host;token=SECRETVAL/p?q=1",
+            "https://[REDACTED]@host;token=[REDACTED]/p?q=1",
+        ),
+        ("//[REDACTED]@[::1;token=SECRETVAL", "//[REDACTED]@[::1;token=[REDACTED]"),
     ],
 )
-def test_protocol_relative_unparseable_returns_placeholder(url: str) -> None:
-    """Kills mutant: a no-scheme unparseable URL formatted from a non-scheme prefix."""
-    for sink in _SINKS:
-        for mask_path in (False, True):
-            assert redact_url(url, sink=sink, mask_path=mask_path) == "<unparseable-url>"
-        assert redact_url(url, sink=sink, keep_fragment=True) == "<unparseable-url>"
-    assert redact_urls_in_text(url, keep_fragment=True) == "<unparseable-url>"
-    assert mask_urls_for_display(url, keep_fragment=True) == "<unparseable-url>"
-    assert "SECRETVAL" not in redact_url(url)
+def test_authority_pair_syntax_masks_through_component_door(url: str, expected: str) -> None:
+    """Kills mutant: authority/netloc escaping the component chokepoint."""
+    assert "SECRETVAL" not in expected
+    _assert_both_doors(url, expected, keep=True)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("//[::1?token=SECRETVAL", "//[::1?token=[REDACTED]"),
+        ("//user:pass@[::1/p?token=SECRETVAL", "//[REDACTED]@[::1/p?token=[REDACTED]"),
+        ("//[::1;token=SECRETVAL", "//[::1;token=[REDACTED]"),
+        ("//a[b?token=SECRETVAL", "//a[b?token=[REDACTED]"),
+        ("//a[b/p?token=SECRETVAL", "//a[b/p?token=[REDACTED]"),
+    ],
+)
+def test_protocol_relative_unparseable_runs_same_predicate(url: str, expected: str) -> None:
+    """Kills mutant: unknown/unparseable // trusting input or formatting a fake scheme."""
+    assert "SECRETVAL" not in expected
+    _assert_both_doors(url, expected)
     assert redact_url("<unparseable-url>") == "<unparseable-url>"
+
+
+def test_protocol_relative_unparseable_fragment_and_mask_path_thread_settings() -> None:
+    """Fragment and path flags apply through the same protocol-relative predicate."""
+    url = "//[::1#token=SECRETVAL"
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == "//[::1"
+        assert redact_url(url, keep_fragment=True, sink=sink) == "//[::1#token=[REDACTED]"
+    assert redact_urls_in_text(url, keep_fragment=True) == "//[::1#token=[REDACTED]"
+    assert mask_urls_for_display(url, keep_fragment=True) == "//[::1#token=[REDACTED]"
+    assert redact_url("//user:pass@[::1/p?token=SECRETVAL", mask_path=True) == (
+        "//[REDACTED]@[::1/[REDACTED]"
+    )
+    assert redact_url("//[REDACTED]@[::1;token=SECRETVAL") == "//[REDACTED]@[::1;token=[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("url", "text_log", "text_cv"),
+    [
+        ("https://host token=SECRETVAL", "https://host token=[REDACTED]", "https://host token=[REDACTED]"),
+        (
+            "https://host\ttoken=SECRETVAL",
+            "https://host\\ttoken=[REDACTED]",
+            "https://host\ttoken=[REDACTED]",
+        ),
+    ],
+)
+def test_authority_whitespace_forms_fail_closed_direct_and_mask_in_text(
+    url: str, text_log: str, text_cv: str
+) -> None:
+    """Space/tab authority forms never leak through direct or text doors."""
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == "<unparseable-url>"
+    assert redact_urls_in_text(url, keep_fragment=True) == text_log
+    assert mask_urls_for_display(url, keep_fragment=True) == text_cv
+    assert "SECRETVAL" not in text_log and "SECRETVAL" not in text_cv
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://host;page=2", "https://host;page=2"),
+        ("https://user:pass@host;page=2/p", "https://[REDACTED]@host;page=2/p"),
+        ("//[::1]/p;page=2", "//[::1]/p;page=2"),
+    ],
+)
+def test_quiet_authority_controls_stay_byte_identical(url: str, expected: str) -> None:
+    """Quiet authority pair controls survive both sinks and both doors."""
+    _assert_both_doors(url, expected)
+
+
+def test_invalid_scheme_unparseable_without_separator_returns_placeholder() -> None:
+    """Kills mutant: dropping the unparseable scheme guard formats a non-scheme prefix."""
+    assert redact_url("foo bar://[::1") == "<unparseable-url>"
+    assert redact_url("not a url at all") == "<unparseable-url>"
+    assert redact_url("notaurl?token=SECRETVAL") == "<unparseable-url>"
+
+
+def test_log_escape_control_branch_is_exact() -> None:
+    """Control bytes escape visibly on the log door and stay bytes on display."""
+    text = "a" + chr(1) + "b"
+    assert redact_urls_in_text(text) == "a\\x01b"
+    assert mask_urls_for_display(text) == text
 
 
 def test_valid_scheme_unparseable_without_tail_masks_authority() -> None:
@@ -250,6 +338,49 @@ def test_quiet_free_text_tokens_stay_byte_identical(text: str) -> None:
         assert redacted_text(text, sink=sink) == text
     for door in (redact_urls_in_text, mask_urls_for_display):
         assert door(text, keep_fragment=True) == text
+
+
+@pytest.mark.parametrize(
+    ("url", "dropped", "kept"),
+    [
+        ("https://host/p#sk_live_RAWVAL", "https://host/p", "https://host/p#sk_live_RAWVAL"),
+        ("https://host/p#page=2", "https://host/p", "https://host/p#page=2"),
+        ("https://[::1#page=2", "https://[::1", "https://[::1#page=2"),
+        ("https://[::1#token=SECRETVAL", "https://[::1", "https://[::1#token=[REDACTED]"),
+    ],
+)
+def test_fragment_default_drops_and_explicit_setting_threads_into_unparseable(
+    url: str, dropped: str, kept: str
+) -> None:
+    """Kills mutant: default keep_fragment=True or a missing fragment flag in unparseable URLs."""
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == dropped
+        assert redact_url(url, keep_fragment=True, sink=sink) == kept
+        assert redacted_text(url, sink=sink) == dropped
+        assert redacted_text(url, keep_fragment=True, sink=sink) == kept
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(url) == dropped
+        assert door(url, keep_fragment=True) == kept
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "<a href=https://e.test/p?token=SECRETVAL>l</a>",
+            "<a href=https://e.test/p?token=[REDACTED]</a>",
+        ),
+        ("see <https://e.test/p?token=SECRETVAL> ok", "see <https://e.test/p?token=[REDACTED] ok"),
+        ("<https://e.test/p?token=SECRETVAL>", "<https://e.test/p?token=[REDACTED]"),
+        ("visit https://e.test/p?q=hello now", "visit https://e.test/p?q=hello now"),
+    ],
+)
+def test_url_spans_stop_at_tag_openers_like_base(text: str, expected: str) -> None:
+    """Kills mutant: URL span swallowing a tag closer (</a>) or angle-bracket delimiter."""
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(text, keep_fragment=True) == expected
+    for sink in _SINKS:
+        assert redacted_text(text, sink=sink) == expected
 
 
 @pytest.mark.parametrize(

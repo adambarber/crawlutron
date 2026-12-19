@@ -24,6 +24,7 @@ _SEMICOLON = ";"
 _PERCENT = "%"
 _QUERY_FRAGMENT_MARKERS = frozenset("?#")
 _SEMICOLON_LOOKAHEAD_STOPS = frozenset("&;")
+_AUTHORITY_PAIR_MARKERS = frozenset("=;&%")
 
 
 def redacted_marker() -> str:
@@ -114,11 +115,6 @@ def _field_signature(text: str) -> tuple[tuple[str, ...], int, tuple[str, ...]]:
     return tuple(separators), len(fields), names
 
 
-def _name_is_secret(name: str, *, sink: NameSink) -> bool:
-    """One name verdict through the shared predicate."""
-    return is_secret_name(name, sink=sink)
-
-
 def _component_report(raw: str, *, sink: NameSink) -> tuple[bool, tuple[tuple[str, bool], ...]]:
     """(fail_closed, ((raw_name, secret), ...)) for one component."""
     states, stable = _decode_closure(raw)
@@ -146,7 +142,7 @@ def _component_report(raw: str, *, sink: NameSink) -> tuple[bool, tuple[tuple[st
             field = fields[index]
             name_part = field.split(_EQUALS, 1)[0] if _EQUALS in field else field
             for candidate in (name_part, _decoded_name(name_part)):
-                if _name_is_secret(candidate, sink=sink):
+                if is_secret_name(candidate, sink=sink):
                     secret = True
                     break
             if secret:
@@ -177,11 +173,7 @@ def _redact_component(raw: str, *, sink: NameSink) -> str:
 
 
 def secret_query_parameter(query: str, *, sink: NameSink = NameSink.LOG) -> str | None:
-    """The first secret-named query parameter under the shared closure predicate.
-
-    Returns only a parameter name (or the whole-mask marker on fail-closed input),
-    never a value; admission refuses on a truthy answer.
-    """
+    """The first secret-named query parameter or whole-mask marker, never a value."""
     fail_closed, report = _component_report(query, sink=sink)
     if fail_closed:
         return _REDACTED
@@ -191,15 +183,32 @@ def secret_query_parameter(query: str, *, sink: NameSink = NameSink.LOG) -> str 
     return None
 
 
-def _masked_netloc(netloc: str) -> str:
-    """The netloc with userinfo masked; host and port survive verbatim."""
-    userinfo, _, hostport = netloc.rpartition("@")
-    if not userinfo:
-        return hostport
-    return f"{_REDACTED}@{hostport}"
+def _masked_authority(authority: str, *, sink: NameSink) -> str:
+    """Authority with userinfo masked; pair-carrying hostport runs through the door."""
+    userinfo, at, hostport = authority.rpartition("@")
+    prefix = f"{_REDACTED}@" if at else ""
+    if not any(
+        char in _AUTHORITY_PAIR_MARKERS or char.isspace() or ord(char) < 32 or ord(char) == 127
+        for char in hostport
+    ):
+        return f"{prefix}{hostport}"
+    masked = _redact_component(hostport, sink=sink)
+    if masked == hostport and sink is not NameSink.LOG:
+        alt = _redact_component(hostport, sink=NameSink.LOG)
+        masked = alt if alt != hostport else masked
+    return f"{prefix}{masked}"
 
 
-def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
+def _authority_has_whitespace(url: str) -> bool:
+    """True when raw authority carries whitespace/control bytes urlsplit strips."""
+    start = url.find("://") + 3 if "://" in url else (2 if url.startswith("//") else -1)
+    if start < 0:
+        return False
+    end = min((url.find(stop, start) for stop in "/?#" if url.find(stop, start) >= 0), default=len(url))
+    return any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url[start:end])
+
+
+def _masked_unparseable(url: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
     """A URL ``urlsplit`` refuses, masked by the shared component chokepoint (#1995)."""
     scheme, sep, rest = url.partition("://")
     if (
@@ -212,26 +221,23 @@ def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
         return _UNPARSEABLE_URL
     cut = min((rest.find(sep) for sep in "/?#" if rest.find(sep) >= 0), default=len(rest))
     authority, tail = rest[:cut], rest[cut:]
-    masked_authority = _masked_netloc(authority)
+    head = f"{scheme}://{_masked_authority(authority, sink=sink)}"
     if not tail:
-        return f"{scheme}://{masked_authority}"
+        return head
     if tail.startswith("/"):
         if mask_path and tail.strip("?/#"):
-            return f"{scheme}://{masked_authority}/{_REDACTED}"
+            return f"{head}/{_REDACTED}"
         path_end = min((tail.find(sep, 1) for sep in "?#" if tail.find(sep, 1) >= 0), default=len(tail))
         path = _redact_component(tail[:path_end], sink=sink)
         tail = tail[path_end:]
-        head = f"{scheme}://{masked_authority}/{path.removeprefix('/')}"
-    else:
-        head = f"{scheme}://{masked_authority}"
-    query = ""
-    fragment = ""
+        head = f"{head}/{path.removeprefix('/')}"
+    query = fragment = ""
     if tail.startswith("?"):
         hash_at = tail.find("#")
         raw_query = tail[1:] if hash_at < 0 else tail[1:hash_at]
         tail = "" if hash_at < 0 else tail[hash_at:]
         query = f"?{_redact_component(raw_query, sink=sink)}"
-    if tail.startswith("#"):
+    if keep_fragment and tail.startswith("#"):
         fragment = f"#{_redact_component(tail[1:], sink=sink)}"
     return f"{head}{query}{fragment}"
 
@@ -243,25 +249,26 @@ def redact_url(
     keep_fragment: bool = False,
     sink: NameSink = NameSink.LOG,
 ) -> str:
-    """The safe form of ``url``: userinfo and secret query/path/fragment values masked.
-
-    ``mask_path`` masks a path credential; a kept fragment has its own pairs masked.
-    """
+    """The safe form of ``url``: authority, query, path and fragment secrets masked."""
+    if _authority_has_whitespace(url):
+        return _UNPARSEABLE_URL
     try:
         parts = urlsplit(url)
     except ValueError:
-        if url.startswith("//") and _REDACTED in url:
-            masked = _masked_unparseable(f"{_PROBE_SCHEME}{url}", mask_path=mask_path, sink=sink)
+        if url.startswith("//"):
+            masked = _masked_unparseable(
+                f"{_PROBE_SCHEME}{url}", mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
+            )
             return masked.removeprefix(_PROBE_SCHEME)
-        return _masked_unparseable(url, mask_path=mask_path, sink=sink)
+        return _masked_unparseable(url, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
     if not parts.scheme:
         if not url.startswith("//"):
-            return _UNPARSEABLE_URL
+            return _masked_unparseable(url, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
         masked = redact_url(
             f"{_PROBE_SCHEME}{url}", mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
         )
         return masked.removeprefix(_PROBE_SCHEME)
-    netloc = _masked_netloc(parts.netloc)
+    netloc = _masked_authority(parts.netloc, sink=sink)
     if mask_path and parts.path.strip("/"):
         path = f"/{_REDACTED}" if parts.path.startswith("/") else _REDACTED
     else:
@@ -332,12 +339,13 @@ def _free_text_field_end(text: str, start: int) -> int:
             break
         if char in "?#":
             break
-        if char in "\"'<|`{}\\^":
-            if _terminator_closes(text, index):
-                break
-        elif char == ">" and _terminator_closes(text, index):
+        if (char == "<" and _begins_a_tag(text, index)) or (
+            char in "\"'|`{}\\^" and _terminator_closes(text, index)
+        ):
             break
-        elif char == ":" and (index + 1 == len(text) or text[index + 1].isspace()):
+        if char == ">" and _terminator_closes(text, index):
+            break
+        if char == ":" and (index + 1 == len(text) or text[index + 1].isspace()):
             break
         index += 1
     return index
@@ -396,9 +404,20 @@ def _scheme_run_end(text: str, start: int) -> int:
     return scan
 
 
+def _begins_a_tag(text: str, index: int) -> bool:
+    """True when ``text[index]`` opens or closes an HTML-like tag."""
+    if index + 1 >= len(text) or text[index] != "<":
+        return False
+    following = text[index + 1]
+    valid = following in "/!?" or (following.isascii() and following.isalpha())
+    return valid and text.find(">", index + 1) >= 0
+
+
 def _ends_a_url_span(text: str, index: int) -> bool:
     """True for a character that closes a URL span, including separator colons."""
     char = text[index]
+    if char == "<" and _begins_a_tag(text, index):
+        return True
     if char in _URL_TERMINATORS:
         return _terminator_closes(text, index)
     if char.isspace() or ord(char) < 32 or ord(char) == 127:
@@ -407,10 +426,7 @@ def _ends_a_url_span(text: str, index: int) -> bool:
 
 
 def _starts_a_nested_link(text: str, index: int) -> bool:
-    """True when a complete ``scheme://`` begins at ``index`` inside an existing span.
-
-    A scheme starts at a run boundary, so the backward test keeps the scan linear.
-    """
+    """True when a complete ``scheme://`` begins at ``index`` inside an existing span."""
     previous = text[index - 1]
     if _continues_a_scheme(previous):
         return False
@@ -449,21 +465,28 @@ def mask_urls_for_display(text: str, *, keep_fragment: bool = False) -> str:
 def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
     """The masking scan both doors run: URL spans replaced, controls left as they are."""
     pieces: list[str] = []
+    raw: list[str] = []
     pos = 0
     length = len(text)
     while pos < length:
         run_end = _scheme_run_end(text, pos)
         relative = _starts_protocol_relative(text, pos)
         if not relative and (run_end == pos or text[run_end : run_end + 3] != "://" or run_end + 3 >= length):
-            pieces.append(text[pos:run_end] or text[pos])
-            pos = max(run_end, pos + 1)
+            next_pos = run_end if run_end > pos else pos + 1
+            raw.append(text[pos:next_pos])
+            pos = next_pos
             continue
+        if raw:
+            pieces.append(_mask_pairs_in_text("".join(raw), sink=sink))
+            raw.clear()
         end = pos + 2 if relative else run_end + 3
         while end < length and not _span_must_stop(text, end):
             end += 1
         pieces.append(redact_url(text[pos:end], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end
-    return _mask_pairs_in_text("".join(pieces), sink=sink)
+    if raw:
+        pieces.append(_mask_pairs_in_text("".join(raw), sink=sink))
+    return "".join(pieces)
 
 
 __all__ = [

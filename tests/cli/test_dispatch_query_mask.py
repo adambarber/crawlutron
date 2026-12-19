@@ -331,13 +331,13 @@ def test_a_quiet_query_beside_a_secret_pair_stays_byte_identical():
 
 
 def test_fragment_secret_pair_is_masked_while_quiet_fragment_is_pinned():
-    """Pinned fragment behavior: quiet fragment stays; a secret-named fragment pair masks."""
+    """Pinned free-text fragment behavior: quiet stays; a secret-named pair masks."""
     with pytest.raises(ValueError) as caught:
         crawl_url("notaurl?q=hello&token=CANARY#session=CANARY2")
     assert str(caught.value) == _refusal_line("notaurl?q=hello&token=[REDACTED]#session=[REDACTED]")
     with pytest.raises(ValueError) as caught:
         crawl_url("http://host..com/x?q=hello#frag")
-    assert str(caught.value) == ("not a crawl URL: 'http://host..com/x?q=hello#frag'; its host is not a name")
+    assert str(caught.value) == ("not a crawl URL: 'http://host..com/x?q=hello'; its host is not a name")
 
 
 def test_quiet_top_level_and_refusal_lines_stay_byte_identical(capsys):
