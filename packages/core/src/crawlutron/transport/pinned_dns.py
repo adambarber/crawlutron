@@ -14,7 +14,6 @@ from collections.abc import Callable
 
 from crawlutron.runtime import process_state
 from crawlutron.runtime.resource_budget import dns_worker_count
-from crawlutron.safety.bounded_ttl import BoundedTTLCache
 from crawlutron.safety.validation import is_public_ip_value
 from safe_url.host_policy import allow_private_targets
 from safe_url.normalized_url import NormalizedUrl
@@ -58,12 +57,6 @@ async def bounded_thread_resolve[T](work: Callable[[], T], *, timeout_seconds: f
         concurrent_future.cancel()
         raise ResolverBudgetExceeded(f"DNS resolution exceeded the {wait_for:.1f}s budget") from None
 
-
-# Per-host DNS cache; the TTL is short so rebinds stay bounded, with IP
-# re-validation on every fresh resolution. One locked store: crawlutron.safety.bounded_ttl.
-_DNS_TTL = 60.0
-_DNS_CACHE_MAX = 4096
-_DNS_CACHE: BoundedTTLCache[str, list[str]] = BoundedTTLCache(max_entries=_DNS_CACHE_MAX, ttl=_DNS_TTL)
 
 # A RUNNING getaddrinfo cannot be cancelled, so a hostile resolver can occupy
 # every worker and hold the request path hostage (#C10) -- refusals stay fast.
@@ -131,25 +124,8 @@ def bounded_addrinfo(hostname: str) -> list[str]:
     return [str(entry[4][0]) for entry in future.result()]
 
 
-def _resolve_ips(hostname: str, *, use_cache: bool = True) -> list[str]:
-    """Resolve a hostname to its IPs on a short-TTL cache (raw addrinfo list,
-    IPv6 included; socket.gaierror on failure). The pinning path passes
-    use_cache=False so a cached IP never bypasses SSRF via rebind (TOCTOU).
-    """
-    if use_cache:
-        cached = _DNS_CACHE.get(hostname)
-        if cached is not None:
-            return cached
-    ips = bounded_addrinfo(hostname)
-    if use_cache:
-        # Only the validation path populates the cache; the pinning path resolves
-        # fresh, or a rebound private IP would poison the shared validation cache.
-        _DNS_CACHE.put(hostname, ips)
-    return ips
-
-
-# The pin resolves fresh (``use_cache=False``): the connect is pinned to the returned
-# IP, so a cached answer could be stale by the time the dial happens (TOCTOU).
+# The pin resolves fresh: the connect is pinned to the returned IP, so a stale
+# answer could not survive to the dial.
 def _public_verdict(hostname: str, ips: list[str]) -> None:
     """The one public-only law over a resolved answer: any private member
     raises the shared refusal. The pin reads this, and nothing else may fork it."""
@@ -160,10 +136,10 @@ def _public_verdict(hostname: str, ips: list[str]) -> None:
             ) from None
 
 
-def _resolve_or_refuse(hostname: str, *, use_cache: bool) -> list[str]:
-    """One resolve (cached or fresh) with the shared fail-closed fault law."""
+def _resolve_or_refuse(hostname: str) -> list[str]:
+    """One fresh resolve with the shared fail-closed fault law."""
     try:
-        return _resolve_ips(hostname, use_cache=use_cache)
+        return bounded_addrinfo(hostname)
     except (socket.gaierror, socket.herror, OSError, TimeoutError):
         # Any OS resolver fault (gaierror, herror, a degraded resolver's timeout/OSError)
         # is not a valid public target: fail closed, never reach loopback via the pin.
@@ -179,9 +155,9 @@ def resolve_and_pin_host(url: NormalizedUrl) -> tuple[str, str]:
     if allow_private_targets():
         # Local-dev escape hatch: bypass resolution, connect to the real hostname.
         return hostname, hostname
-    # Resolve FRESH (no cache): the pin governs the connection, so it is
-    # re-validated every call and a rebind inside the TTL cannot bypass it.
-    ips = _resolve_or_refuse(hostname, use_cache=False)
+    # Resolve fresh every call: the pin governs the connection, so a rebind
+    # between validation and dial cannot bypass it.
+    ips = _resolve_or_refuse(hostname)
     if not ips:
         raise ValueError(f"SSRF protection: hostname {hostname} has no public IP")
     _public_verdict(hostname, ips)
@@ -189,9 +165,7 @@ def resolve_and_pin_host(url: NormalizedUrl) -> tuple[str, str]:
 
 
 def _reset() -> None:
-    """Drop every memoized DNS resolution: the cache is process-wide with a 60s
-    TTL, so a test that resolves once is served the same answer all session."""
-    _DNS_CACHE.clear()
+    """Drop every live DNS resolution so state does not cross test boundaries."""
     with _DNS_LOCK:
         futures = tuple(_dns_futures)
         _dns_futures.clear()
@@ -200,9 +174,9 @@ def _reset() -> None:
 
 
 def _has() -> bool:
-    """Whether any DNS cache entry, live future, or reserved slot exists now."""
+    """Whether any live DNS future or reserved slot exists now."""
     with _DNS_LOCK:
-        return bool(_DNS_CACHE) or bool(_dns_futures) or bool(_dns_pending)
+        return bool(_dns_futures) or bool(_dns_pending)
 
 
 process_state.register(__name__, _reset, _has)

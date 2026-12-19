@@ -1,5 +1,5 @@
-"""DNS resolution for the pin path: it resolves fresh each call so a rebind
-inside the TTL cannot bypass SSRF.
+"""DNS resolution for the pin path: it resolves fresh each call so a rebound
+answer cannot bypass SSRF.
 """
 
 import socket
@@ -30,6 +30,6 @@ def test_resolve_pin_host_resolves_fresh_each_call(monkeypatch):
     with patch("socket.getaddrinfo", side_effect=fake):
         h1, ip1 = http_mod.resolve_and_pin_host(canonical(f"http://{host}/p"))
         h2, ip2 = http_mod.resolve_and_pin_host(canonical(f"http://{host}/q"))
-    # pin path is intentionally NOT cached (security): resolves each call
+    # pin path has no cache (security): resolves each call
     assert calls["n"] == 2, calls
     assert ip1 == ip2 == "8.8.8.8"

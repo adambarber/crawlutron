@@ -1479,7 +1479,6 @@ graph LR
     transport_httpx_transport --> transport_transport
     transport_pinned_dns --> runtime_process_state
     transport_pinned_dns --> runtime_resource_budget
-    transport_pinned_dns --> safety_bounded_ttl
     transport_pinned_dns --> safety_validation
     transport_pinned_dns --> host_policy
     transport_pinned_dns --> normalized_url

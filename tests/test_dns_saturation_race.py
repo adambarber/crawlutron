@@ -10,6 +10,7 @@ import enum
 import socket
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 
 import pytest
@@ -23,6 +24,29 @@ from tests._fetcher_factories import (
     wait_resolutions_settled,
     wait_until,
 )
+
+
+@dataclass(frozen=True)
+class _Returned:
+    value: object
+
+
+@dataclass(frozen=True)
+class _Raised:
+    error: BaseException
+
+
+type _Outcome = _Returned | _Raised
+
+
+@dataclass
+class _OutcomeRecord:
+    outcome: _Outcome | None = None
+
+
+@dataclass
+class _Counter:
+    count: int = 0
 
 
 def _probe_registry(what: str, timeout: float) -> None:
@@ -92,20 +116,20 @@ def _call_door(door: _Door, label: str, async_work: Callable[[], str] | None = N
 
 def _spawn(work: Callable[[], object]):
     """Run work on a daemon thread; report its value or error when it finishes."""
-    outcome: dict[str, object] = {}
+    record = _OutcomeRecord()
     done = threading.Event()
 
     def runner() -> None:
         try:
-            outcome["value"] = work()
+            record.outcome = _Returned(work())
         except BaseException as exc:
-            outcome["error"] = exc
+            record.outcome = _Raised(exc)
         finally:
             done.set()
 
     thread = threading.Thread(target=runner, daemon=True)
     thread.start()
-    return thread, outcome, done
+    return thread, record, done
 
 
 def _release_and_join(hold: threading.Event, threads: list[threading.Thread]) -> None:
@@ -134,11 +158,11 @@ def _parked_cap(monkeypatch, hostname: str):
 def _fail_first_submit(monkeypatch):
     """Make the first executor submit raise once; later submits delegate."""
     real_submit = concurrent.futures.ThreadPoolExecutor.submit
-    attempts = {"count": 0}
+    attempts = _Counter()
 
     def failing_once(self, fn, /, *args, **kwargs):
-        attempts["count"] += 1
-        if attempts["count"] == 1:
+        attempts.count += 1
+        if attempts.count == 1:
             raise RuntimeError("executor refused the work")
         return real_submit(self, fn, *args, **kwargs)
 
@@ -164,8 +188,9 @@ def test_a_caller_parked_in_submit_still_owns_its_slot(monkeypatch, door: _Door)
         assert first_entered.wait(HANG_GUARD_SECONDS), "first resolve never entered submit"
         second_thread, second_outcome, second_done = _spawn(lambda: _call_door(door, "second"))
         assert second_done.wait(HANG_GUARD_SECONDS), "second caller blocked on a lock held across submit"
-        assert isinstance(second_outcome.get("error"), pt.ResolverBudgetExceeded), second_outcome
-        assert str(second_outcome["error"]) == ("DNS resolver saturated (1 workers busy); refusing to queue")
+        error = second_outcome.outcome.error if isinstance(second_outcome.outcome, _Raised) else None
+        assert isinstance(error, pt.ResolverBudgetExceeded), second_outcome
+        assert str(error) == ("DNS resolver saturated (1 workers busy); refusing to queue")
         assert len(submit_calls) == 1, f"the racing caller also submitted: {len(submit_calls)}"
     finally:
         release.set()
@@ -176,7 +201,7 @@ def test_a_caller_parked_in_submit_still_owns_its_slot(monkeypatch, door: _Door)
     if second_thread is not None:
         assert not second_thread.is_alive(), "the racing second caller never finished"
     expected = ["93.184.216.34"] if door is _Door.SYNC else "first"
-    assert first_outcome == {"value": expected}, first_outcome
+    assert first_outcome.outcome == _Returned(expected), first_outcome
 
 
 def _parked_fill_doubles(monkeypatch, door: _Door, cap: int):
@@ -214,7 +239,7 @@ def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door: _
     attempts = _fail_first_submit(monkeypatch)
     with pytest.raises(RuntimeError, match="executor refused the work"):
         _call_door(door, "failed")
-    attempts["count"] = 10
+    attempts.count = 10
     hold, async_work = _parked_fill_doubles(monkeypatch, door, cap)
     fillers = [_spawn(partial(_call_door, door, f"fill{index}", async_work)) for index in range(cap)]
     threads = [thread for thread, _, _ in fillers]
@@ -223,7 +248,7 @@ def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door: _
             lambda: pt.dns_in_flight_resolves() == cap or any(done.is_set() for _, _, done in fillers),
             "cap fillers never registered",
         )
-        assert pt.dns_in_flight_resolves() == cap, [outcome for _, outcome, _ in fillers]
+        assert pt.dns_in_flight_resolves() == cap, [record for _, record, _ in fillers]
         with pytest.raises(pt.ResolverBudgetExceeded) as caught:
             _call_door(door, "victim")
         expected_message = f"DNS resolver saturated ({cap} workers busy); refusing to queue"
@@ -232,7 +257,9 @@ def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door: _
         _release_and_join(hold, threads)
     assert all(not thread.is_alive() for thread in threads), "a cap filler never finished"
     expected = ["93.184.216.34"] if door is _Door.SYNC else "async-ok"
-    assert all(outcome == {"value": expected} for _, outcome, _ in fillers), [o for _, o, _ in fillers]
+    assert all(record.outcome == _Returned(expected) for _, record, _ in fillers), [
+        record for _, record, _ in fillers
+    ]
     wait_until(
         lambda: not process_state.owner_has_state("crawlutron.transport.pinned_dns"),
         "completed fillers stayed registered",
@@ -274,11 +301,11 @@ def test_wait_interrupt_discards_the_registered_future_and_restores_capacity(mon
     """
     hold, entered = _parked_cap(monkeypatch, "interrupt.test")
     real_wait = concurrent.futures.wait
-    calls = {"count": 0}
+    calls = _Counter()
 
     def exploding_wait(fs, timeout=None):
-        calls["count"] += 1
-        if calls["count"] == 1:
+        calls.count += 1
+        if calls.count == 1:
             assert entered.wait(HANG_GUARD_SECONDS), "interrupted worker never entered resolver"
             raise KeyboardInterrupt("wait interrupted")
         return real_wait(fs, timeout=timeout)
@@ -317,7 +344,7 @@ def test_reset_clears_a_live_future_and_restores_capacity(monkeypatch):
         worker.join(HANG_GUARD_SECONDS)
     assert not worker.is_alive(), "live resolve never finished"
     assert done.is_set()
-    assert outcome == {"value": ["93.184.216.34"]}, outcome
+    assert outcome.outcome == _Returned(["93.184.216.34"]), outcome
 
 
 class _StressLedger:

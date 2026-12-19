@@ -11,6 +11,7 @@ import concurrent.futures
 import enum
 import socket
 import threading
+from dataclasses import dataclass
 
 import pytest
 
@@ -21,11 +22,23 @@ from tests._fetcher_factories import run_isolated_probe
 from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import REPO_ROOT
 
+
+@dataclass(frozen=True)
+class _Raised:
+    error: BaseException
+
+
+@dataclass
+class _RaisedRecord:
+    outcome: _Raised | None = None
+
+
 _PATH = "packages/core/src/crawlutron/transport/pinned_dns.py"
 _LOCK_NAME = "_DNS_LOCK"
 _EXECUTOR_NAME = "_DNS_EXECUTOR"
 _LOCK_CONSTRUCTOR = "threading.Lock"
 _STATE = frozenset({"_dns_futures", "_dns_pending"})
+_DEAD_CACHE_NAMES = frozenset({"_DNS_CACHE", "_DNS_TTL", "_DNS_CACHE_MAX", "_resolve_ips", "use_cache"})
 
 
 class _Violation(enum.Enum):
@@ -172,6 +185,53 @@ def test_callbacks_and_cancels_run_outside_the_lock() -> None:
     assert not offenders, "callback or cancel under _DNS_LOCK:\n" + "\n".join(offenders)
 
 
+def _dead_cache_offenders(tree: ast.Module) -> list[str]:
+    """Every surviving reference to the deleted DNS cache or use_cache plumbing."""
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in _DEAD_CACHE_NAMES:
+            found.append(f"{node.lineno}: {node.id}")
+        elif isinstance(node, ast.Attribute) and node.attr in _DEAD_CACHE_NAMES:
+            found.append(f"{node.lineno}: .{node.attr}")
+        elif isinstance(node, ast.arg) and node.arg in _DEAD_CACHE_NAMES:
+            found.append(f"{node.lineno}: argument {node.arg}")
+    return found
+
+
+def _bool_disjunct_names(node: ast.expr | None) -> set[str]:
+    """The bare-name disjuncts of a bool(x) or ... expression chain."""
+    if node is None:
+        return set()
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        names: set[str] = set()
+        for value in node.values:
+            names |= _bool_disjunct_names(value)
+        return names
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "bool"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+    ):
+        return {node.args[0].id}
+    return set()
+
+
+def test_the_dead_dns_cache_surface_is_gone_and_has_is_live_only() -> None:
+    """The deleted cache surface cannot return and _has has only live disjuncts.
+
+    Mutant killer: adding a cache disjunct to _has or any cache/use_cache name
+    fails here; there is no has_drops_cache disjunct left to drop.
+    """
+    tree = canonical_tree(REPO_ROOT / _PATH)
+    assert not _dead_cache_offenders(tree), _dead_cache_offenders(tree)
+    has_fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_has")
+    returns = [node for node in ast.walk(has_fn) if isinstance(node, ast.Return)]
+    assert len(returns) == 1
+    assert _bool_disjunct_names(returns[0].value) == _STATE
+
+
 def test_the_dns_lock_is_a_single_plain_lock() -> None:
     """The lock is plain and assigned once; callbacks and cancels run outside it.
 
@@ -265,13 +325,13 @@ def _reset_cancel_probe() -> None:
         return {future}, set()
 
     patcher.setattr(concurrent.futures, "wait", cooperative_wait)
-    outcome: dict[str, object] = {}
+    outcome = _RaisedRecord()
 
     def run() -> None:
         try:
             pt.bounded_addrinfo("pending.test")
         except BaseException as exc:
-            outcome["error"] = exc
+            outcome.outcome = _Raised(exc)
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
@@ -281,7 +341,8 @@ def _reset_cancel_probe() -> None:
     worker.join(HANG_GUARD_SECONDS)
     assert not worker.is_alive(), "pending resolve never finished after reset cancel"
     assert pending.cancelled()
-    assert isinstance(outcome.get("error"), concurrent.futures.CancelledError), outcome
+    assert isinstance(outcome.outcome, _Raised), outcome
+    assert isinstance(outcome.outcome.error, concurrent.futures.CancelledError), outcome
     assert pt.dns_in_flight_resolves() == 0
 
 
