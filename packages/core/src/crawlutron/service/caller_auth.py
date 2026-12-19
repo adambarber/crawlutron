@@ -189,19 +189,20 @@ async def admit(
         return
     # One admit at a time per caller in this process; the store's write lock (BEGIN
     # IMMEDIATE) is the cross-worker mutex, and it now sees the whole count.
-    async with concurrency_tracker.slot_lock(active.caller_id):
-        if not concurrency_tracker.durable:
-            # A register with no coordination file exists only in a harness (main.py binds one), so
-            # the durable transaction decides the count; this lock guards the slots and rows read here.
-            active_count = await concurrency_tracker.sync_in_flight(active.caller_id)
-            if job_store is not None:
-                active_count += await job_store.aactive_count_for_caller(active.caller_id)
-            check_concurrency_quota(active, active_count)
-        await concurrency_tracker.reserve(active.caller_id, max_concurrency=active.max_concurrency)
-    try:
-        yield active.caller_id
-    finally:
-        await concurrency_tracker.release(active.caller_id)
+    async with concurrency_tracker.slot_admission(active.caller_id) as lock:
+        async with lock:
+            if not concurrency_tracker.durable:
+                # A register with no coordination file exists only in a harness (main.py binds one), so
+                # the durable transaction decides the count; this lock guards the slots and rows read.
+                active_count = await concurrency_tracker.sync_in_flight(active.caller_id)
+                if job_store is not None:
+                    active_count += await job_store.aactive_count_for_caller(active.caller_id)
+                check_concurrency_quota(active, active_count)
+            await concurrency_tracker.reserve(active.caller_id, max_concurrency=active.max_concurrency)
+        try:
+            yield active.caller_id
+        finally:
+            await concurrency_tracker.release(active.caller_id)
 
 
 def _apply_payload_policy(payload: PolicyCarrier, active: CallerIdentity, resolved: int) -> CrawlPolicy:

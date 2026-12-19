@@ -127,7 +127,7 @@ async def crawl(
         webhook_url: WebhookTarget | None = None
         if payload.webhook_url is not None:
             # One chokepoint: validate (https, SSRF) then admit before
-            # admission.admit holds the caller's slot_lock.
+            # admission.admit owns the caller's admit lock.
             webhook_url = await admit_webhook_target(payload.webhook_url, host_policy=host_policy)
         if webhook_url is not None and not active_caller.authenticated:
             # Same posture as watch registration (#1151): delivery is a relay.

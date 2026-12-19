@@ -91,6 +91,18 @@ def _durable_slots(store: JobStore) -> int:
         return 0 if row is None else int(row[0])
 
 
+def _sync_slot_delete_trigger(store: JobStore, *, enabled: bool) -> None:
+    sql = (
+        "CREATE TRIGGER fail_sync_slot_delete BEFORE DELETE ON coordination_sync_slots "
+        "BEGIN SELECT RAISE(ABORT, 'the discard write failed'); END"
+        if enabled
+        else "DROP TRIGGER IF EXISTS fail_sync_slot_delete"
+    )
+    with contextlib.closing(sqlite3.connect(store.db_path)) as conn:
+        conn.execute(sql)
+        conn.commit()
+
+
 @contextlib.asynccontextmanager
 async def _quota_client(
     tmp_path: Path,
@@ -382,24 +394,21 @@ async def test_a_cancel_whose_discard_fails_keeps_the_slot_for_a_later_release(
     """Kills holding the id only after the write: a failed discard must leave a retry handle."""
     async with _quota_client(tmp_path) as (client, store, tracker, _keys):
         wrote, gate = _install_parked_areserve(monkeypatch)
-        failed = asyncio.Event()
-        deletes = 0
-        real_arelease = CoordinationSyncSlotsStore.arelease
-
-        async def _fails_once(self: CoordinationSyncSlotsStore, caller_id: str, slot_id: str) -> None:
-            nonlocal deletes
-            deletes += 1
-            if deletes == 1:
-                failed.set()
-                raise RuntimeError("the discard write failed")
-            await real_arelease(self, caller_id, slot_id)
-
-        monkeypatch.setattr(CoordinationSyncSlotsStore, "arelease", _fails_once)
-        await _cancel_during(client, wrote, "the sync door to write its durable slot")
-        await await_signalled(failed, "the discard task to fail its delete")
-        assert _durable_slots(store) == 1, "a failed discard left no durable row to retry"
-        await tracker.release(ANONYMOUS)
-        assert _durable_slots(store) == 0, "the held id did not delete the slot the discard left"
+        _sync_slot_delete_trigger(store, enabled=True)
+        try:
+            await _cancel_during(client, wrote, "the sync door to write its durable slot")
+            # The cancelled request's only remaining task is its failed discard task.
+            current = asyncio.current_task()
+            await await_until(
+                lambda: asyncio.all_tasks() == {current},
+                "the failed discard task to finish",
+            )
+            assert _durable_slots(store) == 1, "a failed discard left no durable row to retry"
+            _sync_slot_delete_trigger(store, enabled=False)
+            await tracker.release(ANONYMOUS)
+            assert _durable_slots(store) == 0, "the held id did not delete the slot the discard left"
+        finally:
+            _sync_slot_delete_trigger(store, enabled=False)
 
 
 async def test_a_cancel_after_the_insert_leaves_one_pending_row(

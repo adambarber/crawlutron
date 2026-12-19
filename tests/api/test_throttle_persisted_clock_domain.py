@@ -6,6 +6,7 @@ wall-epoch stamps: a monotonic origin from a dead boot cannot reinterpret them.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
@@ -66,7 +67,7 @@ def _stored_bucket(throttle: Throttle, kind: str, bucket_key: str) -> tuple[floa
 
 def _persisted_cooldown(throttle: Throttle, secret: str) -> float:
     """The stored key-verify ``cooldown_until`` for ``secret``'s bucket."""
-    return _stored_bucket(throttle, "key_verify", throttle._key_for(secret))[0]
+    return _stored_bucket(throttle, "key_verify", hashlib.sha256(secret.encode("utf-8")).hexdigest())[0]
 
 
 def _spend_an_anonymous_window(throttle: Throttle) -> None:

@@ -33,13 +33,17 @@ __all__ = [
 # Anonymous: 120 req / 60s per IP, batch 8.
 ANON_MAX_REQUESTS = 120
 _ANON_WINDOW = 60.0
+# Hard fail-closed anonymous bucket cap (#981); _KV_CAP aliases this size for
+# keyed buckets, while reservations and proven keys are soft LRU caps.
 _ANON_CAP = 1024
 _ANON_NO_CLIENT = "unknown"
 
 # Key-verify: 5 failures / 300s -> 60s cooldown.
 _KV_WINDOW = 300.0
 _KV_COOLDOWN = 60.0
-_KV_CAP = 1024
+_KV_CAP = _ANON_CAP
+_RESERVATION_CAP = _ANON_CAP
+_PROVEN_CAP = _KV_CAP
 _ADMIN_NO_CLIENT = "unknown"
 
 
@@ -78,6 +82,18 @@ class _KeyBucket:
 class _Reservation:
     window_started: float
     remaining: int
+
+    def expired(self, now: float) -> bool:
+        """Whether this batch's monotonic window has elapsed."""
+        return now - self.window_started > _ANON_WINDOW
+
+
+@dataclass(frozen=True)
+class _BoundedTables:
+    """Snapshot of the bounded in-process reservation and proven table sizes."""
+
+    reservations: int
+    proven: int
 
 
 def _finite_wall(read: Callable[[], float]) -> Callable[[], float]:
@@ -120,10 +136,10 @@ class Throttle(MeterLedger):
         self._anon_buckets: OrderedDict[str, _AnonBucket] = OrderedDict()
         self._store: CoordinationThrottleStore | None = None
         self._shared_db_path: Path | None = None
-        self._reservations: dict[str, _Reservation] = {}
-        # Proven keys are verified identities, never guesses (#1342); the set
+        self._reservations: OrderedDict[str, _Reservation] = OrderedDict()
+        # Proven keys are verified identities, never guesses (#1342); the table
         # grows only with distinct keys actually verified this process.
-        self._proven: set[str] = set()
+        self._proven: OrderedDict[str, None] = OrderedDict()
         if shared_db_path is not None:
             self.bind_shared_db(shared_db_path)
 
@@ -168,10 +184,11 @@ class Throttle(MeterLedger):
 
     def check_anon(self, remote: str | None) -> None:
         key = remote or _ANON_NO_CLIENT
-        if self._store is None:
+        store = self._store
+        if store is None:
             self._anon_check(key)
         else:
-            self._anon_check_shared(key)
+            self._anon_check_shared(key, store)
 
     def _anon_check(self, key: str) -> None:
         with self._lock:
@@ -209,23 +226,20 @@ class Throttle(MeterLedger):
     def _consume_res(self, key: str, now: float) -> bool | None:
         with self._lock:
             r = self._reservations.get(key)
-            if r is None or now - r.window_started > _ANON_WINDOW:
+            if r is None or r.expired(now) or r.remaining <= 0:
                 self._reservations.pop(key, None)
                 return None
-            if r.remaining <= 0:
-                self._reservations.pop(key, None)
-                return None
+            self._reservations.move_to_end(key)
             r.remaining -= 1
             if r.remaining == 0:
                 self._reservations.pop(key, None)
             return True
 
-    def _anon_check_shared(self, key: str) -> None:
+    def _anon_check_shared(self, key: str, store: CoordinationThrottleStore) -> None:
         # The reservation paces this process (monotonic); the window is shared, so
         # it is decided in the wall domain a sibling boot or restart reads.
         if self._consume_res(key, self._clock()):
             return
-        store = self._require_store()
         granted, _, res = store.reserve_anonymous(
             key,
             now=self._wall_clock(),
@@ -245,21 +259,31 @@ class Throttle(MeterLedger):
     # -- key-verify ----------------------------------------------------------
 
     def check(self, presented: str, remote: str | None = None) -> None:
-        key = self._key_for(presented)
+        key = _key_for(presented)
         self._kv_check(key)
-        if remote is not None and key not in self._proven:
-            self._kv_check(self._ip_key_for(remote))
+        if remote is not None:
+            with self._lock:
+                proven = key in self._proven
+            if not proven:
+                self._kv_check(_ip_key_for(remote))
 
     def record_failure(self, presented: str, remote: str | None = None) -> None:
-        self._kv_record_fail(self._key_for(presented), self.MAX_FAILURES)
+        key = _key_for(presented)
+        with self._lock:
+            self._proven.pop(key, None)
+        # Revoke before the store write so a store error cannot leave an exemption live.
+        self._kv_record_fail(key, self.MAX_FAILURES)
         if remote is not None:
-            self._kv_record_fail(self._ip_key_for(remote), self.IP_MAX_FAILURES)
+            self._kv_record_fail(_ip_key_for(remote), self.IP_MAX_FAILURES)
 
     def record_success(self, presented: str, remote: str | None = None) -> None:
-        key = self._key_for(presented)
+        key = _key_for(presented)
         self._kv_clear_sync(key)
         with self._lock:
-            self._proven.add(key)
+            self._proven[key] = None
+            self._proven.move_to_end(key)
+            while len(self._proven) > _PROVEN_CAP:
+                self._proven.popitem(last=False)
 
     def _kv_clear_sync(self, key: str) -> None:
         if self._store is None:
@@ -345,16 +369,16 @@ class Throttle(MeterLedger):
     # -- admin ---------------------------------------------------------------
 
     def check_admin(self, remote: str | None = None) -> None:
-        self._kv_check(self._admin_key_for(remote))
+        self._kv_check(_admin_key_for(remote))
 
     def record_admin_failure(self, remote: str | None = None) -> None:
         from crawlutron.runtime.metrics import get_metrics
 
         get_metrics().record_admin_auth_failure()
-        self._kv_record_fail(self._admin_key_for(remote), self.MAX_FAILURES)
+        self._kv_record_fail(_admin_key_for(remote), self.MAX_FAILURES)
 
     def record_admin_success(self, remote: str | None = None) -> None:
-        self._kv_clear_sync(self._admin_key_for(remote))
+        self._kv_clear_sync(_admin_key_for(remote))
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -382,7 +406,7 @@ class Throttle(MeterLedger):
 
     def _has(self) -> bool:
         with self._lock:
-            if self._anon_buckets or self._kv_buckets or self._reservations:
+            if self._anon_buckets or self._kv_buckets or self._reservations or self._proven:
                 return True
             store = self._store
         if store is not None:
@@ -391,27 +415,22 @@ class Throttle(MeterLedger):
 
     # -- helpers -------------------------------------------------------------
 
-    def _key_for(self, presented: str) -> str:
-        return hashlib.sha256(presented.encode("utf-8")).hexdigest()
-
-    def _ip_key_for(self, remote: str) -> str:
-        return f"ip:{remote}"
-
-    def _admin_key_for(self, remote: str | None) -> str:
-        """The admin ladder's per-remote scope; one fixed bucket when unknown."""
-        return f"{self.ADMIN_BUCKET}:{remote or _ADMIN_NO_CLIENT}"
-
-    def _require_store(self) -> CoordinationThrottleStore:
-        store = self._store
-        if store is None:
-            raise RuntimeError("shared throttle store is not bound")
-        return store
+    def bounded_state(self) -> _BoundedTables:
+        """Current sizes of the bounded in-process reservation and proven tables."""
+        with self._lock:
+            return _BoundedTables(reservations=len(self._reservations), proven=len(self._proven))
 
     def _save_reservation(self, key: str, granted: bool, remaining: int) -> None:
         """Hold this process's unpaid batch, stamped on its own monotonic timeline."""
         with self._lock:
             if granted and remaining > 1:
-                self._reservations[key] = _Reservation(window_started=self._clock(), remaining=remaining - 1)
+                now = self._clock()
+                for stale in [k for k, r in self._reservations.items() if r.expired(now)]:
+                    del self._reservations[stale]
+                self._reservations[key] = _Reservation(window_started=now, remaining=remaining - 1)
+                self._reservations.move_to_end(key)
+                while len(self._reservations) > _RESERVATION_CAP:
+                    self._reservations.popitem(last=False)
             else:
                 self._reservations.pop(key, None)
 
@@ -425,6 +444,19 @@ class Throttle(MeterLedger):
     arecord_admin_failure = atwin(record_admin_failure)
     arecord_admin_success = atwin(record_admin_success)
     aresidence = atwin(residence)
+
+
+def _key_for(presented: str) -> str:
+    return hashlib.sha256(presented.encode("utf-8")).hexdigest()
+
+
+def _ip_key_for(remote: str) -> str:
+    return f"ip:{remote}"
+
+
+def _admin_key_for(remote: str | None) -> str:
+    """The admin ladder's per-remote scope; one fixed bucket when unknown."""
+    return f"{Throttle.ADMIN_BUCKET}:{remote or _ADMIN_NO_CLIENT}"
 
 
 _UNMETERED_POSTURES = frozenset(

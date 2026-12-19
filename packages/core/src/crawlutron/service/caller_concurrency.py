@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from crawlutron.service.errors import QuotaRefusal
@@ -16,12 +19,33 @@ from crawlutron.storage.sync_slots import new_slot_id
 
 __all__ = ["CallerConcurrencyTracker"]
 
+# Soft cap on the cached zero-reference admit locks; live ownership references
+# (from before lock acquisition through slot release) are never evicted (#665).
+_SLOT_LOCK_CAP = 1024
+
+
+@dataclass
+class _SlotLockEntry:
+    """One caller's admit lock plus its live ownership-reference count."""
+
+    lock: asyncio.Lock
+    references: int = 0
+
+
+@dataclass(frozen=True)
+class _BoundedState:
+    """Snapshot of admit-lock cache size and live ownership references."""
+
+    slot_locks: int
+    referenced_slot_locks: int
+    slot_references: int
+
 
 class CallerConcurrencyTracker:
     """Per-caller in-flight sync count, released to zero on completion.
 
-    Also owns the per-caller admit lock; when ``coordination_db_path`` is
-    given, slot reservations are durable across all worker processes.
+    Zero-reference admit locks are cached up to a soft cap; live admissions hold a
+    reference until slot release, and durable slots span workers when configured.
     """
 
     def __init__(
@@ -30,7 +54,7 @@ class CallerConcurrencyTracker:
         coordination_db_path: str | Path | None = None,
     ) -> None:
         self._in_flight: dict[str, int] = defaultdict(int)
-        self._slot_locks: dict[str, asyncio.Lock] = {}
+        self._slot_locks: OrderedDict[str, _SlotLockEntry] = OrderedDict()
         self._held: dict[str, list[str]] = {}
         self._discards: set[asyncio.Task[bool]] = set()
         self._coord: CoordinationHandle | None = None
@@ -98,22 +122,30 @@ class CallerConcurrencyTracker:
     async def release(self, caller_id: str) -> None:
         """Release one sync slot for ``caller_id``."""
         if self._coord is not None:
-            held = self._held.get(caller_id)
-            if not held:
-                return
-            slot_id = held.pop()
-            try:
-                await self._coord.arelease(caller_id, slot_id)
-            except BaseException:
-                # Keep the id until the durable row is gone: a failed or cancelled
-                # release retried must not strand the reservation (#1964).
-                held.append(slot_id)
-                raise
-            # Delete only the entry this release emptied: a sibling release or a
-            # reset may have removed it, and a new reservation may own it now (#2115).
-            if not held and self._held.get(caller_id) is held:
-                del self._held[caller_id]
+            await self._release_durable(self._coord, caller_id)
+        else:
+            self._release_in_memory(caller_id)
+
+    async def _release_durable(self, coord: CoordinationHandle, caller_id: str) -> None:
+        """Release one durable slot, keeping the id until its row is gone."""
+        held = self._held.get(caller_id)
+        if not held:
             return
+        slot_id = held.pop()
+        try:
+            await coord.arelease(caller_id, slot_id)
+        except BaseException:
+            # Keep the id until the durable row is gone: a failed or cancelled
+            # release retried must not strand the reservation (#1964).
+            held.append(slot_id)
+            raise
+        # Delete only the entry this release emptied: a sibling release or a
+        # reset may have removed it, and a new reservation may own it now (#2115).
+        if not held and self._held.get(caller_id) is held:
+            del self._held[caller_id]
+
+    def _release_in_memory(self, caller_id: str) -> None:
+        """Release one in-memory sync slot, dropping an emptied entry."""
         count = self._in_flight.get(caller_id, 0) - 1
         if count <= 0:
             self._in_flight.pop(caller_id, None)
@@ -130,9 +162,58 @@ class CallerConcurrencyTracker:
             return await self._coord.acount_active(caller_id)
         return self._in_flight.get(caller_id, 0)
 
-    def slot_lock(self, caller_id: str) -> asyncio.Lock:
-        """The admit mutex for ``caller_id``; persists for the tracker's lifetime (#665)."""
-        return self._slot_locks.setdefault(caller_id, asyncio.Lock())
+    @asynccontextmanager
+    async def slot_admission(self, caller_id: str) -> AsyncGenerator[asyncio.Lock]:
+        """Own ``caller_id``'s admit lock from before acquisition through slot release.
+
+        Registers one reference before awaiting so active admissions, pending waiters,
+        and fetched references stay un-evictable; keep this scope through ``release``.
+        """
+        entry = self._retain_slot_lock(caller_id)
+        try:
+            yield entry.lock
+        finally:
+            self._drop_slot_lock(caller_id, entry)
+
+    def _retain_slot_lock(self, caller_id: str) -> _SlotLockEntry:
+        existing = self._slot_locks.get(caller_id)
+        if existing is not None:
+            self._slot_locks.move_to_end(caller_id)
+            existing.references += 1
+            return existing
+        entry = _SlotLockEntry(lock=asyncio.Lock(), references=1)
+        self._slot_locks[caller_id] = entry
+        self._trim_idle_slot_locks()
+        return entry
+
+    def _drop_slot_lock(self, caller_id: str, entry: _SlotLockEntry) -> None:
+        entry.references -= 1
+        if entry.references == 0 and self._slot_locks.get(caller_id) is entry:
+            self._trim_idle_slot_locks()
+
+    def _oldest_idle_caller(self) -> str | None:
+        """The oldest caller whose admit lock has no live ownership reference."""
+        for caller_id, entry in self._slot_locks.items():
+            if entry.references == 0:
+                return caller_id
+        return None
+
+    def _trim_idle_slot_locks(self) -> None:
+        """Drop zero-reference admit locks oldest-first while the cache exceeds its cap."""
+        while len(self._slot_locks) > _SLOT_LOCK_CAP:
+            idle = self._oldest_idle_caller()
+            if idle is None:
+                break
+            del self._slot_locks[idle]
+
+    def bounded_state(self) -> _BoundedState:
+        """Sizes of the bounded admit-lock cache and its live ownership records."""
+        entries = self._slot_locks.values()
+        return _BoundedState(
+            slot_locks=len(self._slot_locks),
+            referenced_slot_locks=sum(1 for entry in entries if entry.references),
+            slot_references=sum(entry.references for entry in entries),
+        )
 
     def reset(self) -> None:
         """Clear admit locks, in-flight counts, held slots between tests."""

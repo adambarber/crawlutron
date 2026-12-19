@@ -70,7 +70,7 @@ async def create_watch(
         host_policy = HostPolicy.from_settings(settings)
         try:
             # One chokepoint: validate (https, SSRF) then admit, before
-            # admission.admit holds the caller's slot_lock.
+            # admission.admit owns the caller's admit lock.
             webhook_url = await admit_webhook_target(payload.webhook_url, host_policy=host_policy)
         except ValueError as error:
             raise validation_http_error(error) from error

@@ -437,13 +437,13 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "packages/rest/src/crawlutron_rest/api/throttle.py",
         "_ANON_CAP",
         SAFETY,
-        "anonymous rate-limit bucket count so the table cannot grow without limit",
+        "hard fail-closed anonymous cap; _KV_CAP aliases keyed buckets; reservations/proven soft LRU caps",
     ),
     CapRow(
-        "packages/rest/src/crawlutron_rest/api/throttle.py",
-        "_KV_CAP",
+        "packages/core/src/crawlutron/service/caller_concurrency.py",
+        "_SLOT_LOCK_CAP",
         SAFETY,
-        "keyed rate-limit bucket count so the table cannot grow without limit",
+        "soft cap on cached zero-reference admit locks; live caller references are never evicted",
     ),
     CapRow(
         "packages/safe-url/src/safe_url/normalized_url.py",
