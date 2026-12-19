@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import ast
-from typing import SupportsIndex
+from collections.abc import Callable
+from typing import SupportsIndex, cast
 
 import pytest
 
@@ -17,6 +18,7 @@ from scripts.doc_blocks import (
     scan_mentions,
 )
 from scripts.gen_ssrf_symbol_index import defects
+from tests._guard_helper_ledger import _assert_predicate_ledger, _GuardPredicate, _plant_params
 from tests._walk_primitives import canonical_tree, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -26,43 +28,70 @@ _SCANNER_MODULES = (
 )
 
 
-def _dynamic_regex_import(node: ast.Call) -> bool:
-    """Whether a direct __import__/import_module call targets the re module."""
-    func = node.func
-    if isinstance(func, ast.Name):
-        is_import = func.id == "__import__"
-    elif isinstance(func, ast.Attribute):
-        is_import = func.attr == "import_module"
-    else:
-        is_import = False
-    if not is_import:
+_RE_NAME_DUMP = ast.dump(ast.parse("re", mode="eval").body)
+_DYNAMIC_IMPORT_NAME_KEYWORDS: dict[str, frozenset[str]] = {
+    ast.dump(ast.parse("__import__", mode="eval").body): frozenset({"name"}),
+    ast.dump(ast.parse("importlib.import_module", mode="eval").body): frozenset({"name"}),
+}
+
+
+def _is_regex_module(name: str) -> bool:
+    """Whether a dotted module name's root is the re module."""
+    return name.split(".")[0] == "re"
+
+
+def _is_regex_import(node: ast.AST) -> bool:
+    """Whether an Import statement names the re module."""
+    imported = cast(ast.Import, node)
+    return any(_is_regex_module(alias.name) for alias in imported.names)
+
+
+def _is_regex_import_from(node: ast.AST) -> bool:
+    """Whether an ImportFrom statement names the re module."""
+    imported = cast(ast.ImportFrom, node)
+    module = imported.module
+    return module is not None and _is_regex_module(module)
+
+
+def _is_regex_attribute(node: ast.AST) -> bool:
+    """Whether an attribute expression's receiver is exactly Name re."""
+    attribute = cast(ast.Attribute, node)
+    return ast.dump(attribute.value) == _RE_NAME_DUMP
+
+
+def _targets_regex_module(value: ast.expr) -> bool:
+    """Whether a dynamic import argument is a literal naming the re module."""
+    return isinstance(value, ast.Constant) and isinstance(value.value, str) and _is_regex_module(value.value)
+
+
+def _dynamic_regex_import(node: ast.AST) -> bool:
+    """Whether a closed direct __import__/import_module call targets the re module."""
+    call = cast(ast.Call, node)
+    keywords = _DYNAMIC_IMPORT_NAME_KEYWORDS.get(ast.dump(call.func))
+    if keywords is None:
         return False
-    values = [*node.args, *(keyword.value for keyword in node.keywords if keyword.arg == "name")]
-    return any(
-        isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.split(".")[0] == "re"
-        for value in values
-    )
+    values = [*call.args, *(kw.value for kw in call.keywords if kw.arg in keywords)]
+    return any(_targets_regex_module(value) for value in values)
+
+
+_NODE_DETECTORS: dict[type[ast.AST], Callable[[ast.AST], bool]] = {
+    ast.Import: _is_regex_import,
+    ast.ImportFrom: _is_regex_import_from,
+    ast.Attribute: _is_regex_attribute,
+    ast.Call: _dynamic_regex_import,
+}
 
 
 def _regex_import_lines(tree: ast.AST) -> list[int]:
-    """Static re imports, re.<member> attrs, and __import__/import_module("re").
+    """Static re imports, re.<member> attrs, and direct __import__/import_module("re").
 
     Other reflection shapes, such as getattr(__builtins__, "__import__"), stay outside this AST guard.
     """
     found: list[int] = []
-    nodes = tuple(ast.walk(tree))
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.split(".")[0] == "re":
-                    found.append(node.lineno)
-        elif isinstance(node, ast.ImportFrom):
-            if node.module is not None and node.module.split(".")[0] == "re":
-                found.append(node.lineno)
-        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "re":
-            found.append(node.lineno)
-        elif isinstance(node, ast.Call) and _dynamic_regex_import(node):
-            found.append(node.lineno)
+    for node in ast.walk(tree):
+        detector = _NODE_DETECTORS.get(type(node))
+        if detector is not None and detector(node):
+            found.append(cast(ast.stmt | ast.expr, node).lineno)
     return sorted(found)
 
 
@@ -72,32 +101,130 @@ def test_ssrf_scanner_modules_have_no_regex_imports_or_uses(relative: str) -> No
     assert _regex_import_lines(canonical_tree(REPO_ROOT / relative)) == [], relative
 
 
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    (
-        ("import re\n", [1]),
-        ("import re as _r\n", [1]),
-        ("from re import compile\n", [1]),
-        ('x = re.compile("a")\n', [1]),
-        ('__import__("re")\n', [1]),
-        ('importlib.import_module("re")\n', [1]),
-        ("x = 1\nfrom re import compile\n", [2]),
-        ("import regex\n", []),
-        ("from x import re\n", []),
-        ("obj.re\n", []),
-        ('importlib.import_module("regex")\n', []),
-        ('__import__("os")\n', []),
-        ("__import__(1)\n", []),
-        ("__import__(x)\n", []),
-        ('getattr(x, "f")("re")\n', []),
-        ('importlib.import_module(name="re")\n', [1]),
-        ('x.other("re")\n', []),
-        ("from . import x\n", []),
-    ),
+_REGEX_IMPORT_PLANTS: tuple[tuple[str, str, list[int]], ...] = (
+    ("import_re", "import re\n", [1]),
+    ("import_re_alias", "import re as _r\n", [1]),
+    ("from_re_import", "from re import compile\n", [1]),
+    ("attribute_re_compile", 'x = re.compile("a")\n', [1]),
+    ("dunder_import_re", '__import__("re")\n', [1]),
+    ("importlib_import_module_re", 'importlib.import_module("re")\n', [1]),
+    ("second_line_from_re", "x = 1\nfrom re import compile\n", [2]),
+    ("import_regex_quiet", "import regex\n", []),
+    ("from_x_import_re_quiet", "from x import re\n", []),
+    ("obj_re_quiet", "obj.re\n", []),
+    ("nested_attribute_re_quiet", "foo.bar.re\n", []),
+    ("importlib_regex_quiet", 'importlib.import_module("regex")\n', []),
+    ("dunder_import_os_quiet", '__import__("os")\n', []),
+    ("dunder_import_int_quiet", "__import__(1)\n", []),
+    ("dunder_import_name_quiet", "__import__(x)\n", []),
+    ("getattr_call_quiet", 'getattr(x, "f")("re")\n', []),
+    ("importlib_keyword_re", 'importlib.import_module(name="re")\n', [1]),
+    ("dunder_import_keyword_re", '__import__(name="re")\n', [1]),
+    ("importlib_module_keyword_quiet", 'importlib.import_module(module="re")\n', []),
+    ("plain_call_re_quiet", 'plain("re")\n', []),
+    ("other_call_re_quiet", 'x.other("re")\n', []),
+    ("relative_import_quiet", "from . import x\n", []),
+    ("importlib_keyword_regex_quiet", 'importlib.import_module(name="regex")\n', []),
 )
+_REGEX_IMPORT_ROW_NAMES = frozenset(row for row, _, _ in _REGEX_IMPORT_PLANTS)
+
+
+@pytest.mark.parametrize(("source", "expected"), _plant_params(_REGEX_IMPORT_PLANTS))
 def test_regex_import_shapes_are_exact(source: str, expected: list[int]) -> None:
     """Static, attribute and direct dynamic regex import shapes report exact lines."""
     assert _regex_import_lines(ast.parse(source)) == expected
+
+
+_SCANNER_HELPER_FUNCTIONS = (
+    "_is_regex_module",
+    "_is_regex_import",
+    "_is_regex_import_from",
+    "_is_regex_attribute",
+    "_targets_regex_module",
+    "_dynamic_regex_import",
+    "_regex_import_lines",
+)
+
+_SCANNER_HELPER_LEDGER = (
+    _GuardPredicate(
+        "_is_regex_module",
+        "name.split('.')[0] == 're'",
+        ("import_re", "import_regex_quiet"),
+    ),
+    _GuardPredicate(
+        "_is_regex_import",
+        "any((_is_regex_module(alias.name) for alias in imported.names))",
+        ("import_re", "import_regex_quiet"),
+    ),
+    _GuardPredicate(
+        "_is_regex_import_from",
+        "module is not None and _is_regex_module(module)",
+        ("from_re_import", "from_x_import_re_quiet", "relative_import_quiet"),
+    ),
+    _GuardPredicate(
+        "_is_regex_import_from",
+        "module is not None",
+        ("from_re_import", "relative_import_quiet"),
+    ),
+    _GuardPredicate(
+        "_is_regex_attribute",
+        "ast.dump(attribute.value) == _RE_NAME_DUMP",
+        ("attribute_re_compile", "obj_re_quiet"),
+    ),
+    _GuardPredicate(
+        "_targets_regex_module",
+        "isinstance(value, ast.Constant) and isinstance(value.value, str) and _is_regex_module(value.value)",
+        (
+            "dunder_import_re",
+            "dunder_import_os_quiet",
+            "dunder_import_int_quiet",
+            "dunder_import_name_quiet",
+        ),
+    ),
+    _GuardPredicate(
+        "_targets_regex_module",
+        "isinstance(value, ast.Constant)",
+        ("dunder_import_re", "dunder_import_name_quiet"),
+    ),
+    _GuardPredicate(
+        "_targets_regex_module",
+        "isinstance(value.value, str)",
+        ("dunder_import_re", "dunder_import_int_quiet"),
+    ),
+    _GuardPredicate(
+        "_dynamic_regex_import",
+        "keywords is None",
+        ("importlib_import_module_re", "plain_call_re_quiet"),
+    ),
+    _GuardPredicate(
+        "_dynamic_regex_import",
+        "kw.arg in keywords",
+        ("importlib_keyword_re", "importlib_module_keyword_quiet"),
+    ),
+    _GuardPredicate(
+        "_dynamic_regex_import",
+        "any((_targets_regex_module(value) for value in values))",
+        ("dunder_import_re", "importlib_regex_quiet"),
+    ),
+    _GuardPredicate(
+        "_regex_import_lines",
+        "detector is not None and detector(node)",
+        ("import_re", "import_regex_quiet", "plain_call_re_quiet"),
+    ),
+    _GuardPredicate(
+        "_regex_import_lines",
+        "detector is not None",
+        ("import_re", "plain_call_re_quiet"),
+    ),
+)
+
+
+def test_scanner_helper_predicates_map_to_named_killing_rows() -> None:
+    """Every scanner-helper predicate site maps to named plant rows that kill it."""
+    source = read_file_text(REPO_ROOT / "tests" / "test_ssrf_citation_scanner.py")
+    _assert_predicate_ledger(
+        source, _SCANNER_HELPER_FUNCTIONS, _SCANNER_HELPER_LEDGER, _REGEX_IMPORT_ROW_NAMES
+    )
 
 
 @pytest.mark.parametrize(
