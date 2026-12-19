@@ -206,7 +206,10 @@ def _zip_frame(
     """
     zf, refusal = open_zip(content, limits.max_zip_entries)
     if zf is None:
-        return empty_result("corrupt_container", [refusal or "corrupt_container"])
+        return empty_result(
+            "corrupt_container",
+            [str(refusal) if refusal is not None else "corrupt_container"],
+        )
 
     try:
         names = _zip_names(zf)

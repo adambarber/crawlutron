@@ -85,6 +85,16 @@ def test_malformed_candidate_chain_beyond_bound_refuses_corrupt(monkeypatch):
     _refused_pre_open(monkeypatch, payload, 5, flag="corrupt_container")
 
 
+def test_open_zip_refusals_map_to_exact_catalog_flags():
+    """Kills catalog-code drift in _ZipRefusal values (M18); str(refusal) keeps exact flags."""
+    corrupt_zip, corrupt = open_zip(b"", 5)
+    assert corrupt_zip is None
+    assert str(corrupt) == "corrupt_container"
+    bomb_zip, bomb = open_zip(_single_entry_docx(), 0)
+    assert bomb_zip is None
+    assert str(bomb) == "zip_bomb_refused"
+
+
 def test_eocd_at_last_record_offset_keeps_start_dir_in_content():
     """Flow proof: max candidate offset bounds start_dir; kills start_dir <= 0 boundary mutant (M17)."""
     zf, refusal = open_zip(_cd_only_zip(2, 2), 5)
