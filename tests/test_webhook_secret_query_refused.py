@@ -3,7 +3,7 @@ admission: it would persist plaintext at rest (watches.webhook_url) and leave
 at delivery time; webhook auth is policy.credentials, never URL params.
 """
 
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import pytest
 
@@ -15,7 +15,9 @@ from tests._nested_secret_fixtures import (
     INVALID_UTF8_ESCAPES,
     NESTED_SECRET_REFUSALS,
     PUNCTUATION_LEAK_CASES,
+    QUIET_PUNCTUATION_CANONICAL,
     QUIET_QUERIES,
+    expected_punctuation_secret,
     punctuation_leak_queries,
 )
 
@@ -38,19 +40,43 @@ def _refusal_message(query: str) -> str:
 
 def _expected_punctuation_secret(prefix: str, name: str, query: str) -> str:
     """The exact secret parameter name a punctuation-prefixed query reports."""
-    if prefix in {"&", ";", "="}:
-        return name
-    if query.startswith("q=") and prefix in {"?", "%23", "%26", "%3B", "%3D", "%3F"}:
-        return name
-    decoded = unquote(prefix) if prefix.startswith("%") else prefix
-    if prefix == "+":
-        decoded = " "
-    stem = "x" if query.startswith("x") else "a"
-    return f"{stem}{decoded}{name}"
+    return expected_punctuation_secret(prefix, name, query)
 
 
 def test_admit_refuses_secret_named_query_parameter():
     assert _refusal_message("token=secret123") == _expected_refusal("token")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_secret"),
+    [
+        ("a=1&amp;token=x", "amp;token"),
+        ("a=1&amp;token&b=2", "amp;token"),
+        ("a=1&amp;token&=x", "amp;token"),
+        ("a=1&amp;token=SECVAL7", "amp;token"),
+        ("a=1&amp;amp;token", "amp;amp;token"),
+    ],
+)
+def test_admit_refuses_entity_collision_secret_names(query, expected_secret):
+    """Kills mutant entity_collision_scan_off: parse_qsl-refused entity names admit back."""
+    assert _refusal_message(query) == _expected_refusal(expected_secret)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_delivery"),
+    [
+        ("a=1&amp;b=2", "https://receiver.example/hook?a=1&amp%3Bb=2"),
+        ("a=1&lt;b=2", "https://receiver.example/hook?a=1&lt%3Bb=2"),
+        ("a=1&amp;mode=grid", "https://receiver.example/hook?a=1&amp%3Bmode=grid"),
+        ("a=1&x;=SECVAL7", "https://receiver.example/hook?a=1&x%3B=SECVAL7"),
+    ],
+)
+def test_admit_admits_quiet_entity_and_semicolon_names(query, expected_delivery):
+    """Quiet rows: non-secret entity runs and semicolon names stay admitted byte-exact."""
+    target = WebhookTarget.admit(
+        f"https://receiver.example/hook?{query}", host_policy=HostPolicy.unrestricted()
+    )
+    assert target.delivery_url() == expected_delivery
 
 
 @pytest.mark.parametrize(
@@ -134,7 +160,7 @@ def test_admit_still_admits_innocuous_query_parameters(query):
 def test_admit_still_admits_an_unpaired_non_secret_flag():
     """Quiet row: a valueless ordinary flag is not refused by bounded decoding."""
     target = WebhookTarget.admit("https://receiver.example/hook?flag", host_policy=HostPolicy.unrestricted())
-    assert target.delivery_url().startswith("https://receiver.example/hook?")
+    assert target.delivery_url() == "https://receiver.example/hook?flag="
 
 
 @pytest.mark.parametrize(
@@ -168,8 +194,13 @@ def test_admit_admits_ordinary_nested_and_prefixed_names(query):
     target = WebhookTarget.admit(
         f"https://receiver.example/hook?{query}", host_policy=HostPolicy.unrestricted()
     )
-    assert "[REDACTED]" not in target.delivery_url()
-    assert "q=" in target.delivery_url() or "mode%3Dgrid" in target.delivery_url()
+    expected_query = {
+        "q=a=b": "q=a%3Db",
+        "q=x=y": "q=x%3Dy",
+        "x%2Fmode%3Dgrid=1": "x%2Fmode%3Dgrid=1",
+        "x%3Amode%3Dgrid=1": "x%3Amode%3Dgrid=1",
+    }[query]
+    assert target.delivery_url() == f"https://receiver.example/hook?{expected_query}"
 
 
 @pytest.mark.parametrize(("prefix", "name"), PUNCTUATION_LEAK_CASES)
@@ -179,8 +210,9 @@ def test_admit_refuses_punctuation_prefixed_secret_names(prefix, name):
         url = f"https://receiver.example/hook?{query}"
         if prefix == "#":
             target = WebhookTarget.admit(url, host_policy=HostPolicy.unrestricted())
-            assert "SECVAL7" not in target.delivery_url()
-            assert "SECVAL7" not in target.redacted()
+            expected_query = "x=" if query.startswith("x") else "q=a"
+            assert target.delivery_url() == f"https://receiver.example/hook?{expected_query}"
+            assert target.redacted() == f"https://receiver.example/[REDACTED]?{expected_query}"
             continue
         message = _refusal_message(query)
         assert message == _expected_refusal(_expected_punctuation_secret(prefix, name, query))
@@ -198,7 +230,9 @@ def test_admit_refuses_roster_names_with_invalid_utf8_escape_insertions(escape):
             f"q=a{escape}{name}=SECVAL7",
         ):
             message = _refusal_message(query)
-            assert "credential-shaped vocabulary" in message
+            raw_name = query.rsplit("=", 1)[0]
+            expected_name = raw_name[2:] if raw_name.startswith("q=") else raw_name
+            assert message == _expected_refusal(expected_name)
             assert "SECVAL7" not in message
 
 
@@ -208,5 +242,5 @@ def test_admit_admits_quiet_punctuation_prefixes(query):
     target = WebhookTarget.admit(
         f"https://receiver.example/hook?{query}", host_policy=HostPolicy.unrestricted()
     )
-    assert "[REDACTED]" not in target.delivery_url()
-    assert "SECVAL7" not in target.delivery_url()
+    assert target.delivery_url() == (f"https://receiver.example/hook?{QUIET_PUNCTUATION_CANONICAL[query]}")
+    assert target.redacted() == (f"https://receiver.example/[REDACTED]?{QUIET_PUNCTUATION_CANONICAL[query]}")

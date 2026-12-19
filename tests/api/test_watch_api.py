@@ -17,8 +17,10 @@ from tests._nested_secret_fixtures import (
     PERCENT_INSERTION_QUERIES,
     PUNCTUATION_PREFIXES,
     QUIET_CANONICAL_QUERY,
+    QUIET_PUNCTUATION_CANONICAL,
     QUIET_QUERIES,
     SECRET_NAMES,
+    expected_punctuation_secret,
     expected_secret_name,
     invalid_utf8_insertion_queries,
     matrix_chunks,
@@ -45,6 +47,15 @@ async def _post_query(watch_store, query: str) -> tuple[str, Response]:
     """Register one watch whose feed URL carries ``query``, returning the URL and response."""
     url = f"https://watcher.example.com/feed?{query}"
     return url, await _register(watch_store, url=url, interval_seconds=INTERVAL)
+
+
+async def _assert_refused_query(watch_store, query: str, expected_secret: str) -> Response:
+    """Assert one watch query is refused with the exact body and no persisted watch."""
+    _url, response = await _post_query(watch_store, query)
+    assert response.status_code == 422, response.text
+    assert response.json() == _watch_refusal_body(expected_secret)
+    assert await watch_store.alist_watches() == []
+    return response
 
 
 def _watch_refusal_body(secret: str) -> dict[str, object]:
@@ -324,25 +335,13 @@ async def test_deleting_a_watch_stops_it_being_checked(watch_store):
 async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch_store):
     """#660: watch URLs carrying credential-shaped query parameters are refused
     at creation, naming the parameter."""
-    response = await _register(
-        watch_store,
-        url="https://watcher.example.com/feed?token=x",
-        interval_seconds=INTERVAL,
-    )
-
-    assert response.status_code == 422, response.text
-    assert response.json() == _watch_refusal_body("token")
-    assert await watch_store.alist_watches() == []
+    await _assert_refused_query(watch_store, "token=x", "token")
 
 
 @pytest.mark.parametrize(("query", "expected_secret"), NESTED_SECRET_REFUSALS)
 async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_store, query, expected_secret):
     """Kills mutant: one-decode watch admission admitting a nested encoded secret name."""
-    _url, response = await _post_query(watch_store, query)
-
-    assert response.status_code == 422, response.text
-    assert response.json() == _watch_refusal_body(expected_secret)
-    assert await watch_store.alist_watches() == []
+    await _assert_refused_query(watch_store, query, expected_secret)
 
 
 @pytest.mark.parametrize(
@@ -359,11 +358,7 @@ async def test_a_watch_url_with_a_name_embedded_secret_pair_is_refused(watch_sto
 )
 async def test_a_watch_url_with_a_subdelimiter_or_entity_secret_value_tail_is_refused(watch_store, tail):
     """Kills mutants: watch admission dropping a secret whose value continues past ?/;/entity (#2386)."""
-    _url, response = await _post_query(watch_store, f"token=SECVAL7{tail}")
-    assert response.status_code == 422, response.text
-    assert response.json() == _watch_refusal_body("token")
-    assert "SECVAL7" not in response.text
-    assert await watch_store.alist_watches() == []
+    await _assert_refused_query(watch_store, f"token=SECVAL7{tail}", "token")
 
 
 @pytest.mark.parametrize("query", ["q=a=b", "q=x=y", "x%2Fmode%3Dgrid=1", "x%3Amode%3Dgrid=1"])
@@ -382,10 +377,12 @@ async def test_a_watch_url_with_a_punctuation_prefixed_secret_name_is_refused(wa
                 response = await client.post("/v1/watches", json={"url": url, "interval_seconds": INTERVAL})
                 if prefix == "#":
                     assert response.status_code == 201, response.text
-                    assert "SECVAL7" not in response.text
+                    expected_query = "x=" if query.startswith("x") else "q=a"
+                    assert response.json()["url"] == (f"https://watcher.example.com/feed?{expected_query}")
                     continue
                 assert response.status_code == 422, response.text
-                assert name in response.text and "SECVAL7" not in response.text
+                expected_secret = expected_punctuation_secret(prefix, name, query)
+                assert response.json() == _watch_refusal_body(expected_secret)
     if prefix != "#":
         assert await watch_store.alist_watches() == []
 
@@ -394,16 +391,33 @@ async def test_a_watch_url_with_a_punctuation_prefixed_secret_name_is_refused(wa
 async def test_a_watch_url_with_quiet_punctuation_prefix_is_admitted(watch_store, query):
     """Quiet rows: benign slash/colon/matrix prefixes are admitted unredacted."""
     url = await _assert_quiet_query_admitted(watch_store, query)
-    assert "mode" in url
+    assert url == f"https://watcher.example.com/feed?{QUIET_PUNCTUATION_CANONICAL[query]}"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_secret"),
+    [
+        ("token;=SECVAL7", "token;"),
+        ("a=1&token;=SECVAL7", "token;"),
+        ("a=1&key;=SECVAL7", "key;"),
+        ("a=1&pass;=SECVAL7", "pass;"),
+        ("token%3B=SECVAL7", "token;"),
+        ("a=1&token%3B=SECVAL7", "token;"),
+        ("a=1&amp;token=x", "amp;token"),
+        ("a=1&amp;token&b=2", "amp;token"),
+        ("a=1&amp;token&=x", "amp;token"),
+        ("a=1&amp;amp;token", "amp;amp;token"),
+    ],
+)
+async def test_a_watch_url_with_a_semicolon_named_secret_is_refused(watch_store, query, expected_secret):
+    """Kills mutants: semicolon or entity-collision secret hidden by pair grammar (#2386)."""
+    await _assert_refused_query(watch_store, query, expected_secret)
 
 
 @pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
 async def test_a_watch_url_with_malformed_percent_secret_name_is_refused(watch_store, query):
     """Kills mutant: NormalizedUrl replacement corrupting the raw refusal check (#2386)."""
-    _url, response = await _post_query(watch_store, query)
-    expected_secret = expected_secret_name(query)
-    assert response.json() == _watch_refusal_body(expected_secret)
-    assert await watch_store.alist_watches() == []
+    await _assert_refused_query(watch_store, query, expected_secret_name(query))
     fragment = await _register(
         watch_store,
         url=f"https://watcher.example.com/feed#x%{query.split('%', 1)[1].split('=', 1)[0]}=SECVAL7",

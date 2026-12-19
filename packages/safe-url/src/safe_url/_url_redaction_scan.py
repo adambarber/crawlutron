@@ -7,11 +7,18 @@ outlive the bound; one home for the shared redaction and admission scan helpers.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from html.entities import html5 as _HTML5_ENTITIES
 from urllib.parse import unquote
 
 from safe_url import secret_name_opinion
 from safe_url._query_decoding import decode_literal_percent as _decode_literal_percent
+from safe_url._url_pair_grammar import (
+    _PAIR_VALUE_TERMINATORS,
+    _escaped,
+    _html_entity_end,
+    _is_closed_envelope_suffix,
+    _semicolon_chunks,
+    _semicolon_separates,
+)
 from safe_url.secret_name_opinion import NameSink
 
 _Check = Callable[[str], bool] | None
@@ -25,47 +32,6 @@ _DETECT_PASSES = 16
 _NESTED_PAIR_CHARS = frozenset("%=&;?#")
 
 _NESTING_OVERFLOW = "\x00nested-pair-overflow"
-
-_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
-
-_PAIR_VALUE_TERMINATORS = frozenset("\"'<|`{}\\^")
-
-_CLOSED_ENVELOPE_CHARS = frozenset("\"')]},.;:>")
-
-_HTML_ENTITY_STEMS = frozenset(key.rstrip(";").lower() for key in _HTML5_ENTITIES)
-
-
-def _ends_a_pair_value(char: str) -> bool:
-    """True for a character that ends a pair's value rather than continuing it."""
-    if char.isspace() or char == ">" or char in "&#;" or char in _PAIR_VALUE_TERMINATORS:
-        return True
-    return ord(char) < 32 or ord(char) == 127
-
-
-def _html_entity_end(text: str, index: int) -> int | None:
-    """Index just past an HTML character reference at ``index``, or None."""
-    cursor = index + 1
-    length = len(text)
-    if cursor >= length:
-        return None
-    if text[cursor] == "#":
-        cursor += 1
-        start = cursor
-        if cursor < length and text[cursor] in "xX":
-            cursor += 1
-            start = cursor
-            while cursor < length and text[cursor] in _HEX_DIGITS:
-                cursor += 1
-        else:
-            while cursor < length and text[cursor].isdigit():
-                cursor += 1
-    else:
-        start = cursor
-        while cursor < length and text[cursor].isascii() and text[cursor].isalnum():
-            cursor += 1
-    if cursor > start and cursor < length and text[cursor] == ";":
-        return cursor + 1
-    return None
 
 
 def _secret_value_end(text: str, start: int) -> int:
@@ -153,6 +119,9 @@ def _query_chunks(query: str) -> Iterator[tuple[str, str]]:
             if entity_end is not None:
                 index = entity_end
                 continue
+        elif char == ";" and not _semicolon_separates(query, index=index, chunk_start=start):
+            index += 1
+            continue
         if char in _SEPARATORS:
             yield query[start:index], char
             start = index + 1
@@ -160,8 +129,16 @@ def _query_chunks(query: str) -> Iterator[tuple[str, str]]:
     yield query[start:], ""
 
 
+def _field_carries_secret(text: str) -> bool:
+    """Whether a query field holds a secret-named pair at any nesting depth."""
+    for state in _decoded_states(text, plus=True, passes=_DECODE_PASSES):
+        if _first_secret_pair_name(state, sink=NameSink.LOG) is not None:
+            return True
+    return False
+
+
 def _split_query_fields(query: str) -> list[str]:
-    """Split a query on plain ``&`` only, keeping entity ``&...;`` runs inside a field."""
+    """Split on ``&`` while keeping a real entity inside a secret-bearing field."""
     fields: list[str] = []
     start = 0
     index = 0
@@ -169,7 +146,7 @@ def _split_query_fields(query: str) -> list[str]:
     while index < length:
         if query[index] == "&":
             entity_end = _html_entity_end(query, index)
-            if entity_end is not None:
+            if entity_end is not None and _field_carries_secret(query[start:index]):
                 index = entity_end
                 continue
             fields.append(query[start:index])
@@ -316,6 +293,20 @@ def _bounded_secret_pair_name(value: str, *, sink: NameSink, depth: int, check: 
     return None
 
 
+def _secret_collision_name(query: str, *, sink: NameSink, check: _Check, marker: str) -> str | None:
+    """First secret field name behind a raw ``&`` whose field name carries a semicolon."""
+    for field in query.split("&")[1:]:
+        raw_name = field.partition("=")[0]
+        if ";" not in raw_name or not raw_name:
+            continue
+        found = _secret_name_state(raw_name, sink=sink, depth=_DECODE_PASSES, check=check)
+        if found is not None:
+            return found
+        if _name_is_secret_beyond_cap(raw_name, sink=sink, depth=_DECODE_PASSES, check=check):
+            return marker
+    return None
+
+
 def _carries_a_nested_secret_pair(value: str, *, sink: NameSink, depth: int = _DECODE_PASSES) -> bool:
     """Whether a bounded-decoded value holds a ``name=value`` pair whose name is secret.
 
@@ -342,36 +333,6 @@ def _first_secret_pair_name(decoded: str, *, sink: NameSink, check: _Check = Non
     return None
 
 
-def _is_closed_envelope_suffix(rest: str) -> bool:
-    """Whether ``rest`` after the mask is only closing JSON envelope bytes."""
-    if not rest:
-        return True
-    if not _ends_a_pair_value(rest[0]) or "=" in rest:
-        return False
-    tail = rest[1:]
-    return not tail or all(char in _CLOSED_ENVELOPE_CHARS for char in tail)
-
-
-def _is_clean_pair_continuation(rest: str, *, marker: str, sink: NameSink) -> bool:
-    """Whether ``rest`` is only clean following query pairs, never an entity tail."""
-    forbidden = frozenset(";#?\"'<>|`{}\\^")
-    for segment in rest.split("&")[1:]:
-        if not segment or any(char in forbidden or char.isspace() for char in segment):
-            return False
-        if ord(segment[0]) < 32 or ord(segment[-1]) < 32:
-            return False
-        name, equals, value = segment.partition("=")
-        if not name or (equals and "=" in value):
-            return False
-        lowered = name.lower()
-        if any(lowered[:end] in _HTML_ENTITY_STEMS for end in range(1, min(len(lowered), 40) + 1)):
-            return False
-        if _secret_check(name, sink=sink, check=None):
-            if not (equals and value == marker):
-                return False
-    return True
-
-
 def _value_is_already_masked(value: str, skip_value: str) -> bool:
     """Whether a pair's own value is the mask plus at most a closed envelope."""
     if not value.startswith(skip_value):
@@ -380,17 +341,19 @@ def _value_is_already_masked(value: str, skip_value: str) -> bool:
 
 
 def _pair_chunks(text: str) -> Iterator[tuple[str, str]]:
-    """Yield ``(name, value)`` for each pair chunk, keeping semicolon tails attached."""
+    """Yield ``(name, value)`` for each pair chunk, keeping non-pair semicolon tails."""
+    pieces: list[str] = []
     for chunk in text.replace("?", "&").replace("#", "&").split("&"):
-        parts = chunk.split(";")
-        current = [parts[0]]
-        for part in parts[1:]:
-            if "=" in part:
-                yield from _partition_pair(";".join(current))
-                current = [part]
-            else:
-                current.append(part)
-        yield from _partition_pair(";".join(current))
+        pieces.extend(_semicolon_chunks(chunk))
+    position = 0
+    while position < len(pieces):
+        piece = pieces[position]
+        if "=" not in piece and position + 1 < len(pieces) and pieces[position + 1].startswith("="):
+            yield piece, pieces[position + 1][1:]
+            position += 2
+            continue
+        yield from _partition_pair(piece)
+        position += 1
 
 
 def _partition_pair(chunk: str) -> Iterator[tuple[str, str]]:
@@ -414,44 +377,10 @@ def _first_unmasked_secret_pair_name(
     return None
 
 
-def _has_open_marker_tail(text: str, marker: str, *, sink: NameSink = NameSink.LOG) -> bool:
-    """Whether a masked marker occurrence is followed by a non-envelope tail."""
-    start = 0
-    while (found := text.find(marker, start)) >= 0:
-        prefix = text[:found]
-        rest = text[found + len(marker) :]
-        if rest and not _allowed_after_marker(prefix, rest, marker=marker, sink=sink):
-            return True
-        start = found + len(marker)
-    return False
-
-
-def _allowed_after_marker(prefix: str, rest: str, *, marker: str, sink: NameSink = NameSink.LOG) -> bool:
-    """Whether bytes after a mask are a closed envelope, whitespace, or a clean next pair."""
-    head = rest[0]
-    if head.isspace():
-        return True
-    if head == "@":
-        return not prefix or prefix.endswith("://") or prefix.endswith("//")
-    if head == "&":
-        return _is_clean_pair_continuation(rest, marker=marker, sink=sink)
-    return _is_closed_envelope_suffix(rest)
-
-
 def _log_safe(text: str) -> str:
     """Escape controls so a redacted value can never forge a log line (#1414)."""
     flat = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
     return "".join(_escaped(ch) for ch in flat)
-
-
-def _escaped(ch: str) -> str:
-    """One character: C0, DEL, C1 and U+2028/U+2029 become visible escapes."""
-    code = ord(ch)
-    if code < 32 or code == 127 or 0x80 <= code <= 0x9F:
-        return f"\\x{code:02x}"
-    if code in (0x2028, 0x2029):
-        return f"\\u{code:04x}"
-    return ch
 
 
 def _nested_pairs(decoded: str) -> Iterator[tuple[str, str]]:
@@ -475,6 +404,15 @@ def _nested_pair_names(decoded: str) -> Iterator[str]:
         yield name
 
 
+def _echoes_a_secret(text: str, joined: str, *, sink: NameSink, marker: str) -> bool:
+    """Whether a masked join still carries the leading token of a raw secret value."""
+    return any(
+        value.split()[0] in joined
+        for value in _secret_pair_values(text, sink=sink, marker=marker)
+        if value.split()
+    )
+
+
 def _secret_pair_values(text: str, *, sink: NameSink, marker: str) -> tuple[str, ...]:
     """Raw values of secret-named pairs in ``text`` for echo fail-closed checks (#2386)."""
     found: list[str] = []
@@ -484,7 +422,7 @@ def _secret_pair_values(text: str, *, sink: NameSink, marker: str) -> tuple[str,
                 continue
             if (
                 value
-                and value != marker
+                and not value.startswith(marker)
                 and _secret_check(name, sink=sink, check=None)
                 and value not in found
             ):

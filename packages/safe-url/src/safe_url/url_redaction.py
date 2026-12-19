@@ -7,10 +7,24 @@ through :func:`redact_url`. Bounded decoding masks nested encodings (#659, #2386
 from __future__ import annotations
 
 from collections.abc import Callable
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from safe_url import _url_redaction_scan as _scan
 from safe_url import secret_name_opinion
+from safe_url._url_pair_grammar import (
+    _PAIR_MARKERS,
+    _ends_a_pair_name,
+    _ends_a_pair_value,
+    _escape_nested_delimiters,
+    _has_open_marker_tail,
+    _masked_netloc,
+    _masked_path,
+    _open_marker_tail_in_markup,
+    _scheme_run_end,
+    _semicolon_separates,
+    _span_must_stop,
+    _starts_protocol_relative,
+)
 from safe_url._url_redaction_scan import (
     _DECODE_PASSES,
     _NESTED_PAIR_CHARS,
@@ -19,13 +33,13 @@ from safe_url._url_redaction_scan import (
     _carries_secret_beyond_cap,
     _decoded_for_detection,
     _decoded_states,
-    _ends_a_pair_value,
     _first_secret_pair_name,
     _first_unmasked_secret_pair_name,
     _name_embeds_secret_pair,
     _name_is_secret_beyond_cap,
     _query_chunks,
     _query_secret_value_end,
+    _secret_collision_name,
     _secret_name_state,
     _secret_pair_values,
     _secret_parameter_name,
@@ -65,10 +79,23 @@ def _redact_query(query: str, *, sink: NameSink, depth: int = _DECODE_PASSES) ->
             pos += 1
             continue
         end = pos
-        while end < length and query[end] not in _SEPARATORS:
+        while end < length:
+            char = query[end]
+            if char == "&":
+                break
+            if char == ";" and _semicolon_separates(query, index=end, chunk_start=pos, sink=sink):
+                break
             end += 1
         chunk = query[pos:end]
         raw_name, equals, _raw_value = chunk.partition("=")
+        if (
+            not equals
+            and end + 1 < length
+            and query[end] == "&"
+            and query[end + 1] == "="
+            and _secret_name_state(chunk.strip(), sink=sink, depth=depth) is not None
+        ):
+            return _REDACTED
         if equals and _name_embeds_secret_pair(raw_name, sink=sink, depth=depth):
             pieces.append(_REDACTED)
             pos = end
@@ -94,20 +121,17 @@ def _redacted_pair(chunk: str, *, sink: NameSink, depth: int) -> str:
     raw_name, equals, raw_value = chunk.partition("=")
     if not equals:
         return _redacted_unpaired(chunk, sink=sink, depth=depth)
+    if not raw_name:
+        if not raw_value:
+            return chunk
+        nested = _masked_nested("", raw_value, sink=sink, depth=depth)
+        return nested if nested is not None else f"={_REDACTED}"
     nested = _masked_nested(raw_name, raw_value, sink=sink, depth=depth)
     if nested is not None:
         return nested
     if _carries_secret_beyond_cap(raw_value, sink=sink, depth=depth):
         return f"{raw_name}={_REDACTED}"
     return chunk
-
-
-def _escape_nested_delimiters(text: str) -> str:
-    """Re-encode fragment and whitespace delimiters decoded from a nested value (#2386)."""
-    return "".join(
-        quote(char, safe="") if char == "#" or char.isspace() or ord(char) < 32 or ord(char) == 127 else char
-        for char in text
-    )
 
 
 def _redacted_unpaired(chunk: str, *, sink: NameSink, depth: int) -> str:
@@ -134,14 +158,6 @@ def _masked_nested(raw_name: str, raw_value: str, *, sink: NameSink, depth: int)
     return f"{raw_name}={masked}"
 
 
-def _masked_netloc(netloc: str) -> str:
-    """The netloc with userinfo masked; host and port survive verbatim."""
-    userinfo, _, hostport = netloc.rpartition("@")
-    if not userinfo:
-        return hostport
-    return f"{_REDACTED}@{hostport}"
-
-
 def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
     """A URL ``urlsplit`` refuses, masked lexically by the same rules.
 
@@ -150,7 +166,7 @@ def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
     """
     scheme, _, rest = url.partition("://")
     authority, slash, remainder = rest.partition("/")
-    masked_authority = _mask_pairs_in_text(_masked_netloc(authority), sink=sink)
+    masked_authority = _mask_pairs_in_text(_masked_netloc(authority, _REDACTED), sink=sink)
     path = _mask_pairs_in_text(remainder, sink=sink)
     if mask_path and path.strip("?/"):
         path = _REDACTED
@@ -175,8 +191,10 @@ def redact_url(
     if not parts.scheme or not url[len(parts.scheme) :].startswith("://"):
         return "<unparseable-url>"
     masked_query = _redact_query(parts.query, sink=sink)
-    netloc = _masked_netloc(parts.netloc)
-    path = _masked_path(parts.path, mask_path=mask_path, sink=sink)
+    netloc = _masked_netloc(parts.netloc, _REDACTED)
+    path = _masked_path(
+        parts.path, mask_path=mask_path, sink=sink, mask_pairs=_mask_pairs_in_text, marker=_REDACTED
+    )
     suffix = f"?{masked_query}" if masked_query else ""
     fragment = ""
     body = ""
@@ -186,9 +204,7 @@ def redact_url(
         if any(value in body for value in _secret_pair_values(url, sink=sink, marker=_REDACTED)):
             return f"{parts.scheme}://{netloc}/[REDACTED]"
         fragment = f"#{body}"
-    if any(
-        _scan._has_open_marker_tail(part, _REDACTED, sink=sink) for part in (netloc, path, masked_query, body)
-    ):
+    if any(_has_open_marker_tail(part, _REDACTED, sink=sink) for part in (netloc, path, masked_query, body)):
         return f"{parts.scheme}://{netloc}/[REDACTED]"
     head = f"{parts.scheme}://{netloc}{path}{suffix}"
     marker = head.find(_REDACTED)
@@ -197,14 +213,6 @@ def redact_url(
     ):
         return f"{parts.scheme}://{netloc}/[REDACTED]"
     return f"{head}{fragment}"
-
-
-_PAIR_MARKERS = frozenset("?&#;")  # a fragment's pairs are pairs too (`#token=x`)
-
-
-def _ends_a_pair_name(char: str) -> bool:
-    """True for a character that ends a pair's name: the ``=``, a marker, or a space."""
-    return char == "=" or char in _PAIR_MARKERS or char.isspace()
 
 
 def _scan_pairs_in_text(text: str, *, sink: NameSink, depth: int) -> str:
@@ -220,7 +228,13 @@ def _scan_pairs_in_text(text: str, *, sink: NameSink, depth: int) -> str:
             continue
         name_start = pos + 1
         scan = name_start
-        while scan < length and not _ends_a_pair_name(text[scan]):
+        while scan < length:
+            char = text[scan]
+            if char == ";" and not _semicolon_separates(text, index=scan, chunk_start=name_start, sink=sink):
+                scan += 1
+                continue
+            if _ends_a_pair_name(char):
+                break
             scan += 1
         if scan == name_start or scan >= length or text[scan] != "=":
             pieces.append(text[pos:scan])
@@ -249,10 +263,10 @@ def _scan_pairs_in_text(text: str, *, sink: NameSink, depth: int) -> str:
 def _masked_pair_token(token: str, *, sink: NameSink, depth: int) -> str:
     """One whitespace-delimited token masked, failing closed on hidden encoded secrets."""
     masked = _scan_pairs_in_text(token, sink=sink, depth=depth)
-    if _scan._has_open_marker_tail(masked, _REDACTED, sink=sink):
+    if _has_open_marker_tail(masked, _REDACTED, sink=sink):
         return _REDACTED
     decoded, stable = _decoded_for_detection(masked, plus=False)
-    if not stable or _scan._has_open_marker_tail(decoded, _REDACTED, sink=sink):
+    if not stable or _has_open_marker_tail(decoded, _REDACTED, sink=sink):
         return _REDACTED
     if _first_unmasked_secret_pair_name(decoded, sink=sink, skip_value=_REDACTED) is not None:
         return _REDACTED
@@ -277,72 +291,6 @@ def _mask_pairs_in_text(text: str, *, sink: NameSink, depth: int = _DECODE_PASSE
         pieces.append(chunk if whitespace else _masked_pair_token(chunk, sink=sink, depth=depth))
         start = index
     return "".join(pieces)
-
-
-def _masked_path(path: str, *, mask_path: bool, sink: NameSink) -> str:
-    """The path with matrix-secret pairs masked; encoded secrets fail closed whole."""
-    if mask_path and path.strip("/"):
-        return f"/{_REDACTED}"
-    prefix = "/" if path.startswith("/") else ""
-    masked = _mask_pairs_in_text(path[len(prefix) :], sink=sink)
-    if masked == _REDACTED:
-        return f"{prefix or '/'}{_REDACTED}"
-    return f"{prefix}{masked}"
-
-
-_URL_TERMINATORS = frozenset("\"'<|`{}\\^")  # never part of a URL, so they end a span
-
-
-def _continues_a_scheme(char: str) -> bool:
-    """True when ``char`` is a legal scheme character (RFC 3986 3.1)."""
-    return char.isascii() and (char.isalnum() or char in "+.-")
-
-
-def _scheme_run_end(text: str, start: int) -> int:
-    """Index just past a URL scheme's own characters at ``start`` (``start`` when none)."""
-    length = len(text)
-    if not (text[start].isascii() and text[start].isalpha()):
-        return start
-    scan = start + 1
-    while scan < length and _continues_a_scheme(text[scan]):
-        scan += 1
-    return scan
-
-
-def _ends_a_url_span(char: str) -> bool:
-    """True for a character no URL carries unencoded, so a span must stop before it."""
-    return char.isspace() or char in _URL_TERMINATORS or ord(char) < 32 or ord(char) == 127
-
-
-def _starts_a_nested_link(text: str, index: int) -> bool:
-    """True when a complete ``scheme://`` begins at ``index`` inside an existing span.
-
-    A scheme starts at a run boundary, so the backward test keeps the scan linear.
-    """
-    previous = text[index - 1]
-    if _continues_a_scheme(previous):
-        return False
-    run_end = _scheme_run_end(text, index)
-    return run_end > index and text[run_end : run_end + 3] == "://" and run_end + 3 < len(text)
-
-
-def _starts_protocol_relative(text: str, index: int) -> bool:
-    """True when a schemeless ``//`` run begins at ``index``: the door's other span.
-
-    Measured, ``x//y`` re-spans and renders identically, so an up-front ``@`` test or a
-    preceding-character rule would be an unkillable branch; ``redact_url`` decides (#1948).
-    """
-    return text.startswith("//", index)
-
-
-def _span_must_stop(text: str, index: int) -> bool:
-    """True when the URL span under scan ends at ``index`` (#660).
-
-    A span ends at a character no URL carries, or where a nested ``scheme://`` starts.
-    """
-    if _ends_a_url_span(text[index]):
-        return True
-    return index > 0 and (_starts_a_nested_link(text, index) or _starts_protocol_relative(text, index))
 
 
 _PROBE_SCHEME = "https:"
@@ -415,7 +363,10 @@ def _masked_text(
                 text[start:], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink, strict=True
             )
         )
-    return "".join(pieces)
+    joined = "".join(pieces)
+    if _scan._echoes_a_secret(text, joined, sink=sink, marker=_REDACTED):
+        return _REDACTED
+    return joined
 
 
 def _masked_document(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink, strict: bool) -> str:
@@ -425,6 +376,7 @@ def _masked_document(text: str, *, mask_path: bool, keep_fragment: bool, sink: N
     secret_values: list[str] = []
     trailing: list[str] = []
     seen_url = False
+    span_count = 0
     pos = 0
     length = len(text)
     while pos < length:
@@ -452,16 +404,25 @@ def _masked_document(text: str, *, mask_path: bool, keep_fragment: bool, sink: N
         else:
             pieces.append(redact_url(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         seen_url = True
+        span_count += 1
         pos = end
     if non_url:
         masked = _mask_pairs_in_text("".join(non_url), sink=sink)
         pieces.append(masked)
         trailing.extend([masked] if seen_url else [])
-    if secret_values and any(value in "".join(trailing) for value in secret_values):
+    joined = "".join(pieces)
+    if _secret_pair_values(joined, sink=sink, marker=_REDACTED) or any(
+        value in "".join(trailing) for value in secret_values
+    ):
         return _REDACTED
-    if strict and trailing and _scan._has_open_marker_tail("".join(pieces), _REDACTED, sink=sink):
+    if _scan._echoes_a_secret(text, joined, sink=sink, marker=_REDACTED):
         return _REDACTED
-    return "".join(pieces)
+    if strict:
+        if _has_open_marker_tail(joined, _REDACTED, sink=sink):
+            return _REDACTED
+    elif _open_marker_tail_in_markup(joined, _REDACTED, sink=sink):
+        return _REDACTED
+    return joined
 
 
 def secret_query_parameter(
@@ -474,6 +435,9 @@ def secret_query_parameter(
 
     Returns only a parameter name, never a value; callers refuse on a truthy answer.
     """
+    collision = _secret_collision_name(query, sink=sink, check=check, marker=_REDACTED)
+    if collision is not None:
+        return collision
     for chunk, _separator in _query_chunks(query):
         if not chunk:
             continue

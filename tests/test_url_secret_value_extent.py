@@ -6,6 +6,7 @@ from html import escape
 
 import pytest
 
+import tests._nested_secret_fixtures as nested_fixtures
 from crawlutron.models.policy_manifest import PolicyDecision, PolicyDecisionLog, PolicyRule
 from crawlutron.models.watch_state import WatchState
 from crawlutron.models.webhook_target import WebhookTarget
@@ -82,25 +83,16 @@ def test_secret_value_extent_masks_tails_across_extraction_and_serialization(tai
     """Kills mutants: extraction, srcdoc, schema, manifest or watch projections leaking a tail (#2386)."""
     url = f"https://e.test/p?token=SECVAL7{tail}"
     tail_expected = _query_expected(whole_origin)
-    html = f'<a href="{escape(url, quote=True)}">x</a>'
-    extracted = extract(html.encode(), "text/html", url="https://e.test/")
-    assert extracted.markdown == f"[x]({tail_expected})"
-    assert [str(link) for link in extracted.links] == [_QUERY_MASKED]
-    meta_html = (
-        f'<html><head><link rel="canonical" href="{escape(url, quote=True)}">'
-        f'<meta property="og:url" content="{escape(url, quote=True)}">'
-        "</head><body>hi</body></html>"
-    ).encode()
-    metadata = extract(meta_html, "text/html", url="https://e.test/").metadata
-    assert (metadata["canonical_url"], metadata["og_url"]) == (_QUERY_MASKED, tail_expected)
-    form_html = (
-        f'<form action="{escape(url, quote=True)}"></form><iframe src="{escape(url, quote=True)}"></iframe>'
+    nested_fixtures.assert_extraction_doors(
+        url,
+        markdown=f"[x]({tail_expected})",
+        links=[_QUERY_MASKED],
+        canonical=_QUERY_MASKED,
+        og=tail_expected,
+        form=tail_expected,
+        frame=tail_expected,
+        link_record=_QUERY_MASKED,
     )
-    forces = extract(form_html.encode(), "text/html", url="https://e.test/")
-    assert (forces.forms[0]["action"], forces.frames[0]["src"]) == (tail_expected, tail_expected)
-    schema = Schema(record=".record", fields=(FieldSpec("link", ".link", kind=FieldKind.LINK),))
-    rec_html = f'<div class="record"><a class="link" href="{escape(url, quote=True)}">l</a></div>'
-    assert extract_records(rec_html, schema, url="https://e.test/").records == ({"link": _QUERY_MASKED},)
     decision = PolicyDecision(url=url, verdict="denied", rule=PolicyRule.SCOPE)
     assert decision.url == tail_expected
     assert repr(decision) == (
@@ -275,6 +267,18 @@ def test_semicolonless_named_entity_tails_fail_closed():
         assert redact_url(f"https://e.test/p?{marked}") == _ORIGIN, tail
         assert redact_url(f"https://e.test/p?token=SECVAL7{tail}") == _ORIGIN, tail
         assert redact_urls_in_text(f"token=SECVAL7{tail}") == "[REDACTED]", tail
+
+
+@pytest.mark.parametrize("tail", ["&quot;&gt;OTHERVAL", "&quot;&gt;OTHERVAL&lt;", "&quot;&gt;SECVAL7"])
+def test_combined_entity_closing_tails_fail_closed_in_srcdoc_and_schema(tail):
+    """Kills mutant nonstrict_cross_segment_tail_off: decoded quote+gt tails escape markup guard."""
+    inner = f'<a href="https://e.test/p?token=SECVAL7{tail}">l</a>'
+    frame, raw_records, escaped_records = nested_fixtures.srcdoc_and_schema_doors(inner)
+    assert frame == "[REDACTED]"
+    assert "SECVAL7" not in frame
+    assert raw_records == ({"s": "[REDACTED]"},)
+    expected_escaped = '<a href="https://e.test/p?token=[REDACTED]">l</a>'
+    assert escaped_records == ({"s": expected_escaped},)
 
 
 def test_control_character_after_a_secret_value_fails_closed():

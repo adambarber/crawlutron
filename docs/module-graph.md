@@ -2211,7 +2211,9 @@ graph LR
     safe_url --> scope_match
     safe_url --> secret_name_opinion
     safe_url --> url_redaction
+    _url_pair_grammar --> secret_name_opinion
     _url_redaction_scan --> _query_decoding
+    _url_redaction_scan --> _url_pair_grammar
     _url_redaction_scan --> secret_name_opinion
     host_policy --> address_class
     host_policy --> egress_context
@@ -2232,6 +2234,7 @@ graph LR
     safe_regex --> regex
     scope_match --> normalized_url
     secret_name_opinion --> _query_decoding
+    url_redaction --> _url_pair_grammar
     url_redaction --> _url_redaction_scan
     url_redaction --> secret_name_opinion
 ```

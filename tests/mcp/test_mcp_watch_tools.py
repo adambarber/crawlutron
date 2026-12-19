@@ -26,6 +26,7 @@ from tests._nested_secret_fixtures import (
     PERCENT_INSERTION_QUERIES,
     PUNCTUATION_PREFIXES,
     QUIET_CANONICAL_QUERY,
+    QUIET_PUNCTUATION_CANONICAL,
     QUIET_QUERIES,
     SECRET_NAMES,
     invalid_utf8_insertion_queries,
@@ -183,11 +184,12 @@ async def test_register_watch_refuses_punctuation_prefixed_secret_names(watch_ha
             arguments = {"url": url, "interval_seconds": INTERVAL}
             if prefix == "#":
                 structured = await watch_harness.structured("register_watch", arguments)
-                assert "SECVAL7" not in str(structured)
+                expected_query = "x=" if query.startswith("x") else "q=a"
+                assert structured["url"] == f"https://watcher.example.com/feed?{expected_query}"
                 continue
-            text = await watch_harness.error_text("register_watch", arguments)
-            assert text == "Request validation failed"
-            assert "SECVAL7" not in text
+            await _assert_watch_query_refused(watch_harness, query)
+    if prefix != "#":
+        assert await watch_harness.watch_store.alist_watches() == []
 
 
 @pytest.mark.parametrize("query", QUIET_QUERIES)
@@ -197,8 +199,7 @@ async def test_register_watch_admits_quiet_punctuation_prefixes(watch_harness, q
         "register_watch",
         {"url": f"https://watcher.example.com/feed?{query}", "interval_seconds": INTERVAL},
     )
-    assert "[REDACTED]" not in str(structured)
-    assert "mode" in str(structured)
+    assert structured["url"] == (f"https://watcher.example.com/feed?{QUIET_PUNCTUATION_CANONICAL[query]}")
 
 
 @pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
@@ -212,7 +213,14 @@ async def test_register_watch_refuses_malformed_percent_secret_names(watch_harne
             "interval_seconds": INTERVAL,
         },
     )
-    assert "SECVAL7" not in str(fragment)
+    assert fragment["url"] == "https://watcher.example.com/feed"
+
+
+async def _assert_watch_queries_refused(watch_harness, queries: tuple[str, ...]) -> None:
+    """Assert each MCP watch query is refused exactly and no watch is persisted."""
+    for query in queries:
+        await _assert_watch_query_refused(watch_harness, query)
+    assert await watch_harness.watch_store.alist_watches() == []
 
 
 async def _assert_watch_query_refused(watch_harness, query: str) -> None:
@@ -229,7 +237,7 @@ async def _assert_watch_query_refused(watch_harness, query: str) -> None:
         "isError": True,
         "_meta": {META_SERVER_INFO: server_info()},
     }
-    assert "SECVAL7" not in str(result)
+    assert set(result) == {"resultType", "content", "isError", "_meta"}
 
 
 @pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)
@@ -255,24 +263,39 @@ async def test_register_watch_admits_quiet_malformed_percent_queries_byte_identi
 )
 async def test_register_watch_refuses_secret_value_subdelimiter_and_entity_tails(watch_harness, tail):
     """Kills mutants: MCP watch admission dropping a secret whose value continues past ?/;/entity (#2386)."""
-    await _assert_watch_query_refused(watch_harness, f"token=SECVAL7{tail}")
-    assert await watch_harness.watch_store.alist_watches() == []
+    await _assert_watch_queries_refused(watch_harness, (f"token=SECVAL7{tail}",))
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "token;=SECVAL7",
+        "a=1&token;=SECVAL7",
+        "a=1&key;=SECVAL7",
+        "a=1&pass;=SECVAL7",
+        "token%3B=SECVAL7",
+        "a=1&token%3B=SECVAL7",
+        "a=1&amp;token=x",
+        "a=1&amp;token&b=2",
+        "a=1&amp;token&=x",
+        "a=1&amp;amp;token",
+    ],
+)
+async def test_register_watch_refuses_semicolon_named_secrets(watch_harness, query):
+    """Kills mutants: semicolon or entity-collision secret hidden by pair grammar (#2386)."""
+    await _assert_watch_queries_refused(watch_harness, (query,))
 
 
 @pytest.mark.parametrize("queries", matrix_chunks(PERCENT_INSERTION_QUERIES))
 async def test_register_watch_refuses_percent_insertion_secret_names(watch_harness, queries):
     """Kills mutant: whole-escape drop hiding every roster name with a % insertion over MCP."""
-    for query in queries:
-        await _assert_watch_query_refused(watch_harness, query)
-    assert await watch_harness.watch_store.alist_watches() == []
+    await _assert_watch_queries_refused(watch_harness, queries)
 
 
 @pytest.mark.parametrize("queries", matrix_chunks(invalid_utf8_insertion_queries()))
 async def test_register_watch_refuses_invalid_utf8_escape_insertions(watch_harness, queries):
     """Kills mutant: MCP admission diverging from REST on invalid UTF-8 escape insertions."""
-    for query in queries:
-        await _assert_watch_query_refused(watch_harness, query)
-    assert await watch_harness.watch_store.alist_watches() == []
+    await _assert_watch_queries_refused(watch_harness, queries)
 
 
 class TestRegisterWatchSchemaHonesty:

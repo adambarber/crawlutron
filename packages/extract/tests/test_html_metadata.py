@@ -7,6 +7,10 @@ from html import escape
 import pytest
 
 from crawlutron_extract import Quality, extract
+from safe_url.host_policy import HostPolicy
+from safe_url.normalized_url import NormalizedUrl
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 from tests._nested_secret_fixtures import (
     MALFORMED_QUIET_QUERIES,
     MALFORMED_SECRET_QUERIES,
@@ -194,6 +198,24 @@ def _metadata_with_query(query):
     return extract(html, "text/html", url="https://e.test/page").metadata
 
 
+def _expected_metadata_urls(query: str) -> tuple[str, str]:
+    """Exact canonical (resolved then masked) and og:url (masked) metadata strings."""
+    raw = f"https://e.test/p?{query}"
+    canonical = redact_url(
+        NormalizedUrl(raw, policy=HostPolicy.unrestricted()).raw,
+        keep_fragment=True,
+        sink=NameSink.CALLER_VISIBLE,
+    )
+    og = redact_url(raw, keep_fragment=True, sink=NameSink.CALLER_VISIBLE)
+    return canonical, og
+
+
+def _assert_metadata_exact(query: str, context: object = None) -> None:
+    """Assert both metadata URL projections equal their exact expected strings."""
+    metadata = _metadata_with_query(query)
+    assert (metadata["canonical_url"], metadata["og_url"]) == _expected_metadata_urls(query), context or query
+
+
 @pytest.mark.parametrize(("query", "expected"), NESTED_SECRET_SHAPES)
 def test_canonical_and_og_url_mask_nested_secret_pairs(query, expected):
     """Kills mutant: metadata caller-visible projection keeping an embedded secret pair."""
@@ -223,27 +245,19 @@ def test_a_canonical_without_a_document_url_is_dropped():
 def test_canonical_and_og_url_mask_punctuation_prefixed_secret_names(prefix, name):
     """Kills mutant: canonical/og metadata keeping a punctuation-prefixed secret name (#2386)."""
     for query in punctuation_leak_queries(prefix, name):
-        metadata = _metadata_with_query(query)
-        assert "SECVAL7" not in metadata["canonical_url"], query
-        assert "SECVAL7" not in metadata["og_url"], query
+        _assert_metadata_exact(query, (prefix, name, query))
 
 
 @pytest.mark.parametrize("query", QUIET_QUERIES)
 def test_quiet_punctuation_prefixes_survive_in_metadata(query):
     """Quiet rows: benign slash/colon/matrix prefixes keep their data in metadata."""
-    metadata = _metadata_with_query(query)
-    assert "[REDACTED]" not in metadata["canonical_url"], query
-    assert metadata["og_url"] == f"https://e.test/p?{query}"
+    _assert_metadata_exact(query)
 
 
 @pytest.mark.parametrize("query", MALFORMED_SECRET_QUERIES)
 def test_canonical_and_og_url_mask_malformed_percent_secret_names(query):
     """Kills mutant: NormalizedUrl replacement corrupting canonical redaction (#2386)."""
-    metadata = _metadata_with_query(query)
-    assert "SECVAL7" not in metadata["canonical_url"], query
-    assert "SECVAL7" not in metadata["og_url"], query
-    assert "[REDACTED]" in metadata["canonical_url"], query
-    assert "%5BREDACTED%5D" not in metadata["canonical_url"], query
+    _assert_metadata_exact(query)
 
 
 @pytest.mark.parametrize("query", MALFORMED_QUIET_QUERIES)

@@ -238,9 +238,11 @@ def test_run_up_malformed_base_url_masks_query_secret_and_userinfo(monkeypatch, 
     )
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
-    assert "malformed base URL" in stderr, stderr
-    assert "pw" not in stderr and "abc" not in stderr, stderr
-    assert "?token=[REDACTED]" in stderr, stderr
+    assert stderr == (
+        "crawlutron up: malformed base URL 'http://127.0.0.1:bad/?token=[REDACTED]': "
+        "Port could not be cast to integer value as 'bad'; "
+        "pass a URL like http://127.0.0.1:8765\n"
+    )
 
 
 def test_run_up_publishes_the_container_on_an_any_address_bind():
