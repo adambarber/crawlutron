@@ -14,19 +14,18 @@ from crawlutron.config.settings import CrawlerSettings
 from tests import _app_factory as app_factory
 from tests._app_factory import close_fresh_app
 from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR
-from tests.chokepoint_walks import resolved_call_name, trees_under
+from tests.chokepoint_walks import call_nodes, resolved_call_name, trees_under
 
 
 def _direct_create_app_calls(tree: ast.Module) -> list[int]:
     """Line numbers of resolved create_app(...) calls; dynamic getattr names are out of scope."""
-    lines: set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        name = resolved_call_name(tree, node)
-        if name == "crawlutron_rest.main.create_app" or name.rsplit(".", 1)[-1] == "create_app":
-            lines.add(node.lineno)
-    return sorted(lines)
+    return sorted(
+        {
+            node.lineno
+            for node in call_nodes(tree)
+            if resolved_call_name(tree, node).rsplit(".", 1)[-1] == "create_app"
+        }
+    )
 
 
 def test_no_direct_create_app_calls_outside_app_factory() -> None:
