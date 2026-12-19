@@ -40,6 +40,16 @@ def test_a_benign_frame_query_survives_verbatim_in_diagnostics():
     assert diagnostics["frames"][0]["url"] == "https://example.com/e?a=1&a=2"
 
 
+def test_frame_source_authority_pair_is_redacted_from_diagnostics():
+    """The source URL authority pair is masked at the same caller-visible door."""
+    source = NormalizedUrl("https://example.test;token=secretval/", policy=HostPolicy.unrestricted())
+    walk = walkable('<iframe src="https://example.com/embed"></iframe>', source)
+    assert walk is not None
+    frame = frames_from(walk, source)[0]
+    assert frame["source_url"] == "https://example.test;token=[REDACTED]/"
+    assert "secretval" not in json.dumps(frame)
+
+
 def test_frame_collector_redacts_its_url():
     """The back-compat collector takes the same door, not a second copy of it (#1951)."""
     collector = FrameCollector(_SOURCE)

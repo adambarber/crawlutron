@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import random
-import re
 from urllib.parse import parse_qsl, urlparse, urlsplit
 
 import httpx
@@ -33,7 +32,8 @@ UNRESTRICTED = HostPolicy.unrestricted()
 LITERALS = refusal_literals()
 #: The stdlib door captured at import: the oracle must not recompute through a patched path.
 _REAL_HMAC_NEW = hmac.new
-_SIGNATURE = re.compile(r"sha256=[0-9a-f]{64}")
+_SIGNATURE_PREFIX = "sha256"
+_HEX_DIGITS = frozenset("0123456789abcdef")
 _SECRET_VOCABULARY = "credential-shaped vocabulary"
 _SIGNATURE_HEADER = "X-Crawlutron-Webhook-Signature"
 _TIMESTAMP_HEADER = "X-Crawlutron-Webhook-Timestamp"
@@ -61,11 +61,20 @@ async def _deliver(posts: list[httpx.Request], payload: bytes) -> str | None:
     return _check_wire(posts[-1], payload)
 
 
+def _fixed_shape_signature(value: str) -> bool:
+    """Whether ``value`` is the wire's sha256= followed by 64 lowercase hex digits."""
+    prefix = f"{_SIGNATURE_PREFIX}="
+    if not value.startswith(prefix):
+        return False
+    digest = value[len(prefix) :]
+    return len(digest) == 64 and all(char in _HEX_DIGITS for char in digest)
+
+
 def _check_wire(request: httpx.Request, payload: bytes) -> str | None:
     """The receiver's law: fixed-shape hex over the timestamp header and the sent body."""
     signature = request.headers.get(_SIGNATURE_HEADER, "")
     timestamp = request.headers.get(_TIMESTAMP_HEADER, "")
-    if not _SIGNATURE.fullmatch(signature):
+    if not _fixed_shape_signature(signature):
         return f"signature is not fixed-shape hex: {signature!r}"
     if request.content != payload:
         return "the signed body is not the payload the request carries"
@@ -174,7 +183,7 @@ def test_a_scheme_door_that_admits_http_is_reported(monkeypatch) -> None:
 
 def test_a_target_door_blind_to_secret_vocabulary_is_reported(monkeypatch) -> None:
     """The vocabulary arm bites: a door that stops consulting the list admits a token."""
-    monkeypatch.setattr("crawlutron.models.webhook_target.is_secret_name", lambda name: False)
+    monkeypatch.setattr("crawlutron.models.webhook_target.secret_query_parameter", lambda query: None)
     assert _check_admission("https://hooks.example.com/cb?token=deadbeef") is not None
 
 

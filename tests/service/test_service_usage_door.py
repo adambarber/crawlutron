@@ -19,6 +19,14 @@ from crawlutron_rest.bind_posture import refuse_private_targets_on_exposed_bind,
 from crawlutron_service import __main__ as service_main
 from crawlutron_service.runtime import SERVICE_PORT, resolve_port, runtime_from
 from safe_url.host_policy import default_egress_context, reset_private_target_memo
+from tests._malformed_matrix import (
+    MALFORMED_FORMS,
+    QUIET_NAMES,
+    REPEATED_KINDS,
+    ROSTER_NAMES,
+    all_malformed_forms,
+    repeated_name,
+)
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -100,6 +108,82 @@ def test_a_legal_port_flag_reaches_uvicorn(monkeypatch, port: int) -> None:
     recorded = _start_uvicorn(monkeypatch)
     assert service_main.main(["--port", str(port)]) == 0
     assert recorded["port"] == port
+
+
+def test_service_policy_refusals_mask_query_secrets_and_keep_quiet_path(monkeypatch, capsys):
+    """Kills mutant: crawlutron-service writes raw --policy paths to stderr."""
+    rows = [
+        (
+            "/nonexistent?token=CANARY",
+            "crawlutron-service: policy_file_schema_refusal: /nonexistent?token=[REDACTED]: "
+            "policy files are TOML, not extensionless; rename nonexistent?token=[REDACTED] to "
+            "nonexistent?token=[REDACTED]\n",
+        ),
+        (
+            "/nonexistent?token%zz=CANARY",
+            "crawlutron-service: policy_file_schema_refusal: "
+            "/nonexistent?token%zz=[REDACTED]: policy files are TOML, not extensionless; "
+            "rename nonexistent?token%zz=[REDACTED] to nonexistent?token%zz=[REDACTED]\n",
+        ),
+        (
+            "user:secret@host?token=CANARY",
+            "crawlutron-service: policy_file_schema_refusal: "
+            "[REDACTED]@host?token=[REDACTED]: policy files are TOML, not extensionless; "
+            "rename [REDACTED]@host?token=[REDACTED] to [REDACTED]@host?token=[REDACTED]\n",
+        ),
+        (
+            "/nonexistent?q=hello",
+            "crawlutron-service: policy_file_schema_refusal: /nonexistent?q=hello: "
+            "policy files are TOML, not extensionless; rename nonexistent?q=hello to "
+            "nonexistent?q=hello.toml\n",
+        ),
+    ]
+    for path, expected in rows:
+        install_settings_store(SettingsStore())
+        monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", path)
+        assert service_main.main([]) == EXIT_USAGE
+        assert capsys.readouterr().err == expected
+
+
+def _assert_service_refusal(monkeypatch, capsys, raw: str) -> None:
+    """One policy path refusal: exact masked stderr for the raw name."""
+    install_settings_store(SettingsStore())
+    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", f"/nonexistent?{raw}=CANARY")
+    assert service_main.main([]) == EXIT_USAGE
+    masked = f"nonexistent?{raw}=[REDACTED]"
+    assert capsys.readouterr().err == (
+        f"crawlutron-service: policy_file_schema_refusal: /{masked}: "
+        f"policy files are TOML, not extensionless; rename {masked} to {masked}\n"
+    )
+
+
+@pytest.mark.parametrize(("name", "form"), tuple((n, f) for n in ROSTER_NAMES for f in MALFORMED_FORMS))
+def test_service_policy_refusal_masks_every_malformed_form(monkeypatch, capsys, name, form):
+    """Every roster name and malformed form masks in the service policy refusal stderr."""
+    _assert_service_refusal(monkeypatch, capsys, form.format(name=name))
+
+
+@pytest.mark.parametrize(("name", "kind"), tuple((n, k) for n in ROSTER_NAMES for k in REPEATED_KINDS))
+def test_service_policy_refusal_masks_repeated_percent_artifacts(monkeypatch, capsys, name, kind):
+    """Every roster name and repeated kind masks at k=1..12 in service policy refusal stderr."""
+    for k in range(1, 13):
+        _assert_service_refusal(monkeypatch, capsys, repeated_name(name, kind, k))
+
+
+@pytest.mark.parametrize("name", QUIET_NAMES)
+def test_service_policy_refusal_keeps_quiet_names_exact_under_malformed_and_repeated_artifacts(
+    monkeypatch, capsys, name
+):
+    """Quiet names keep both name and value exact through service policy refusals."""
+    for raw in all_malformed_forms(name):
+        install_settings_store(SettingsStore())
+        monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", f"/nonexistent?{raw}=CANARY")
+        assert service_main.main([]) == EXIT_USAGE
+        assert capsys.readouterr().err == (
+            f"crawlutron-service: policy_file_schema_refusal: /nonexistent?{raw}=CANARY: "
+            f"policy files are TOML, not extensionless; rename nonexistent?{raw}=CANARY to "
+            f"nonexistent?{raw}=CANARY.toml\n"
+        )
 
 
 def test_runtime_from_refuses_an_out_of_range_port() -> None:

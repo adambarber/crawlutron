@@ -31,7 +31,13 @@ from safe_url.safe_regex import (
 )
 from safe_url.scope_match import scope_allows
 from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_text, redacted_marker
+from safe_url.url_redaction import (
+    is_secret_name,
+    redact_url,
+    redact_urls_in_text,
+    redacted_marker,
+    secret_query_parameter,
+)
 
 __all__ = [
     "AddressClass",
@@ -68,4 +74,5 @@ __all__ = [
     "registrable_domain",
     "reset_private_target_memo",
     "scope_allows",
+    "secret_query_parameter",
 ]

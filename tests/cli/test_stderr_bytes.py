@@ -7,10 +7,10 @@ mangled to U+FFFD; the byte path is what must hold on the error stream too.
 from __future__ import annotations
 
 import io
-import re
 import sys
 
 import httpx
+import pytest
 
 import crawlutron_cli.__main__ as cli
 from crawlutron_cli.__main__ import (
@@ -21,6 +21,8 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient, CrawlClientError
+from crawlutron_cli.output import write_bytes
+from crawlutron_cli.preflight import unusable_accepted_report
 from tests.cli._contract_fixture import CONTRACT
 
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -140,6 +142,68 @@ def test_a_service_error_body_keeps_every_non_url_byte(monkeypatch):
     assert b"hunter2" not in written
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            b'{"error":"notaurl?token%zz=CANARY"}',
+            b'{"error":"notaurl?token%zz=[REDACTED]"}\n',
+        ),
+        (
+            b'{"error":"notaurl?session%zz=CANARY"}',
+            b'{"error":"notaurl?session%zz=[REDACTED]"}\n',
+        ),
+        (b'{"error":"notaurl?code=CANARY"}', b'{"error":"notaurl?code=[REDACTED]"}\n'),
+        (b'{"error":"token=SECRETVAL"}', b'{"error":"token=[REDACTED]"}\n'),
+        (
+            b'{"error":"notaurl?token=ab\'cd"}',
+            b'{"error":"notaurl?token=[REDACTED]"}\n',
+        ),
+        (
+            b'{"error":"https://ok.example/p?q=hello&page=2&zipcode=90210#frag"}',
+            b'{"error":"https://ok.example/p?q=hello&page=2&zipcode=[REDACTED]"}\n',
+        ),
+        (
+            b'{"error":"https://ok.example/p?q=hello&page=2#frag"}',
+            b'{"error":"https://ok.example/p?q=hello&page=2"}\n',
+        ),
+        (
+            b'{"error":"cannot reach user:hunter2@host"}',
+            b'{"error":"cannot reach [REDACTED]@host"}\n',
+        ),
+    ],
+)
+def test_echo_status_masks_query_secrets_and_pins_exact_bytes(monkeypatch, body, expected):
+    """Kills mutants: unnormalized malformed names, code vocabulary, tails, fragment loss."""
+    code, written = _error_exit_bytes(monkeypatch, 400, body)
+    assert code == EXIT_USAGE
+    assert written == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            b'{"url":"notaurl?token%zz=CANARY"}',
+            b'{"url":"notaurl?token%zz=[REDACTED]"}',
+        ),
+        (b'{"url":"notaurl?code=CANARY"}', b'{"url":"notaurl?code=[REDACTED]"}'),
+        (
+            b'{"url":"notaurl?session%zz=CANARY"}',
+            b'{"url":"notaurl?session%zz=[REDACTED]"}',
+        ),
+        (
+            b'{"url":"notaurl?q=hello&page=2&zipcode=90210#frag"}',
+            b'{"url":"notaurl?q=hello&page=2&zipcode=[REDACTED]#frag"}',
+        ),
+        (b'{"url":"notaurl?q=hello&page=2#frag"}', b'{"url":"notaurl?q=hello&page=2#frag"}'),
+    ],
+)
+def test_unusable_accepted_report_masks_and_pins_exact_bytes(body, expected):
+    """Kills mutant: the accepted-body report has its own display composition."""
+    assert unusable_accepted_report(body) == expected
+
+
 def test_ascii_error_body_prints_once_with_one_newline(monkeypatch):
     """A plain ASCII envelope prints exactly once with a single trailing newline."""
     body = b'{"error":"bad input"}'
@@ -161,6 +225,13 @@ def test_an_empty_error_body_writes_no_bytes_to_stderr(monkeypatch):
     sys.stderr.flush()
     assert exit_code == EXIT_USAGE
     assert raw.getvalue() == b""
+
+
+def test_the_bufferless_diagnostic_sink_masks_query_secrets_exactly():
+    """Kills mutant: the sink line must keep a visible shared sanitizer before writing."""
+    sink = io.StringIO()
+    write_bytes(sink, b"notaurl?token=CANARY&q=hello", diagnostic=True)
+    assert sink.getvalue() == "notaurl?token=[REDACTED]&q=hello\n"
 
 
 def test_a_bufferless_stderr_receives_the_envelope_as_escaped_text(monkeypatch):
@@ -200,7 +271,7 @@ def test_a_transport_error_naming_a_credential_url_is_redacted(monkeypatch):
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert "hunter2" not in written and "s3cret" not in written, written
     assert written == (
-        "cannot reach crawl service at http://[REDACTED]@127.0.0.1:9/?token=[REDACTED] unreachable\n"
+        "cannot reach crawl service at http://[REDACTED]@127.0.0.1:9/?token=[REDACTED]: unreachable\n"
     )
 
 
@@ -308,13 +379,51 @@ def test_the_help_text_survives_a_text_only_error_sink(monkeypatch):
     assert sink.getvalue().startswith("usage: crawlutron <url> [options]\n")
 
 
+def _digit_tokens(raw: bytes) -> set[int]:
+    """Whole-number tokens bounded by non-word bytes, without regex matching."""
+    printed: set[int] = set()
+    digits = bytearray()
+    valid = False
+    previous_is_word = False
+    for byte in raw + b" ":
+        is_digit = 48 <= byte <= 57
+        is_word = is_digit or 65 <= byte <= 90 or 97 <= byte <= 122 or byte == 95
+        if is_digit:
+            if not digits:
+                valid = not previous_is_word
+            digits.append(byte)
+        else:
+            if digits:
+                if valid and not is_word:
+                    printed.add(int(digits))
+                digits.clear()
+                valid = False
+        previous_is_word = is_word
+    return printed
+
+
 def test_the_help_table_names_every_documented_exit_code(monkeypatch):
     """The printed table must name every code in the contract, and no code outside it."""
     raw = _strict_ascii_stream(monkeypatch, "stderr")
     assert main([]) == EXIT_USAGE
     sys.stderr.flush()
-    printed = {int(found) for found in re.findall(rb"\b\d+\b", raw.getvalue())}
+    printed = _digit_tokens(raw.getvalue())
     assert printed == DOCUMENTED_EXIT_CODES, printed
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"a1", set()),
+        (b"x12 y", set()),
+        (b"1_2", set()),
+        (b"a1 x12 y 1_2 42 007", {42, 7}),
+        (b"12-a 0", {12, 0}),
+    ],
+)
+def test_digit_tokens_require_word_boundaries(raw, expected):
+    """Kills mutant: accepting a digit run after a word char or inside 1_2."""
+    assert _digit_tokens(raw) == expected
 
 
 def test_the_public_surface_keeps_these_two_names_private():

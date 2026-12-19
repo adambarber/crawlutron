@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import SupportsIndex
 
-__all__ = ["ProbedPath", "ProbedText"]
+__all__ = ["ProbedPath", "ProbedText", "assert_linear_work"]
 
 
 class ProbedPath(str):
@@ -43,3 +43,10 @@ class ProbedText(ProbedPath):
         found = super().__getitem__(index)
         self.probes.append(len(found))
         return found
+
+
+def assert_linear_work(single: int, doubled: int, length: int, *, slack: int = 64) -> None:
+    """Assert one probed double-n run is observed and stays linear against its single."""
+    assert single > 0, "instrumentation observed no work"
+    assert doubled <= 3 * single + slack
+    assert doubled <= 20 * length + slack

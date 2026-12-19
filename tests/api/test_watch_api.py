@@ -290,6 +290,37 @@ async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch
     assert await watch_store.alist_watches() == []
 
 
+async def _assert_watch_refused(watch_store, url: str) -> None:
+    """Register ``url`` and assert the exact secret-free validation refusal."""
+    response = await _register(watch_store, url=url, interval_seconds=INTERVAL)
+    assert response.status_code == 422, response.text
+    assert "SECRETVAL" not in response.text, response.text
+    assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "next=%253Ftoken%253DSECRETVAL",
+        "x%3Btoken%3DSECRETVAL=1",
+        "q=a%3Dtoken%3DSECRETVAL",
+        "a=1&amp;token&=SECRETVAL",
+    ],
+)
+async def test_a_watch_url_with_an_encoded_credential_query_is_refused(watch_store, query):
+    """Kills mutant: watch admission uses a weaker predicate than the shared closure."""
+    await _assert_watch_refused(watch_store, f"https://watcher.example.com/feed?{query}")
+
+
+@pytest.mark.parametrize(
+    "authority",
+    ["watcher.example.com;token=SECRETVAL", "watcher.example.com;token%3DSECRETVAL"],
+)
+async def test_a_watch_url_with_an_authority_credential_pair_is_refused(watch_store, authority):
+    """Kills mutant: watch admission ignores authority pair syntax the redactor masks."""
+    await _assert_watch_refused(watch_store, f"https://{authority}/feed")
+
+
 async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):
     """#723: a typo'd key was silently discarded, registering a watch that never notifies."""
     response = await _register(

@@ -8,11 +8,13 @@ from typing import cast
 
 from pydantic import BaseModel, ValidationError
 
+from crawlutron.console import redacted_text
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import dump_json
-from crawlutron.service.error_rendering import ErrorDoor, mask_urls_for_display, render_error
+from crawlutron.service.error_rendering import ErrorDoor, render_error
 from crawlutron.service.errors import DomainError, ValidationRefusal
 from crawlutron_mcp.constants import SUPPORTED_PROTOCOL_VERSIONS
+from safe_url.secret_name_opinion import NameSink
 
 #: An echoed header is never longer than the longest version the server speaks.
 _MAX_ECHO_CHARS = max(len(version) for version in SUPPORTED_PROTOCOL_VERSIONS)
@@ -38,8 +40,8 @@ class ToolResult:
 
 
 def bounded_echo(value: str) -> str:
-    """A caller-supplied header echoed on the wire: display-masked, then bounded."""
-    return mask_urls_for_display(value)[:_MAX_ECHO_CHARS]
+    """A caller-supplied header echoed on the wire: masked, then bounded."""
+    return redacted_text(value, sink=NameSink.CALLER_VISIBLE, keep_fragment=False)[:_MAX_ECHO_CHARS]
 
 
 def validation_message(error: Exception) -> str:
@@ -50,7 +52,7 @@ def validation_message(error: Exception) -> str:
         )
     else:
         text = str(error)
-    return mask_urls_for_display(text)
+    return redacted_text(text, sink=NameSink.CALLER_VISIBLE, keep_fragment=False)
 
 
 def tool_error_result(error: DomainError) -> ToolResult:

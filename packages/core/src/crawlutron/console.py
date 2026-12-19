@@ -11,7 +11,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NoReturn
 
-from safe_url.url_redaction import redacted_marker
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import mask_urls_for_display, redact_urls_in_text, redacted_marker
 
 __all__ = [
     "CLIENT_FLAGS",
@@ -19,6 +20,7 @@ __all__ = [
     "SafeArgumentParser",
     "console_parser",
     "masked_text",
+    "redacted_text",
     "resolve_api_key",
     "resolve_base_url",
     "without_userinfo",
@@ -27,6 +29,8 @@ __all__ = [
 
 #: Characters that end an authority span.
 _AUTHORITY_STOPS = "/?#"
+#: Characters that bound a credential token before an already-masked marker.
+_CREDENTIAL_STOPS = frozenset("\"'<>()[]{}/")
 
 
 @dataclass(frozen=True)
@@ -62,7 +66,7 @@ class SafeArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> NoReturn:
         """Mask the message, then delegate to argparse's own refusal."""
-        super().error(masked_text(message))
+        super().error(redacted_text(message))
 
 
 def masked_text(text: str) -> str:
@@ -104,6 +108,7 @@ def masked_text(text: str) -> str:
                 start = word
             elif _names_a_host(_host_after(text, at)):
                 start = at
+        start = _keep_marker_start(text, at, start)
         if start is not None:
             while ops and ops[-1][0] >= start:
                 ops.pop()
@@ -122,6 +127,36 @@ def masked_text(text: str) -> str:
         cursor = at + 1
     result.append(text[cursor:])
     return "".join(result)
+
+
+def _keep_marker_start(text: str, at: int, start: int | None) -> int | None:
+    """Keep an already-masked authority span intact unless a username precedes it."""
+    marker = redacted_marker()
+    marker_start = at - len(marker)
+    if start is None or marker_start < 0 or not text.startswith(marker, marker_start):
+        return start
+    token = marker_start
+    while token > 0 and not text[token - 1].isspace() and text[token - 1] not in _CREDENTIAL_STOPS:
+        token -= 1
+    return token if token < marker_start else None
+
+
+def redacted_text(
+    text: str,
+    *,
+    sink: NameSink = NameSink.LOG,
+    preserve_controls: bool = False,
+    keep_fragment: bool = False,
+) -> str:
+    """The shared redaction seam: authority userinfo plus URL/query secrets.
+
+    ``sink`` selects LOG (masks code/zipcode, escapes controls unless
+    ``preserve_controls``) or CALLER_VISIBLE; ``keep_fragment`` gates fragments.
+    """
+    masked = masked_text(text)
+    if sink is NameSink.CALLER_VISIBLE:
+        return mask_urls_for_display(masked, keep_fragment=keep_fragment)
+    return redact_urls_in_text(masked, keep_fragment=keep_fragment, escape_controls=not preserve_controls)
 
 
 def without_userinfo(text: str) -> str:

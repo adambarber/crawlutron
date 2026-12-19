@@ -45,9 +45,9 @@ def test_a_fragment_carrying_a_secret_pair_is_masked():
 
 
 def test_a_benign_fragment_survives_the_redaction_door():
-    """Quiet row: a fragment with no secret pair keeps its exact bytes (#1951)."""
-    html = b'<iframe src="https://e.test/x#access_token_admin"></iframe>'
-    assert extract(html, "text/html").frames[0]["src"] == "https://e.test/x#access_token_admin"
+    """Quiet row: a fragment with no secret name or pair keeps its exact bytes (#1951)."""
+    html = b'<iframe src="https://e.test/x#section_admin"></iframe>'
+    assert extract(html, "text/html").frames[0]["src"] == "https://e.test/x#section_admin"
 
 
 def test_a_form_action_is_caller_visible_and_not_log_escaped():
@@ -63,6 +63,24 @@ def test_a_masked_frame_key_is_present_and_only_its_value_changes():
     assert src.count("token=") == 1
     assert "token=[REDACTED]" in src
     assert "a=1" in src
+
+
+def test_frame_and_form_free_text_pair_src_masks_relative_paths():
+    """Kills mutant: extraction iframe/form URLs carrying literal pairs or relative paths leak."""
+    html = (
+        b'<iframe src="token=SECRETVAL"></iframe>'
+        b'<iframe src="/p/token=SECRETVAL"></iframe>'
+        b'<form action="/p/token=SECRETVAL"><input name="q"></form>'
+        b'<iframe src="/p/q=hello"></iframe>'
+    )
+    result = extract(html, "text/html", url="https://e.test/page")
+    assert [frame["src"] for frame in result.frames] == [
+        "token=[REDACTED]",
+        "/p/token=[REDACTED]",
+        "/p/q=hello",
+    ]
+    assert result.forms[0]["action"] == "/p/token=[REDACTED]"
+    assert "SECRETVAL" not in json.dumps(result.frames + result.forms)
 
 
 def test_a_frame_src_fragment_survives_the_redaction_door():

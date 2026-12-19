@@ -4,3 +4,4 @@ extensions:
       extensible: barrierModel
     data:
       - ["safe_url", "Member[url_redaction].Member[redact_urls_in_text].ReturnValue", "log-injection"]
+      - ["safe_url", "Member[url_redaction].Member[mask_urls_for_display].ReturnValue", "log-injection"]

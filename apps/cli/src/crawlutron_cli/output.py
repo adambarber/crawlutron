@@ -6,9 +6,9 @@ import os
 import sys
 from typing import IO, Protocol
 
-from crawlutron.console import masked_text
+from crawlutron.console import redacted_text
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
-from crawlutron.service.error_rendering import mask_urls_for_display, redact_urls_in_text
+from safe_url.secret_name_opinion import NameSink
 
 from .client import CrawlClientError
 from .contract import ContractMismatch
@@ -112,7 +112,13 @@ def write_bytes(
         return
     if not diagnostic:
         raise _BufferlessSinkError("the output stream has no byte buffer")
-    stream.write(framed.decode("utf-8", "backslashreplace"))
+    stream.write(
+        redacted_text(
+            framed.decode("utf-8", "backslashreplace"),
+            sink=NameSink.CALLER_VISIBLE,
+            keep_fragment=False,
+        )
+    )
     stream.flush()
 
 
@@ -131,15 +137,15 @@ def report_bufferless_sink() -> int:
 
 
 def redacted_line(message: str) -> bytes:
-    """One diagnostic line's bytes, with URL spans and authority userinfo masked."""
-    return redact_urls_in_text(masked_text(message)).encode("utf-8", errors="backslashreplace")
+    """One diagnostic line's bytes, always through the shared redaction seam."""
+    return redacted_text(message).encode("utf-8", errors="backslashreplace")
 
 
 def echo_status(status_code: int, body: bytes) -> int:
     """Echo one non-200 service body masked to stderr; 4xx is usage, anything else transport."""
-    # surrogateescape round-trips invalid UTF-8; escaping off keeps every control byte.
+    # LOG masks code/zipcode; preserve_controls keeps bytes; surrogateescape round-trips bad UTF-8.
     echoed = body.decode("utf-8", errors="surrogateescape")
-    report_line(mask_urls_for_display(masked_text(echoed)).encode("utf-8", errors="surrogateescape"))
+    report_line(redacted_text(echoed, preserve_controls=True).encode("utf-8", errors="surrogateescape"))
     if 400 <= status_code < 500:
         return EXIT_USAGE
     return EXIT_SERVER_OR_TRANSPORT

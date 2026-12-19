@@ -6,7 +6,7 @@ scoping cannot diverge between doors; webhook delivery is REST-door-only.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, NoReturn
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
 from crawlutron.models.watch_deleted_response import WatchDeletedResponse
 from crawlutron.models.watch_list_response import WatchListResponse
@@ -17,7 +17,7 @@ from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.limits import MAX_WATCHES_PER_CALLER
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import is_secret_name
+from safe_url.url_redaction import secret_query_parameter
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
@@ -37,8 +37,8 @@ def _refuse_credential_shaped_query(url: str) -> None:
     The raw spelling is echoed to webhook receivers, so a secret-named query
     value would leave at delivery time; refusal at creation keeps it out.
     """
-    names = [name for name, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)]
-    secret = next((name for name in names if is_secret_name(name)), None)
+    parsed = urlsplit(url)
+    secret = secret_query_parameter(parsed.query) or secret_query_parameter(parsed.netloc)
     if secret:
         msg = f"watch URL query parameter {secret!r} carries credential-shaped vocabulary and is refused"
         raise ValidationRefusal(

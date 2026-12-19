@@ -142,8 +142,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/sitemap_tags.py": (7, 7),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     # #1995: mask_urls_for_display is the caller-visible door's own name, separate from the
-    # log door, so a terminal/body sink cannot reach a formatter-only escape switch.
-    "packages/safe-url/src/safe_url/url_redaction.py": (5, 5),
+    # log door; #2435 adds secret_query_parameter, the shared component predicate for admission.
+    "packages/safe-url/src/safe_url/url_redaction.py": (6, 6),
     # #1951: one secret-name opinion shared by the log door and the caller-visible door;
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
@@ -491,7 +491,7 @@ DECLARED_SURFACE_RATCHET = {
     "apps/mcp/src/crawlutron_mcp_app/__main__.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/http_transport.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/server.py": (2, 2),
-    # #1003: the one console door -- the parser builder, the flag dataclass, and the
-    # caller-side ladder; #2079/#2080 add the safe parser, the mask and the strip.
-    "packages/core/src/crawlutron/console.py": (8, 7),
+    # #1003: console door -- parser builder, flag dataclass, caller-side ladder; #2079/#2080
+    # add SafeArgumentParser/mask/strip; #2435 adds redacted_text, the diagnostic seam.
+    "packages/core/src/crawlutron/console.py": (9, 8),
 }

@@ -326,11 +326,11 @@ def test_the_whitespace_refusal_is_fixed_text():
     assert str(caught.value) == "not a crawl URL: it contains whitespace"
 
 
-def test_a_refusal_quotes_the_token_faithfully_except_its_credential():
-    """Only userinfo is masked: a fragment or query is quoted as written."""
+def test_a_refusal_quotes_the_token_except_its_credential_and_default_drops_fragment():
+    """Userinfo masks, the query stays, and the default fragment policy drops #frag."""
     with pytest.raises(ValueError) as caught:
         crawl_url("http://host..com/x?y=1#frag")
-    assert str(caught.value) == "not a crawl URL: 'http://host..com/x?y=1#frag'; its host is not a name"
+    assert str(caught.value) == "not a crawl URL: 'http://host..com/x?y=1'; its host is not a name"
 
 
 @pytest.mark.parametrize(
