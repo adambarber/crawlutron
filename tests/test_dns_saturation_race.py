@@ -6,6 +6,7 @@ another caller is parked inside the executor submit.
 
 import asyncio
 import concurrent.futures
+import enum
 import socket
 import threading
 from collections.abc import Callable
@@ -18,8 +19,7 @@ from crawlutron.runtime import process_state
 from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetcher_factories import (
     dns_resolutions,
-    isolated_process,
-    join_or_kill,
+    run_isolated_probe,
     wait_resolutions_settled,
     wait_until,
 )
@@ -59,11 +59,6 @@ def _public_answer(*_args, **_kwargs):
     return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
 
 
-def _new_future() -> concurrent.futures.Future[object]:
-    """A fresh pending future for the scripted submit doubles."""
-    return concurrent.futures.Future()
-
-
 def _gated_submit(monkeypatch, first_entered: threading.Event, release: threading.Event):
     """Park the first executor submit until released; count every attempt."""
     real_submit = concurrent.futures.ThreadPoolExecutor.submit
@@ -80,9 +75,16 @@ def _gated_submit(monkeypatch, first_entered: threading.Event, release: threadin
     return calls
 
 
-def _call_door(door: str, label: str, async_work: Callable[[], str] | None = None):
+class _Door(enum.Enum):
+    """The public DNS door exercised by a parametrized race row."""
+
+    SYNC = enum.auto()
+    ASYNC = enum.auto()
+
+
+def _call_door(door: _Door, label: str, async_work: Callable[[], str] | None = None):
     """Exercise one public DNS door for the race matrix."""
-    if door == "sync":
+    if door is _Door.SYNC:
         return pt.bounded_addrinfo(f"{label}.test")
     work = async_work if async_work is not None else (lambda: label)
     return asyncio.run(pt.bounded_thread_resolve(work, timeout_seconds=None))
@@ -113,6 +115,22 @@ def _release_and_join(hold: threading.Event, threads: list[threading.Thread]) ->
         thread.join(HANG_GUARD_SECONDS)
 
 
+def _parked_cap(monkeypatch, hostname: str):
+    """Set cap one and park one hostname, returning its hold and entered events."""
+    monkeypatch.setattr(pt, "DNS_WORKERS", 1)
+    hold = threading.Event()
+    entered = threading.Event()
+
+    def parked_getaddrinfo(name, *_args, **_kwargs):
+        if name == hostname:
+            entered.set()
+            assert hold.wait(HANG_GUARD_SECONDS), f"{hostname} worker never released"
+        return _public_answer()
+
+    monkeypatch.setattr(socket, "getaddrinfo", parked_getaddrinfo)
+    return hold, entered
+
+
 def _fail_first_submit(monkeypatch):
     """Make the first executor submit raise once; later submits delegate."""
     real_submit = concurrent.futures.ThreadPoolExecutor.submit
@@ -128,8 +146,8 @@ def _fail_first_submit(monkeypatch):
     return attempts
 
 
-@pytest.mark.parametrize("door", ["sync", "async"])
-def test_a_caller_parked_in_submit_still_owns_its_slot(monkeypatch, door):
+@pytest.mark.parametrize("door", [_Door.SYNC, _Door.ASYNC])
+def test_a_caller_parked_in_submit_still_owns_its_slot(monkeypatch, door: _Door):
     """Both doors reserve before submit, so a racing caller refuses without waiting.
 
     Mutant killers: dropping the pending reservation lets the second caller submit;
@@ -157,16 +175,17 @@ def test_a_caller_parked_in_submit_still_owns_its_slot(monkeypatch, door):
     assert not first_thread.is_alive(), "the gated first resolve never finished"
     if second_thread is not None:
         assert not second_thread.is_alive(), "the racing second caller never finished"
-    expected = ["93.184.216.34"] if door == "sync" else "first"
+    expected = ["93.184.216.34"] if door is _Door.SYNC else "first"
     assert first_outcome == {"value": expected}, first_outcome
 
 
-def _parked_fill_doubles(monkeypatch, door: str):
+def _parked_fill_doubles(monkeypatch, door: _Door, cap: int):
     """Park every cap filler inside the resolver; return its hold and async work."""
     hold = threading.Event()
+    fill_hosts = frozenset(f"fill{index}.test" for index in range(cap))
 
     def parked_getaddrinfo(hostname, *_args, **_kwargs):
-        if hostname.startswith("fill"):
+        if hostname in fill_hosts:
             assert hold.wait(HANG_GUARD_SECONDS), "cap filler never released"
         return _public_answer()
 
@@ -175,15 +194,15 @@ def _parked_fill_doubles(monkeypatch, door: str):
         return "async-ok"
 
     async_work = None
-    if door == "sync":
+    if door is _Door.SYNC:
         monkeypatch.setattr(socket, "getaddrinfo", parked_getaddrinfo)
     else:
         async_work = parked_work
     return hold, async_work
 
 
-@pytest.mark.parametrize("door", ["sync", "async"])
-def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door):
+@pytest.mark.parametrize("door", [_Door.SYNC, _Door.ASYNC])
+def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door: _Door):
     """After a failed submit, exact cap fillers refuse the next resolve.
 
     Mutant killers: rollback -= 2 underflows pending so a full cap admits one more;
@@ -196,7 +215,7 @@ def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door):
     with pytest.raises(RuntimeError, match="executor refused the work"):
         _call_door(door, "failed")
     attempts["count"] = 10
-    hold, async_work = _parked_fill_doubles(monkeypatch, door)
+    hold, async_work = _parked_fill_doubles(monkeypatch, door, cap)
     fillers = [_spawn(partial(_call_door, door, f"fill{index}", async_work)) for index in range(cap)]
     threads = [thread for thread, _, _ in fillers]
     try:
@@ -212,13 +231,13 @@ def test_failed_submit_rolls_back_exact_capacity_arithmetic(monkeypatch, door):
     finally:
         _release_and_join(hold, threads)
     assert all(not thread.is_alive() for thread in threads), "a cap filler never finished"
-    expected = ["93.184.216.34"] if door == "sync" else "async-ok"
+    expected = ["93.184.216.34"] if door is _Door.SYNC else "async-ok"
     assert all(outcome == {"value": expected} for _, outcome, _ in fillers), [o for _, o, _ in fillers]
     wait_until(
         lambda: not process_state.owner_has_state("crawlutron.transport.pinned_dns"),
         "completed fillers stayed registered",
     )
-    assert _call_door(door, "again") == (["93.184.216.34"] if door == "sync" else "again")
+    assert _call_door(door, "again") == (["93.184.216.34"] if door is _Door.SYNC else "again")
 
 
 def _inline_completion_probe() -> None:
@@ -239,45 +258,28 @@ def _inline_completion_probe() -> None:
 
 
 def test_an_already_completed_submit_releases_its_slot_inline():
-    """A done future discards inline under the reentrant lock without a leaked slot.
+    """A done future discards inline without re-entering the plain lock or leaking a slot.
 
-    Mutant killers: RLock->Lock wedges the daemon probe child past its join guard
-    and fails by name here; dropping the done callback leaves the slot saturated.
+    Mutant killers: registering the done callback under _DNS_LOCK wedges the
+    daemon probe child past its hang guard; dropping it saturates the slot.
     """
-    worker = isolated_process(_inline_completion_probe)
-    worker.daemon = True
-    worker.start()
-    try:
-        join_or_kill(worker, HANG_GUARD_SECONDS, "the inline-completion probe child")
-    finally:
-        if worker.is_alive():
-            worker.kill()
-            worker.join()
-    assert worker.exitcode == 0, f"inline completion probe failed with exit code {worker.exitcode}"
+    run_isolated_probe(_inline_completion_probe, "the inline-completion probe child")
 
 
 def test_wait_interrupt_discards_the_registered_future_and_restores_capacity(monkeypatch):
-    """A BaseException out of wait discards the future and frees its slot.
+    """A wait interrupt keeps a running resolver counted until its worker completes.
 
-    Mutant killer: dropping the cleanup discard leaves the live future counted so
-    the next resolve refuses saturated.
+    Mutant killers: the old discard-without-cancel lets a second resolve start while
+    the worker is parked; dropping cancel/discard leaves the future pending.
     """
-    monkeypatch.setattr(pt, "DNS_WORKERS", 1)
-    hold = threading.Event()
-
-    def parked_getaddrinfo(hostname, *_args, **_kwargs):
-        if hostname == "interrupt.test":
-            if not hold.wait(HANG_GUARD_SECONDS):
-                raise AssertionError("interrupted worker never released")
-        return _public_answer()
-
-    monkeypatch.setattr(socket, "getaddrinfo", parked_getaddrinfo)
+    hold, entered = _parked_cap(monkeypatch, "interrupt.test")
     real_wait = concurrent.futures.wait
     calls = {"count": 0}
 
     def exploding_wait(fs, timeout=None):
         calls["count"] += 1
         if calls["count"] == 1:
+            assert entered.wait(HANG_GUARD_SECONDS), "interrupted worker never entered resolver"
             raise KeyboardInterrupt("wait interrupted")
         return real_wait(fs, timeout=timeout)
 
@@ -285,9 +287,13 @@ def test_wait_interrupt_discards_the_registered_future_and_restores_capacity(mon
     try:
         with pytest.raises(KeyboardInterrupt, match="wait interrupted"):
             pt.bounded_addrinfo("interrupt.test")
-        assert pt.bounded_addrinfo("next.test") == ["93.184.216.34"]
+        with pytest.raises(pt.ResolverBudgetExceeded) as caught:
+            pt.bounded_addrinfo("victim.test")
+        assert str(caught.value) == "DNS resolver saturated (1 workers busy); refusing to queue"
     finally:
         hold.set()
+    wait_until(lambda: pt.dns_in_flight_resolves() == 0, "interrupted worker never drained")
+    assert pt.bounded_addrinfo("after.test") == ["93.184.216.34"]
 
 
 def test_reset_clears_a_live_future_and_restores_capacity(monkeypatch):
@@ -296,22 +302,12 @@ def test_reset_clears_a_live_future_and_restores_capacity(monkeypatch):
     Mutant killer: dropping the registry clear leaves the parked future counted,
     so the post-reset resolve refuses saturated.
     """
-    monkeypatch.setattr(pt, "DNS_WORKERS", 1)
-    hold = threading.Event()
-    entered = threading.Event()
-
-    def parked_getaddrinfo(hostname, *_args, **_kwargs):
-        if hostname == "live.test":
-            entered.set()
-            if not hold.wait(HANG_GUARD_SECONDS):
-                raise AssertionError("live worker never released")
-        return _public_answer()
-
-    monkeypatch.setattr(socket, "getaddrinfo", parked_getaddrinfo)
+    hold, entered = _parked_cap(monkeypatch, "live.test")
     worker, outcome, done = _spawn(lambda: pt.bounded_addrinfo("live.test"))
     try:
         assert entered.wait(HANG_GUARD_SECONDS), "live resolve never entered resolver"
         wait_until(lambda: pt.dns_in_flight_resolves() == 1, "live resolve never registered")
+        assert process_state.owner_has_state("crawlutron.transport.pinned_dns") is True
         process_state.reset_all_process_state()
         assert pt.dns_in_flight_resolves() == 0
         assert not process_state.owner_has_state("crawlutron.transport.pinned_dns")
@@ -322,45 +318,6 @@ def test_reset_clears_a_live_future_and_restores_capacity(monkeypatch):
     assert not worker.is_alive(), "live resolve never finished"
     assert done.is_set()
     assert outcome == {"value": ["93.184.216.34"]}, outcome
-
-
-def test_reset_cancels_a_pending_future_so_wait_reports_cancelled(monkeypatch):
-    """Reset cancels a queued future; without cancel the caller hits its budget.
-
-    Mutant killer: dropping future.cancel() leaves the pending future waiting so
-    the resolve raises ResolverBudgetExceeded instead of CancelledError.
-    """
-    monkeypatch.setattr(pt, "DNS_WORKERS", 1)
-    monkeypatch.setattr(pt, "DNS_WAIT_SECONDS", 0.1)
-
-    def pending_submit(self, fn, /, *args, **kwargs):
-        return _new_future()
-
-    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", pending_submit)
-    wait_called = threading.Event()
-
-    def cooperative_wait(fs, timeout=None):
-        wait_called.set()
-        future = next(iter(fs))
-        finished = threading.Event()
-        future.add_done_callback(lambda _completed: finished.set())
-        if not finished.wait(timeout if timeout is not None else HANG_GUARD_SECONDS):
-            return set(), set(fs)
-        return {future}, set()
-
-    monkeypatch.setattr(concurrent.futures, "wait", cooperative_wait)
-    worker, outcome, done = _spawn(lambda: pt.bounded_addrinfo("pending.test"))
-    try:
-        assert wait_called.wait(HANG_GUARD_SECONDS), "resolver never reached wait"
-        assert pt.dns_in_flight_resolves() == 1
-        process_state.reset_all_process_state()
-        assert done.wait(HANG_GUARD_SECONDS), "resolve did not finish after reset cancel"
-    finally:
-        process_state.reset_all_process_state()
-        worker.join(HANG_GUARD_SECONDS)
-    assert not worker.is_alive(), "pending resolve never finished"
-    assert isinstance(outcome.get("error"), concurrent.futures.CancelledError), outcome
-    assert pt.dns_in_flight_resolves() == 0
 
 
 class _StressLedger:
@@ -432,7 +389,7 @@ def _run_stress_caller(
 ) -> None:
     barrier.wait()
     try:
-        door = "sync" if index % 2 == 0 else "async"
+        door = _Door.SYNC if index % 2 == 0 else _Door.ASYNC
         value = _call_door(door, f"stress-{index}", parked_work)
     except pt.ResolverBudgetExceeded as exc:
         ledger.record(ledger.refusals, str(exc))

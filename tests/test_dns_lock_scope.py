@@ -1,13 +1,14 @@
-"""Lock-scope and timeout-release probes for the pinned_dns saturation accounting.
+"""Lock-scope, hang-guard and timeout-release probes for the DNS saturation accounting.
 
-The registry and pending counter are read or written only inside ``with _DNS_LOCK:``,
-and the executor submit stays outside it; the source is parsed so no race is needed.
+The registry and pending counter are read or written only inside ``with _DNS_LOCK:``;
+submit, done-callback registration and future cancellation stay outside it.
 """
 
 from __future__ import annotations
 
 import ast
 import concurrent.futures
+import enum
 import socket
 import threading
 
@@ -16,11 +17,30 @@ import pytest
 import crawlutron.transport.pinned_dns as pt
 from crawlutron.runtime import process_state
 from tests._clocks import HANG_GUARD_SECONDS
+from tests._fetcher_factories import run_isolated_probe
 from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import REPO_ROOT
 
 _PATH = "packages/core/src/crawlutron/transport/pinned_dns.py"
+_LOCK_NAME = "_DNS_LOCK"
+_EXECUTOR_NAME = "_DNS_EXECUTOR"
+_LOCK_CONSTRUCTOR = "threading.Lock"
 _STATE = frozenset({"_dns_futures", "_dns_pending"})
+
+
+class _Violation(enum.Enum):
+    """The structural lock-discipline violation an AST guard found."""
+
+    STATE = enum.auto()
+    SUBMIT = enum.auto()
+    CALLBACK = enum.auto()
+    CANCEL = enum.auto()
+
+
+_LOCKED_CALLS: dict[str, tuple[_Violation, str]] = {
+    "add_done_callback": (_Violation.CALLBACK, "add_done_callback"),
+    "cancel": (_Violation.CANCEL, "cancel"),
+}
 
 
 def _module_targets(tree: ast.Module) -> set[int]:
@@ -41,14 +61,14 @@ def _module_targets(tree: ast.Module) -> set[int]:
 def _is_lock_with(node: ast.With) -> bool:
     """Whether a with statement's context is the module lock."""
     return any(
-        isinstance(item.context_expr, ast.Name) and item.context_expr.id == "_DNS_LOCK" for item in node.items
+        isinstance(item.context_expr, ast.Name) and item.context_expr.id == _LOCK_NAME for item in node.items
     )
 
 
-def _lock_scope_offenders(tree: ast.Module) -> list[str]:
-    """Every state access outside ``with _DNS_LOCK:`` and any locked submit."""
+def _lock_scope_offenders(tree: ast.Module) -> list[tuple[_Violation, str]]:
+    """Every state access outside ``with _DNS_LOCK:`` and any locked call."""
     allowed = _module_targets(tree)
-    offenders: list[str] = []
+    offenders: list[tuple[_Violation, str]] = []
 
     def visit(node: ast.AST, inside: bool) -> None:
         if isinstance(node, ast.With):
@@ -71,15 +91,26 @@ def _lock_scope_offenders(tree: ast.Module) -> list[str]:
             return
         if isinstance(node, ast.Call) and inside:
             func = node.func
-            if (
-                isinstance(func, ast.Attribute)
-                and func.attr == "submit"
-                and isinstance(func.value, ast.Name)
-                and func.value.id == "_DNS_EXECUTOR"
-            ):
-                offenders.append(f"{node.lineno}: _DNS_EXECUTOR.submit inside with _DNS_LOCK")
+            if isinstance(func, ast.Attribute):
+                locked_call = _LOCKED_CALLS.get(func.attr)
+                if locked_call is not None:
+                    kind, label = locked_call
+                    offenders.append((kind, f"{node.lineno}: {label} inside with {_LOCK_NAME}"))
+                elif (
+                    func.attr == "submit"
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == _EXECUTOR_NAME
+                ):
+                    offenders.append(
+                        (
+                            _Violation.SUBMIT,
+                            f"{node.lineno}: {_EXECUTOR_NAME}.submit inside with {_LOCK_NAME}",
+                        )
+                    )
         if isinstance(node, ast.Name) and node.id in _STATE and not inside and id(node) not in allowed:
-            offenders.append(f"{node.lineno}: {node.id} accessed outside with _DNS_LOCK")
+            offenders.append(
+                (_Violation.STATE, f"{node.lineno}: {node.id} accessed outside with {_LOCK_NAME}")
+            )
         for child in ast.iter_child_nodes(node):
             visit(child, inside)
 
@@ -92,7 +123,7 @@ def _lock_constructor(tree: ast.Module) -> str | None:
     for node in tree.body:
         if not isinstance(node, ast.Assign):
             continue
-        if not any(isinstance(t, ast.Name) and t.id == "_DNS_LOCK" for t in node.targets):
+        if not any(isinstance(t, ast.Name) and t.id == _LOCK_NAME for t in node.targets):
             continue
         value = node.value
         if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
@@ -102,25 +133,56 @@ def _lock_constructor(tree: ast.Module) -> str | None:
     return None
 
 
+def _lock_rebindings(tree: ast.Module) -> list[int]:
+    """Every line where _DNS_LOCK is bound or deleted, bare or as an attribute."""
+    found: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, (ast.Store, ast.Del)):
+            continue
+        if (node.id if isinstance(node, ast.Name) else node.attr) == _LOCK_NAME:
+            found.append(node.lineno)
+    return sorted(found)
+
+
 def test_registry_state_is_accessed_only_under_the_module_lock() -> None:
     """Every registry/pending reference sits inside ``with _DNS_LOCK:``.
 
-    Mutant killers: dropping the lock around check, reservation, rollback,
-    registration, callback, cleanup, reset, _has or snapshot names its line.
+    Mutant killers: lock removal or a locked submit/add_done_callback/cancel
+    names its line.
     """
     tree = canonical_tree(REPO_ROOT / _PATH)
-    offenders = _lock_scope_offenders(tree)
-    assert not offenders, "state touched outside with _DNS_LOCK:\n" + "\n".join(offenders)
+    violations = _lock_scope_offenders(tree)
+    assert not violations, "state touched outside with _DNS_LOCK:\n" + "\n".join(
+        detail for _, detail in violations
+    )
 
 
-def test_the_dns_lock_is_reentrant() -> None:
-    """The done callback discards inline under the held lock; a plain Lock wedges it.
+def test_callbacks_and_cancels_run_outside_the_lock() -> None:
+    """Done callbacks and future cancels must never re-enter _DNS_LOCK.
 
-    Mutant killer: threading.RLock changed to threading.Lock.
+    Mutant killers: moving future.add_done_callback or future.cancel inside a
+    with _DNS_LOCK block names its line.
+    """
+    tree = canonical_tree(REPO_ROOT / _PATH)
+    offenders = [
+        detail
+        for kind, detail in _lock_scope_offenders(tree)
+        if kind in {_Violation.CALLBACK, _Violation.CANCEL}
+    ]
+    assert not offenders, "callback or cancel under _DNS_LOCK:\n" + "\n".join(offenders)
+
+
+def test_the_dns_lock_is_a_single_plain_lock() -> None:
+    """The lock is plain and assigned once; callbacks and cancels run outside it.
+
+    Mutant killers: Lock changed to RLock, a second _DNS_LOCK assignment, or a
+    rebinding inside a function.
     """
     tree = canonical_tree(REPO_ROOT / _PATH)
     constructor = _lock_constructor(tree)
-    assert constructor == "threading.RLock", f"_DNS_LOCK must be threading.RLock, found {constructor}"
+    assert constructor == _LOCK_CONSTRUCTOR, f"_DNS_LOCK must be {_LOCK_CONSTRUCTOR}, found {constructor}"
+    rebindings = _lock_rebindings(tree)
+    assert len(rebindings) == 1, f"_DNS_LOCK must be assigned exactly once, found lines {rebindings}"
 
 
 def _install_public_resolver(monkeypatch, cap: int) -> None:
@@ -130,6 +192,29 @@ def _install_public_resolver(monkeypatch, cap: int) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: answer)
 
 
+def _scripted_pending(monkeypatch):
+    """Install a pending submit future and return it with the real submit/wait."""
+    real_submit = concurrent.futures.ThreadPoolExecutor.submit
+    real_wait = concurrent.futures.wait
+    pending: concurrent.futures.Future[object] = concurrent.futures.Future()
+    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", lambda *_args, **_kwargs: pending)
+    return pending, real_submit, real_wait
+
+
+def _restore_submit_and_wait(monkeypatch, real_submit, real_wait) -> None:
+    """Restore the real executor submit and futures wait after a scripted row."""
+    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", real_submit)
+    monkeypatch.setattr(concurrent.futures, "wait", real_wait)
+
+
+def _assert_pending_cancelled_and_restored(monkeypatch, pending, real_submit, real_wait) -> None:
+    """Assert a pending future was cancelled, its slot freed, and real doors restored."""
+    assert pending.cancelled()
+    assert pt.dns_in_flight_resolves() == 0
+    _restore_submit_and_wait(monkeypatch, real_submit, real_wait)
+    assert pt.bounded_addrinfo("after.test") == ["93.184.216.34"]
+
+
 def test_sync_timeout_cancels_a_pending_future_and_frees_its_slot(monkeypatch) -> None:
     """A pending sync future cancelled on timeout releases exactly one slot.
 
@@ -137,18 +222,76 @@ def test_sync_timeout_cancels_a_pending_future_and_frees_its_slot(monkeypatch) -
     so the next resolve refuses saturated instead of resolving.
     """
     _install_public_resolver(monkeypatch, 1)
-    real_submit = concurrent.futures.ThreadPoolExecutor.submit
-    real_wait = concurrent.futures.wait
-    pending: concurrent.futures.Future[object] = concurrent.futures.Future()
-    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", lambda *_args, **_kwargs: pending)
+    pending, real_submit, real_wait = _scripted_pending(monkeypatch)
     monkeypatch.setattr(concurrent.futures, "wait", lambda fs, timeout=None: (set(), set(fs)))
     with pytest.raises(pt.ResolverBudgetExceeded, match="budget"):
         pt.bounded_addrinfo("slow.test")
+    _assert_pending_cancelled_and_restored(monkeypatch, pending, real_submit, real_wait)
+
+
+def test_wait_interrupt_cancels_a_pending_future_and_frees_its_slot(monkeypatch) -> None:
+    """A pending future interrupted during wait is cancelled so its slot is freed.
+
+    Mutant killers: no cancel/discard leaves it registered; discard without
+    cancel leaves the queued future uncancelled.
+    """
+    _install_public_resolver(monkeypatch, 1)
+    pending, real_submit, real_wait = _scripted_pending(monkeypatch)
+
+    def interrupted_wait(_fs, timeout=None):
+        raise KeyboardInterrupt("wait interrupted")
+
+    monkeypatch.setattr(concurrent.futures, "wait", interrupted_wait)
+    with pytest.raises(KeyboardInterrupt, match="wait interrupted"):
+        pt.bounded_addrinfo("pending.test")
+    _assert_pending_cancelled_and_restored(monkeypatch, pending, real_submit, real_wait)
+
+
+def _reset_cancel_probe() -> None:
+    """Child entry: reset cancels a pending resolve while wait cooperatively parks."""
+    patcher = pytest.MonkeyPatch()
+    patcher.setattr(pt, "DNS_WORKERS", 1)
+    patcher.setattr(pt, "DNS_WAIT_SECONDS", 2.0)
+    pending = _scripted_pending(patcher)[0]
+    wait_called = threading.Event()
+
+    def cooperative_wait(fs, timeout=None):
+        wait_called.set()
+        future = next(iter(fs))
+        finished = threading.Event()
+        future.add_done_callback(lambda _completed: finished.set())
+        if not finished.wait(timeout if timeout is not None else HANG_GUARD_SECONDS):
+            return set(), set(fs)
+        return {future}, set()
+
+    patcher.setattr(concurrent.futures, "wait", cooperative_wait)
+    outcome: dict[str, object] = {}
+
+    def run() -> None:
+        try:
+            pt.bounded_addrinfo("pending.test")
+        except BaseException as exc:
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    assert wait_called.wait(HANG_GUARD_SECONDS), "resolver never reached wait"
+    assert pt.dns_in_flight_resolves() == 1
+    process_state.reset_all_process_state()
+    worker.join(HANG_GUARD_SECONDS)
+    assert not worker.is_alive(), "pending resolve never finished after reset cancel"
     assert pending.cancelled()
+    assert isinstance(outcome.get("error"), concurrent.futures.CancelledError), outcome
     assert pt.dns_in_flight_resolves() == 0
-    monkeypatch.setattr(concurrent.futures.ThreadPoolExecutor, "submit", real_submit)
-    monkeypatch.setattr(concurrent.futures, "wait", real_wait)
-    assert pt.bounded_addrinfo("after.test") == ["93.184.216.34"]
+
+
+def test_reset_cancels_a_pending_future_so_wait_reports_cancelled() -> None:
+    """Reset cancels a queued future outside the lock; the caller sees CancelledError.
+
+    Mutant killers: dropping the cancel makes the child hit its budget; calling
+    cancel under _DNS_LOCK wedges the isolated daemon child past its hang guard.
+    """
+    run_isolated_probe(_reset_cancel_probe, "the reset-cancel probe child")
 
 
 def test_state_probe_sees_a_parked_submit_reservation(monkeypatch) -> None:

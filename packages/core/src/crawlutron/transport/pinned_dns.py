@@ -69,7 +69,7 @@ _DNS_CACHE: BoundedTTLCache[str, list[str]] = BoundedTTLCache(max_entries=_DNS_C
 # every worker and hold the request path hostage (#C10) -- refusals stay fast.
 _DnsFuture = concurrent.futures.Future | asyncio.Future
 _dns_futures: set[_DnsFuture] = set()
-_DNS_LOCK = threading.RLock()
+_DNS_LOCK = threading.Lock()
 _dns_pending = 0  # Accounting reads/writes run under _DNS_LOCK; submits stay outside it.
 
 # Dedicated thread pool for blocking DNS: width follows the CPU allowance (four per
@@ -103,11 +103,11 @@ def _submit_dns[T](work: Callable[[], T]) -> concurrent.futures.Future[T]:
         _dns_pending -= 1
         _dns_futures.add(future)
 
-        def _discarded(_completed: _DnsFuture) -> None:
-            with _DNS_LOCK:
-                _dns_futures.discard(future)
+    def _discarded(_completed: _DnsFuture) -> None:
+        with _DNS_LOCK:
+            _dns_futures.discard(future)
 
-        future.add_done_callback(_discarded)
+    future.add_done_callback(_discarded)
     return future
 
 
@@ -120,10 +120,8 @@ def bounded_addrinfo(hostname: str) -> list[str]:
     try:
         done, _ = concurrent.futures.wait({future}, timeout=wait_for)
     except BaseException:
-        # Symmetry with the callback: a synchronous failure (KeyboardInterrupt,
-        # event teardown) must not leave a stale future holding a registry slot.
-        with _DNS_LOCK:
-            _dns_futures.discard(future)
+        # Cancel a queued future; a running resolver stays counted until it completes.
+        future.cancel()
         raise
     if not done:
         future.cancel()
@@ -195,9 +193,10 @@ def _reset() -> None:
     TTL, so a test that resolves once is served the same answer all session."""
     _DNS_CACHE.clear()
     with _DNS_LOCK:
-        for future in list(_dns_futures):
-            future.cancel()
+        futures = tuple(_dns_futures)
         _dns_futures.clear()
+    for future in futures:
+        future.cancel()
 
 
 def _has() -> bool:
