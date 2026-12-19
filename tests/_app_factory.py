@@ -15,13 +15,14 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 from httpx import AsyncClient
 
+from scripts.walk_primitives import files_on_disk
 from tests.chokepoint_paths import REPO_ROOT
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
 
 
-def _scratch_roots() -> tuple[Path, ...]:
+def suite_scratch_roots() -> tuple[Path, ...]:
     """Temp root plus the env-configured cache/log homes the suite may use."""
     roots = [Path(tempfile.gettempdir()).resolve()]
     cache_env = os.environ.get("CRAWLUTRON_CACHE_DIR")
@@ -42,7 +43,7 @@ def _refuse_unscratch_path(context: str, field: str, raw: str) -> None:
             f"{context}: {field} {target} resolves inside the repository {repo}; "
             "use tmp_path or the suite scratch dir"
         )
-    roots = _scratch_roots()
+    roots = suite_scratch_roots()
     if not any(target.is_relative_to(root) for root in roots):
         allowed = ", ".join(str(root) for root in roots)
         raise ValueError(
@@ -61,18 +62,20 @@ def _checked_settings(settings: CrawlerSettings | None, context: str) -> Crawler
     return effective
 
 
-def repo_artifact_snapshot() -> tuple[tuple[bool, int, int], ...]:
-    """Existence, mtime and size of the repo-root cache and log artifacts tests must not touch."""
-    stamps: list[tuple[bool, int, int]] = []
-    for path in (
-        REPO_ROOT / "cache" / "crawler.db",
-        REPO_ROOT / "logs" / "crawlutron.jsonl",
-    ):
-        if path.exists():
-            info = path.stat()
-            stamps.append((True, info.st_mtime_ns, info.st_size))
-        else:
-            stamps.append((False, 0, 0))
+def repo_artifact_snapshot() -> tuple[tuple[str, bool, int, int], ...]:
+    """Relative path, existence, mtime and size stamps for repo cache/ and logs/ trees."""
+    stamps: list[tuple[str, bool, int, int]] = []
+    for root_name in ("cache", "logs"):
+        root = REPO_ROOT / root_name
+        if not root.exists():
+            stamps.append((root_name, False, 0, 0))
+            continue
+        info = root.stat()
+        stamps.append((root_name, True, info.st_mtime_ns, info.st_size))
+        for path in files_on_disk(root, "*"):
+            entry_info = path.stat()
+            relative = path.relative_to(REPO_ROOT).as_posix()
+            stamps.append((relative, True, entry_info.st_mtime_ns, entry_info.st_size))
     return tuple(stamps)
 
 
@@ -80,6 +83,13 @@ def assert_settings_point_at(settings: CrawlerSettings, *, cache_dir: Path, log_
     """Assert settings carry the exact expected cache and log paths."""
     assert Path(settings.cache_dir).resolve() == cache_dir.resolve()
     assert Path(settings.log_file).resolve() == log_file.resolve()
+
+
+def checked_create_app(settings: CrawlerSettings | None = None) -> FastAPI:
+    """Create a fresh app through the scratch-path guard."""
+    from crawlutron_rest.main import create_app
+
+    return create_app(_checked_settings(settings, "create_app"))
 
 
 def service_app() -> FastAPI:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
+import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -94,8 +97,20 @@ def test_symlink_entry_target_is_left_untouched(tmp_path: Path) -> None:
     assert _mode(sibling) == 0o666
 
 
+def test_non_regular_entry_is_left_untouched(tmp_path: Path) -> None:
+    """A FIFO entry is neither a file nor a dir; repair leaves its mode untouched."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    fifo = cache / "pipe.fifo"
+    os.mkfifo(fifo, 0o600)
+    fifo.chmod(0o600)
+    prepare_bind_mounts(tmp_path)
+    assert stat.S_ISFIFO(fifo.lstat().st_mode)
+    assert _mode(fifo) == 0o600
+
+
 def test_symlink_mount_path_is_not_followed(tmp_path: Path) -> None:
-    """Kills the follow-mount-symlink mutant: cache -> external dir stays untouched."""
+    """Documented skip contract row: cache -> external dir stays untouched and still a link."""
     external = tmp_path / "external"
     external.mkdir()
     external.chmod(0o700)
@@ -109,13 +124,114 @@ def test_symlink_mount_path_is_not_followed(tmp_path: Path) -> None:
     assert _mode(database) == 0o600
 
 
+def _budget_refusal(root: Path, monkeypatch, limit: int) -> str:
+    """Run mount repair with a patched budget and return the exact RuntimeError message."""
+    monkeypatch.setattr(egress_health, "BIND_MOUNT_ENTRY_LIMIT", limit)
+    with pytest.raises(RuntimeError) as caught:
+        prepare_bind_mounts(root)
+    return str(caught.value)
+
+
 def test_entry_budget_refuses_oversized_mount_tree(tmp_path: Path, monkeypatch) -> None:
-    """Kills the unbounded-walk mutant: more entries than the declared limit is refused."""
+    """Kills unbounded-walk and detail mutants: exact RuntimeError names mount and limit."""
     cache = tmp_path / "cache"
     cache.mkdir()
     for index in range(3):
         (cache / f"file-{index}").write_bytes(b"x")
-    monkeypatch.setattr(egress_health, "BIND_MOUNT_ENTRY_LIMIT", 2)
+    assert _budget_refusal(tmp_path, monkeypatch, 2) == f"bind mount {cache} exceeds 2 entries"
+
+
+def test_nested_two_directory_total_budget_counts_across_directories(tmp_path: Path, monkeypatch) -> None:
+    """Kills per-directory seen-reset mutant: budget spans cache/ and cache/nested/."""
+    cache = tmp_path / "cache"
+    nested = cache / "nested"
+    nested.mkdir(parents=True)
+    cache_file = cache / "cache-file"
+    cache_file.write_bytes(b"a")
+    cache_file.chmod(0o600)
+    nested_file = nested / "nested-file"
+    nested_file.write_bytes(b"b")
+    nested_file.chmod(0o600)
+    assert _budget_refusal(tmp_path, monkeypatch, 2) == f"bind mount {cache} exceeds 2 entries"
+    assert _mode(cache_file) == 0o666
+    assert _mode(nested) == 0o777
+    assert _mode(nested_file) == 0o600
+
+
+def test_budget_failure_repairs_only_entries_within_budget(tmp_path: Path, monkeypatch) -> None:
+    """Kills chmod-before-limit mutant: the entry tripping the budget stays unrepaired."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    files = [cache / f"file-{index}" for index in range(3)]
+    for path in files:
+        path.write_bytes(b"x")
+        path.chmod(0o600)
+    assert _budget_refusal(tmp_path, monkeypatch, 2) == f"bind mount {cache} exceeds 2 entries"
+    assert sorted(_mode(path) for path in files) == [0o600, 0o666, 0o666]
+
+
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="APFS rejects non-UTF-8 filenames with EILSEQ; Linux CI covers this row"
+)
+def test_non_utf8_filename_is_repaired(tmp_path: Path) -> None:
+    """Surrogate-escaped non-UTF-8 entry names are repaired without a decode failure."""
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    raw_path = os.fsencode(cache) + b"/bad-\xff.bin"
+    path = Path(os.fsdecode(raw_path))
+    path.write_bytes(b"x")
+    path.chmod(0o600)
+    prepare_bind_mounts(tmp_path)
+    assert _mode(path) == 0o666
+    assert read_bytes(path) == b"x"
+
+
+def test_regular_file_at_mount_path_is_refused_with_named_error(tmp_path: Path) -> None:
+    """Kills the FileExistsError-at-mkdir mutant: a regular file at cache/ is named."""
+    cache = tmp_path / "cache"
+    cache.write_bytes(b"not-a-dir")
+    cache.chmod(0o600)
+    with pytest.raises(NotADirectoryError) as caught:
+        prepare_bind_mounts(tmp_path)
+    assert str(caught.value) == f"bind mount path {cache} is not a directory"
+    assert _mode(cache) == 0o600
+    assert read_bytes(cache) == b"not-a-dir"
+
+
+def test_unreadable_directory_fails_loud_with_named_error(tmp_path: Path, monkeypatch) -> None:
+    """Kills silent-skip and raw-PermissionError mutants: scandir refusal names mount and dir."""
+    cache = tmp_path / "cache"
+    nested = cache / "blocked"
+    nested.mkdir(parents=True)
+    real_scandir = egress_health.scandir
+
+    def refuse(path):
+        if Path(path) == nested:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(egress_health, "scandir", refuse)
     with pytest.raises(RuntimeError) as caught:
         prepare_bind_mounts(tmp_path)
-    assert "exceeds 2 entries" in str(caught.value)
+    assert str(caught.value) == f"bind mount {cache} cannot read {nested}: PermissionError"
+
+
+def test_unreadable_nested_directory_mode_is_repaired_before_descent(tmp_path: Path) -> None:
+    """An owner-held 0000 nested dir is chmodded 0777 before its entries are walked."""
+    nested = tmp_path / "cache" / "locked"
+    nested.mkdir(parents=True)
+    entry = nested / "entry.bin"
+    entry.write_bytes(b"x")
+    entry.chmod(0o600)
+    nested.chmod(0o000)
+    prepare_bind_mounts(tmp_path)
+    assert _mode(nested) == 0o777
+    assert _mode(entry) == 0o666
+
+
+def test_default_entry_limit_keeps_headroom_over_content_cache_default() -> None:
+    """Pins the chosen bound above ContentCache's 10,000-entry default (2x headroom)."""
+    from crawlutron.transport.content_cache import ContentCache
+
+    default = inspect.signature(ContentCache).parameters["max_entries"].default
+    assert egress_health.BIND_MOUNT_ENTRY_LIMIT >= default * 2

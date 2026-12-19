@@ -136,8 +136,10 @@ class TestCreateAppConsumesBuildStores:
             return real_build(settings, database_path)
 
         monkeypatch.setattr(main_mod, "build_stores", _spy)
+        from tests._app_factory import checked_create_app
+
         settings = _settings_with_cache_dir(tmp_path)
-        app = main_mod.create_app(settings)
+        app = checked_create_app(settings)
         try:
             assert len(calls) == 1, "create_app must build stores exactly once"
             assert calls[0] is settings, "create_app built stores against the wrong settings"

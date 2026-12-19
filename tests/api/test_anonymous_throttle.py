@@ -51,9 +51,9 @@ async def _admin_app_client() -> AsyncGenerator[tuple[httpx.AsyncClient, CallerK
     ignore the second element.
     """
     from crawlutron.service.store_shutdown import close_app_stores
-    from crawlutron_rest.main import create_app
+    from tests._app_factory import checked_create_app
 
-    app = create_app(_admin_app_settings())
+    app = checked_create_app(_admin_app_settings())
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         try:
             yield client, app.state.caller_key_store

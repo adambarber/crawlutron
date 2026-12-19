@@ -36,7 +36,7 @@ async def drive_app(
     recorder: CrawlerSettings, env: dict[str, str], monkeypatch: pytest.MonkeyPatch, base_url: str
 ) -> None:
     """Boot the real app on the held settings and speak to its HTTP doors."""
-    from crawlutron_rest.main import create_app
+    from tests._app_factory import checked_create_app
     from tests._async_harnesses import serve
     from tests._lifespan_doubles import stub_heavy_teardown
 
@@ -46,7 +46,7 @@ async def drive_app(
         monkeypatch.setenv(key, value)
     stand_in_settings_home(recorder, monkeypatch)
     stub_heavy_teardown(monkeypatch)
-    app = create_app(settings=recorder)
+    app = checked_create_app(settings=recorder)
     async with app.router.lifespan_context(app):
         async with serve(app) as client:
             assert (await client.get("/health")).status_code == 200

@@ -14,18 +14,19 @@ from fastapi import FastAPI
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.store_shutdown import close_app_stores
-from crawlutron_rest.main import create_app
 from crawlutron_sdk import CrawlutronClient, CrawlutronUnauthorizedError
 from crawlutron_sdk.models import AdmitRequest
 
 
 def _new_client(tmp_path: pathlib.Path) -> tuple[FastAPI, CrawlutronClient]:
     """A fresh app and its SDK client; the caller closes both."""
+    from tests._app_factory import checked_create_app
+
     settings = CrawlerSettings(
         cache_dir=str(tmp_path / "cache"),
         log_file=str(tmp_path / "crawlutron.log"),
     )
-    app = create_app(settings)
+    app = checked_create_app(settings)
     transport = httpx.ASGITransport(app=app)
     return app, CrawlutronClient(transport=transport, base_url="http://test")
 

@@ -139,6 +139,16 @@ def _the_suite_imports_its_own_tree():
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _repo_artifacts_unchanged_by_suite():
+    """The suite must never create or modify checkout cache/ or logs/ artifacts."""
+    from tests._app_factory import repo_artifact_snapshot
+
+    before = repo_artifact_snapshot()
+    yield
+    assert repo_artifact_snapshot() == before, "suite wrote repo cache/ or logs/ artifacts"
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _configure_git_identity_for_tests():
     """Set GIT_AUTHOR_*/GIT_COMMITTER_* for the whole suite so any test that runs git commit works in CI."""
     os.environ.setdefault("GIT_AUTHOR_NAME", "Crawlutron Test Suite")

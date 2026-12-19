@@ -10,11 +10,8 @@ import pytest
 from fastapi import FastAPI
 
 from crawlutron.config.settings import CrawlerSettings
-from tests._app_factory import (
-    assert_settings_point_at,
-    close_fresh_app,
-    repo_artifact_snapshot,
-)
+from tests import _app_factory as app_factory
+from tests._app_factory import close_fresh_app
 from tests.chokepoint_paths import REPO_ROOT
 
 
@@ -39,9 +36,7 @@ async def _served_db_path(settings: CrawlerSettings | None = None) -> Path:
 
 
 def test_create_app_returns_a_wired_app():
-    from crawlutron_rest.main import create_app
-
-    app = create_app()
+    app = app_factory.checked_create_app()
     try:
         assert isinstance(app, FastAPI)
         assert app.state.crawler_settings is not None
@@ -88,9 +83,7 @@ def test_close_fresh_app_closes_every_connection_a_build_opened():
 
 
 def test_create_app_accepts_settings(tmp_path):
-    from crawlutron_rest.main import create_app
-
-    before = repo_artifact_snapshot()
+    before = app_factory.repo_artifact_snapshot()
     settings = CrawlerSettings.from_mapping(
         {
             "CRAWLUTRON_CACHE_DIR": str(tmp_path / "cache"),
@@ -98,84 +91,108 @@ def test_create_app_accepts_settings(tmp_path):
             "CRAWLUTRON_KEY_ADMIN_TOKEN": "secret",
         }
     )
-    app = create_app(settings)
+    app = app_factory.checked_create_app(settings)
     try:
         assert app.state.crawler_settings is settings
         assert app.state.crawler_settings.key_admin_token == "secret"
         db_path = app.state.job_store.db_path.resolve()
         assert db_path == (tmp_path / "cache" / "crawler.db").resolve()
-        assert_settings_point_at(settings, cache_dir=tmp_path / "cache", log_file=tmp_path / "crawlutron.log")
+        app_factory.assert_settings_point_at(
+            settings, cache_dir=tmp_path / "cache", log_file=tmp_path / "crawlutron.log"
+        )
     finally:
         close_fresh_app(app)
-    assert repo_artifact_snapshot() == before, "create_app settings test touched repo cache/logs"
+    assert app_factory.repo_artifact_snapshot() == before, "create_app settings test touched repo cache/logs"
 
 
-def test_repo_artifact_snapshot_stamps_existing_artifact(tmp_path, monkeypatch):
-    """Kills the snapshot branch mutant: an existing repo artifact must carry its stat stamp."""
-    import tests._app_factory as app_factory
-
+def test_repo_artifact_snapshot_tracks_preexisting_and_new_files(tmp_path, monkeypatch):
+    """Kills snapshot mutants: pre-existing dirs/files are stamped and new files show."""
     repo = tmp_path / "repo"
-    (repo / "cache").mkdir(parents=True)
-    database = repo / "cache" / "crawler.db"
+    cache = repo / "cache"
+    logs = repo / "logs"
+    cache.mkdir(parents=True)
+    logs.mkdir()
+    database = cache / "crawler.db"
     database.write_bytes(b"db")
+    log = logs / "crawlutron.jsonl"
+    log.write_text("old\n", encoding="utf-8")
     monkeypatch.setattr(app_factory, "REPO_ROOT", repo)
-    info = database.stat()
-    assert repo_artifact_snapshot() == ((True, info.st_mtime_ns, info.st_size), (False, 0, 0))
+    before = app_factory.repo_artifact_snapshot()
+    assert [row[0] for row in before] == ["cache", "cache/crawler.db", "logs", "logs/crawlutron.jsonl"]
+    assert all(row[1] for row in before)
+    added = logs / "new.log"
+    added.write_text("new\n", encoding="utf-8")
+    after = app_factory.repo_artifact_snapshot()
+    assert [row[0] for row in after] == [
+        "cache",
+        "cache/crawler.db",
+        "logs",
+        "logs/crawlutron.jsonl",
+        "logs/new.log",
+    ]
+    assert after != before
+    monkeypatch.setattr(app_factory, "REPO_ROOT", repo / "unused")
+    assert app_factory.repo_artifact_snapshot() == (("cache", False, 0, 0), ("logs", False, 0, 0))
+
+
+async def _serve_refusal(settings: CrawlerSettings) -> str:
+    """Serve fresh settings expected to be refused and return the exact message."""
+    with pytest.raises(ValueError) as caught:
+        async with app_factory.serve_fresh_app(settings):
+            pass
+    return str(caught.value)
 
 
 async def test_serve_fresh_app_refuses_empty_mapping_defaults(monkeypatch):
-    """Kills the no-guard mutant: cache_dir './cache' relative to the repo is refused."""
-    from tests._app_factory import serve_fresh_app
-
+    """Kills the no-guard and message-detail mutants: exact refusal for './cache'."""
     monkeypatch.chdir(REPO_ROOT)
-    with pytest.raises(ValueError) as caught:
-        async with serve_fresh_app(CrawlerSettings.from_mapping({})):
-            pass
-    message = str(caught.value)
-    assert "cache_dir" in message
-    assert "inside the repository" in message
+    message = await _serve_refusal(CrawlerSettings.from_mapping({}))
+    target = (REPO_ROOT / "cache").resolve()
+    expected = (
+        f"serve_fresh_app: cache_dir {target} resolves inside the repository {REPO_ROOT.resolve()}; "
+        "use tmp_path or the suite scratch dir"
+    )
+    assert message == expected
 
 
 async def test_serve_fresh_app_refuses_repo_relative_log_file(monkeypatch, tmp_path):
-    """Kills a cache-only guard mutant: default './logs/crawlutron.jsonl' is also refused."""
-    from tests._app_factory import serve_fresh_app
-
+    """Kills a cache-only guard mutant: exact refusal for default './logs/crawlutron.jsonl'."""
     monkeypatch.chdir(REPO_ROOT)
-    settings = CrawlerSettings(cache_dir=str(tmp_path))
-    with pytest.raises(ValueError) as caught:
-        async with serve_fresh_app(settings):
-            pass
-    message = str(caught.value)
-    assert "log_file" in message
-    assert "inside the repository" in message
+    message = await _serve_refusal(CrawlerSettings(cache_dir=str(tmp_path)))
+    target = (REPO_ROOT / "logs" / "crawlutron.jsonl").resolve()
+    expected = (
+        f"serve_fresh_app: log_file {target} resolves inside the repository {REPO_ROOT.resolve()}; "
+        "use tmp_path or the suite scratch dir"
+    )
+    assert message == expected
 
 
 async def test_serve_fresh_app_refuses_cache_inside_repo_even_under_temp(tmp_path, monkeypatch):
     """Kills the missing-repo-check mutant: temp containment alone must not admit repo paths."""
-    import tests._app_factory as app_factory
-
     repo = tmp_path / "repo"
     (repo / "cache").mkdir(parents=True)
     monkeypatch.setattr(app_factory, "REPO_ROOT", repo)
     settings = CrawlerSettings(cache_dir=str(repo / "cache"), log_file=str(tmp_path / "ok.log"))
-    with pytest.raises(ValueError) as caught:
-        async with app_factory.serve_fresh_app(settings):
-            pass
-    assert "inside the repository" in str(caught.value)
+    message = await _serve_refusal(settings)
+    target = (repo / "cache").resolve()
+    expected = (
+        f"serve_fresh_app: cache_dir {target} resolves inside the repository {repo.resolve()}; "
+        "use tmp_path or the suite scratch dir"
+    )
+    assert message == expected
 
 
 async def test_serve_fresh_app_refuses_cache_outside_scratch_roots(tmp_path, monkeypatch):
-    """Kills the scratch-root check mutant: a non-temp path outside scratch is refused."""
-    from tests._app_factory import serve_fresh_app
-
+    """Kills the scratch-root and message-detail mutants: exact refusal names allowed roots."""
     outside = Path(tempfile.gettempdir()).resolve().parent / "crawlutron-outside-scratch-cache"
     settings = CrawlerSettings(cache_dir=str(outside), log_file=str(tmp_path / "ok.log"))
-    with pytest.raises(ValueError) as caught:
-        async with serve_fresh_app(settings):
-            pass
-    message = str(caught.value)
-    assert "cache_dir" in message
-    assert "outside the suite scratch roots" in message
+    message = await _serve_refusal(settings)
+    allowed = ", ".join(str(root) for root in app_factory.suite_scratch_roots())
+    expected = (
+        f"serve_fresh_app: cache_dir {outside.resolve()} resolves outside the suite scratch roots "
+        f"({allowed}); use tmp_path or the suite scratch dir"
+    )
+    assert message == expected
 
 
 async def test_serve_fresh_app_accepts_tmp_path_settings_without_env(tmp_path, monkeypatch):
@@ -183,7 +200,9 @@ async def test_serve_fresh_app_accepts_tmp_path_settings_without_env(tmp_path, m
     monkeypatch.delenv("CRAWLUTRON_CACHE_DIR", raising=False)
     monkeypatch.delenv("CRAWLUTRON_LOG_FILE", raising=False)
     settings = CrawlerSettings(cache_dir=str(tmp_path / "cache"), log_file=str(tmp_path / "crawlutron.log"))
-    assert_settings_point_at(settings, cache_dir=tmp_path / "cache", log_file=tmp_path / "crawlutron.log")
+    app_factory.assert_settings_point_at(
+        settings, cache_dir=tmp_path / "cache", log_file=tmp_path / "crawlutron.log"
+    )
     assert await _served_db_path(settings) == (tmp_path / "cache" / "crawler.db").resolve()
 
 
@@ -195,16 +214,30 @@ async def test_serve_fresh_app_accepts_env_set_scratch_paths(tmp_path, monkeypat
 
 
 def test_fresh_app_refuses_repo_relative_env_log_file(tmp_path, monkeypatch):
-    """Kills the fresh_app no-guard mutant: env log_file under repo is refused."""
-    from tests._app_factory import fresh_app
-
+    """Kills the fresh_app no-guard and message mutants with the exact refusal."""
     monkeypatch.setenv("CRAWLUTRON_CACHE_DIR", str(tmp_path))
     monkeypatch.setenv("CRAWLUTRON_LOG_FILE", str(REPO_ROOT / "logs" / "crawlutron.jsonl"))
     with pytest.raises(ValueError) as caught:
-        fresh_app()
-    message = str(caught.value)
-    assert "log_file" in message
-    assert "inside the repository" in message
+        app_factory.fresh_app()
+    target = (REPO_ROOT / "logs" / "crawlutron.jsonl").resolve()
+    expected = (
+        f"fresh_app: log_file {target} resolves inside the repository {REPO_ROOT.resolve()}; "
+        "use tmp_path or the suite scratch dir"
+    )
+    assert str(caught.value) == expected
+
+
+def test_checked_create_app_refuses_empty_mapping(monkeypatch):
+    """Kills the checked_create_app guard-skip mutant with the exact create_app refusal."""
+    monkeypatch.chdir(REPO_ROOT)
+    with pytest.raises(ValueError) as caught:
+        app_factory.checked_create_app(CrawlerSettings.from_mapping({}))
+    target = (REPO_ROOT / "cache").resolve()
+    expected = (
+        f"create_app: cache_dir {target} resolves inside the repository {REPO_ROOT.resolve()}; "
+        "use tmp_path or the suite scratch dir"
+    )
+    assert str(caught.value) == expected
 
 
 def test_wired_app_accepts_tmp_path_settings(monkeypatch, tmp_path):
