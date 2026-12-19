@@ -79,6 +79,7 @@ def _python_files() -> tuple[str, ...]:
     return tuple(sorted(path.relative_to(REPO_ROOT).as_posix() for path in paths))
 
 
+@cache
 def _tracked(location: str) -> tuple[str, ...]:
     """Every tracked file ``location`` names: an exact path, a path suffix, or a basename."""
     suffix = "/" + location.lstrip("/")

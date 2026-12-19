@@ -489,8 +489,8 @@ def test_citation_floor_fires_on_partial_loss() -> None:
     assert _below_floor(doc, stripped) == 1, "partial loss must fall one below the floor"
 
 
-def test_content_pin_matches_live_recursive_line() -> None:
-    """Every pinned recursive.py line must still contain its pinned content."""
+def test_content_pin_matches_live_pinned_lines() -> None:
+    """Every pinned line must still contain its pinned content."""
     from scripts.gen_ssrf_symbol_index import _CONTENT_PINS
 
     for (relative, line), pin in _CONTENT_PINS.items():

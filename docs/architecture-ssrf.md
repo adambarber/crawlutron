@@ -56,7 +56,7 @@ connect time: the dialed address is the one that was validated.
 
 Every resolve enters through `_submit_dns` (`pinned_dns.py:76`): both
 `bounded_addrinfo` (`pinned_dns.py:107`) and `bounded_thread_resolve`
-(`pinned_dns.py:45`) share that saturation chokepoint (#C10). There is no
+(`pinned_dns.py:45`) share that saturation chokepoint. There is no
 validation DNS cache: `resolve_and_pin_host` (`pinned_dns.py:149`) calls
 `_resolve_or_refuse` (`pinned_dns.py:139`), which resolves fresh through
 `bounded_addrinfo` on every call, so every pinned connection is validated

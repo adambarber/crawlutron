@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures
-import enum
 import socket
 import threading
 from dataclasses import dataclass
@@ -18,6 +17,12 @@ import pytest
 import crawlutron.transport.pinned_dns as pt
 from crawlutron.runtime import process_state
 from tests._clocks import HANG_GUARD_SECONDS
+from tests._dns_lock_scope import (
+    _lock_constructor,
+    _lock_rebindings,
+    _lock_scope_offenders,
+    _Violation,
+)
 from tests._fetcher_factories import run_isolated_probe
 from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import REPO_ROOT
@@ -34,10 +39,7 @@ class _RaisedRecord:
 
 
 _PATH = "packages/core/src/crawlutron/transport/pinned_dns.py"
-_LOCK_NAME = "_DNS_LOCK"
-_EXECUTOR_NAME = "_DNS_EXECUTOR"
 _LOCK_CONSTRUCTOR = "threading.Lock"
-_STATE = frozenset({"_dns_futures", "_dns_pending"})
 _DEAD_CACHE_NAMES = frozenset(
     {
         "_DNS_CACHE",
@@ -49,122 +51,6 @@ _DEAD_CACHE_NAMES = frozenset(
         "bounded_ttl",
     }
 )
-
-
-class _Violation(enum.Enum):
-    """The structural lock-discipline violation an AST guard found."""
-
-    STATE = enum.auto()
-    SUBMIT = enum.auto()
-    CALLBACK = enum.auto()
-    CANCEL = enum.auto()
-
-
-_LOCKED_CALLS: dict[str, tuple[_Violation, str]] = {
-    "add_done_callback": (_Violation.CALLBACK, "add_done_callback"),
-    "cancel": (_Violation.CANCEL, "cancel"),
-}
-
-
-def _module_targets(tree: ast.Module) -> set[int]:
-    """Ids of top-level assignment targets that define the protected state."""
-    found: set[int] = set()
-    for node in tree.body:
-        targets: list[ast.expr] = []
-        if isinstance(node, ast.AnnAssign):
-            targets.append(node.target)
-        elif isinstance(node, ast.Assign):
-            targets.extend(node.targets)
-        for target in targets:
-            if isinstance(target, ast.Name) and target.id in _STATE:
-                found.add(id(target))
-    return found
-
-
-def _is_lock_with(node: ast.With) -> bool:
-    """Whether a with statement's context is the module lock."""
-    return any(
-        isinstance(item.context_expr, ast.Name) and item.context_expr.id == _LOCK_NAME for item in node.items
-    )
-
-
-def _lock_scope_offenders(tree: ast.Module) -> list[tuple[_Violation, str]]:
-    """Every state access outside ``with _DNS_LOCK:`` and any locked call."""
-    allowed = _module_targets(tree)
-    offenders: list[tuple[_Violation, str]] = []
-
-    def visit(node: ast.AST, inside: bool) -> None:
-        if isinstance(node, ast.With):
-            locked = inside or _is_lock_with(node)
-            for item in node.items:
-                visit(item.context_expr, inside)
-                if item.optional_vars is not None:
-                    visit(item.optional_vars, inside)
-            for stmt in node.body:
-                visit(stmt, locked)
-            return
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-            body = node.body if isinstance(node.body, list) else [node.body]
-            body_ids = {id(child) for child in body}
-            for child in ast.iter_child_nodes(node):
-                if id(child) not in body_ids:
-                    visit(child, inside)
-            for child in body:
-                visit(child, False)
-            return
-        if isinstance(node, ast.Call) and inside:
-            func = node.func
-            if isinstance(func, ast.Attribute):
-                locked_call = _LOCKED_CALLS.get(func.attr)
-                if locked_call is not None:
-                    kind, label = locked_call
-                    offenders.append((kind, f"{node.lineno}: {label} inside with {_LOCK_NAME}"))
-                elif (
-                    func.attr == "submit"
-                    and isinstance(func.value, ast.Name)
-                    and func.value.id == _EXECUTOR_NAME
-                ):
-                    offenders.append(
-                        (
-                            _Violation.SUBMIT,
-                            f"{node.lineno}: {_EXECUTOR_NAME}.submit inside with {_LOCK_NAME}",
-                        )
-                    )
-        if isinstance(node, ast.Name) and node.id in _STATE and not inside and id(node) not in allowed:
-            offenders.append(
-                (_Violation.STATE, f"{node.lineno}: {node.id} accessed outside with {_LOCK_NAME}")
-            )
-        for child in ast.iter_child_nodes(node):
-            visit(child, inside)
-
-    visit(tree, False)
-    return offenders
-
-
-def _lock_constructor(tree: ast.Module) -> str | None:
-    """The dotted constructor assigned to the module lock."""
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
-            continue
-        if not any(isinstance(t, ast.Name) and t.id == _LOCK_NAME for t in node.targets):
-            continue
-        value = node.value
-        if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
-            owner = value.func.value
-            if isinstance(owner, ast.Name):
-                return f"{owner.id}.{value.func.attr}"
-    return None
-
-
-def _lock_rebindings(tree: ast.Module) -> list[int]:
-    """Every line where _DNS_LOCK is bound or deleted, bare or as an attribute."""
-    found: list[int] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, (ast.Store, ast.Del)):
-            continue
-        if (node.id if isinstance(node, ast.Name) else node.attr) == _LOCK_NAME:
-            found.append(node.lineno)
-    return sorted(found)
 
 
 def test_registry_state_is_accessed_only_under_the_module_lock() -> None:
@@ -257,33 +143,33 @@ def test_the_dead_dns_cache_surface_is_gone_and_has_is_live_only() -> None:
 
 
 _IDENTIFIER_SHAPE_SOURCES = (
-    "x = _DNS_CACHE\n",
-    "def f(_DNS_CACHE):\n    pass\n",
-    "f(use_cache=False)\n",
-    "obj._DNS_CACHE\n",
-    "import _DNS_CACHE\n",
-    "import ok as _DNS_CACHE\n",
-    "import _DNS_CACHE as ok\n",
-    "def _DNS_CACHE():\n    pass\n",
-    "async def _DNS_CACHE():\n    pass\n",
-    "class _DNS_CACHE:\n    pass\n",
-    "try:\n    pass\nexcept Exception as _DNS_CACHE:\n    pass\n",
-    "def f():\n    global _DNS_CACHE\n",
-    "def f():\n    nonlocal _DNS_CACHE\n",
-    "match x:\n    case _DNS_CACHE:\n        pass\n",
-    "match x:\n    case [*_DNS_CACHE]:\n        pass\n",
-    "match x:\n    case {**_DNS_CACHE}:\n        pass\n",
-    "match x:\n    case object(use_cache=1):\n        pass\n",
-    "from use_cache import x\n",
-    "def f[_DNS_CACHE]():\n    pass\n",
-    "def f[*_DNS_CACHE](): pass\n",
-    "def f[**_DNS_CACHE](): pass\n",
-    "import x._DNS_CACHE\n",
-    "from x._DNS_CACHE import y\n",
-    "import x._DNS_CACHE as ok\n",
-    "from crawlutron.safety.bounded_ttl import BoundedTTLCache\n",
-    "import crawlutron.safety.bounded_ttl\n",
-    "from x import BoundedTTLCache\n",
+    ("x = _DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("def f(_DNS_CACHE):\n    pass\n", ["_DNS_CACHE"]),
+    ("f(use_cache=False)\n", ["use_cache"]),
+    ("obj._DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("import _DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("import ok as _DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("import _DNS_CACHE as ok\n", ["_DNS_CACHE"]),
+    ("def _DNS_CACHE():\n    pass\n", ["_DNS_CACHE"]),
+    ("async def _DNS_CACHE():\n    pass\n", ["_DNS_CACHE"]),
+    ("class _DNS_CACHE:\n    pass\n", ["_DNS_CACHE"]),
+    ("try:\n    pass\nexcept Exception as _DNS_CACHE:\n    pass\n", ["_DNS_CACHE"]),
+    ("def f():\n    global _DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("def f():\n    nonlocal _DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("match x:\n    case _DNS_CACHE:\n        pass\n", ["_DNS_CACHE"]),
+    ("match x:\n    case [*_DNS_CACHE]:\n        pass\n", ["_DNS_CACHE"]),
+    ("match x:\n    case {**_DNS_CACHE}:\n        pass\n", ["_DNS_CACHE"]),
+    ("match x:\n    case object(use_cache=1):\n        pass\n", ["use_cache"]),
+    ("from use_cache import x\n", ["use_cache"]),
+    ("def f[_DNS_CACHE]():\n    pass\n", ["_DNS_CACHE"]),
+    ("def f[*_DNS_CACHE](): pass\n", ["_DNS_CACHE"]),
+    ("def f[**_DNS_CACHE](): pass\n", ["_DNS_CACHE"]),
+    ("import x._DNS_CACHE\n", ["_DNS_CACHE"]),
+    ("from x._DNS_CACHE import y\n", ["_DNS_CACHE"]),
+    ("import x._DNS_CACHE as ok\n", ["_DNS_CACHE"]),
+    ("from crawlutron.safety.bounded_ttl import BoundedTTLCache\n", ["BoundedTTLCache", "bounded_ttl"]),
+    ("import crawlutron.safety.bounded_ttl\n", ["bounded_ttl"]),
+    ("from x import BoundedTTLCache\n", ["BoundedTTLCache"]),
 )
 
 _QUIET_IDENTIFIER_SHAPE_SOURCES = (
@@ -293,10 +179,10 @@ _QUIET_IDENTIFIER_SHAPE_SOURCES = (
 )
 
 
-@pytest.mark.parametrize("source", _IDENTIFIER_SHAPE_SOURCES)
-def test_dead_cache_identifier_fields_are_all_scanned(source: str) -> None:
+@pytest.mark.parametrize(("source", "expected"), _IDENTIFIER_SHAPE_SOURCES)
+def test_dead_cache_identifier_fields_are_all_scanned(source: str, expected: list[str]) -> None:
     """Every identifier-bearing AST field is covered by the dead-cache scanner."""
-    assert _dead_cache_offenders(ast.parse(source))
+    assert _dead_cache_offenders(ast.parse(source)) == expected
 
 
 @pytest.mark.parametrize("source", _QUIET_IDENTIFIER_SHAPE_SOURCES)

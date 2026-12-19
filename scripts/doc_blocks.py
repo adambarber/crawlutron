@@ -52,39 +52,37 @@ MentionMatch = namedtuple("MentionMatch", ("start", "end", "location", "start_li
 AdjacentToken = namedtuple("AdjacentToken", ("text", "name", "ticked"))
 
 
-def _is_ascii_letter(char: str) -> bool:
-    """Whether a single character is an ASCII letter."""
-    return "A" <= char <= "Z" or "a" <= char <= "z"
-
-
-def _is_ascii_digit(char: str) -> bool:
-    """Whether a single character is an ASCII digit."""
-    return "0" <= char <= "9"
+_LETTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+_DIGITS = frozenset("0123456789")
+_IDENT_START_CHARS = _LETTERS | {"_"}
+_IDENT_CONTINUE_CHARS = _IDENT_START_CHARS | _DIGITS
+_PATH_CHARS = _IDENT_CONTINUE_CHARS | {".", "/", "-"}
+_BOUNDARY_BLOCKERS = _IDENT_CONTINUE_CHARS | {"=", "/", "."}
 
 
 def _is_ident_start(char: str) -> bool:
     """Whether a character starts an ASCII identifier."""
-    return _is_ascii_letter(char) or char == "_"
+    return char in _IDENT_START_CHARS
 
 
 def _is_ident_continue(char: str) -> bool:
     """Whether a character continues an ASCII identifier."""
-    return _is_ident_start(char) or _is_ascii_digit(char)
+    return char in _IDENT_CONTINUE_CHARS
 
 
 def _is_path_char(char: str) -> bool:
     """Whether a character belongs to a path mention body."""
-    return _is_ident_continue(char) or char in "./-"
+    return char in _PATH_CHARS
 
 
 def _is_mention_start(char: str) -> bool:
     """Whether a character starts a path mention."""
-    return _is_ident_continue(char)
+    return char in _IDENT_CONTINUE_CHARS
 
 
 def _is_boundary_blocker(char: str) -> bool:
     """Whether a character blocks an adjacent-symbol boundary."""
-    return _is_ident_continue(char) or char in "=/."
+    return char in _BOUNDARY_BLOCKERS
 
 
 def _digits_end(text: str, index: int) -> int | None:
@@ -177,13 +175,8 @@ def scan_citations(text: str) -> list[CitationMatch]:
         cursor = match.end
 
 
-def _mention_at(text: str, start: int, path_start: int) -> MentionMatch | None:
-    """Parse one mention whose optional leading backtick starts at ``start``."""
-    if path_start >= len(text) or not _is_mention_start(text[path_start]):
-        return None
-    run_end = path_start
-    while run_end < len(text) and _is_path_char(text[run_end]):
-        run_end += 1
+def _mention_at(text: str, start: int, path_start: int, run_end: int) -> MentionMatch | None:
+    """Parse one mention inside a precomputed path-char run ending at run_end."""
     py_end = -1
     for index in range(run_end - 3, path_start, -1):
         if text[index : index + 3] == ".py":
@@ -208,11 +201,19 @@ def scan_mentions(text: str) -> list[MentionMatch]:
     """Every path mention in ``text`` in source order, non-overlapping."""
     matches: list[MentionMatch] = []
     cursor = 0
+    run_end = 0
     while cursor < len(text):
         path_start = cursor + 1 if text[cursor] == "`" else cursor
-        match = _mention_at(text, cursor, path_start)
-        if match is None:
+        if path_start >= len(text) or not _is_mention_start(text[path_start]):
             cursor += 1
+            continue
+        if path_start >= run_end:
+            run_end = path_start
+            while run_end < len(text) and _is_path_char(text[run_end]):
+                run_end += 1
+        match = _mention_at(text, cursor, path_start, run_end)
+        if match is None:
+            cursor = run_end
             continue
         matches.append(match)
         cursor = match.end
