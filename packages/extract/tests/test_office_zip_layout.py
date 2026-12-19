@@ -86,22 +86,35 @@ def test_malformed_candidate_chain_beyond_bound_refuses_corrupt(monkeypatch):
 
 
 def test_open_zip_refusals_map_to_exact_catalog_flags():
-    """Kills catalog-code drift in _ZipRefusal values (M18); str(refusal) keeps exact flags."""
-    corrupt_zip, corrupt = open_zip(b"", 5)
-    assert corrupt_zip is None
-    assert str(corrupt) == "corrupt_container"
-    bomb_zip, bomb = open_zip(_single_entry_docx(), 0)
-    assert bomb_zip is None
-    assert str(bomb) == "zip_bomb_refused"
+    """Kills catalog-code drift in the private refusal enum (M18); str mapping keeps flags."""
+    corrupt = open_zip(b"", 5)
+    assert corrupt.archive is None
+    corrupt_refusal = corrupt.refusal
+    assert corrupt_refusal is not None
+    assert str(corrupt_refusal) == "corrupt_container"
+    bomb = open_zip(_single_entry_docx(), 0)
+    assert bomb.archive is None
+    bomb_refusal = bomb.refusal
+    assert bomb_refusal is not None
+    assert str(bomb_refusal) == "zip_bomb_refused"
+
+
+def test_extract_corrupt_flag_is_exact_str_boundary():
+    """Boundary row: public extract refusal flag is exact str; kills deleting str() at _zip_frame (M19)."""
+    result = extract(b"", DOCX_TYPE)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+    assert type(result.flags[0]) is str
 
 
 def test_eocd_at_last_record_offset_keeps_start_dir_in_content():
     """Flow proof: max candidate offset bounds start_dir; kills start_dir <= 0 boundary mutant (M17)."""
-    zf, refusal = open_zip(_cd_only_zip(2, 2), 5)
-    assert refusal is None
-    assert zf is not None
-    assert zf.namelist() == ["", ""]
-    zf.close()
+    outcome = open_zip(_cd_only_zip(2, 2), 5)
+    assert outcome.refusal is None
+    archive = outcome.archive
+    assert archive is not None
+    assert archive.namelist() == ["", ""]
+    archive.close()
 
 
 def test_valid_archive_constructs_zipfile_exactly_once(monkeypatch):

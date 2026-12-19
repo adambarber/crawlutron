@@ -323,11 +323,12 @@ def _fake_eocd_in_payload(entries_total: int = 0) -> bytes:
 
 def _assert_open_zip_namelist_matches_stdlib(payload: bytes) -> None:
     """Assert production open_zip namelist equals real ZipFile namelist."""
-    zf, refusal = open_zip(payload, ExtractLimits().max_zip_entries)
-    assert refusal is None
-    assert zf is not None
-    assert zf.namelist() == _stdlib_namelist(payload)
-    zf.close()
+    outcome = open_zip(payload, ExtractLimits().max_zip_entries)
+    assert outcome.refusal is None
+    archive = outcome.archive
+    assert archive is not None
+    assert archive.namelist() == _stdlib_namelist(payload)
+    archive.close()
 
 
 def _valid_archive_shapes() -> list[tuple[str, bytes]]:

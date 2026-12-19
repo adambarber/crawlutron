@@ -20,6 +20,8 @@ from safe_url.safe_regex import (
 
 __all__ = ["extract_office"]
 
+_ZIPFILE_TYPE = zipfile.ZipFile
+
 
 #: DOCTYPE must be refused: never expand external entities (XML bomb).
 _DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
@@ -204,12 +206,11 @@ def _zip_frame(
     Security: entry-count cap, no ``../`` traversal, duplicate-entry last-wins,
     ratio-bomb refusal, per-member cap, cumulative budget, undecodable member.
     """
-    zf, refusal = open_zip(content, limits.max_zip_entries)
-    if zf is None:
-        return empty_result(
-            "corrupt_container",
-            [str(refusal) if refusal is not None else "corrupt_container"],
-        )
+    resolved = open_zip(content, limits.max_zip_entries).resolved()
+    if isinstance(resolved, _ZIPFILE_TYPE):
+        zf = resolved
+    else:
+        return empty_result("corrupt_container", [str(resolved)])
 
     try:
         names = _zip_names(zf)

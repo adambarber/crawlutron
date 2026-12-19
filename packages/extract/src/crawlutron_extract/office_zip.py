@@ -39,10 +39,38 @@ class _Zip64Record:
 
 
 class _ZipRefusal(StrEnum):
-    """Internal refusal vocabulary mapped to catalog flags at the office frame."""
+    """Internal refusal vocabulary mapped to catalog flag strings at the office frame."""
 
     CORRUPT_CONTAINER = "corrupt_container"
     ZIP_BOMB_REFUSED = "zip_bomb_refused"
+
+
+@dataclass(frozen=True, slots=True)
+class _ZipOpened:
+    """Discriminated open_zip outcome carrying the parsed archive."""
+
+    archive: zipfile.ZipFile
+
+    @property
+    def refusal(self) -> None:
+        return None
+
+    def resolved(self) -> zipfile.ZipFile | _ZipRefusal:
+        return self.archive
+
+
+@dataclass(frozen=True, slots=True)
+class _ZipRefused:
+    """Discriminated open_zip outcome carrying one typed refusal."""
+
+    refusal: _ZipRefusal
+
+    @property
+    def archive(self) -> None:
+        return None
+
+    def resolved(self) -> zipfile.ZipFile | _ZipRefusal:
+        return self.refusal
 
 
 #: Input-damage exceptions the zipfile parser raises for hostile bytes.
@@ -197,10 +225,10 @@ def _walk_central_directory(
     return None, count
 
 
-def open_zip(content: bytes, max_entries: int) -> tuple[zipfile.ZipFile | None, _ZipRefusal | None]:
+def open_zip(content: bytes, max_entries: int) -> _ZipOpened | _ZipRefused:
     """Open a zip after bounded, validated EOCD/Zip64 and central-directory resolution."""
     if max_entries < 0:
-        return None, _ZipRefusal.ZIP_BOMB_REFUSED
+        return _ZipRefused(_ZipRefusal.ZIP_BOMB_REFUSED)
     refusal: _ZipRefusal | None = None
     # Preferred candidate plus one earlier fallback bounds layout-walk work.
     for index, eocd_abs in enumerate(_eocd_candidates(content)[:2]):
@@ -213,7 +241,7 @@ def open_zip(content: bytes, max_entries: int) -> tuple[zipfile.ZipFile | None, 
         walk_refusal, walked = _walk_central_directory(content, start_dir, cd_size, max_entries)
         if walk_refusal is not None:
             if walk_refusal is _ZipRefusal.ZIP_BOMB_REFUSED:
-                return None, walk_refusal
+                return _ZipRefused(walk_refusal)
             if refusal is None:
                 refusal = walk_refusal
             continue
@@ -230,6 +258,6 @@ def open_zip(content: bytes, max_entries: int) -> tuple[zipfile.ZipFile | None, 
         try:
             zf = zipfile.ZipFile(io.BytesIO(view))
         except ZIP_INPUT_DAMAGE:
-            return None, _ZipRefusal.CORRUPT_CONTAINER
-        return zf, None
-    return None, refusal or _ZipRefusal.CORRUPT_CONTAINER
+            return _ZipRefused(_ZipRefusal.CORRUPT_CONTAINER)
+        return _ZipOpened(zf)
+    return _ZipRefused(refusal if refusal is not None else _ZipRefusal.CORRUPT_CONTAINER)
