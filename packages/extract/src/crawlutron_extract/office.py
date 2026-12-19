@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 
 from crawlutron_extract.limits import ExtractLimits, apply_caps, empty_result
 from crawlutron_extract.office_notes import notes_member_name
-from crawlutron_extract.office_zip import open_zip
+from crawlutron_extract.office_zip import ZIP_INPUT_DAMAGE, open_zip
 from crawlutron_extract.pdf_inflate import ZLIB_DAMAGE_ERRORS
 from safe_url.safe_regex import (
     DEFAULT_MATCH_TIMEOUT_SECONDS,
@@ -69,11 +69,6 @@ class _ZipMemberRefused(Exception):
     """Internal signal: a zip member breached a cap or could not be inflated."""
 
 
-#: Damage the frame raises whatever the codec: a CRC mismatch or a truncated local
-#: header, and a method zipfile refuses before it ever picks a decompressor.
-_ZIP_FRAME_DAMAGE: tuple[type[Exception], ...] = (zipfile.BadZipFile, NotImplementedError)
-
-
 def _member_damage() -> dict[int, tuple[type[Exception], ...]]:
     """Each codec's own damage, keyed by the method zipfile picks per MEMBER.
 
@@ -100,24 +95,39 @@ _ZIP_MEMBER_DAMAGE = _member_damage()
 _ZIP_ENCRYPTED_FLAGS = 0x1 | 0x40
 
 
+def _zip_names(zf: zipfile.ZipFile) -> list[str]:
+    """Return member names, mapping any post-construction input damage to one refusal."""
+    try:
+        return zf.namelist()
+    except ZIP_INPUT_DAMAGE as corrupt:
+        raise _ZipMemberRefused("corrupt_container") from corrupt
+
+
+def _zip_info(zf: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
+    """Return one member record, mapping post-construction input damage to one refusal."""
+    try:
+        return zf.getinfo(name)
+    except ZIP_INPUT_DAMAGE as corrupt:
+        raise _ZipMemberRefused("corrupt_container") from corrupt
+
+
 def _read_zip_member(
     zf: zipfile.ZipFile, name: str, limits: ExtractLimits, budget: dict[str, int]
 ) -> bytes | None:
     """Read a zip member under per-member/cumulative inflated caps; refuse.
 
-    A read can fail only for the frame (CRC/header, unsupported method) or the member's
-    own codec damage; a fault with no row surfaces instead of being relabelled.
+    The fence is the shared input-damage family plus the member's codec row; a
+    programmer fault with no row surfaces instead of being relabelled.
     """
     try:
-        info = zf.getinfo(name)
+        info = _zip_info(zf, name)
     except KeyError:
         return None
     if info.file_size > limits.max_zip_member_bytes:
         raise _ZipMemberRefused("zip_member_exceeds_member_cap")
     if info.flag_bits & _ZIP_ENCRYPTED_FLAGS:
         raise _ZipMemberRefused("corrupt_container")
-    # The fence is the member's own codec row; a fault with no row surfaces.
-    damage = _ZIP_FRAME_DAMAGE + _ZIP_MEMBER_DAMAGE.get(info.compress_type, ())
+    damage = ZIP_INPUT_DAMAGE + _ZIP_MEMBER_DAMAGE.get(info.compress_type, ())
     try:
         with zf.open(info) as fh:
             inflated = fh.read(limits.max_zip_member_bytes + 1)
@@ -198,26 +208,23 @@ def _zip_frame(
     if zf is None:
         return empty_result("corrupt_container", [refusal or "corrupt_container"])
 
-    names = zf.namelist()
-    # Duplicate-entry detection: last entry wins (zipfile default behavior)
-    seen: set[str] = set()
-    for name in names:
-        if name in seen:
-            flags.append("zip_duplicate_entry")
-        seen.add(name)
-        # Path-traversal refusal
-        if ".." in name.split("/"):
-            return empty_result("corrupt_container", ["zip_traversal_refused"])
-    # Ratio-bomb guard: compressed size vs uncompressed size
     try:
-        total_compressed = sum(zf.getinfo(name).compress_size for name in names)
-        total_uncompressed = sum(zf.getinfo(name).file_size for name in names)
+        names = _zip_names(zf)
+        # Duplicate-entry detection: last entry wins (zipfile default behavior)
+        seen: set[str] = set()
+        for name in names:
+            if name in seen:
+                flags.append("zip_duplicate_entry")
+            seen.add(name)
+            # Path-traversal refusal
+            if ".." in name.split("/"):
+                return empty_result("corrupt_container", ["zip_traversal_refused"])
+        # Ratio-bomb guard: compressed size vs uncompressed size
+        total_compressed = sum(_zip_info(zf, name).compress_size for name in names)
+        total_uncompressed = sum(_zip_info(zf, name).file_size for name in names)
         if total_compressed > 0 and total_uncompressed / total_compressed > limits.max_zip_ratio:
             return empty_result("corrupt_container", ["zip_bomb_refused"])
-    except Exception:
-        flags.append("zip_ratio_unknown")
-    budget: dict[str, int] = {"used": 0}
-    try:
+        budget: dict[str, int] = {"used": 0}
         text = read_members(zf, flags, limits, budget)
     except _ZipMemberRefused as refusal:
         return empty_result("corrupt_container", [str(refusal)])
@@ -295,7 +302,7 @@ def _pptx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
     """Extract text from every slide, with slide boundaries and speaker notes."""
     text_parts: list[str] = []
     slide_num = 0
-    for name in zf.namelist():
+    for name in _zip_names(zf):
         if not (name.startswith("ppt/slides/slide") and name.endswith(".xml")):
             continue
         stem = name.removeprefix("ppt/slides/slide").removesuffix(".xml")
@@ -356,7 +363,7 @@ def _xlsx_read(zf: zipfile.ZipFile, flags: list[str], limits: ExtractLimits, bud
         sst_text = sst_xml.decode("utf-8", errors="replace")
         shared_strings = match_bounded(_SST_TEXT_RE, sst_text, op="findall")
 
-    for name in zf.namelist():
+    for name in _zip_names(zf):
         if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
             sheet_xml = _read_zip_member(zf, name, limits, budget)
             if sheet_xml is None:

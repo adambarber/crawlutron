@@ -12,10 +12,12 @@ from crawlutron_extract.office_zip import open_zip
 from tests._office_container_harnesses import DOCX_TYPE, _make_docx
 from tests._office_zip_harnesses import (
     _accepted_medium,
+    _assert_open_zip_namelist_matches_stdlib,
     _asymmetric_cd_only_zip,
     _cd_offset,
     _cd_only_zip,
     _eocd_offset,
+    _fake_eocd_in_payload,
     _invalid_utf8_name_zip,
     _patch_central,
     _patch_eocd_cd_size,
@@ -45,7 +47,7 @@ def test_asymmetric_layout_refuses_pre_open(monkeypatch, records, cap):
 
 
 def test_asymmetric_range_matches_stdlib_zipfile_parse(monkeypatch):
-    """Differential oracle: ZipFile parses the dense EOF CD; preflight refuses it cap5."""
+    """Reference-vs-refusal row: real ZipFile parses the dense EOF CD; production refuses cap 5."""
     payload = _asymmetric_cd_only_zip(8, 1)
     assert len(_stdlib_namelist(payload)) == 8
     _refused_pre_open(monkeypatch, payload, 5)
@@ -53,9 +55,43 @@ def test_asymmetric_range_matches_stdlib_zipfile_parse(monkeypatch):
 
 @pytest.mark.parametrize(("label", "payload"), _VALID_SHAPES, ids=[label for label, _ in _VALID_SHAPES])
 def test_valid_shapes_parse_like_stdlib_zipfile(label, payload):
-    """Differential oracle: prepended/trailing/comment/Zip64 shapes match stdlib ZipFile."""
+    """Production extraction parity for wrapper shapes; real ZipFile parses the same names."""
     assert _stdlib_namelist(payload) == _stdlib_namelist(_single_entry_docx())
     _accepted_medium(payload)
+
+
+@pytest.mark.parametrize(("label", "payload"), _VALID_SHAPES, ids=[label for label, _ in _VALID_SHAPES])
+def test_open_zip_namelist_equals_real_zipfile(label, payload):
+    """Differential oracle: production open_zip(...).namelist() == real ZipFile namelist."""
+    _assert_open_zip_namelist_matches_stdlib(payload)
+
+
+@pytest.mark.parametrize("entries_total", [0, 1, 60_000], ids=["zero", "one", "high-count"])
+def test_fake_eocd_in_payload_trailing_bytes_matches_real_zipfile(entries_total):
+    """Kills old comment_len-to-EOF preference and fake high-count refusal (M15)."""
+    payload = _fake_eocd_in_payload(entries_total)
+    _assert_open_zip_namelist_matches_stdlib(payload)
+    plain = extract(_single_entry_docx(), DOCX_TYPE)
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == plain.quality == Quality.MEDIUM
+    assert result.flags == plain.flags == []
+    assert result.text == plain.text == "Hello World"
+
+
+def test_malformed_candidate_chain_beyond_bound_refuses_corrupt(monkeypatch):
+    """Kills removing the bounded EOCD candidate evaluation limit (M16)."""
+    bad_fake = struct.pack("<4s4H2LH", b"PK\x05\x06", 1, 0, 0, 0, 0, 0, 0)
+    payload = _with_comment(_single_entry_docx(), bad_fake * 8)
+    _refused_pre_open(monkeypatch, payload, 5, flag="corrupt_container")
+
+
+def test_eocd_at_last_record_offset_keeps_start_dir_in_content():
+    """Flow proof: max candidate offset bounds start_dir; kills start_dir <= 0 boundary mutant (M17)."""
+    zf, refusal = open_zip(_cd_only_zip(2, 2), 5)
+    assert refusal is None
+    assert zf is not None
+    assert zf.namelist() == ["", ""]
+    zf.close()
 
 
 def test_valid_archive_constructs_zipfile_exactly_once(monkeypatch):
@@ -156,11 +192,10 @@ def test_invalid_utf8_flagged_name_refuses_corrupt_pre_open(monkeypatch):
         OSError("io damage"),
         NotImplementedError("bad version"),
         UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad name"),
-        ValueError("bad container"),
         struct.error("bad struct"),
         EOFError("truncated"),
     ],
-    ids=["bad-zip", "os", "not-implemented", "unicode", "value", "struct", "eof"],
+    ids=["bad-zip", "os", "not-implemented", "unicode", "struct", "eof"],
 )
 def test_constructor_input_damage_maps_to_corrupt(monkeypatch, error):
     """Kills any narrower constructor family letting input-damage exceptions escape."""
@@ -185,6 +220,18 @@ def test_unexpected_constructor_fault_surfaces(monkeypatch):
 
     monkeypatch.setattr(zipfile, "ZipFile", boom)
     with pytest.raises(RuntimeError):
+        open_zip(payload, 20)
+
+
+def test_constructor_plain_value_error_surfaces(monkeypatch):
+    """Kills a broad ValueError catch: plain ValueError is a programmer fault, not damage."""
+    payload = _make_docx()
+
+    def boom(*args, **kwargs):
+        raise ValueError("programmer fault")
+
+    monkeypatch.setattr(zipfile, "ZipFile", boom)
+    with pytest.raises(ValueError, match="programmer fault"):
         open_zip(payload, 20)
 
 

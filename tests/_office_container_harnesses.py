@@ -6,6 +6,8 @@ import io
 import struct
 import zipfile
 
+from crawlutron_extract import Quality, extract
+
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -131,13 +133,37 @@ def _corrupt_member(payload: bytes, name: str, how: str) -> bytes:
 
 def _corrupt_member_method(payload: bytes, name: str) -> bytes:
     """Rewrite one member's compression method to an unsupported number in both headers."""
+    raw, info, central = _member_view(payload, name)
+    struct.pack_into("<H", raw, info.header_offset + 8, 99)
+    struct.pack_into("<H", raw, central + _CENTRAL_METHOD, 99)
+    return bytes(raw)
+
+
+def _member_view(payload: bytes, name: str) -> tuple[bytearray, zipfile.ZipInfo, int]:
+    """Bytearray copy, ZipInfo, and central-directory offset for one member."""
     raw = bytearray(payload)
     with zipfile.ZipFile(io.BytesIO(payload)) as zf:
         info = zf.getinfo(name)
         central = _central_offset(zf, name)
-    struct.pack_into("<H", raw, info.header_offset + 8, 99)
-    struct.pack_into("<H", raw, central + _CENTRAL_METHOD, 99)
+    return raw, info, central
+
+
+def _corrupt_local_header_name_utf8(payload: bytes, name: str) -> bytes:
+    """Set the local-header UTF-8 flag and invalid name bytes; the central directory stays valid."""
+    raw, info, _central = _member_view(payload, name)
+    at = info.header_offset
+    flags = struct.unpack_from("<H", raw, at + 6)[0]
+    struct.pack_into("<H", raw, at + 6, flags | 0x800)
+    raw[at + 30] = 0xFF
     return bytes(raw)
+
+
+def _assert_corrupt_payload(payload: bytes) -> None:
+    """Assert one payload refuses as exactly corrupt_container with empty text."""
+    result = extract(payload, DOCX_TYPE)
+    assert result.quality == Quality.FAILED
+    assert result.flags == ["corrupt_container"]
+    assert result.text == ""
 
 
 def _readable_zip_methods() -> tuple[int, ...]:

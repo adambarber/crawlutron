@@ -6,7 +6,9 @@ defect, and every return is an ``Extraction`` whose shape the caller may rely on
 
 from __future__ import annotations
 
+import io
 import random
+import zipfile
 from collections.abc import Callable
 
 import pytest
@@ -29,6 +31,16 @@ SEED_HTML = (
 SEED_CSV = 'name,count\n"a, b",1\n\n"broken,2\n'
 SEED_JSON = '{"a": 1, "b": [true, null, {"c": "d"}], "e": 1e309}'
 SEED_XML = '<?xml version="1.0"?><root><item id="1">a &amp; b</item><item/></root>'
+SEED_ZIP_XML = (
+    b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+    b"<w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body></w:document>"
+)
+OFFICE_TYPES = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/epub+zip",
+)
 MUTATION_CHARS = "<>/&;\"'{}[]:,\\ \n\t\x00é\u202e"
 
 ROSTER = (
@@ -49,6 +61,33 @@ ROSTER = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/epub+zip",
 )
+
+
+def _make_zip_seed() -> bytes:
+    """A structured DOCX-shaped zip seed for byte mutations through the office parser."""
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("word/document.xml", SEED_ZIP_XML)
+    return stream.getvalue()
+
+
+SEED_ZIP = _make_zip_seed()
+
+
+def _mutate_bytes(rng: random.Random, data: bytes) -> bytes:
+    """Corrupt a structured byte seed five ways: flip, drop, insert, truncate, duplicate."""
+    kind = rng.randrange(5)
+    index = rng.randrange(0, max(1, len(data)))
+    if kind == 0:
+        return data[:index] + bytes([rng.randrange(256)]) + data[index + 1 :]
+    if kind == 1:
+        return data[:index] + data[index + 1 :]
+    if kind == 2:
+        return data[:index] + bytes([rng.randrange(256)]) + data[index:]
+    if kind == 3:
+        return data[:index]
+    cut = rng.randrange(0, max(1, len(data)))
+    return data[:cut] + data[cut : cut + 8] + data[cut:]
 
 
 def _content(rng: random.Random, ctype: str) -> bytes:
@@ -145,6 +184,15 @@ def test_extraction_is_deterministic_for_the_seeded_corpus() -> None:
     """Determinism is a stated promise, so it is fuzzed alongside the shape."""
     cases = corpus(SEED + 1, 20, lambda rng: (_content(rng, ctype := rng.choice(ROSTER)), ctype))
     walk("extract/deterministic", cases, _check_deterministic)
+
+
+def test_structured_zip_seed_and_byte_mutations_never_escape() -> None:
+    """A valid zip seed reaches deep parser seams; mutated bytes never escape extract()."""
+    pristine = extract(SEED_ZIP, OFFICE_TYPES[0])
+    assert pristine.quality is Quality.MEDIUM
+    assert "Hello" in pristine.text
+    cases = corpus(SEED + 2, 40, lambda rng: (_mutate_bytes(rng, SEED_ZIP), rng.choice(OFFICE_TYPES)))
+    walk("extract/zip-structured", cases, lambda case: _check_extract(extract, case))
 
 
 def test_oversized_input_is_refused_by_quality_not_by_raise() -> None:

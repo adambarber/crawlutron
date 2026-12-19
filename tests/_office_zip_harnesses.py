@@ -9,6 +9,7 @@ import zipfile
 import pytest
 
 from crawlutron_extract import ExtractLimits, Quality, extract
+from crawlutron_extract.office_zip import open_zip
 from tests._office_container_harnesses import DOCX_TYPE
 
 _DOCUMENT_XML = (
@@ -303,9 +304,30 @@ def _invalid_utf8_name_zip(base: bytes) -> bytes:
 
 
 def _stdlib_namelist(payload: bytes) -> list[str]:
-    """Names Python's ZipFile parses from the payload (differential oracle)."""
+    """Names Python's ZipFile parses from the payload (real parser reference)."""
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         return archive.namelist()
+
+
+def _fake_eocd_in_payload(entries_total: int = 0) -> bytes:
+    """DOCX whose stored member embeds a fake EOCD; trailing bytes end at its comment_len."""
+    fake = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, entries_total, entries_total, 0, 0, 0xFFFF)
+    base = _zip_with([("word/document.xml", _DOCUMENT_XML + fake)])
+    fake_at = base.find(b"PK\x05\x06")
+    real_at = base.rfind(b"PK\x05\x06")
+    assert 0 <= fake_at < real_at
+    trailing = 0xFFFF - (real_at - fake_at)
+    assert trailing >= 0
+    return base + b"Z" * trailing
+
+
+def _assert_open_zip_namelist_matches_stdlib(payload: bytes) -> None:
+    """Assert production open_zip namelist equals real ZipFile namelist."""
+    zf, refusal = open_zip(payload, ExtractLimits().max_zip_entries)
+    assert refusal is None
+    assert zf is not None
+    assert zf.namelist() == _stdlib_namelist(payload)
+    zf.close()
 
 
 def _valid_archive_shapes() -> list[tuple[str, bytes]]:

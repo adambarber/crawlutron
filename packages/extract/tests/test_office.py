@@ -15,6 +15,7 @@ from tests._office_container_harnesses import (
     EPUB_TYPE,
     PPTX_TYPE,
     XLSX_TYPE,
+    _assert_corrupt_payload,
     _bomb_zip,
     _content_types_xml,
     _corrupt_member,
@@ -143,13 +144,6 @@ def test_truncated_archive_refused():
     truncated = b"PK\x03\x04" + b"\x00" * 100
     result = extract(truncated, DOCX_TYPE)
     assert result.quality == Quality.FAILED
-    assert result.text == ""
-
-
-def _assert_corrupt_payload(payload: bytes) -> None:
-    result = extract(payload, DOCX_TYPE)
-    assert result.quality == Quality.FAILED
-    assert result.flags == ["corrupt_container"]
     assert result.text == ""
 
 

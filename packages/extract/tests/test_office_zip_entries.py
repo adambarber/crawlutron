@@ -218,10 +218,10 @@ def test_central_directory_walk_honors_name_extra_comment_lengths():
     ids=["comment-too-long", "comment-with-trailing"],
 )
 def test_archive_comment_fake_eocd_preserves_quiet_parity(comment):
-    """Kills comment selection that misclassifies a fake EOCD as a quiet bomb.
+    """Kills naive-last selection and missing declared-walk consistency (M14a/b).
 
-    Named divergence: raw ZipFile latches the fake EOCD in the comment and sees
-    zero entries; preflight selects the comment-consistent EOCD and keeps parity.
+    Named divergence: raw ZipFile latches the fake comment EOCD and sees zero entries;
+    preflight selects the comment-consistent EOCD and keeps parity.
     """
     plain = _make_docx()
     payload = _with_comment(plain, comment)

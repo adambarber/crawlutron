@@ -340,7 +340,6 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `zip_duplicate_entry` | the archive repeated a member name |
 | `zip_inflated_exceeds_cumulative_cap` | inflated members exceeded `max_zip_inflated_bytes` |
 | `zip_member_exceeds_member_cap` | a member exceeded `max_zip_member_bytes` |
-| `zip_ratio_unknown` | the compression ratio could not be computed |
 | `zip_traversal_refused` | a member name tried to escape the archive |
 
 Text is never discarded because markdown cannot express a shape: nested tables flatten into
