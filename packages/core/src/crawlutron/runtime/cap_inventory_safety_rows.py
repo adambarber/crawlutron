@@ -188,12 +188,6 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
         "sitemap directives honored per robots file, so a hostile file cannot fan out",
     ),
     CapRow(
-        "packages/core/src/crawlutron/transport/pinned_dns.py",
-        "_DNS_TTL",
-        SAFETY,
-        "bounds how long a pinned resolution is reused, so a rebind window stays short",
-    ),
-    CapRow(
         "packages/core/src/crawlutron/transport/pinned_transport.py",
         "MAX_REDIRECT_HOPS",
         SAFETY,

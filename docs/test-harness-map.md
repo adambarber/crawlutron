@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **230** support modules in **19** directories.
+The tree holds **231** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -42,6 +42,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_deferred_close_harnesses` | Reusable deferred-close doubles and loop drivers shared by runtime and transport rows. |
 | `_delivery_gate_harness` | Shared rig for the delivery gate tests: scratch repositories, gh shims, and gate runs. |
 | `_dependency_overrides` | Shared FastAPI dependency-override installs for the harness apps. |
+| `_dns_lock_scope` | Shared AST lock-scope helpers for the pinned_dns lock discipline tests. |
 | `_double_fidelity` | Real-class fidelity for harness doubles: a double may not invent a member. |
 | `_double_surface` | The member surface a double and its real class are read on. |
 | `_duration_store_guard` | Degrade a corrupt pytest-split duration store to a named verdict, not a crash. pytest-split 0.11.0 reads the store at configure and catches only FileNotFoundError; the root conftest's hook runs first and quarantines anything it could not… |

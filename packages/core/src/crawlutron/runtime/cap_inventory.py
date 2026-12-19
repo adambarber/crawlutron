@@ -17,6 +17,6 @@ __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
 CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *PROMOTED_SAFETY_CAPS, *RESOURCE_CAPS)
 
-#: The measured literal-cap count; deriving a cap lowers it. 97 after #783 added
-#: the two chunking safety caps (MAX_CHUNK_CHARS, MAX_CHUNKS_PER_PAGE).
-LITERAL_CAP_RATCHET: Final[int] = 97
+#: Measured literal-cap count; deriving a cap lowers it. #783 added two chunking
+#: safety caps; 96 after #2390 deleted the dead DNS cache TTL.
+LITERAL_CAP_RATCHET: Final[int] = 96

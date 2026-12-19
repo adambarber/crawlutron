@@ -23,6 +23,7 @@ from crawlutron.transport.timeouts import stream_read_wait_seconds
 from crawlutron.transport.transport import FetchRequest
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES
 from safe_url.normalized_url import NormalizedUrl
+from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetch_outcome import FetchFailed, FetchOutcome
 
 _ISOLATED = multiprocessing.get_context("spawn")
@@ -388,6 +389,20 @@ def join_or_kill(worker: BaseProcess, join_timeout: float, what: str) -> None:
         pytest.fail(f"{what} was still running {join_timeout}s after the join")
 
 
+def run_isolated_probe(target: Callable[[], None], what: str) -> None:
+    """Run a daemon child probe; kill it and fail by name if it outlives the hang guard."""
+    worker = isolated_process(target)
+    worker.daemon = True
+    worker.start()
+    try:
+        join_or_kill(worker, HANG_GUARD_SECONDS, what)
+    finally:
+        if worker.is_alive():
+            worker.kill()
+            worker.join()
+    assert worker.exitcode == 0, f"{what} failed with exit code {worker.exitcode}"
+
+
 #: Inherited from the flat join_timeout=8.0 this work deleted: the factor scales the
 #: measured boot floor (the load-sensitive cost) while the door's wait bound is added whole.
 _GUARD_FACTOR = 8.0
@@ -478,5 +493,6 @@ __all__ = [
     "outcome_worker",
     "patch_http_fetcher_transport",
     "real_cffi_fetch_outcome",
+    "run_isolated_probe",
     "scripted_transport_client",
 ]

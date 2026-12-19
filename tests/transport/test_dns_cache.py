@@ -1,9 +1,10 @@
-"""DNS resolution for the pin path: it resolves fresh each call so a rebind
-inside the TTL cannot bypass SSRF.
+"""DNS resolution for the pin path: it resolves fresh each call so a rebound
+answer cannot bypass SSRF.
 """
 
 import socket
 import uuid
+from dataclasses import dataclass
 from unittest.mock import patch
 
 from crawlutron.runtime import process_state
@@ -11,12 +12,17 @@ from crawlutron.transport import pinned_dns as http_mod
 from tests._policy_factories import canonical
 
 
+@dataclass
+class _Counter:
+    count: int = 0
+
+
 def _counting_resolver(ip: str = "8.8.8.8"):
     """Return (call_counter, fake_getaddrinfo) that resolves every host to ``ip``."""
-    calls = {"n": 0}
+    calls = _Counter()
 
     def fake_getaddrinfo(_host, *a, **k):
-        calls["n"] += 1
+        calls.count += 1
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 80))]
 
     return calls, fake_getaddrinfo
@@ -30,6 +36,6 @@ def test_resolve_pin_host_resolves_fresh_each_call(monkeypatch):
     with patch("socket.getaddrinfo", side_effect=fake):
         h1, ip1 = http_mod.resolve_and_pin_host(canonical(f"http://{host}/p"))
         h2, ip2 = http_mod.resolve_and_pin_host(canonical(f"http://{host}/q"))
-    # pin path is intentionally NOT cached (security): resolves each call
-    assert calls["n"] == 2, calls
+    # pin path has no cache (security): resolves each call
+    assert calls.count == 2, calls
     assert ip1 == ip2 == "8.8.8.8"
