@@ -448,7 +448,7 @@ BIND_MOUNTS = ("cache", "logs")
 #: Modes and entry budget for repairing bind-mount trees before container start.
 BIND_MOUNT_DIR_MODE = 0o777
 BIND_MOUNT_FILE_MODE = 0o666
-#: 5x ContentCache's 10,000-entry default, leaving headroom for logs/SQLite.
+#: 5x ContentCache's 10,000-entry default (test-support cap; production cap gate scans src only).
 BIND_MOUNT_ENTRY_LIMIT = 50_000
 
 

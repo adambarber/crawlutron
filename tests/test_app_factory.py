@@ -1,5 +1,6 @@
 """The create_app factory owns store construction, logging and lifespan (#A1)."""
 
+import ast
 import sqlite3
 import subprocess
 import sys
@@ -12,7 +13,42 @@ from fastapi import FastAPI
 from crawlutron.config.settings import CrawlerSettings
 from tests import _app_factory as app_factory
 from tests._app_factory import close_fresh_app
-from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_paths import REPO_ROOT, TESTS_DIR
+from tests.chokepoint_walks import trees_under
+
+
+def _direct_create_app_calls(tree: ast.Module) -> list[int]:
+    """Line numbers of direct create_app(...) calls in one parsed module."""
+    names = {"create_app"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "crawlutron_rest.main":
+            for alias in node.names:
+                if alias.name == "create_app":
+                    names.add(alias.asname or "create_app")
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Name) and func.id in names) or (
+            isinstance(func, ast.Attribute) and func.attr == "create_app"
+        ):
+            lines.append(node.lineno)
+    return sorted(lines)
+
+
+def test_no_direct_create_app_calls_outside_app_factory() -> None:
+    """Kills dead-check and planted-call mutants: zero direct create_app calls in tests/."""
+    app_factory_path = TESTS_DIR / "_app_factory.py"
+    offenders = [
+        f"{path.relative_to(TESTS_DIR).as_posix()}:{line}"
+        for path, tree in trees_under(TESTS_DIR)
+        if path != app_factory_path
+        for line in _direct_create_app_calls(tree)
+    ]
+    assert offenders == [], f"direct create_app call outside tests/_app_factory.py: {offenders}"
+    planted = ast.parse("from crawlutron_rest.main import create_app\ncreate_app()\n")
+    assert _direct_create_app_calls(planted) == [2], "detector missed a planted direct call"
 
 
 def _app_connections(app: FastAPI) -> list[sqlite3.Connection]:

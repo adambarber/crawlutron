@@ -230,8 +230,8 @@ def test_unreadable_nested_directory_mode_is_repaired_before_descent(tmp_path: P
 
 
 def test_default_entry_limit_keeps_headroom_over_content_cache_default() -> None:
-    """Pins the chosen bound above ContentCache's 10,000-entry default (2x headroom)."""
+    """Pins the chosen bound at exactly 5x ContentCache's 10,000-entry default."""
     from crawlutron.transport.content_cache import ContentCache
 
     default = inspect.signature(ContentCache).parameters["max_entries"].default
-    assert egress_health.BIND_MOUNT_ENTRY_LIMIT >= default * 2
+    assert egress_health.BIND_MOUNT_ENTRY_LIMIT == default * 5
