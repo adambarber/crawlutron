@@ -335,6 +335,48 @@ def test_a_cross_thread_probe_of_an_open_connection_runs_no_sql(monkeypatch) -> 
         assert _CountingConnection.executes == 0, "a cross-thread probe executed SQL on a foreign connection"
 
 
+def test_a_same_thread_probe_of_a_tracked_connection_uses_no_sql() -> None:
+    """A tracked connection answers from its own record, never SQL on the opener."""
+    _CountingConnection.executes = 0
+    conn = _REAL_CONNECT(":memory:", factory=_CountingConnection)
+    try:
+        assert still_executing(conn) is True
+        assert _CountingConnection.executes == 0, "a same-thread probe executed SQL on a tracked connection"
+    finally:
+        conn.close()
+    assert still_executing(conn) is False
+
+
+class _ParkedCloseConnection(_RecordedConnection):
+    """A tracked connection whose raw close parks between the close flag and release."""
+
+    parked = threading.Event()
+    release = threading.Event()
+
+    def _close_raw(self) -> None:
+        type(self).parked.set()
+        assert type(self).release.wait(timeout=5)
+        super()._close_raw()
+
+
+def test_a_connection_mid_close_does_not_read_live() -> None:
+    """A probe racing a close sees closing, never a live leak race."""
+    _ParkedCloseConnection.parked.clear()
+    _ParkedCloseConnection.release.clear()
+    conn = _REAL_CONNECT(":memory:", factory=_ParkedCloseConnection, check_same_thread=False)
+    assert still_executing(conn) is True
+    closer = threading.Thread(target=conn.close)
+    closer.start()
+    try:
+        assert _ParkedCloseConnection.parked.wait(timeout=5)
+        assert still_executing(conn) is False
+    finally:
+        _ParkedCloseConnection.release.set()
+        closer.join(timeout=5)
+    assert not closer.is_alive()
+    assert still_executing(conn) is False
+
+
 def test_a_leaked_threads_late_open_names_its_opener_not_the_running_test(monkeypatch) -> None:
     """F7: attribution comes from the opener's frames. A parked thread of this
     module opening while an innocent test runs must name this module, never it."""

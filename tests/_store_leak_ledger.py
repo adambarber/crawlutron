@@ -144,10 +144,19 @@ class _RecordedConnection(sqlite3.Connection):
 
     opener_thread: int = -1
     recorded_closed: bool = False
+    closing: bool = False
     ledger_generation: int = 0
 
-    def close(self) -> None:
+    def _close_raw(self) -> None:
         super().close()
+
+    def close(self) -> None:
+        self.closing = True
+        try:
+            self._close_raw()
+        except BaseException:
+            self.closing = False
+            raise
         self.__dict__.pop("_crawlutron_txn_state", None)
         self.recorded_closed = True
         _forget_connection(self)
@@ -194,13 +203,13 @@ def session_identities() -> frozenset[tuple[int, int | None]]:
 
 
 def still_executing(conn: sqlite3.Connection) -> bool:
-    """True while ``conn`` can still run a statement, i.e. it was never closed.
+    """True while tracked ``conn`` is neither closed nor closing; raw fixtures probe by SQL.
 
-    The object's record answers first; a probe from a thread that is not the
-    opener reads live without SQL, which could block on the opener's mutex.
+    A tracked connection answers from its own record, never SQL, because a
+    concurrent finalizer close on another thread segfaults a probe mid-query.
     """
-    if getattr(conn, "recorded_closed", False):
-        return False
+    if isinstance(conn, _RecordedConnection):
+        return not (conn.recorded_closed or conn.closing)
     opener = getattr(conn, "opener_thread", -1)
     if opener != -1 and opener != threading.get_ident():
         return True
