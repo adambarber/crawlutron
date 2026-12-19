@@ -7,11 +7,11 @@ redacted, and the raw URL escapes only via ``delivery_url()`` at the POST site.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import is_secret_name, redact_url
+from safe_url.url_redaction import redact_url, secret_query_parameter
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,10 +32,7 @@ class WebhookTarget:
         named query parameter is refused too (it would persist plaintext at rest).
         """
         parsed = urlsplit(raw)
-        secret = next(
-            (name for name, _ in parse_qsl(parsed.query, keep_blank_values=True) if is_secret_name(name)),
-            None,
-        )
+        secret = secret_query_parameter(parsed.query)
         if secret:
             raise ValueError(
                 f"webhook URL query parameter {secret!r} carries credential-shaped vocabulary"

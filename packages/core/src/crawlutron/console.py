@@ -29,6 +29,8 @@ __all__ = [
 
 #: Characters that end an authority span.
 _AUTHORITY_STOPS = "/?#"
+#: Characters that bound a credential token before an already-masked marker.
+_CREDENTIAL_STOPS = frozenset("\"'<>()[]{}/")
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,7 @@ def masked_text(text: str) -> str:
                 start = word
             elif _names_a_host(_host_after(text, at)):
                 start = at
+        start = _keep_marker_start(text, at, start)
         if start is not None:
             while ops and ops[-1][0] >= start:
                 ops.pop()
@@ -124,6 +127,18 @@ def masked_text(text: str) -> str:
         cursor = at + 1
     result.append(text[cursor:])
     return "".join(result)
+
+
+def _keep_marker_start(text: str, at: int, start: int | None) -> int | None:
+    """Keep an already-masked authority span intact unless a username precedes it."""
+    marker = redacted_marker()
+    marker_start = at - len(marker)
+    if start is None or marker_start < 0 or not text.startswith(marker, marker_start):
+        return start
+    token = marker_start
+    while token > 0 and not text[token - 1].isspace() and text[token - 1] not in _CREDENTIAL_STOPS:
+        token -= 1
+    return token if token < marker_start else None
 
 
 def redacted_text(

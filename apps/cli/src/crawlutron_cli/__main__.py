@@ -457,9 +457,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_crawl(argv)
     advice = url_advice(head)
     if advice is not None:
-        report_line(redacted_line(f"crawlutron: {advice}", sealed=True))
+        report_line(redacted_line(f"crawlutron: {advice}"))
         return EXIT_USAGE
-    report_line(redacted_line(usage_error(head), sealed=True))
+    report_line(redacted_line(usage_error(head)))
     return EXIT_USAGE
 
 

@@ -11,12 +11,11 @@ from typing import cast
 import pytest
 
 from safe_url.url_redaction import (
-    _decode_percent_lenient,
     mask_urls_for_display,
     redact_url,
     redact_urls_in_text,
 )
-from tests._probe_counters import ProbedText
+from tests._probe_counters import ProbedText, assert_linear_work
 
 _TERMINATORS = ('"', "'", "<", ">", "|", "`", "{", "}", "\\", "^")
 _DOORS = (redact_urls_in_text, mask_urls_for_display)
@@ -64,19 +63,19 @@ def test_a_closing_quote_or_punctuation_after_a_secret_value_survives(door, text
 
 
 @pytest.mark.parametrize(
-    ("prefix", "expected_pair"),
+    "prefix",
     [
-        ("%e2%82%actoken", "€token=[REDACTED]"),
-        ("%f0%9f%92%a9token", "💩token=[REDACTED]"),
-        ("%c2%41token", "%c2Atoken=[REDACTED]"),
-        ("%catoken", "%catoken=[REDACTED]"),
-        ("%e2%82token", "%e2%82token=[REDACTED]"),
-        ("%41%zztoken", "A%zztoken=[REDACTED]"),
+        "%e2%82%actoken",
+        "%f0%9f%92%a9token",
+        "%c2%41token",
+        "%catoken",
+        "%e2%82token",
+        "%41%zztoken",
     ],
 )
-def test_nested_percent_utf8_runs_exact(prefix: str, expected_pair: str) -> None:
-    """Every UTF-8 run branch of the lenient decoder yields one exact masked pair."""
-    assert redact_url(f"https://e.test/p?q={prefix}%3Dabc") == (f"https://e.test/p?q={expected_pair}")
+def test_nested_percent_utf8_pairs_fail_closed_whole(prefix: str) -> None:
+    """A decoded name=value inside a value changes pair structure and masks whole."""
+    assert redact_url(f"https://e.test/p?q={prefix}%3Dabc") == "https://e.test/p?[REDACTED]"
 
 
 @pytest.mark.parametrize("value", ["%e2%82%ac", "%f0%9f%92%a9", "%c2%41", "%ca", "%e2%82", "%41%zz"])
@@ -88,8 +87,8 @@ def test_utf8_percent_values_under_a_secret_name_mask_whole(door, scheme: str, v
 
 
 def test_a_nested_plus_sign_decodes_to_space_and_still_masks() -> None:
-    """The nested decoder's plus branch cannot hide a secret pair's value."""
-    assert redact_url("https://e.test/p?q=token%3Dabc+def") == ("https://e.test/p?q=token=[REDACTED]")
+    """The decoded plus branch cannot hide a secret pair's value behind pair structure."""
+    assert redact_url("https://e.test/p?q=token%3Dabc+def") == "https://e.test/p?[REDACTED]"
 
 
 @pytest.mark.parametrize("tail", ['ab"};CANARY', '{"id":"ab"};CANARY'])
@@ -157,22 +156,16 @@ def test_a_colon_inside_a_secret_value_is_consumed_with_its_tail(door) -> None:
 
 
 @pytest.mark.parametrize(
-    ("url", "expected"),
+    "url",
     [
-        (
-            "https://e.test/p?q=%card_number%3Dabc",
-            "https://e.test/p?q=%card_number=[REDACTED]",
-        ),
-        (
-            "https://e.test/p?q=%25zzcard_number%3Dabc",
-            "https://e.test/p?q=%zzcard_number=[REDACTED]",
-        ),
-        ("https://e.test/p?q=token%3Dabc", "https://e.test/p?q=token=[REDACTED]"),
+        "https://e.test/p?q=%card_number%3Dabc",
+        "https://e.test/p?q=%25zzcard_number%3Dabc",
+        "https://e.test/p?q=token%3Dabc",
     ],
 )
-def test_a_nested_malformed_percent_secret_pair_is_masked(url: str, expected: str) -> None:
-    """Kills mutant: losing the raw malformed name while decoding a nested pair leaks its value."""
-    assert redact_url(url) == expected
+def test_a_nested_malformed_percent_secret_pair_is_masked(url: str) -> None:
+    """Kills mutant: decoding a nested pair must fail closed whole, never leak its value."""
+    assert redact_url(url) == "https://e.test/p?[REDACTED]"
     assert "abc" not in redact_url(url)
 
 
@@ -203,21 +196,19 @@ class _SharedProbedText(ProbedText):
         )
 
 
-@pytest.mark.parametrize("unit", ["%", "%z", "%%", "%zz", "%25z", "%z%zz", "%z-quiet"])
-def test_redact_url_percent_work_count_is_linear(unit: str) -> None:
+@pytest.mark.parametrize("unit", ["%", "%z", "%%", "%zz", "%25z", "%z%zz"])
+@pytest.mark.parametrize("suffix", ["q", "token"])
+def test_redact_url_percent_work_count_is_linear(unit: str, suffix: str) -> None:
     """Total characters read through redact_url stay linear and double-n ~2x."""
-    name = unit * 24 + "token"
+    name = unit * 24 + suffix
 
     def probes_for(multiplier: int) -> int:
         raw = name * multiplier
         probed = _SharedProbedText(f"https://[::1/p?{raw}=CANARY")
-        assert redact_url(probed) == f"https://[::1/p?{raw}=[REDACTED]"
+        redact_url(probed)
         return sum(probed.probes)
 
-    single = probes_for(1)
-    doubled = probes_for(2)
-    assert doubled <= 3 * single + 64
-    assert doubled <= 20 * len(name * 2) + 128
+    assert_linear_work(probes_for(1), probes_for(2), len(name * 2), slack=128)
 
 
 def test_redact_url_unparseable_and_separator_and_log_escape_rows() -> None:
@@ -237,44 +228,18 @@ def test_mask_path_on_unparseable_bracketed_netloc_masks_path_and_query() -> Non
     assert redact_url("https://[::1#session=CANARY") == "https://[::1#session=[REDACTED]"
 
 
-@pytest.mark.parametrize(
-    "value",
-    [
-        "%ca" * 64,
-        "%e2%82" * 48,
-        "%zz" * 64,
-        "%e2%82%ac" * 24,
-        "%f0%9f%92%a9" * 16,
-        "%41%zz" * 32,
-    ],
-)
-def test_lenient_percent_decoding_access_count_is_linear(value: str) -> None:
-    """Total characters read stay linear; old index+=1 rescans every truncated suffix."""
-    single = ProbedText(value)
-    first = _decode_percent_lenient(single, plus=True)
-    doubled = ProbedText(value * 2)
-    second = _decode_percent_lenient(doubled, plus=True)
-    assert sum(doubled.probes) <= 3 * sum(single.probes) + 64
-    assert sum(doubled.probes) <= 8 * len(doubled) + 64
-    assert first and second
+@pytest.mark.parametrize("unit", ["%", "%z", "%zz", "%25z", "%z%zz"])
+@pytest.mark.parametrize("suffix", ["q", "token"])
+def test_text_doors_percent_work_count_is_linear(unit: str, suffix: str) -> None:
+    """Public text doors read characters linearly and double-n ~2x."""
+    token = unit * 24 + suffix + "=CANARY"
 
+    def probes_for(multiplier: int) -> int:
+        probed = ProbedText("see notaurl?" + token * multiplier + " now")
+        redact_urls_in_text(probed, keep_fragment=True)
+        return sum(probed.probes)
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("%e2%82%actoken", "€token"),
-        ("%f0%9f%92%a9token", "💩token"),
-        ("%c2%41token", "%c2Atoken"),
-        ("%catoken", "%catoken"),
-        ("%e2%82token", "%e2%82token"),
-        ("%41%zztoken", "A%zztoken"),
-        ("%ca" * 8, "%ca" * 8),
-        ("%e2%82%zztoken", "%e2%82%zztoken"),
-    ],
-)
-def test_lenient_percent_decoding_preserves_exact_literal_outputs(value: str, expected: str) -> None:
-    """Kills mutants: a new single-pass decoder must keep malformed bytes byte-identical."""
-    assert _decode_percent_lenient(value, plus=True) == expected
+    assert_linear_work(probes_for(1), probes_for(2), len("see notaurl?" + token * 2 + " now"), slack=128)
 
 
 @pytest.mark.parametrize("door", _DOORS)

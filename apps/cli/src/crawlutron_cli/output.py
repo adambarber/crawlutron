@@ -8,7 +8,7 @@ from typing import IO, Protocol
 
 from crawlutron.console import redacted_text
 from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_stored_json
-from crawlutron.service.error_rendering import mask_urls_for_display
+from safe_url.secret_name_opinion import NameSink
 
 from .client import CrawlClientError
 from .contract import ContractMismatch
@@ -112,7 +112,13 @@ def write_bytes(
         return
     if not diagnostic:
         raise _BufferlessSinkError("the output stream has no byte buffer")
-    stream.write(mask_urls_for_display(framed.decode("utf-8", "backslashreplace")))
+    stream.write(
+        redacted_text(
+            framed.decode("utf-8", "backslashreplace"),
+            sink=NameSink.CALLER_VISIBLE,
+            keep_fragment=False,
+        )
+    )
     stream.flush()
 
 
@@ -130,14 +136,9 @@ def report_bufferless_sink() -> int:
     return _EXIT_NO_BYTE_SINK
 
 
-def redacted_line(message: str, *, sealed: bool = False) -> bytes:
-    """One diagnostic line's bytes, through the shared redaction seam.
-
-    ``sealed`` marks a line its producer already passed through the seam; it is
-    emitted as bytes without re-segmenting already-masked pairs or userinfo.
-    """
-    shown = message if sealed else redacted_text(message)
-    return shown.encode("utf-8", errors="backslashreplace")
+def redacted_line(message: str) -> bytes:
+    """One diagnostic line's bytes, always through the shared redaction seam."""
+    return redacted_text(message).encode("utf-8", errors="backslashreplace")
 
 
 def echo_status(status_code: int, body: bytes) -> int:

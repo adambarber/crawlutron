@@ -125,12 +125,21 @@ def _carries_log_word(text: str, word: str) -> bool:
 
 
 def name_segments(name: str) -> tuple[str, ...]:
-    """Split a name into lower-case segments at punctuation and camel humps."""
+    """Split a name into tokens: every non-alphanumeric ASCII character is a boundary.
+
+    Non-ASCII characters stay inside a token, where roster matching treats them as
+    wildcard letters.
+    """
     humped = "".join(
-        f"_{char}" if index and char.isupper() and not name[index - 1].isupper() else char
+        f"_{char}"
+        if index
+        and char.isascii()
+        and char.isupper()
+        and not (name[index - 1].isascii() and name[index - 1].isupper())
+        else char
         for index, char in enumerate(name)
     )
-    normalized = humped.lower().replace(".", "_").replace("-", "_").replace("[", "_").replace("]", "_")
+    normalized = "".join("_" if char.isascii() and not char.isalnum() else char.lower() for char in humped)
     return tuple(segment for segment in normalized.split("_") if segment)
 
 
@@ -267,11 +276,11 @@ def _feed(
     """Emit one candidate character through camel/punctuation canonicalization."""
     nodes, started, seg_has, prev_upper = state
     _, _, accept, _, _ = _automaton(sink)
-    if seg_has and char.isupper() and not prev_upper:
+    if seg_has and char.isascii() and char.isupper() and not prev_upper:
         seg_has = False
     accepted = False
     for piece in char.lower():
-        if piece in ".-[]_":
+        if piece.isascii() and not piece.isalnum():
             seg_has = False
             continue
         if not seg_has and started:
@@ -281,7 +290,7 @@ def _feed(
         accepted = accepted or any(accept[node] for node in nodes)
         started = True
         seg_has = True
-    return (nodes, started, seg_has, char.isupper()), accepted
+    return (nodes, started, seg_has, char.isascii() and char.isupper()), accepted
 
 
 def _path_matches(text: str, sink: NameSink) -> bool:

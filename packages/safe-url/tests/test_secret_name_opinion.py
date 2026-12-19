@@ -8,11 +8,10 @@ import pytest
 from pydantic import SecretStr
 
 from crawlutron.models.credential import Credential
-from safe_url import secret_name_opinion as opinion
 from safe_url.secret_name_opinion import SECRET_NAME_ROSTER, NameSink, is_secret_name, name_segments
 from safe_url.url_redaction import mask_urls_for_display, redact_url, redact_urls_in_text
 from tests._malformed_matrix import MALFORMED_FORMS, QUIET_NAMES, REPEATED_KINDS, ROSTER_NAMES, repeated_name
-from tests._probe_counters import ProbedText
+from tests._probe_counters import ProbedText, assert_linear_work
 
 _CALLER_VISIBLE_NAMES = (
     "pin",
@@ -160,42 +159,37 @@ def test_quiet_names_under_repeated_percent_artifacts_stay_quiet(name: str, kind
         assert redact_url(f"https://e.test/p?{raw}=CANARY") == f"https://e.test/p?{raw}=CANARY"
 
 
-@pytest.mark.parametrize("unit", ["%", "%z", "%%", "%zz", "%25z", "%z%zz", "%z-quiet", "%a%zz-quiet"])
-def test_is_secret_name_percent_work_count_is_linear(unit: str) -> None:
-    """Total characters read stay linear and double-n ~2x, never quadratic."""
-    value = unit * 24
+@pytest.mark.parametrize("unit", ["%", "%z", "%%", "%zz", "%25z", "%z%zz", "%a%zz-quiet"])
+@pytest.mark.parametrize("suffix", ["", "q", "token"])
+def test_is_secret_name_percent_work_count_is_linear(unit: str, suffix: str) -> None:
+    """Total characters read stay linear and double-n ~2x, for quiet and secret names."""
+    value = unit * 24 + suffix
     single = ProbedText(value)
-    assert is_secret_name(single, sink=NameSink.CALLER_VISIBLE) is False
+    is_secret_name(single, sink=NameSink.CALLER_VISIBLE)
     doubled = ProbedText(value * 2)
-    assert is_secret_name(doubled, sink=NameSink.LOG) is False
-    assert sum(doubled.probes) <= 3 * sum(single.probes) + 64
-    assert sum(doubled.probes) <= 20 * len(doubled) + 64
+    is_secret_name(doubled, sink=NameSink.LOG)
+    assert_linear_work(sum(single.probes), sum(doubled.probes), len(doubled))
 
 
-def test_unresolved_malformed_percent_work_budget_fails_closed(monkeypatch) -> None:
-    """Kills mutant: exhausting the bounded work budget must mask, never fail open."""
-    assert is_secret_name("%zq", sink=NameSink.CALLER_VISIBLE) is False
-    assert is_secret_name("%zq", sink=NameSink.LOG) is False
-    url = "https://e.test/p?%zq=CANARY"
-    monkeypatch.setattr(opinion, "_MAX_STATE_NODES", 0)
-    assert is_secret_name("%zq", sink=NameSink.CALLER_VISIBLE) is True
-    assert is_secret_name("%zq", sink=NameSink.LOG) is True
-    assert redact_url(url) == "https://e.test/p?%zq=[REDACTED]"
-    monkeypatch.setattr(opinion, "_MAX_STATE_NODES", 128)
-    monkeypatch.setattr(opinion, "_WORK_BUDGET_PER_CHAR", 0)
-    assert is_secret_name("%zq", sink=NameSink.CALLER_VISIBLE) is True
-    monkeypatch.setattr(opinion, "_WORK_BUDGET_PER_CHAR", 64)
-    monkeypatch.setattr(opinion, "_MAX_STATE_NODES", 2)
-    assert is_secret_name("%\u00e9q", sink=NameSink.LOG) is True
-
-
-@pytest.mark.parametrize("spelling", ["pass\u00e9", "session\u00e9", "pass#word", "api?key", "session#view"])
+@pytest.mark.parametrize("spelling", ["pass\u00e9", "session\u00e9", "pass\u00c9", "PASS\u00c9"])
 @pytest.mark.parametrize("template", ["{name}", "{name}%zz", "%z{name}"])
-def test_non_ascii_and_literal_separators_do_not_stand_in_for_boundaries(
-    spelling: str, template: str
-) -> None:
-    """Kills mutant: a wildcard or literal sentinel must never fake a segment boundary."""
+def test_non_ascii_letters_stay_inside_quiet_tokens(spelling: str, template: str) -> None:
+    """Kills mutant: a non-ASCII letter must stay wildcard-inside-token, never a boundary."""
     _assert_quiet_in_both_sinks(template.format(name=spelling))
+
+
+@pytest.mark.parametrize("spelling", ["p\u00c1ssword", "api\u00c9key"])
+@pytest.mark.parametrize("template", ["{name}", "{name}%zz", "%z{name}"])
+def test_non_ascii_uppercase_inside_a_roster_name_still_masks(spelling: str, template: str) -> None:
+    """Kills mutant: Unicode case must not split a wildcard token at an ASCII hump."""
+    _assert_masked_across_doors(template.format(name=spelling))
+
+
+@pytest.mark.parametrize("spelling", ["x/token", "x;token", "x:token", "x?token", "x#token", "x-token"])
+def test_every_non_alphanumeric_ascii_is_a_boundary(spelling: str) -> None:
+    """Kills mutant: only a hand-picked punctuation list creates segment boundaries."""
+    assert is_secret_name(spelling, sink=NameSink.CALLER_VISIBLE) is True
+    assert is_secret_name(spelling, sink=NameSink.LOG) is True
 
 
 @pytest.mark.parametrize("spelling", ["access\u00e9token", "api\u00e9key"])

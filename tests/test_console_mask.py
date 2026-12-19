@@ -133,6 +133,22 @@ def _probe_counts(length: int) -> tuple[int, int]:
     return len(text.probes), sum(text.probes)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://user:secret@host/p?token=SECRET",
+        "see user:secret@host?token=CANARY: done",
+        "notaurl?next=%253Ftoken%253DSECRETVAL",
+        "notaurl?token=[REDACTED]&q=hello",
+    ],
+)
+@pytest.mark.parametrize("sink", [NameSink.LOG, NameSink.CALLER_VISIBLE])
+def test_redacted_text_is_idempotent_for_both_sinks(text, sink):
+    """Kills mutant: a second seam pass re-masks markers or changes a masked component."""
+    once = redacted_text(text, sink=sink)
+    assert redacted_text(once, sink=sink) == once
+
+
 def test_redacted_text_takes_an_explicit_sink_and_preserve_controls_flag():
     """Kills mutant: a single hidden vocabulary over-masks caller-visible code/zipcode."""
     text = "notaurl?code=CANARY&zipcode=90210&token=SECRET"

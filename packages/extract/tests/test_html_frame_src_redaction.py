@@ -45,9 +45,9 @@ def test_a_fragment_carrying_a_secret_pair_is_masked():
 
 
 def test_a_benign_fragment_survives_the_redaction_door():
-    """Quiet row: a fragment with no secret pair keeps its exact bytes (#1951)."""
-    html = b'<iframe src="https://e.test/x#access_token_admin"></iframe>'
-    assert extract(html, "text/html").frames[0]["src"] == "https://e.test/x#access_token_admin"
+    """Quiet row: a fragment with no secret name or pair keeps its exact bytes (#1951)."""
+    html = b'<iframe src="https://e.test/x#section_admin"></iframe>'
+    assert extract(html, "text/html").frames[0]["src"] == "https://e.test/x#section_admin"
 
 
 def test_a_form_action_is_caller_visible_and_not_log_escaped():

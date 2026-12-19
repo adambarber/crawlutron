@@ -1620,7 +1620,7 @@ graph LR
     dispatch --> console
     output --> console
     output --> safety_json_safe
-    output --> service_error_rendering
+    output --> secret_name_opinion
     preflight --> console
     preflight --> deployment
     preflight --> httpx
