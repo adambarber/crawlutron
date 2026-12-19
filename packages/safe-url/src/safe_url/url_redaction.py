@@ -13,6 +13,7 @@ from safe_url.secret_name_opinion import NameSink
 from safe_url.secret_name_opinion import is_secret_name as _opinion_is_secret_name
 
 _REDACTED = "[REDACTED]"
+_UNPARSEABLE_URL = "<unparseable-url>"
 
 _DECODE_BOUND = 4
 _DECODE_STEPS = (unquote_plus, unquote, _html_unescape)
@@ -21,7 +22,7 @@ _EQUALS = "="
 _AMPERSAND = "&"
 _SEMICOLON = ";"
 _PERCENT = "%"
-_PAIR_MARKERS = frozenset("?&#;")
+_QUERY_FRAGMENT_MARKERS = frozenset("?#")
 _SEMICOLON_LOOKAHEAD_STOPS = frozenset("&;")
 
 
@@ -136,15 +137,7 @@ def _component_report(raw: str, *, sink: NameSink) -> tuple[bool, tuple[tuple[st
             return True, ()
         if _field_signature(state) != raw_signature:
             return True, ()
-        fields, _ = _split_fields(state)
-        if any(field.count(_EQUALS) > 1 for field in fields):
-            return True, ()
-    state_fields: list[list[str]] = []
-    for state in states:
-        fields, _ = _split_fields(state)
-        if len(fields) != len(raw_fields):
-            return True, ()
-        state_fields.append(fields)
+    state_fields = [_split_fields(state)[0] for state in states]
     report: list[tuple[str, bool]] = []
     for index, raw_field in enumerate(raw_fields):
         raw_name = raw_field.split(_EQUALS, 1)[0] if _EQUALS in raw_field else raw_field
@@ -208,7 +201,15 @@ def _masked_netloc(netloc: str) -> str:
 
 def _masked_unparseable(url: str, *, mask_path: bool, sink: NameSink) -> str:
     """A URL ``urlsplit`` refuses, masked by the shared component chokepoint (#1995)."""
-    scheme, _, rest = url.partition("://")
+    scheme, sep, rest = url.partition("://")
+    if (
+        not sep
+        or not scheme
+        or not scheme[0].isascii()
+        or not scheme[0].isalpha()
+        or any(not _continues_a_scheme(char) for char in scheme[1:])
+    ):
+        return _UNPARSEABLE_URL
     cut = min((rest.find(sep) for sep in "/?#" if rest.find(sep) >= 0), default=len(rest))
     authority, tail = rest[:cut], rest[cut:]
     masked_authority = _masked_netloc(authority)
@@ -249,9 +250,17 @@ def redact_url(
     try:
         parts = urlsplit(url)
     except ValueError:
+        if url.startswith("//") and _REDACTED in url:
+            masked = _masked_unparseable(f"{_PROBE_SCHEME}{url}", mask_path=mask_path, sink=sink)
+            return masked.removeprefix(_PROBE_SCHEME)
         return _masked_unparseable(url, mask_path=mask_path, sink=sink)
     if not parts.scheme:
-        return "<unparseable-url>"
+        if not url.startswith("//"):
+            return _UNPARSEABLE_URL
+        masked = redact_url(
+            f"{_PROBE_SCHEME}{url}", mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
+        )
+        return masked.removeprefix(_PROBE_SCHEME)
     netloc = _masked_netloc(parts.netloc)
     if mask_path and parts.path.strip("/"):
         path = f"/{_REDACTED}" if parts.path.startswith("/") else _REDACTED
@@ -334,57 +343,36 @@ def _free_text_field_end(text: str, start: int) -> int:
     return index
 
 
-def _decode_introduces_pairs(raw: str) -> bool:
-    """Whether decoding ``raw`` introduces query-string pair syntax."""
-    if _PERCENT not in raw:
-        return False
-    states, _ = _decode_closure(raw)
-    for state in states[1:]:
-        fields, separators = _split_fields(state)
-        if separators or len(fields) > 1 or any(_EQUALS in field for field in fields):
-            return True
-    return False
-
-
-def _mask_prose_run(run: str, *, sink: NameSink) -> str:
-    """Mask prose tokens whose decodes introduce pair structure."""
-    pieces: list[str] = []
-    pos = 0
-    while pos < len(run):
-        end = _free_text_field_end(run, pos)
-        if end == pos:
-            pieces.append(run[pos])
-            pos += 1
-            continue
-        token = run[pos:end]
-        if _decode_introduces_pairs(token):
-            masked = _redact_component(token, sink=sink)
-            pieces.append(f"/{_REDACTED}" if masked == _REDACTED and token.startswith("/") else masked)
-        else:
-            pieces.append(token)
-        pos = end
-    return "".join(pieces)
+def _mask_free_token(token: str, *, sink: NameSink) -> str:
+    """Mask one free-text token carrying pair syntax through the component door."""
+    if _EQUALS not in token and _PERCENT not in token:
+        return token
+    masked = _redact_component(token, sink=sink)
+    return f"/{_REDACTED}" if masked == _REDACTED and token.startswith("/") else masked
 
 
 def _mask_pairs_in_text(text: str, *, sink: NameSink) -> str:
-    """``text`` with free-text pair components masked by the shared component door."""
+    """``text`` with free-text query/path/fragment components masked by the shared door."""
     pieces: list[str] = []
     pos = 0
     length = len(text)
     while pos < length:
-        marker = text[pos]
-        if marker not in _PAIR_MARKERS:
-            start = pos
-            while pos < length and text[pos] not in _PAIR_MARKERS:
-                pos += 1
-            pieces.append(_mask_prose_run(text[start:pos], sink=sink))
+        if text[pos] in _QUERY_FRAGMENT_MARKERS:
+            marker = text[pos]
+            start = pos + 1
+            end = _free_text_field_end(text, start)
+            raw = text[start:end]
+            pieces.append(marker)
+            if raw:
+                pieces.append(_redact_component(raw, sink=sink))
+            pos = end
             continue
-        start = pos + 1
-        end = _free_text_field_end(text, start)
-        raw = text[start:end]
-        pieces.append(marker)
-        if raw:
-            pieces.append(_redact_component(raw, sink=sink))
+        end = _free_text_field_end(text, pos)
+        if end == pos:
+            pieces.append(text[pos])
+            pos += 1
+            continue
+        pieces.append(_mask_free_token(text[pos:end], sink=sink))
         pos = end
     return "".join(pieces)
 
@@ -445,12 +433,6 @@ def _span_must_stop(text: str, index: int) -> bool:
 _PROBE_SCHEME = "https:"
 
 
-def _masked_relative_span(span: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
-    """A schemeless ``//authority`` span masked as a URL, returned still schemeless."""
-    masked = redact_url(f"{_PROBE_SCHEME}{span}", mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
-    return masked.removeprefix(_PROBE_SCHEME)
-
-
 def redact_urls_in_text(
     text: str, *, mask_path: bool = False, keep_fragment: bool = False, escape_controls: bool = True
 ) -> str:
@@ -479,13 +461,7 @@ def _masked_text(text: str, *, mask_path: bool, keep_fragment: bool, sink: NameS
         end = pos + 2 if relative else run_end + 3
         while end < length and not _span_must_stop(text, end):
             end += 1
-        span = text[pos:end]
-        if relative:
-            pieces.append(
-                _masked_relative_span(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
-            )
-        else:
-            pieces.append(redact_url(span, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
+        pieces.append(redact_url(text[pos:end], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink))
         pos = end
     return _mask_pairs_in_text("".join(pieces), sink=sink)
 

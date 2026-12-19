@@ -10,7 +10,14 @@ from pydantic import SecretStr
 from crawlutron.models.credential import Credential
 from safe_url.secret_name_opinion import SECRET_NAME_ROSTER, NameSink, is_secret_name, name_segments
 from safe_url.url_redaction import mask_urls_for_display, redact_url, redact_urls_in_text
-from tests._malformed_matrix import MALFORMED_FORMS, QUIET_NAMES, REPEATED_KINDS, ROSTER_NAMES, repeated_name
+from tests._malformed_matrix import (
+    MALFORMED_FORMS,
+    QUIET_NAMES,
+    REPEATED_KINDS,
+    ROSTER_NAMES,
+    RepeatedKind,
+    repeated_name,
+)
 from tests._probe_counters import ProbedText, assert_linear_work
 
 _CALLER_VISIBLE_NAMES = (
@@ -142,7 +149,7 @@ _REPEATED_PAIRS = tuple((entry, kind) for entry in ROSTER_NAMES for kind in REPE
 
 
 @pytest.mark.parametrize(("name", "kind"), _REPEATED_PAIRS)
-def test_every_roster_name_masks_under_repeated_percent_artifacts(name: str, kind: str) -> None:
+def test_every_roster_name_masks_under_repeated_percent_artifacts(name: str, kind: RepeatedKind) -> None:
     """Every roster name and repeated kind masks at k=1..12 in both sinks and all doors."""
     for k in range(1, 13):
         _assert_masked_across_doors(repeated_name(name, kind, k))
@@ -150,7 +157,7 @@ def test_every_roster_name_masks_under_repeated_percent_artifacts(name: str, kin
 
 @pytest.mark.parametrize("name", QUIET_NAMES)
 @pytest.mark.parametrize("kind", REPEATED_KINDS)
-def test_quiet_names_under_repeated_percent_artifacts_stay_quiet(name: str, kind: str) -> None:
+def test_quiet_names_under_repeated_percent_artifacts_stay_quiet(name: str, kind: RepeatedKind) -> None:
     """Quiet counterparts stay quiet for every kind and depth k=1..12, both sinks."""
     for k in range(1, 13):
         raw = repeated_name(name, kind, k)
@@ -159,7 +166,12 @@ def test_quiet_names_under_repeated_percent_artifacts_stay_quiet(name: str, kind
         assert redact_url(f"https://e.test/p?{raw}=CANARY") == f"https://e.test/p?{raw}=CANARY"
 
 
-@pytest.mark.parametrize("unit", ["%", "%z", "%%", "%zz", "%25z", "%z%zz", "%a%zz-quiet"])
+def test_unresolved_malformed_percent_work_budget_fails_closed() -> None:
+    """Kills mutant: an exhausted bounded work budget must mask, never fail open."""
+    _assert_masked_across_doors("%a\u00e9\u00e9" * 4)
+
+
+@pytest.mark.parametrize("unit", ["%", "%z", "%%", "%zz", "%25z", "%z%zz", "%aéé", "é%a", "%a%zz-quiet"])
 @pytest.mark.parametrize("suffix", ["", "q", "token"])
 def test_is_secret_name_percent_work_count_is_linear(unit: str, suffix: str) -> None:
     """Total characters read stay linear and double-n ~2x, for quiet and secret names."""

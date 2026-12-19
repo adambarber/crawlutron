@@ -11,7 +11,7 @@ from crawlutron.service.error_rendering import ErrorDoor, render_error
 from crawlutron.service.errors import DomainError
 from crawlutron_cli.__main__ import EXIT_USAGE, main
 from crawlutron_cli.dispatch import crawl_url, usage_error
-from crawlutron_mcp.tool_results import validation_message
+from crawlutron_mcp.tool_results import bounded_echo, validation_message
 from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_service import __main__ as service_main
 from safe_url.host_policy import HostPolicy
@@ -30,6 +30,12 @@ _TOKENS = (
     ("notaurl?a=1&amp;token&=SECRETVAL", "notaurl?[REDACTED]"),
     ("notaurl?token;=SECRETVAL", "notaurl?token;=[REDACTED]"),
     ("notaurl?token;%3DSECRETVAL", "notaurl?[REDACTED]"),
+    ("token=SECRETVAL", "token=[REDACTED]"),
+    ("password=SECRETVAL", "password=[REDACTED]"),
+    ("api_key=SECRETVAL", "api_key=[REDACTED]"),
+    ("secret=SECRETVAL", "secret=[REDACTED]"),
+    ("notaurl/token=SECRETVAL", "notaurl/token=[REDACTED]"),
+    ("token=SECRETVAL;page=2", "token=[REDACTED];page=2"),
 )
 _URLS = (
     ("https://e.test/p?next=%253Ftoken%253DSECRETVAL", "https://e.test/p?[REDACTED]"),
@@ -122,12 +128,58 @@ def _service_refusal_stderr(monkeypatch, capsys, path: str) -> str:
             "policy files are TOML, not extensionless; rename nonexistent?token;=[REDACTED] to "
             "nonexistent?token;=[REDACTED]\n",
         ),
+        (
+            "/nonexistent/token=SECRETVAL",
+            "crawlutron-service: policy_file_schema_refusal: /nonexistent/token=[REDACTED]: "
+            "policy files are TOML, not extensionless; rename token=[REDACTED] to token=[REDACTED]\n",
+        ),
+        (
+            "/nonexistent/p/token=SECRETVAL",
+            "crawlutron-service: policy_file_schema_refusal: /nonexistent/p/token=[REDACTED]: "
+            "policy files are TOML, not extensionless; rename token=[REDACTED] to token=[REDACTED]\n",
+        ),
+        (
+            "/nonexistent/token=SECRETVAL;page=2",
+            "crawlutron-service: policy_file_schema_refusal: /nonexistent/token=[REDACTED];page=2: "
+            "policy files are TOML, not extensionless; rename token=[REDACTED];page=2 to "
+            "token=[REDACTED];page=2.toml\n",
+        ),
     ],
 )
 def test_service_policy_refusal_masks_every_encoded_leak_path(monkeypatch, capsys, path, expected) -> None:
     """Kills mutant: crawlutron-service prints raw policy path bytes to stderr."""
     assert _service_refusal_stderr(monkeypatch, capsys, path) == expected
     assert _CANARY not in expected
+
+
+def test_cli_argparse_and_base_url_errors_mask_free_text_pairs(capsys) -> None:
+    """Kills mutant: argparse/base-url refusals bypass the free-text pair chokepoint."""
+    assert main(["https://ok.example/p?q=hello", "--base-url", "token=SECRETVAL"]) == EXIT_USAGE
+    assert capsys.readouterr().err == (
+        "invalid base URL 'token=[REDACTED]': scheme must be http or https "
+        "(for example http://127.0.0.1:8765)\n"
+    )
+    for flag, kind in (("--max-pages", "int"), ("--poll-interval", "float")):
+        assert main(["https://ok.example/p?q=hello", flag, "token=SECRETVAL"]) == EXIT_USAGE
+        assert capsys.readouterr().err.splitlines()[-1] == (
+            f"crawlutron: error: argument {flag}: invalid {kind} value: 'token=[REDACTED]'"
+        )
+
+
+def test_mcp_services_mask_free_text_pairs_in_every_field_and_echo_prefix() -> None:
+    """Kills mutant: MCP relay/render/validation/echo drop free-text pair masking."""
+    rows = (
+        ("token=SECRETVAL", "token=[REDACTED]", "token=[RED"),
+        ("/p/token=SECRETVAL", "/p/token=[REDACTED]", "/p/token=["),
+        ('{"error":"token=SECRETVAL"}', '{"error":"token=[REDACTED]"}', '{"error":"'),
+    )
+    for text, shown, echo in rows:
+        assert str(ServiceRefusal(text, "detail")) == f"crawlutron service unreachable at {shown}: detail"
+        rendered = render_error(DomainError(400, "bad_request", text), ErrorDoor.MCP)
+        assert rendered.message == shown
+        assert validation_message(ValueError(text)) == shown
+        assert bounded_echo(text) == echo
+        assert "SECRETVAL" not in echo
 
 
 def test_webhook_admission_shares_the_component_predicate_on_encoded_queries() -> None:

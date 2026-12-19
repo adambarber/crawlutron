@@ -65,6 +65,24 @@ def test_a_masked_frame_key_is_present_and_only_its_value_changes():
     assert "a=1" in src
 
 
+def test_frame_and_form_free_text_pair_src_masks_relative_paths():
+    """Kills mutant: extraction iframe/form URLs carrying literal pairs or relative paths leak."""
+    html = (
+        b'<iframe src="token=SECRETVAL"></iframe>'
+        b'<iframe src="/p/token=SECRETVAL"></iframe>'
+        b'<form action="/p/token=SECRETVAL"><input name="q"></form>'
+        b'<iframe src="/p/q=hello"></iframe>'
+    )
+    result = extract(html, "text/html", url="https://e.test/page")
+    assert [frame["src"] for frame in result.frames] == [
+        "token=[REDACTED]",
+        "/p/token=[REDACTED]",
+        "/p/q=hello",
+    ]
+    assert result.forms[0]["action"] == "/p/token=[REDACTED]"
+    assert "SECRETVAL" not in json.dumps(result.frames + result.forms)
+
+
 def test_a_frame_src_fragment_survives_the_redaction_door():
     """Masking the query must not truncate the fragment: it names a sub-document (#1948)."""
     html = b'<iframe src="https://example.com/e?token=TOK#section"></iframe>'

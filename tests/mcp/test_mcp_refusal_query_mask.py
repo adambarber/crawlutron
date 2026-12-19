@@ -22,6 +22,7 @@ from tests._malformed_matrix import (
     QUIET_NAMES,
     REPEATED_KINDS,
     ROSTER_NAMES,
+    RepeatedKind,
     all_malformed_forms,
     repeated_name,
 )
@@ -104,7 +105,7 @@ def test_mcp_doors_mask_every_malformed_percent_form(name: str, form: str) -> No
 
 @pytest.mark.parametrize("name", ROSTER_NAMES)
 @pytest.mark.parametrize("kind", REPEATED_KINDS)
-def test_mcp_doors_mask_repeated_percent_artifacts(name: str, kind: str) -> None:
+def test_mcp_doors_mask_repeated_percent_artifacts(name: str, kind: RepeatedKind) -> None:
     """Every roster name and repeated kind masks at k=1..12 through all MCP doors."""
     for k in range(1, 13):
         _assert_mcp_malformed(repeated_name(name, kind, k))

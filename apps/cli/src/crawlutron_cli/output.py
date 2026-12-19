@@ -143,7 +143,7 @@ def redacted_line(message: str) -> bytes:
 
 def echo_status(status_code: int, body: bytes) -> int:
     """Echo one non-200 service body masked to stderr; 4xx is usage, anything else transport."""
-    # Caller-visible keeps every control byte; surrogateescape round-trips invalid UTF-8.
+    # LOG masks code/zipcode; preserve_controls keeps bytes; surrogateescape round-trips bad UTF-8.
     echoed = body.decode("utf-8", errors="surrogateescape")
     report_line(redacted_text(echoed, preserve_controls=True).encode("utf-8", errors="surrogateescape"))
     if 400 <= status_code < 500:

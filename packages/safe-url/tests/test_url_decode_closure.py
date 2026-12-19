@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from crawlutron.console import redacted_text
 from safe_url import is_secret_name as public_is_secret_name
 from safe_url import secret_query_parameter
 from safe_url.secret_name_opinion import NameSink
@@ -32,6 +33,8 @@ _WHOLE_QUERY_LEAKS = (
     "q=a%3Fb",
     "token;%3DSECRETVAL",
     "token%3B=SECRETVAL",
+    "a=1;%2574oken=2",
+    "page=2&%2574oken",
 )
 
 
@@ -127,6 +130,16 @@ def test_unstable_closure_past_the_bound_fails_closed_whole() -> None:
     assert secret_query_parameter("q=%2520") is None
 
 
+def test_exact_bound_stable_closure_returns_raw_for_both_sinks_and_doors() -> None:
+    """Kills mutant: exact-bound stabilisation treated as unstable fail-closed."""
+    url = "https://e.test/p?q=%25252520"
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == url
+    assert redact_urls_in_text(url, keep_fragment=True) == url
+    assert mask_urls_for_display(url, keep_fragment=True) == url
+    assert secret_query_parameter("q=%25252520") is None
+
+
 def test_parse_qsl_name_structure_disagreement_fails_closed_whole() -> None:
     """Kills mutant: parse_qsl of raw and once-decoded state disagree without check."""
     url = "https://e.test/p?%2574oken=abc"
@@ -152,6 +165,91 @@ def test_parse_qsl_name_structure_disagreement_fails_closed_whole() -> None:
 def test_secret_query_parameter_shares_the_component_predicate(query: str, expected: str | None) -> None:
     """Kills mutant: an admission-only predicate disagrees with redaction on a query."""
     assert secret_query_parameter(query) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "//[::1?token=SECRETVAL",
+        "//user:pass@[::1/p?token=SECRETVAL",
+        "//[::1#token=SECRETVAL",
+        "//[::1;token=SECRETVAL",
+        "//a[b?token=SECRETVAL",
+        "//a[b/p?token=SECRETVAL",
+    ],
+)
+def test_protocol_relative_unparseable_returns_placeholder(url: str) -> None:
+    """Kills mutant: a no-scheme unparseable URL formatted from a non-scheme prefix."""
+    for sink in _SINKS:
+        for mask_path in (False, True):
+            assert redact_url(url, sink=sink, mask_path=mask_path) == "<unparseable-url>"
+        assert redact_url(url, sink=sink, keep_fragment=True) == "<unparseable-url>"
+    assert redact_urls_in_text(url, keep_fragment=True) == "<unparseable-url>"
+    assert mask_urls_for_display(url, keep_fragment=True) == "<unparseable-url>"
+    assert "SECRETVAL" not in redact_url(url)
+    assert redact_url("<unparseable-url>") == "<unparseable-url>"
+
+
+def test_valid_scheme_unparseable_without_tail_masks_authority() -> None:
+    """Kills mutant: the no-tail unparseable branch leaks a valid scheme's authority."""
+    expected = "https://[REDACTED]@[::1"
+    for sink in _SINKS:
+        assert redact_url("https://user:pass@[::1", sink=sink) == expected
+    assert redact_urls_in_text("https://user:pass@[::1") == expected
+    assert mask_urls_for_display("https://user:pass@[::1") == expected
+
+
+def test_well_formed_protocol_relative_masks_via_probe_scheme() -> None:
+    """Quiet mutant: a valid schemeless URL stays schemeless while its secrets mask."""
+    url = "//user:pass@host/p?token=SECRETVAL"
+    expected = "//[REDACTED]@host/p?token=[REDACTED]"
+    for sink in _SINKS:
+        assert redact_url(url, sink=sink) == expected
+    assert redact_url(url, mask_path=True) == "//[REDACTED]@host/[REDACTED]?token=[REDACTED]"
+    assert redact_urls_in_text(url, keep_fragment=True) == expected
+    assert mask_urls_for_display(url, keep_fragment=True) == expected
+    assert redact_url(expected) == expected
+    bracket = "//[::1]/p;token=SECRETVAL"
+    assert redact_url(bracket) == "//[::1]/p;token=[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("token=SECRETVAL", "token=[REDACTED]"),
+        ("password=SECRETVAL", "password=[REDACTED]"),
+        ("api_key=SECRETVAL", "api_key=[REDACTED]"),
+        ("secret=SECRETVAL", "secret=[REDACTED]"),
+        ('{"error":"token=SECRETVAL"}', '{"error":"token=[REDACTED]"}'),
+        ("logged /p%zztoken=SECRETVAL", "logged /p%zztoken=[REDACTED]"),
+        ("/p/token=SECRETVAL", "/p/token=[REDACTED]"),
+        ("token=SECRETVAL;page=2", "token=[REDACTED];page=2"),
+        ("a=1;password=SECRETVAL;page=2", "a=1;password=[REDACTED];page=2"),
+        (";password=SECRETVAL", ";password=[REDACTED]"),
+        ("notaurl/token=SECRETVAL", "notaurl/token=[REDACTED]"),
+        ("--base-url token=SECRETVAL", "--base-url token=[REDACTED]"),
+    ],
+)
+def test_free_text_pair_forms_mask_in_both_sinks_and_doors(text: str, expected: str) -> None:
+    """Kills mutant: free-text literal pairs and relative paths bypass the component door."""
+    for sink in _SINKS:
+        assert redacted_text(text, sink=sink) == expected
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(text, keep_fragment=True) == expected
+        assert door(expected, keep_fragment=True) == expected
+    assert "SECRETVAL" not in expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["page=2", "/p/q=hello", "hello", "a=1;page=2", '{"error":"page=2"}', "notaurl/p/q=hello"],
+)
+def test_quiet_free_text_tokens_stay_byte_identical(text: str) -> None:
+    """Kills mutant: routing free-text tokens through components over-masks quiet text."""
+    for sink in _SINKS:
+        assert redacted_text(text, sink=sink) == text
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(text, keep_fragment=True) == text
 
 
 @pytest.mark.parametrize(

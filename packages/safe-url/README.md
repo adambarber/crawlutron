@@ -78,14 +78,20 @@ meant to catch by name.
 
 ## Redaction is part of the contract
 
-`redact_url()` and `redact_urls_in_text()` replace secret query values with
-`redacted_marker()` and keep the rest of the URL readable, so a refusal can be logged
-verbatim:
+`redact_url()`, `redact_urls_in_text()` and `mask_urls_for_display()` mask query, path
+and fragment components through a bounded decode closure (`unquote_plus`, `unquote`,
+`html.unescape`, bound 4): an unstable closure or changed pair structure fails closed
+with the whole-component mask, free-text `name=value`/`;name=` tokens and well-formed
+protocol-relative URLs use the same chokepoint, and malformed/no-scheme URLs return
+`<unparseable-url>` (never a fabricated scheme). `secret_query_parameter()` shares that
+predicate for admission, so quiet names survive byte-identically (`page=2`, `/p/q=hello`)
+while a refusal can be logged verbatim:
 
 ```python
 from safe_url import redact_url
 
 redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?token=[REDACTED]&a=1'
+redact_url("//[::1?token=abc")  # '<unparseable-url>'
 ```
 
 ## Where it sits
@@ -100,9 +106,10 @@ redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?token=[REDACTE
 ## Install
 
 `crawlutron-safe-url` is a wheel on the workspace's own index; inside this repository
-install the workspace instead of the wheel. Its public surface is `safe_url.__all__` (34
-names: the admission doors, the policy and egress knobs, the bounded-regex guard, the
-redaction helpers, and `AddressClass`), and the package ships `py.typed`.
+install the workspace instead of the wheel. Its public surface is `safe_url.__all__` (35 names:
+the admission doors, the policy and egress knobs, the bounded-regex guard, the redaction
+helpers including `secret_query_parameter`, and `AddressClass`), and the package ships
+`py.typed`.
 
 ## License
 

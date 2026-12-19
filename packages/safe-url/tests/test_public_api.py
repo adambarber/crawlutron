@@ -6,6 +6,7 @@ import logging
 
 import pytest
 
+import safe_url
 from safe_url import (
     AddressClass,
     HostPolicy,
@@ -28,8 +29,10 @@ from safe_url.host_policy import (
     default_egress_context,
     reset_private_target_memo,
 )
+from scripts.walk_primitives import discovered_files
 from tests._host_assert import host_in, host_of
 from tests._manifest_contract import safe_url_dependencies
+from tests.chokepoint_paths import REPO_ROOT
 
 UNRESTRICTED = HostPolicy.unrestricted()
 STRICT = HostPolicy.from_strings("example.com", "")
@@ -173,6 +176,18 @@ def test_scope_allows_matches_typed_components():
     assert scope_allows(scope, drop) is True
     assert scope_allows(scope, sibling) is False
     assert scope_allows(None, anywhere) is True
+
+
+def test_readme_public_surface_count_and_redaction_semantics_match_live_all():
+    """Doc-sync: the README count derives from live safe_url.__all__, not a hand-typed value."""
+    readme_path = REPO_ROOT / "packages" / "safe-url" / "README.md"
+    texts = discovered_files(REPO_ROOT / "packages" / "safe-url", "README.md", include_content=True)
+    assert readme_path in texts
+    normalized = " ".join(texts[readme_path].split())
+    expected = f"`safe_url.__all__` ({len(safe_url.__all__)} names:"
+    assert expected in normalized
+    for phrase in ("bounded decode closure", "secret_query_parameter", "<unparseable-url>"):
+        assert phrase in normalized
 
 
 def test_manifest_declares_regex_and_psl_as_hard_dependencies():

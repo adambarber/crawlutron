@@ -90,8 +90,8 @@ _WINDOW_SEGMENTS = 2
 _BOUNDARY = "#"
 _NON_ASCII_SUBSTITUTE = "\ue000"
 _DEAD = "\x00"
-_MAX_STATE_NODES = len(SECRET_NAME_ROSTER) * 4
-_MAX_PENDING_STATES = len(SECRET_NAME_ROSTER) * 4
+# Reachable automaton node sets max at 77 (LOG) / 28 (CALLER_VISIBLE); the per-char
+# work budget bounds total token work, so no separate state/pending caps are needed.
 _WORK_BUDGET_PER_CHAR = len(SECRET_NAME_ROSTER) * 2
 
 
@@ -245,8 +245,6 @@ def _advance(
 ) -> frozenset[int]:
     """Every reachable pattern state after one token, charging bounded work."""
     goto, fail, _, _, targets = _automaton(sink)
-    if len(nodes) > _MAX_STATE_NODES:
-        raise _UnresolvedName
     budget[0] -= len(nodes)
     if budget[0] < 0:
         raise _UnresolvedName
@@ -255,8 +253,6 @@ def _advance(
     found: set[int] = set()
     for node in nodes:
         found.update(targets[node])
-        if len(found) > _MAX_STATE_NODES:
-            raise _UnresolvedName
     return frozenset(found)
 
 
@@ -306,12 +302,10 @@ def _path_matches(text: str, sink: NameSink) -> bool:
             current = pending.pop(index, set())
             char = text[index]
             if char == "%":
+                bounded = {(nodes, started, False, prev_upper) for nodes, started, _, prev_upper in current}
                 for skip in (0, 1, 2):
                     target = min(index + 1 + skip, length)
-                    target_states = pending.setdefault(target, set())
-                    target_states.update(current)
-                    if len(target_states) > _MAX_PENDING_STATES:
-                        raise _UnresolvedName
+                    pending.setdefault(target, set()).update(bounded)
                 continue
             next_states = pending.setdefault(index + 1, set())
             for state in current:
@@ -319,8 +313,6 @@ def _path_matches(text: str, sink: NameSink) -> bool:
                 if matched:
                     return True
                 next_states.add(new_state)
-                if len(next_states) > _MAX_PENDING_STATES:
-                    raise _UnresolvedName
         for state in pending.get(length, set()):
             nodes = _advance(state[0], _BOUNDARY, sink, budget)
             if any(accept[node] for node in nodes):

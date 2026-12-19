@@ -7,7 +7,6 @@ mangled to U+FFFD; the byte path is what must hold on the error stream too.
 from __future__ import annotations
 
 import io
-import re
 import sys
 
 import httpx
@@ -155,6 +154,7 @@ def test_a_service_error_body_keeps_every_non_url_byte(monkeypatch):
             b'{"error":"notaurl?session%zz=[REDACTED]"}\n',
         ),
         (b'{"error":"notaurl?code=CANARY"}', b'{"error":"notaurl?code=[REDACTED]"}\n'),
+        (b'{"error":"token=SECRETVAL"}', b'{"error":"token=[REDACTED]"}\n'),
         (
             b'{"error":"notaurl?token=ab\'cd"}',
             b'{"error":"notaurl?token=[REDACTED]"}\n',
@@ -379,12 +379,27 @@ def test_the_help_text_survives_a_text_only_error_sink(monkeypatch):
     assert sink.getvalue().startswith("usage: crawlutron <url> [options]\n")
 
 
+def _digit_tokens(raw: bytes) -> set[int]:
+    """Whole-number tokens bounded by non-word bytes, without regex matching."""
+    printed: set[int] = set()
+    current = bytearray()
+    for byte in raw + b" ":
+        if 48 <= byte <= 57:
+            current.append(byte)
+        elif 65 <= byte <= 90 or 97 <= byte <= 122 or byte == 95:
+            current.clear()
+        elif current:
+            printed.add(int(current))
+            current.clear()
+    return printed
+
+
 def test_the_help_table_names_every_documented_exit_code(monkeypatch):
     """The printed table must name every code in the contract, and no code outside it."""
     raw = _strict_ascii_stream(monkeypatch, "stderr")
     assert main([]) == EXIT_USAGE
     sys.stderr.flush()
-    printed = {int(found) for found in re.findall(rb"\b\d+\b", raw.getvalue())}
+    printed = _digit_tokens(raw.getvalue())
     assert printed == DOCUMENTED_EXIT_CODES, printed
 
 

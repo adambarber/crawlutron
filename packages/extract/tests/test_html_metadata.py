@@ -148,6 +148,33 @@ def test_quality_medium_with_metadata():
     assert result.quality == Quality.MEDIUM
 
 
+def test_unparseable_protocol_relative_metadata_urls_return_placeholder():
+    """og:url, og:image and twitter:image fail closed on malformed protocol-relative URLs."""
+    html = (
+        b'<meta property="og:url" content="//[::1?token=SECRETVAL">'
+        b'<meta property="og:image" content="//user:pass@[::1/p?token=SECRETVAL">'
+        b'<meta name="twitter:image" content="//[::1#token=SECRETVAL">'
+    )
+    metadata = extract(html, "text/html", url="https://e.test/page").metadata
+    assert metadata["og_url"] == "<unparseable-url>"
+    assert metadata["og_image"] == "<unparseable-url>"
+    assert metadata["twitter_image"] == "<unparseable-url>"
+    assert "SECRETVAL" not in "".join(metadata[key] for key in ("og_url", "og_image", "twitter_image"))
+
+
+def test_well_formed_protocol_relative_metadata_masks_secret_only():
+    """Quiet control: a valid protocol-relative metadata URL stays schemeless and masks secrets."""
+    html = b'<meta property="og:image" content="//cdn.example/img.jpg?token=SECRETVAL">'
+    metadata = extract(html, "text/html", url="https://e.test/page").metadata
+    assert metadata["og_image"] == "//cdn.example/img.jpg?token=[REDACTED]"
+    quiet = extract(
+        b'<meta property="og:image" content="//cdn.example/img.jpg?page=2">',
+        "text/html",
+        url="https://e.test/page",
+    ).metadata
+    assert quiet["og_image"] == "//cdn.example/img.jpg?page=2"
+
+
 def test_a_metadata_url_query_credential_is_masked_at_collection_time():
     """Canonical, icon and og:url are caller-visible URLs, so they take the redaction door (#1951)."""
     html = (
