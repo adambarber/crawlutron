@@ -186,7 +186,7 @@ def _attr_field_value(
     if field.attribute in URL_ATTRIBUTES:
         value = caller_visible_url(value)
     elif field.attribute in DOCUMENT_ATTRIBUTES:
-        value = mask_urls_for_display(value, keep_fragment=True)
+        value = mask_urls_for_display(value, keep_fragment=True, strict_tokens=False)
     if len(value) > limits.max_attr_chars:
         value = cap_attr(value, limits)
         if ATTR_CAPPED_FLAG not in cap_flags:

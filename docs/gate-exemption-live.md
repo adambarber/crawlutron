@@ -119,9 +119,9 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 ### ADMITTED_NARROWING entries
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
-| `fetch-fakes-come-from-the-sanctioned-builder` | 1313 walked of 1314 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
-| `no-hand-rolled-error-envelopes` | 540 walked of 542 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
-| `storage-reads-funnel-through-the-read-door` | 493 walked of 532 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
-| `storage-writes-funnel-through-the-write-door` | 493 walked of 532 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
+| `fetch-fakes-come-from-the-sanctioned-builder` | 1319 walked of 1320 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
+| `no-hand-rolled-error-envelopes` | 543 walked of 545 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
+| `storage-reads-funnel-through-the-read-door` | 496 walked of 535 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
+| `storage-writes-funnel-through-the-write-door` | 496 walked of 535 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |
 
 Detector-internal filename gates are not declarative on :class:`Rule` (they live inside detector call bodies), so they are not enumerated here.

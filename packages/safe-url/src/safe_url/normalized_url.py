@@ -6,13 +6,15 @@ other way to build it. Host and site ride the value; ``raw`` is the text form.
 from __future__ import annotations
 
 import ipaddress
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import quote_plus, urlencode, urljoin, urlparse, urlunparse
 
+from safe_url._query_decoding import decode_query_component, has_malformed_percent
+from safe_url._url_redaction_scan import _split_query_fields
 from safe_url.host_canonical import idna_host
 from safe_url.host_policy import HostPolicy, host_egress_reason, host_policy_reason
 from safe_url.port_policy import PORT_SPACE
 from safe_url.registrable_domain import registrable_domain
-from safe_url.url_redaction import redact_url
+from safe_url.url_redaction import redact_url, redacted_marker
 
 #: Tracking/ad/social-feed infrastructure: recorded as links, never enqueued; apex
 #: or any subdomain. Dotted-suffix tuple so ``endswith`` is one C-level call.
@@ -135,19 +137,35 @@ def _reject_raw_wire_controls(url: str, *, scheme: str) -> None:
     _reject_control_chars(rest)
 
 
+def _parse_query_pairs(query: str) -> list[tuple[str, str, str]]:
+    """Raw query fields as (decoded name, decoded value, canonical rendered field)."""
+    fields = _split_query_fields(query)
+    if len(fields) > _MAX_QUERY_FIELDS:
+        raise ValueError("invalid_url")
+    marker = redacted_marker()
+    encoded_marker = quote_plus(marker, safe="")
+    pairs: list[tuple[str, str, str]] = []
+    for field in fields:
+        raw_name, equals, raw_value = field.partition("=")
+        name = decode_query_component(raw_name)
+        value = decode_query_component(raw_value)
+        if _is_tracking_param(name):
+            continue
+        if has_malformed_percent(raw_name) or has_malformed_percent(raw_value):
+            rendered = field
+        else:
+            rendered = urlencode([(name, value)], doseq=True)
+        pairs.append((name, value, rendered.replace(encoded_marker, marker)))
+    pairs.sort(key=lambda pair: (pair[0], pair[1]))
+    return pairs
+
+
 def _canonical_query(query: str) -> str:
     """Bound parse work, drop tracking params, and sort pairs for a stable identity."""
     if len(query) > _MAX_QUERY_CHARS:
         raise ValueError("invalid_url")
-    # Drop known tracking parameters so UTM-variants canonicalize to one key;
-    # the rest are sorted, so parameter order alone canonicalizes identically.
-    try:
-        parsed_pairs = parse_qsl(query, keep_blank_values=True, max_num_fields=_MAX_QUERY_FIELDS)
-    except ValueError as error:
-        raise ValueError("invalid_url") from error
-    pairs = [(k, v) for (k, v) in parsed_pairs if not _is_tracking_param(k)]
-    pairs.sort()
-    return urlencode(pairs, doseq=True)
+    pairs = _parse_query_pairs(query)
+    return "&".join(rendered for _name, _value, rendered in pairs)
 
 
 def _decode_dot_pct(path: str) -> str:

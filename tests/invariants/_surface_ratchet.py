@@ -142,8 +142,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/sitemap_tags.py": (7, 7),
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     # #1995: mask_urls_for_display is the caller-visible door's own name, separate from the
-    # log door, so a terminal/body sink cannot reach a formatter-only escape switch.
-    "packages/safe-url/src/safe_url/url_redaction.py": (5, 5),
+    # log door; #2386 (URL redaction gaps): secret_query_parameter shares bounded-decode admission.
+    "packages/safe-url/src/safe_url/url_redaction.py": (6, 6),
     # #1951: one secret-name opinion shared by the log door and the caller-visible door;
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),

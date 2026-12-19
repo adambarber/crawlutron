@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING
 
 from safe_url.address_class import AddressClass, classify
 from safe_url.normalized_url import admit_or_none
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 if TYPE_CHECKING:
     # Annotation-only under the deferred-annotation law: the runtime namespace
@@ -33,7 +35,7 @@ def filter_js_endpoints(
     passes ``NormalizedUrl.resolve``, carrying the filtered URL.
     """
     return [
-        {**endpoint, "url": clean.raw}
+        {**endpoint, "url": redact_url(clean.raw, sink=NameSink.CALLER_VISIBLE)}
         for endpoint in endpoints
         if (
             clean := (

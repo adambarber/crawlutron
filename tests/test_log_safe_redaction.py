@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from safe_url.url_redaction import redact_urls_in_text
+from safe_url.url_redaction import mask_urls_for_display, redact_url, redact_urls_in_text
 from tests._assertions import one_search_result
 
 
@@ -95,3 +95,130 @@ def test_marker_run_output_is_identical_at_every_size(size: int):
     out = redact_urls_in_text(payload)
     assert out == payload
     assert out.count("[REDACTED]") == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("see https://e.test/p;token=abc ok", "see https://e.test/p;token=[REDACTED] ok"),
+        ("see https://e.test/p;ke%2579=abc ok", "see https://e.test/p;ke%2579=[REDACTED] ok"),
+        ("job?%2574oken=abc", "job?%2574oken=[REDACTED]"),
+        ("job?ke%2579=abc", "job?ke%2579=[REDACTED]"),
+        ("free ;token=abc ok", "free ;token=[REDACTED] ok"),
+    ],
+)
+def test_a_matrix_or_double_encoded_name_pair_is_masked_in_log_text(text, expected):
+    """Kills mutants: no ``;`` marker in text, no second name decode, and no path masking."""
+    assert redact_urls_in_text(text) == expected
+
+
+def test_a_nested_secret_inside_a_plain_text_pair_value_is_masked():
+    """Kills mutant: scanning a free-text pair's name but never its encoded value."""
+    redacted = redact_urls_in_text("job?q=%3Ftoken%3Dabc")
+    assert redacted == "job?q=?token=[REDACTED]"
+    assert redact_urls_in_text("job?q=%253Ftoken%253Dabc") == "job?q=?token=[REDACTED]"
+    assert redact_urls_in_text("job?q=%25253Ftoken%25253Dabc") == "job?q=?token=[REDACTED]"
+    assert redact_urls_in_text("job?q=a%3D1%23token%3Dabc") == "job?q=a=1%23token=[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("logged /p%3Btoken%3Dabc here", "logged [REDACTED] here"),
+        ("logged /p%3Ftoken%3Dabc here", "logged [REDACTED] here"),
+        ("logged /p%253Btoken%253Dabc here", "logged [REDACTED] here"),
+        ("logged /p%3B%2574oken%3Dabc here", "logged [REDACTED] here"),
+        ("logged /p;token%3Dabc here", "logged [REDACTED] here"),
+    ],
+)
+def test_encoded_secret_pairs_in_free_text_are_masked(text, expected):
+    """Kills mutant: a final free-text pair scan blind to encoded separators and names."""
+    assert redact_urls_in_text(text) == expected
+
+
+def test_an_over_cap_encoded_secret_pair_in_free_text_fails_closed():
+    """Kills mutant: an over-cap nested encoding leaking through the final scan."""
+    assert redact_urls_in_text("logged /p%2525253Btoken%2525253Dabc here") == "logged [REDACTED] here"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "x%3Ftoken%3Dabc=1",
+        "x%3F%2574oken%3Dabc=1",
+        "x%3F%252574oken%3Dabc=1",
+    ],
+)
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_a_name_embedded_secret_pair_masks_in_text_and_display_doors(door, query):
+    """Kills mutant: a URL span keeping a raw name that embeds its secret pair."""
+    url = f"https://e.test/p?{query}"
+    expected = "https://e.test/p?[REDACTED]"
+    assert door(url) == expected
+    assert door(f"see {url} ok") == f"see {expected} ok"
+    assert "abc" not in door(f"see {url} ok")
+
+
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_ordinary_encoded_pairs_in_query_names_stay_quiet_in_text_doors(door):
+    """Quiet row: encoded non-secret names are untouched by both text doors."""
+    for query in ("x%3Fmode%3Dgrid=1", "x%253Ffoo%253Dbar=1"):
+        url = f"https://e.test/p?{query}"
+        assert door(url) == url, query
+
+
+def test_caller_visible_encoded_secret_pair_in_free_text_is_masked():
+    """Kills mutant: display text taking a path around the shared fail-closed pair scan."""
+    assert mask_urls_for_display("logged /p%3Btoken%3Dabc here") == "logged [REDACTED] here"
+
+
+def test_ordinary_semicolon_prose_and_double_encoded_non_secret_stay_byte_identical():
+    """Quiet rows: kills over-masking of ordinary semicolons and a non-secret nested value."""
+    assert redact_urls_in_text(";mode=grid;page=2") == ";mode=grid;page=2"
+    for text in (
+        "logged /p%3Bmode%3Dgrid here",
+        "logged /p%253Ffoo%253Dbar here",
+    ):
+        assert redact_urls_in_text(text) == text, text
+    url = "https://e.test/p?q=%253Ffoo%253Dbar"
+    assert redact_url(url) == url
+    assert redact_urls_in_text(url) == url
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("x%3Dtoken%3Dabc=1", "[REDACTED]"),
+        ("%3Dtoken%3Dabc=1", "[REDACTED]"),
+        ("x%2Ftoken%3Dabc=1", "[REDACTED]"),
+        ("x%3Atoken%3Dabc=1", "[REDACTED]"),
+        ("x%3Dtoken%3Dabc", "[REDACTED]"),
+        ("q=%3Dtoken%3Dabc", "job?q==token=[REDACTED]"),
+        ("q=a%3Dtoken%3Dabc", "job?q=a=token=[REDACTED]"),
+        ("q=a%3Dtoken%3Dabc=1", "job?q=a=token=[REDACTED]"),
+        ("q=a=token=abc", "job?q=a=token=[REDACTED]"),
+        ("q==token=abc", "job?q==token=[REDACTED]"),
+        ("q=x%3Dtoken%3Dabc", "job?q=x=token=[REDACTED]"),
+    ],
+)
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_nested_secret_pairs_in_free_text_mask_at_both_doors(door, query, expected):
+    """Kills mutant: the free-text pair scan preserving a nested secret name or value."""
+    redacted = door(f"job?{query}")
+    assert redacted == expected
+    assert "abc" not in redacted
+
+
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display], ids=["log", "display"])
+def test_ordinary_nested_values_in_free_text_stay_byte_identical(door):
+    """Quiet rows: ordinary free-text nested values and prefixes are untouched."""
+    for text in ("job?q=a=b", "job?q=x=y", "job?x%2Fmode%3Dgrid=1", "job?x%3Amode%3Dgrid=1"):
+        assert door(text) == text, text
+
+
+@pytest.mark.parametrize("door", [redact_urls_in_text, mask_urls_for_display])
+def test_malformed_authority_secrets_mask_through_text_and_display_doors(door):
+    """Kills mutant: text/display paths bypassing the malformed-authority pair scan."""
+    assert door("see https://[bad?token=abc now") == "see https://[bad?token=[REDACTED] now"
+    assert door("see https://[bad%3Ftoken%3Dabc/p now") == "see https://[REDACTED]/p now"
+    assert door("see https://[bad;mode=grid/p now") == "see https://[bad;mode=grid/p now"

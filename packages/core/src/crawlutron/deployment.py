@@ -31,6 +31,7 @@ from crawlutron.deployment_errors import (
     ServiceEntrypointMissing,
 )
 from safe_url.address_class import is_loopback_bind
+from safe_url.url_redaction import redact_urls_in_text
 
 __all__ = [
     "DEFAULT_BASE_URL",
@@ -122,7 +123,8 @@ def _host_port(base_url: str) -> int:
     try:
         port = urlparse(base_url).port
     except ValueError as exc:
-        raise MalformedBaseUrl(f"malformed base URL {without_userinfo(base_url)!r}: {exc}") from exc
+        shown = redact_urls_in_text(without_userinfo(base_url))
+        raise MalformedBaseUrl(f"malformed base URL {shown!r}: {exc}") from exc
     return port if port is not None else _SERVICE_PORT
 
 
