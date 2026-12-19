@@ -151,7 +151,7 @@ id = "A4"
 
 rule = "`resolve_and_pin_host` always pins the resolved address: fresh resolve on every call, fails closed on every OS resolver fault and on any non-public or mixed public/private answer, returns the exact IP the connection must dial — an unpinned plain-HTTP request is unrepresentable (no pin switch to leave off); refusal is an ordinary `ValueError`"
 
-owner = "`packages/core/src/crawlutron/transport/pinned_dns.py:187 resolve_and_pin_host`"
+owner = "`packages/core/src/crawlutron/transport/pinned_dns.py:resolve_and_pin_host`"
 
 seam = "runtime construction"
 

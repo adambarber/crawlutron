@@ -70,7 +70,7 @@ _DNS_CACHE: BoundedTTLCache[str, list[str]] = BoundedTTLCache(max_entries=_DNS_C
 _DnsFuture = concurrent.futures.Future | asyncio.Future
 _dns_futures: set[_DnsFuture] = set()
 _DNS_LOCK = threading.RLock()
-_dns_pending = 0
+_dns_pending = 0  # Accounting reads/writes run under _DNS_LOCK; submits stay outside it.
 
 # Dedicated thread pool for blocking DNS: width follows the CPU allowance (four per
 # core within [4, 32]) so a big host resolves more and a container does not spawn 32.
@@ -201,8 +201,9 @@ def _reset() -> None:
 
 
 def _has() -> bool:
-    """Whether any hostname's resolution is memoized right now."""
-    return bool(_DNS_CACHE) or bool(_dns_futures)
+    """Whether any DNS cache entry, live future, or reserved slot exists now."""
+    with _DNS_LOCK:
+        return bool(_DNS_CACHE) or bool(_dns_futures) or bool(_dns_pending)
 
 
 process_state.register(__name__, _reset, _has)
@@ -214,11 +215,9 @@ def dns_in_flight_resolves() -> int:
     Tests drive saturation through the real resolve door (a parked getaddrinfo,
     see tests._transport_doubles.ParkedResolver); this door only observes.
     """
-    # The callback may discard from the completing thread mid-iteration, so
-    # the accounting iterates over a snapshot captured under the lock.
+    # The callback may discard from the completing thread, so account under the lock.
     with _DNS_LOCK:
-        snapshot = tuple(_dns_futures)
-    return sum(1 for f in snapshot if not f.done())
+        return sum(1 for f in _dns_futures if not f.done())
 
 
 # The DNS wait posture: the ceiling on the resolver wait, derived from
