@@ -31,14 +31,17 @@ def _expected_range(flag: str, token: str) -> str:
     return f"HEALTHCHECK --{flag} is outside the int64-nanosecond range: {preview_token(token)}"
 
 
-def _parse_start_period(token: str) -> HealthDuration:
-    return HealthDuration.parse(token, HealthOption.START_PERIOD)
+def _parse_ok(token: str) -> HealthDuration:
+    try:
+        return HealthDuration.parse(token, HealthOption.START_PERIOD)
+    except Exception as exc:
+        pytest.fail(f"expected valid duration, got {type(exc).__name__}: {exc}")
 
 
 @pytest.mark.parametrize("token", ["0", "+0", "-0"])
 def test_duration_zero_literal_after_optional_sign_is_zero(token: str) -> None:
     """Kills m19-zero-special-before-sign: signed zero literals stay zero."""
-    assert HealthDuration.parse(token, HealthOption.START_PERIOD) == HealthDuration(0)
+    assert _parse_ok(token) == HealthDuration(0)
 
 
 @pytest.mark.parametrize(
@@ -96,7 +99,7 @@ def test_go_duration_grammar_accepts_every_unit_sign_and_max_min_boundary(
     token: str, expected_ns: int
 ) -> None:
     """Kills m15-go-duration-no-greek-mu, m15-go-duration-reject-plus-sign, m42-negative-min-rejected."""
-    assert HealthDuration.parse(token, HealthOption.START_PERIOD) == HealthDuration(expected_ns)
+    assert _parse_ok(token) == HealthDuration(expected_ns)
 
 
 @pytest.mark.parametrize(
@@ -136,13 +139,13 @@ def test_go_duration_fractional_rows_match_go_differential_and_truncation_oracle
     token: str, expected_ns: int
 ) -> None:
     """Kills m43-fraction-rounds-instead-of-truncating and the exact truncation oracle rows."""
-    assert HealthDuration.parse(token, HealthOption.START_PERIOD).nanoseconds == expected_ns
+    assert _parse_ok(token).nanoseconds == expected_ns
 
 
 def test_long_fraction_keeps_exact_truncation_in_linear_state() -> None:
     """Kills m44-fraction-caps-digits: 100 fractional 3s still floor to 333333333ns."""
     token = "0." + "3" * 100 + "s"
-    assert HealthDuration.parse(token, HealthOption.START_PERIOD).nanoseconds == 333_333_333
+    assert _parse_ok(token).nanoseconds == 333_333_333
 
 
 @pytest.mark.parametrize(
@@ -270,10 +273,7 @@ def test_duration_parse_refuses_retries_option_as_wrong_grammar() -> None:
 
 def test_duration_range_accepts_exact_negative_min() -> None:
     """Kills m42-negative-min-rejected on the negative int64 boundary."""
-    assert (
-        HealthDuration.parse(_MIN_GO_DURATION, HealthOption.START_PERIOD).nanoseconds
-        == HEALTH_DURATION_MIN_NANOSECONDS
-    )
+    assert _parse_ok(_MIN_GO_DURATION).nanoseconds == HEALTH_DURATION_MIN_NANOSECONDS
 
 
 @pytest.mark.parametrize(
@@ -284,7 +284,7 @@ def test_duration_range_accepts_exact_negative_min() -> None:
 def test_duration_range_refuses_negative_below_min(token: str) -> None:
     """Kills m15-go-duration-no-range-guard on the negative int64 overflow side."""
     assert_timing_refusal(
-        lambda: _parse_start_period(token),
+        lambda: HealthDuration.parse(token, HealthOption.START_PERIOD),
         HealthOption.START_PERIOD,
         HealthTimingRefusalReason.DURATION_OUT_OF_RANGE,
         _expected_range("start-period", token),

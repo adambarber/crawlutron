@@ -8,6 +8,7 @@ import pytest
 
 from scripts.release import image_health
 from tests.release._image_health_doubles import (
+    assert_healthcheck_refusal,
     assert_timing_refusal,
     preview_token,
     with_option,
@@ -100,12 +101,10 @@ def test_retries_accepts_decimal_digits_within_bounds(token: str, expected: int)
 def test_retries_refuses_every_non_decimal_and_out_of_range_form_with_exact_message(
     token: str, expected: str
 ) -> None:
-    """Kills m57-retries-accepts-any-invalid, m13-no-retry-upper-bound, and the
-    retry range/format mutants m29-retries-zero-accepted through
-    m33-retries-long-digit-int-conversion."""
-    with pytest.raises(image_health.HealthDeclarationError) as refusal:
-        image_health.parse_healthcheck(with_option("--retries=3", f"--retries={token}"))
-    assert str(refusal.value) == expected
+    """Kills m57-retries-accepts-any-invalid, m13-no-retry-upper-bound,
+    m29-retries-zero-accepted, m30-retries-plus-sign-accepted, m31-retries-decimal-accepted,
+    m32-retries-negative-accepted and m33-retries-long-digit-int-conversion."""
+    assert_healthcheck_refusal(with_option("--retries=3", f"--retries={token}"), expected)
 
 
 def test_retries_parse_refuses_whitespace_token_directly() -> None:

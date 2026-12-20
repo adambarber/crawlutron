@@ -107,7 +107,7 @@ def _wait_for_health(name: str, *, fail_code: int = 3) -> int:
     deadline = _now() + timing.budget_seconds
     health_url = "http://127.0.0.1:8765/health"
     while True:
-        result = _run(image_health._curl_probe_argv(health_url, timing), capture=True)
+        result = _run(image_health.curl_probe_argv(health_url, timing), capture=True)
         if result.returncode == 0:
             return 0
         inspected = _run(
@@ -130,13 +130,13 @@ def _wait_for_health(name: str, *, fail_code: int = 3) -> int:
         _pause(_HEALTH_POLL_INTERVAL_SECONDS)
 
 
-def _check_ready() -> None:
+def _check_ready(*, fail_code: int = 3) -> None:
     """Refuse a container that answers /health but never becomes ready."""
-    timing = _load_timing(3)
-    ready_result = _run(image_health._curl_probe_argv("http://127.0.0.1:8765/ready", timing), capture=True)
+    timing = _load_timing(fail_code)
+    ready_result = _run(image_health.curl_probe_argv("http://127.0.0.1:8765/ready", timing), capture=True)
     if ready_result.returncode != 0:
         print("Smoke failed: /ready not accessible", file=sys.stderr)
-        sys.exit(3)
+        sys.exit(fail_code)
 
 
 def _exec_python_probe(name: str, probe: str) -> tuple[int, str, str]:
@@ -235,11 +235,11 @@ def _check_browser_render(name: str) -> None:
         sys.exit(3)
 
 
-def _smoke_image(name: str, image: str, native_version: str) -> None:
+def _smoke_image(name: str, image: str, native_version: str, *, fail_code: int = 3) -> None:
     """Every runtime check for one platform image, in cheapest-first order."""
     _run_container(name, image)
-    _wait_for_health(name)
-    _check_ready()
+    _wait_for_health(name, fail_code=fail_code)
+    _check_ready(fail_code=fail_code)
     _check_baked_version(name, native_version)
     _check_baked_proxy(name)
     _check_browser_render(name)

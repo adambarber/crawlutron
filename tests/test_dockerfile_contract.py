@@ -98,7 +98,7 @@ def test_the_release_builder_and_the_suite_select_the_same_image() -> None:
     release that builds a different file than the contract gates is the silent failure.
     """
     image = load_script("image")
-    assert image._dockerfile_path() == service_dockerfile().as_posix()
+    assert image.dockerfile_path() == service_dockerfile().as_posix()
 
 
 def _stage(alias: str) -> str:

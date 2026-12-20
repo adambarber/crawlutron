@@ -10,26 +10,29 @@ from tests.chokepoint_paths import REPO_ROOT
 
 
 def test_release_image_job_timeout_covers_both_platform_health_waits() -> None:
-    """Kills a timeout-minutes mutant that drops the image job below two derived waits."""
+    """Kills m11-workflow-timeout: the image job timeout covers two derived waits."""
     document = yaml.safe_load(read_file_text(REPO_ROOT / ".github/workflows/release.yml"))
     timeout_minutes = int(document["jobs"]["image"]["timeout-minutes"])
     timing = image_health.load_health_timing()
-    argv = image_health._curl_probe_argv("http://127.0.0.1:8765/health", timing)
+    argv = image_health.curl_probe_argv("http://127.0.0.1:8765/health", timing)
     curl_max = float(argv[argv.index("--max-time") + 1])
     worst_case_smoke = 2 * (timing.budget_seconds + curl_max)
     assert timeout_minutes * 60 > worst_case_smoke
 
 
 def test_rehearsal_spec_states_the_derived_budget_and_triage_contract() -> None:
-    """Kills m18-spec-max-time-phrase and m55-spec-heredoc-quote-removed."""
+    """Kills m18-spec-max-time-phrase and docs-phrase."""
     text = read_file_text(REPO_ROOT / "docs/REHEARSAL-SPEC.md")
     assert "start_period + retries * (interval + timeout) + margin" in text
     assert ".State.Status" in text and ".State.Health.Status" in text
     assert "FailingStreak" in text and "ExitCode" in text
     assert "bounded curl probes" in text
     assert "max-time = min(parsed timeout, 10s)" in text
+    assert "BuildKit v0.35.2" in text
+    assert "<<- EOF" in text
+    assert all(command in text for command in ("ADD", "COPY", "RUN"))
+    assert "quote arithmetic shifts" in text
     assert "Dockerfile heredoc syntax" in text
-    assert "quote literal bitshift `<<`" in text
     assert "exact integer nanoseconds" in text
     assert (
         "Exit codes: 0 success (smoke passed, pushed, attested); 2 env/version error; "
@@ -39,7 +42,8 @@ def test_rehearsal_spec_states_the_derived_budget_and_triage_contract() -> None:
 
 
 def test_codeowners_covers_the_health_chokepoint() -> None:
-    """Kills a new release module that lands without a CODEOWNERS row."""
+    """Kills m17-codeowners-model-row-removed and a new module without a CODEOWNERS row."""
     text = read_file_text(REPO_ROOT / ".github/CODEOWNERS")
     assert "scripts/release/image_health.py @adambarber" in text
+    assert "scripts/release/dockerfile_heredoc.py @adambarber" in text
     assert "utils/image_health_model.py @adambarber" in text

@@ -42,7 +42,10 @@ scripts/release/version_replay.py @adambarber
 scripts/release/image.py @adambarber
 scripts/release/attestation_bundle.py @adambarber
 scripts/release/image_health.py @adambarber
+scripts/release/dockerfile_heredoc.py @adambarber
 utils/image_health_model.py @adambarber
+tests/release/test_image_health_dockerfile.py @adambarber
+tests/release/test_image_health_dockerfile_corpus.py @adambarber
 scripts/release/image_smoke.py @adambarber
 scripts/release/publication_predicate.py @adambarber
 scripts/release/sign_image_digests.py @adambarber

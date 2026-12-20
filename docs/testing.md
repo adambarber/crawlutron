@@ -45,6 +45,14 @@ The suite replaces wall-clock sleeps with zero-duration events or injected
 clocks (see `conftest.fast_sleeps`); tests that genuinely wait poll a
 predicate off-loop or off-process rather than sleeping.
 
+## Release smoke seam contract
+
+The release smoke suite drives production through four sanctioned seams only: the
+process boundary `image_smoke._run`, the clock `image_smoke._now`/`_pause` scripted by
+`tests._clocks.Timeline`, the disk fixture root `tmp_path`, and the owning Dockerfile
+path `image.dockerfile_path` (the public `image_health.curl_probe_argv` is the one curl
+argv door). Every other reach stays inside the modules under test.
+
 ## Known flaky families (open)
 
 A flake that cannot be reproduced is parked here as OPEN, never masked: no

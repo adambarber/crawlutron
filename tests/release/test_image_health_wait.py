@@ -42,7 +42,7 @@ def test_healthy_first_poll_returns_zero_without_inspect_or_pause(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Kills dropped curl bounds and the inspect-first or pause-after-success mutants."""
+    """Kills m8-inspect-before-first-curl, m8-pause-after-success and dropped curl bounds."""
     timeline, pauses, commands, code = wait_success(
         monkeypatch, tmp_path, inspect=None, curl=lambda: completed(0)
     )
@@ -71,7 +71,7 @@ def test_starting_container_polls_the_full_derived_budget_then_times_out(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills the stale range(60) budget: 166 polls reach the exact 165s boundary."""
+    """Kills the stale range(60) budget, m10-deadline-early and m10-deadline-late: 166 polls reach 165s."""
     err, timeline, pauses, commands = wait_refusal(
         monkeypatch,
         tmp_path,
@@ -124,7 +124,7 @@ def test_exited_container_fails_immediately_naming_exited_and_exit_code(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills the ignore-exited mutant and any inspect parse that drops State.ExitCode."""
+    """Kills m6-ignore-exited and any inspect parse that drops State.ExitCode."""
     err, timeline, pauses, commands = wait_refusal(
         monkeypatch,
         tmp_path,
@@ -148,7 +148,7 @@ def test_created_container_fails_immediately_as_never_started(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills the ignore-created mutant: a never-started container has its own first line."""
+    """Kills m6-ignore-created: a never-started container has its own first line."""
     err, timeline, pauses, commands = wait_refusal(
         monkeypatch,
         tmp_path,
@@ -436,7 +436,7 @@ def test_missing_or_hostile_health_fields_time_out_cleanly_without_crashing(
     expected_first: str,
     expected_state: str,
 ) -> None:
-    """Kills the .State.Health.Status template mutant that crashes on missing/hostile fields."""
+    """Kills m9-raw-json-access: missing/hostile fields never crash with a traceback."""
     err, timeline, pauses, _ = wait_refusal(
         monkeypatch,
         tmp_path,

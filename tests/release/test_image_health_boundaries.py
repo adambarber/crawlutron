@@ -6,15 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from scripts.release import image_health
+import scripts.release.image as image_module
+import scripts.release.image_health as image_health
+import scripts.release.image_smoke as image_smoke
 from tests.release._image_health_doubles import (
     EXITED_137_LINE,
     REAL_HEALTHCHECK,
     Answer,
     assert_budget_refusal,
+    assert_exit,
     completed,
+    forbid_probes,
     raw_state,
+    runner,
     sequence,
+    smoke_runner,
     state,
     use_dockerfile,
     wait_refusal,
@@ -106,7 +112,8 @@ def test_parse_inspect_state_translates_external_names_into_typed_values(
     streak: int,
     exit_code: int | None,
 ) -> None:
-    """Kills m14-status-no-normalization and m14-health-no-normalization."""
+    """Kills m14-status-no-normalization, m14-health-no-normalization,
+    m7-drop-state-parse and m7-drop-streak-parse."""
     assert image_health.parse_inspect_state(raw) == image_health.ContainerHealth(
         status, phase, streak, exit_code
     )
@@ -173,7 +180,8 @@ def test_fail_code_seam_covers_immediate_inspect_timeout_and_malformed_refusals(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills hardcoded exit 3 on timeout and malformed-inspect paths; never 5/6."""
+    """Kills m16-timeout-fail-code-hardcoded, m16-refused-inspect-fail-code-hardcoded,
+    m16-malformed-inspect-fail-code-hardcoded; never 5/6."""
     cases: list[tuple[Answer, str]] = [
         (
             lambda: state("exited", None, 0, 137),
@@ -203,6 +211,84 @@ def test_fail_code_seam_covers_immediate_inspect_timeout_and_malformed_refusals(
         assert err.splitlines()[0] == expected
 
 
+def test_ready_budget_refusal_uses_the_fail_code_seam(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills m-ready-budget-fail-code-hardcoded: _check_ready forwards fail_code=7."""
+    path = write_dockerfile(tmp_path, "RUN true")
+    use_dockerfile(monkeypatch, path)
+    commands = forbid_probes(monkeypatch)
+    assert_exit(
+        lambda: image_smoke._check_ready(fail_code=7),
+        capsys,
+        code=7,
+        line=(
+            "Smoke failed: cannot derive health wait budget: "
+            f"{path.as_posix()}: Dockerfile declares no HEALTHCHECK instruction"
+        ),
+    )
+    assert commands == []
+
+
+def test_ready_probe_failure_uses_the_fail_code_seam(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills m-ready-fail-code-hardcoded: a /ready refusal exits the caller's fail_code."""
+    monkeypatch.setattr(image_module, "dockerfile_path", lambda: "apps/service/Dockerfile")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(image_smoke, "_run", runner(commands, lambda: completed(22), None))
+    assert_exit(
+        lambda: image_smoke._check_ready(fail_code=7),
+        capsys,
+        code=7,
+        line="Smoke failed: /ready not accessible",
+    )
+    assert len(commands) == 1
+
+
+def test_smoke_image_threads_fail_code_to_the_health_budget_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills m-smoke-wait-fail-code-hardcoded: _smoke_image passes fail_code to the health wait."""
+    path = write_dockerfile(tmp_path, "RUN true")
+    use_dockerfile(monkeypatch, path)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(image_smoke, "_run", smoke_runner(commands))
+    assert_exit(
+        lambda: image_smoke._smoke_image("smoke", "img", "1.0", fail_code=7),
+        capsys,
+        code=7,
+        line=(
+            "Smoke failed: cannot derive health wait budget: "
+            f"{path.as_posix()}: Dockerfile declares no HEALTHCHECK instruction"
+        ),
+    )
+    assert [command[:2] for command in commands] == [["docker", "rm"], ["docker", "run"]]
+
+
+def test_smoke_image_threads_fail_code_to_the_ready_probe_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills m-smoke-ready-fail-code-hardcoded: _smoke_image passes fail_code to _check_ready."""
+    use_dockerfile(monkeypatch, write_dockerfile(tmp_path))
+    recorded: list[list[str]] = []
+    monkeypatch.setattr(image_smoke, "_run", smoke_runner(recorded, ready=completed(22)))
+    assert_exit(
+        lambda: image_smoke._smoke_image("smoke", "img", "1.0", fail_code=7),
+        capsys,
+        code=7,
+        line="Smoke failed: /ready not accessible",
+    )
+    assert len(recorded) == 4
+
+
 def test_timeout_refusal_covers_every_health_phase() -> None:
     """Kills any missing phase-to-reason arm in the timeout decision table."""
     expected = {
@@ -218,7 +304,7 @@ def test_timeout_refusal_covers_every_health_phase() -> None:
 
 
 def test_immediate_refusal_classifies_every_terminal_docker_state() -> None:
-    """Kills m5-unhealthy-ignored and ignored created/exited/dead statuses."""
+    """Kills m5-unhealthy-ignored, m5-starting-treated-failure, m6-ignore-exited and m6-ignore-created."""
     cases = [
         (
             image_health.DockerStatus.CREATED,

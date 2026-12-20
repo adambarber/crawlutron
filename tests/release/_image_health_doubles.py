@@ -67,6 +67,13 @@ def raw_state(raw: str) -> subprocess.CompletedProcess[str]:
     return completed(0, stdout=raw)
 
 
+def _record(commands: list[list[str]], command: list[str], kwargs: dict[str, object]) -> list[str]:
+    assert kwargs.get("capture") is True
+    recorded = list(command)
+    commands.append(recorded)
+    return recorded
+
+
 def runner(
     commands: list[list[str]],
     curl: Answer,
@@ -77,9 +84,7 @@ def runner(
     """A _run double that records argv and answers curl, inspect and logs only."""
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        assert kwargs.get("capture") is True
-        argv = list(command)
-        commands.append(argv)
+        argv = _record(commands, command, kwargs)
         if argv[0] == "curl":
             return curl()
         if argv[:2] == ["docker", "inspect"]:
@@ -88,6 +93,26 @@ def runner(
             return inspect()
         if argv[:2] == ["docker", "logs"]:
             return completed(0, stdout=logs)
+        raise AssertionError(f"unexpected command: {argv}")
+
+    return run
+
+
+def smoke_runner(
+    commands: list[list[str]],
+    *,
+    ready: subprocess.CompletedProcess[str] | None = None,
+) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """A _run double for _smoke_image: docker rm/run and health curl answer, ready as planted."""
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        _record(commands, argv, kwargs)
+        if argv[:2] in (["docker", "rm"], ["docker", "run"]):
+            return completed(0)
+        if argv[0] == "curl" and "/health" in argv[-1]:
+            return completed(0)
+        if argv[0] == "curl" and ready is not None:
+            return ready
         raise AssertionError(f"unexpected command: {argv}")
 
     return run
@@ -102,7 +127,7 @@ def write_dockerfile(tmp_path: Path, healthcheck: str = REAL_HEALTHCHECK) -> Pat
 
 def use_dockerfile(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     """Point the owning Dockerfile resolver at the fixture path."""
-    monkeypatch.setattr(image_module, "_dockerfile_path", lambda: path.as_posix())
+    monkeypatch.setattr(image_module, "dockerfile_path", lambda: path.as_posix())
 
 
 def scripted_wait(monkeypatch: pytest.MonkeyPatch) -> tuple[Timeline, list[float]]:
@@ -146,6 +171,17 @@ def arrange_wait(
     return _wire_wait(monkeypatch, tmp_path, inspect=inspect, curl=curl)
 
 
+def expect_exit(action: Callable[[], object]) -> int | str | None:
+    """Run an action that must raise SystemExit; convert crashes to assertion failures."""
+    try:
+        action()
+    except SystemExit as refusal:
+        return refusal.code
+    except Exception as exc:
+        pytest.fail(f"expected SystemExit, got {type(exc).__name__}: {exc}")
+    pytest.fail("expected SystemExit, but the call returned normally")
+
+
 def wait_refusal(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -164,10 +200,9 @@ def wait_refusal(
         curl=curl,
         healthcheck=healthcheck,
     )
-    with pytest.raises(SystemExit) as refusal:
-        image_smoke._wait_for_health("smoke", fail_code=fail_code)
-    assert refusal.value.code == fail_code
-    assert refusal.value.code not in (5, 6)
+    code = expect_exit(lambda: image_smoke._wait_for_health("smoke", fail_code=fail_code))
+    assert code == fail_code
+    assert code not in (5, 6)
     return capsys.readouterr().err, timeline, pauses, commands
 
 
@@ -190,9 +225,8 @@ def refuse_without_probes(
 ) -> tuple[int | str | None, str, list[list[str]]]:
     """Run an expected exit refusal where no curl or docker command may spawn."""
     commands = forbid_probes(monkeypatch)
-    with pytest.raises(SystemExit) as refusal:
-        image_smoke._wait_for_health("smoke", fail_code=fail_code)
-    return refusal.value.code, capsys.readouterr().err, commands
+    code = expect_exit(lambda: image_smoke._wait_for_health("smoke", fail_code=fail_code))
+    return code, capsys.readouterr().err, commands
 
 
 def wait_success(
@@ -204,7 +238,12 @@ def wait_success(
 ) -> tuple[Timeline, list[float], list[list[str]], int]:
     """Run one healthy health wait and return its instruments and exit code."""
     timeline, pauses, commands = arrange_wait(monkeypatch, tmp_path, inspect=inspect, curl=curl)
-    code = image_smoke._wait_for_health("smoke")
+    try:
+        code = image_smoke._wait_for_health("smoke")
+    except SystemExit as refusal:
+        pytest.fail(f"healthy wait exited with {refusal.code}")
+    except Exception as exc:
+        pytest.fail(f"healthy wait crashed with {type(exc).__name__}: {exc}")
     return timeline, pauses, commands, code
 
 
@@ -252,17 +291,21 @@ def assert_exit(
     line: str,
 ) -> None:
     """Assert a clean SystemExit carrying one exact stderr line."""
-    with pytest.raises(SystemExit) as refusal:
-        call()
-    assert refusal.value.code == code
+    actual = expect_exit(call)
+    assert actual == code
     assert capsys.readouterr().err == f"{line}\n"
 
 
 def assert_healthcheck_refusal(text: str, expected: str) -> None:
     """Assert parse_healthcheck refuses with one exact full message."""
-    with pytest.raises(image_health.HealthDeclarationError) as refusal:
+    try:
         image_health.parse_healthcheck(text)
-    assert str(refusal.value) == expected
+    except image_health.HealthDeclarationError as refusal:
+        assert str(refusal) == expected
+        return
+    except Exception as exc:
+        pytest.fail(f"expected HealthDeclarationError, got {type(exc).__name__}: {exc}")
+    pytest.fail("expected HealthDeclarationError, but parse_healthcheck returned")
 
 
 def assert_timing_refusal(
@@ -272,11 +315,16 @@ def assert_timing_refusal(
     message: str,
 ) -> None:
     """Assert a typed HealthTimingRefusal carries the exact option, reason and message."""
-    with pytest.raises(HealthTimingRefusal) as refusal:
+    try:
         make_timing()
-    assert refusal.value.option is option
-    assert refusal.value.reason is reason
-    assert str(refusal.value) == message
+    except HealthTimingRefusal as refusal:
+        assert refusal.option is option
+        assert refusal.reason is reason
+        assert str(refusal) == message
+        return
+    except Exception as exc:
+        pytest.fail(f"expected HealthTimingRefusal, got {type(exc).__name__}: {exc}")
+    pytest.fail("expected HealthTimingRefusal, but the timing call returned")
 
 
 def preview_token(token: str) -> str:
@@ -293,7 +341,9 @@ def assert_bounded_curl(argv: list[str], url: str, *, max_time: str = "10") -> N
     """Assert one probe uses the shared bounded curl argv for its URL."""
     assert argv[0] == "curl"
     assert argv[1:4] == ["--noproxy", "*", "-fsS"]
+    assert "--connect-timeout" in argv
     assert argv[argv.index("--connect-timeout") + 1] == "5"
+    assert "--max-time" in argv
     assert argv[argv.index("--max-time") + 1] == max_time
     assert argv[-1] == url
 

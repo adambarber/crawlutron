@@ -63,7 +63,7 @@ def _declares_service_script(directory: pathlib.Path) -> bool:
     return isinstance(scripts, dict) and _SERVICE_SCRIPT in scripts
 
 
-def _dockerfile_path() -> str:
+def dockerfile_path() -> str:
     """The Dockerfile owned by the app that declares the service console script.
 
     Derived from the member manifests, so the image is built from the file the
@@ -146,7 +146,7 @@ def _build_image(image: str, platform: str) -> None:
             "--tag",
             image,
             "--file",
-            _dockerfile_path(),
+            dockerfile_path(),
             ".",
         ],
         capture=True,

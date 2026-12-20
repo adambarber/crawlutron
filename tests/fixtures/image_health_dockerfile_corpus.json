@@ -1,0 +1,830 @@
+{
+  "buildkit_version": "v0.35.2",
+  "tag_object": "17bd46fa9e1d34503234c13c66c5e1aa0aa3c5eb",
+  "commit": "44bd8481ac316b532d5514834d7796cfcd1f4ec6",
+  "tree": "1141d106164be5109bb96787abecdff4db77b398",
+  "oracle": "parser.Parse has_heredoc, plus error == unterminated heredoc (heredoc recognized, body missing)",
+  "count": 164,
+  "cases": [
+    {
+      "id": "baseline",
+      "dockerfile": "FROM scratch\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-adjacent",
+      "dockerfile": "RUN <<EOF\nbody\nEOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-space-delim",
+      "dockerfile": "RUN << EOF\nbody\nEOF\nHEALTHCHECK --interval=30s --timeout=1s --start-period=0s --retries=1 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-two-space-delim",
+      "dockerfile": "RUN <<  EOF\nbody\nEOF\nHEALTHCHECK --interval=30s --timeout=1s --start-period=0s --retries=1 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-tab-delim",
+      "dockerfile": "RUN <<\tEOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-cr-delim",
+      "dockerfile": "RUN <<\rEOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-formfeed-delim",
+      "dockerfile": "RUN <<\fEOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-vtab-delim",
+      "dockerfile": "RUN <<\u000bEOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-space-quoted-single",
+      "dockerfile": "RUN << 'EOF'\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-space-quoted-double",
+      "dockerfile": "RUN << \"EOF\"\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-tab-quoted-single",
+      "dockerfile": "RUN <<\t'EOF'\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-dash-adjacent",
+      "dockerfile": "RUN <<-EOF\n\tbody\n\tEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-dash-space-eof",
+      "dockerfile": "RUN <<- EOF\n\tbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-space-dash-eof",
+      "dockerfile": "RUN << -EOF\nbody\n-EOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-dash-quoted-adjacent",
+      "dockerfile": "RUN <<-'EOF'\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-dash-space-quoted",
+      "dockerfile": "RUN <<- 'EOF'\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-space-dash-quoted",
+      "dockerfile": "RUN << -'EOF'\nbody\n-'EOF'\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quoted-adjacent-single",
+      "dockerfile": "RUN <<'EOF'\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quoted-adjacent-double",
+      "dockerfile": "RUN <<\"EOF\"\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-unclosed-single",
+      "dockerfile": "RUN <<'EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-unclosed-double",
+      "dockerfile": "RUN <<\"EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-empty-double",
+      "dockerfile": "RUN <<\"\"\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-empty-single",
+      "dockerfile": "RUN <<''\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-empty-dash-double",
+      "dockerfile": "RUN <<-\"\"\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-empty-space-double",
+      "dockerfile": "RUN << \"\"\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-space-angle-ops",
+      "dockerfile": "RUN echo a < < b\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-space-after-introducer",
+      "dockerfile": "RUN echo a << b\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-space-after-introducer-trailing",
+      "dockerfile": "RUN echo a << b c\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-no-space-before-fd",
+      "dockerfile": "RUN 3<<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-fd-space",
+      "dockerfile": "RUN 3<< EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-command-q-adjacent",
+      "dockerfile": "RUN cat<<EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-command-q-adjacent-space",
+      "dockerfile": "RUN cat <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-two-heredocs",
+      "dockerfile": "RUN <<EOF <<EOF2\nbody1\nEOF\nbody2\nEOF2\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-space-two-heredocs",
+      "dockerfile": "RUN << EOF << EOF2\nbody1\nEOF\nbody2\nEOF2\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-herestring-adjacent",
+      "dockerfile": "RUN bash -c 'cat' <<< payload\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-herestring-nospace",
+      "dockerfile": "RUN cat<<<\"x\"\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-bitshift-unquoted",
+      "dockerfile": "RUN echo $((1<<2))\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-bitshift-spaced-args",
+      "dockerfile": "RUN echo $(( 1 << 2 ))\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-bitshift-quoted",
+      "dockerfile": "RUN echo \"$((1<<2))\"\n",
+      "heredoc": false
+    },
+    {
+      "id": "env-bitshift",
+      "dockerfile": "ENV X=1<<2\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "env-heredoc-shaped",
+      "dockerfile": "ENV X=<<EOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "user-heredoc-shaped",
+      "dockerfile": "USER <<INVALID\nINVALID\n",
+      "heredoc": false
+    },
+    {
+      "id": "label-heredoc-shaped",
+      "dockerfile": "LABEL x=<<EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "healthcheck-heredoc-shaped",
+      "dockerfile": "HEALTHCHECK <<EOF\nCMD [\"true\"]\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "onbuild-run-space",
+      "dockerfile": "ONBUILD RUN << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "onbuild-run-adjacent",
+      "dockerfile": "ONBUILD RUN <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "onbuild-copy-space",
+      "dockerfile": "ONBUILD COPY << EOF /x\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "onbuild-env",
+      "dockerfile": "ONBUILD ENV X=<<EOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "copy-space",
+      "dockerfile": "COPY << EOF /app/x\nbody\nEOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "add-adjacent",
+      "dockerfile": "ADD <<EOF /app/x\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-flag-adjacent",
+      "dockerfile": "RUN --mount=type=cache,target=/foo <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-flag-space",
+      "dockerfile": "RUN --mount=type=cache,target=/foo << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-json-heredoc",
+      "dockerfile": "RUN [\"cat\", \"<<EOF\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-doublequoted-heredoc",
+      "dockerfile": "RUN echo \"<<EOF\"\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-singlequoted-heredoc",
+      "dockerfile": "RUN echo '<<EOF'\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-escaped-heredoc",
+      "dockerfile": "RUN echo \\<<EOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-escaped-both",
+      "dockerfile": "RUN echo \\<\\<EOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-doublequote-escaped-quote",
+      "dockerfile": "RUN echo \"a\\\"<< b\"\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-backslash-continuation",
+      "dockerfile": "RUN echo hi \\\n    <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-backslash-continuation-space",
+      "dockerfile": "RUN echo hi \\\n    << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-comment-line",
+      "dockerfile": "# RUN <<EOF ignored\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-continuation-comment",
+      "dockerfile": "RUN echo hi \\\n# <<EOF comment in continuation\n  ok\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-heredoc-body-healthcheck",
+      "dockerfile": "FROM scratch\nRUN cat << EOF\nHEALTHCHECK --interval=1s --timeout=1s --start-period=0s --retries=1 CMD [\"true\"]\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-adjacent-body-healthcheck",
+      "dockerfile": "FROM scratch\nRUN cat <<EOF\nHEALTHCHECK --interval=1s --timeout=1s --start-period=0s --retries=1 CMD [\"true\"]\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-command-adjacent",
+      "dockerfile": "FROM scratch\nRUN cat<<EOF\nHEALTHCHECK --interval=1s --timeout=1s --start-period=0s --retries=1 CMD [\"true\"]\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-unterminated",
+      "dockerfile": "RUN <<EOF\nHEALTHCHECK NONE\nnot closed\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-empty-delim-introducer",
+      "dockerfile": "RUN echo <<\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-dash-only",
+      "dockerfile": "RUN echo <<-\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-quoted-partial",
+      "dockerfile": "RUN <<E\"O\"F\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quoted-partial-expand",
+      "dockerfile": "RUN <<eo'f'\nbody\neof\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-escaped-quote-delim",
+      "dockerfile": "RUN <<eo\\'f\nbody\neo'f\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-mixed-quote-escape",
+      "dockerfile": "RUN <<'e'o\\'f\nbody\neo'f\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quoted-space-name",
+      "dockerfile": "RUN <<'one two'\nbody\none two\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-dollar-delim",
+      "dockerfile": "RUN <<$EOF\nbody\n$EOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-two-space-trailing-redirect",
+      "dockerfile": "RUN <<  EOF  > foo\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "lowercase-run",
+      "dockerfile": "run << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "leading-space-run",
+      "dockerfile": "   RUN << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-empty-body",
+      "dockerfile": "RUN <<EOF\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-tab-terminator-chomp",
+      "dockerfile": "RUN <<-EOF\n\tbody\n\tEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-tab-terminator-nochomp",
+      "dockerfile": "RUN <<EOF\n\tbody\n\tEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-nested-angle-delim",
+      "dockerfile": "RUN <<E<F\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-angle-then-herestring",
+      "dockerfile": "RUN <<<EOF\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-echo-herestring-spaced",
+      "dockerfile": "RUN echo <<< EOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-quote-then-space-after",
+      "dockerfile": "RUN <<\"E OF\"\nbody\nE OF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-backslash-escape-in-doublequote",
+      "dockerfile": "RUN <<\"E\\\\\"OF\"\nbody\nE\"OF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-continuation-before-operator",
+      "dockerfile": "RUN echo hi\\\\\n<< EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "empty-double-followed",
+      "dockerfile": "RUN <<\"\"x\nbody\nx\n",
+      "heredoc": true
+    },
+    {
+      "id": "empty-single-followed",
+      "dockerfile": "RUN <<''x\nbody\nx\n",
+      "heredoc": true
+    },
+    {
+      "id": "empty-double-space-x",
+      "dockerfile": "RUN << \"\" x\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "quoted-escape-in-double",
+      "dockerfile": "RUN <<\"E\\\\\"OF\"\nbody\nE\"OF\n",
+      "heredoc": false
+    },
+    {
+      "id": "quoted-escape-other",
+      "dockerfile": "RUN <<\"E\\nOF\"\nbody\nEnOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "quoted-dollar-unset",
+      "dockerfile": "RUN <<\"$UNSET\"\nbody\n$UNSET\n",
+      "heredoc": true
+    },
+    {
+      "id": "quoted-brace-unset",
+      "dockerfile": "RUN <<\"${UNSET}\"\nbody\n${UNSET}\n",
+      "heredoc": true
+    },
+    {
+      "id": "quoted-brace-default-space",
+      "dockerfile": "RUN <<\"${UNSET:-a b}\"\nbody\n${UNSET:-a b}\n",
+      "heredoc": false
+    },
+    {
+      "id": "unquoted-brace-heredoc",
+      "dockerfile": "RUN echo ${UNSET:-<<EOF}\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "unquoted-bitshift-no-dollarparen",
+      "dockerfile": "RUN echo a<<2 b\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "unquoted-bitshift-with-space-after",
+      "dockerfile": "RUN echo a<< 2 b\nbody\n2 b\n",
+      "heredoc": false
+    },
+    {
+      "id": "comment-after-heredoc",
+      "dockerfile": "RUN echo hi <<EOF # trailing comment\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "onbuild-onbuild-run",
+      "dockerfile": "ONBUILD ONBUILD RUN << EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "onbuild-run-json",
+      "dockerfile": "ONBUILD RUN [\"cat\", \"<<EOF\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "onbuild-run-malformed-json-heredoc",
+      "dockerfile": "ONBUILD RUN [\"cat\", \"<<EOF\"\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-json-spaced",
+      "dockerfile": "RUN [ \"cat\", \"<<EOF\" ]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-malformed-json-heredoc",
+      "dockerfile": "RUN [\"cat\", \"<<EOF\"\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-json-valid-extra-angle",
+      "dockerfile": "RUN [\"cat\", \"] <<EOF\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "leading-comment-directive-run",
+      "dockerfile": "# hello\nRUN << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "escape-directive-backtick-continuation",
+      "dockerfile": "# escape=`\nRUN echo hi `\n<< EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "escape-directive-backslash-not-cont",
+      "dockerfile": "# escape=`\nRUN echo hi \\\n<< EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "escape-directive-invalid",
+      "dockerfile": "# escape=x\nRUN << EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "escape-directive-dup",
+      "dockerfile": "# escape=`\n# escape=`\nRUN << EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "comment-directive-stops",
+      "dockerfile": "# syntax=docker/dockerfile:1\n# escape=`\nRUN echo hi `\n<< EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "comment-blank-directive-stops",
+      "dockerfile": "#\n# escape=`\nRUN echo hi `\n<< EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "continuation-no-space",
+      "dockerfile": "RUN cat\\\n<<EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "continuation-no-space-space-delim",
+      "dockerfile": "RUN cat\\\n<< EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "continuation-with-space",
+      "dockerfile": "RUN cat \\\n<< EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "continuation-with-comment",
+      "dockerfile": "RUN cat \\\n# comment\n<< EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "continuation-with-comment-no-space",
+      "dockerfile": "RUN cat\\\n# comment\n<<EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "continuation-escaped-backslash",
+      "dockerfile": "RUN echo hi \\\\\n<< EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "continuation-bare-backslash-line",
+      "dockerfile": "RUN echo hi \\\n\\\n<< EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "continuation-crlf",
+      "dockerfile": "RUN cat \\\r\n<< EOF\r\nbody\r\nEOF\r\n",
+      "heredoc": true
+    },
+    {
+      "id": "crlf-heredoc",
+      "dockerfile": "RUN << EOF\r\nbody\r\nEOF\r\n",
+      "heredoc": true
+    },
+    {
+      "id": "crlf-after-operator",
+      "dockerfile": "RUN <<\rEOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "cr-only-separator",
+      "dockerfile": "RUN <<EOF\rbody\rEOF\r",
+      "heredoc": true
+    },
+    {
+      "id": "formfeed-in-delimiter-after",
+      "dockerfile": "RUN <<\fEOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "nested-onbuild-run-space",
+      "dockerfile": "ONBUILD RUN --mount=type=cache,target=/x << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-flag-quoted-space",
+      "dockerfile": "RUN --mount=type=cache,target=\"/a b\" << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-flag-unclosed-quote",
+      "dockerfile": "RUN --mount=\"x << EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-escaped-operator-space",
+      "dockerfile": "RUN echo \\<< EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-escaped-angle-then-heredoc",
+      "dockerfile": "RUN echo \\< << EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quote-heredoc-inside",
+      "dockerfile": "RUN echo \"x << EOF\"\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-single-quote-heredoc-inside",
+      "dockerfile": "RUN echo 'x << EOF'\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-multiple-angle",
+      "dockerfile": "RUN echo << << EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-heredoc-fd-12",
+      "dockerfile": "RUN 12<<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-fd-space-before",
+      "dockerfile": "RUN 12 <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-word-digit-prefix",
+      "dockerfile": "RUN a12<<EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-dollar-digit-fd",
+      "dockerfile": "RUN $3<<EOF\nbody\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-quote-adjacent-name",
+      "dockerfile": "RUN <<\"EO\"F\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quote-adjacent-name-single",
+      "dockerfile": "RUN <<'EO'F\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quote-mixed-space",
+      "dockerfile": "RUN <<'E O'F\nbody\nE OF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-herestring-four",
+      "dockerfile": "RUN echo <<<< EOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "run-angle-single-then-space",
+      "dockerfile": "RUN echo a < b << c\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": true
+    },
+    {
+      "id": "env-heredoc-continuation",
+      "dockerfile": "ENV X=a \\\n <<EOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "healthcheck-heredoc-adjacent",
+      "dockerfile": "HEALTHCHECK <<EOF\nCMD [\"true\"]\nEOF\n",
+      "heredoc": false
+    },
+    {
+      "id": "copy-json-heredoc",
+      "dockerfile": "COPY [\"<<EOF\", \"/x\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "add-json-heredoc",
+      "dockerfile": "ADD [\"a\", \"] <<EOF\"]\n",
+      "heredoc": false
+    },
+    {
+      "id": "copy-flag-space",
+      "dockerfile": "COPY --chown=0:0 << EOF /x\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-body-fake-healthcheck-default",
+      "dockerfile": "FROM scratch\nRUN cat << EOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-tab-body-fake-healthcheck",
+      "dockerfile": "FROM scratch\nRUN cat <<\tEOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-heredoc-cr-body-fake-healthcheck",
+      "dockerfile": "FROM scratch\nRUN cat <<\rEOF\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "run-quote-space-body-fake-healthcheck",
+      "dockerfile": "FROM scratch\nRUN cat << 'EOF'\nHEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD [\"true\"]\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "delim-unquoted-modifier",
+      "dockerfile": "RUN <<${UNSET:-a}\nbody\n${UNSET:-a}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-unquoted-modifier-nospace",
+      "dockerfile": "RUN <<${UNSET:-a}\nbody\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-quoted-modifier-short",
+      "dockerfile": "RUN <<\"${UNSET:-a}\"\nbody\n${UNSET:-a}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-quoted-modifier-colon",
+      "dockerfile": "RUN <<\"${UNSET:+a}\"\nbody\n${UNSET:+a}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-quoted-replace",
+      "dockerfile": "RUN <<\"${UNSET/a/b}\"\nbody\n${UNSET/a/b}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-quoted-double-replace",
+      "dockerfile": "RUN <<\"${UNSET//a/b}\"\nbody\n${UNSET//a/b}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-quoted-pattern",
+      "dockerfile": "RUN <<\"${UNSET#a}\"\nbody\n${UNSET#a}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-unset-name",
+      "dockerfile": "RUN <<$UNSET\nbody\n$UNSET\n",
+      "heredoc": true
+    },
+    {
+      "id": "word-before-modifier-heredoc-after",
+      "dockerfile": "RUN ${UNSET:-a} <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "word-heredoc-then-modifier",
+      "dockerfile": "RUN x${UNSET:-a} <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "quote-before-modifier-heredoc-after",
+      "dockerfile": "RUN \"${UNSET:-a}\" <<EOF\nbody\nEOF\n",
+      "heredoc": true
+    },
+    {
+      "id": "delim-quoted-modifier-empty",
+      "dockerfile": "RUN <<\"${UNSET:-}\"\nbody\n${UNSET:-}\n",
+      "heredoc": false
+    },
+    {
+      "id": "delim-quoted-brace-alone",
+      "dockerfile": "RUN <<\"${UNSET}\"\nbody\n${UNSET}\n",
+      "heredoc": true
+    },
+    {
+      "id": "delim-quoted-dollar",
+      "dockerfile": "RUN <<\"$\"\nbody\n$\n",
+      "heredoc": true
+    },
+    {
+      "id": "delim-quoted-empty-followed-char",
+      "dockerfile": "RUN <<\"\"x\nbody\nx\n",
+      "heredoc": true
+    }
+  ]
+}

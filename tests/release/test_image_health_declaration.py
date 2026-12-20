@@ -95,7 +95,8 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
     healthcheck: str,
     expected_seconds: float,
 ) -> None:
-    """Kills m2-ignore-* budget mutants, m3-hardcode-timing and skipped continuation/comment rows."""
+    """Kills m2-ignore-interval, m2-ignore-timeout, m2-ignore-start-period,
+    m2-ignore-retries, m3-hardcode-timing and skipped continuation/comment rows."""
     use_dockerfile(monkeypatch, write_dockerfile(tmp_path, healthcheck))
     timing = image_health.load_health_timing()
     assert timing.budget_seconds == expected_seconds
@@ -322,12 +323,12 @@ def test_wait_refuses_when_the_owning_dockerfile_resolver_refuses(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills the mutant that lets _dockerfile_path's SystemExit escape as exit 1."""
+    """Kills the mutant that lets dockerfile_path's SystemExit escape as exit 1."""
 
     def refuse() -> str:
         raise SystemExit("expected one service app owning a Dockerfile, found []")
 
-    monkeypatch.setattr(image_module, "_dockerfile_path", refuse)
+    monkeypatch.setattr(image_module, "dockerfile_path", refuse)
     assert_budget_refusal(
         monkeypatch,
         capsys,
@@ -390,7 +391,7 @@ def test_ready_probe_failure_keeps_exit_three(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Kills a /ready refusal that loses its exit 3 and message."""
-    monkeypatch.setattr(image_module, "_dockerfile_path", lambda: "apps/service/Dockerfile")
+    monkeypatch.setattr(image_module, "dockerfile_path", lambda: "apps/service/Dockerfile")
     monkeypatch.setattr(image_smoke, "_run", runner([], lambda: completed(22), None))
     assert_exit(image_smoke._check_ready, capsys, code=3, line="Smoke failed: /ready not accessible")
 
@@ -419,7 +420,7 @@ def test_curl_probe_argv_is_bounded_and_derives_max_time_from_parsed_timeout() -
         ),
     ]
     for timing, expected_max in cases:
-        argv = image_health._curl_probe_argv("http://127.0.0.1:8765/health", timing)
+        argv = image_health.curl_probe_argv("http://127.0.0.1:8765/health", timing)
         assert_bounded_curl(argv, "http://127.0.0.1:8765/health", max_time=expected_max)
 
 

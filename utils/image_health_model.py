@@ -1,7 +1,7 @@
 """The release image health model: typed states, durations, timings and refusal errors.
 
 These records are frozen dataclasses and enums in the library layer because
-``scripts/`` is sealed against classes; ``scripts.release.image_health`` owns the Dockerfile parser.
+``scripts/`` is sealed against classes; ``scripts.release`` owns the parsers.
 """
 
 from __future__ import annotations
@@ -77,13 +77,20 @@ HEALTH_OPTION_FLAGS: dict[HealthOption, HealthOptionFlag] = {
 }
 
 
-class DockerfileLexState(Enum):
-    """Quote and escape states of the conservative Dockerfile operator lexer."""
+class HeredocScan(Enum):
+    """Whether one logical Dockerfile instruction carries an executable heredoc."""
 
-    UNQUOTED = auto()
-    SINGLE_QUOTE = auto()
-    DOUBLE_QUOTE = auto()
-    BACKSLASH = auto()
+    QUIET = auto()
+    HEREDOC = auto()
+
+
+@dataclass(frozen=True)
+class LogicalInstruction:
+    """One assembled Dockerfile instruction and its heredoc classification."""
+
+    text: str
+    heredoc: HeredocScan
+    unterminated_continuation: bool = False
 
 
 class DockerStatus(Enum):
