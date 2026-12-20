@@ -119,7 +119,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not data_file.is_file():
         print(f"own-diff coverage: coverage data is missing at {data_file}", file=sys.stderr)
         return 1
-    cov = coverage.Coverage(config_file=False, data_file=str(data_file))
+    cov = coverage.Coverage(config_file=True, data_file=str(data_file))
     cov.load()
     breaches, changed_total = own_diff_breaches(cov, changed, root)
     for breach in breaches:

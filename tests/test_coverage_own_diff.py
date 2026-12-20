@@ -166,6 +166,7 @@ def test_main_accepts_an_explicit_coverage_file_path(tmp_path: Path, monkeypatch
     _install_runtime(monkeypatch, measured=["utils/mod.py"], missing={})
     assert coverage_own_diff.main(["--root", str(root), "--coverage-file", str(override)]) == 0
     assert _FakeCoverage.instances[0].kwargs["data_file"] == str(override)
+    assert _FakeCoverage.instances[0].kwargs["config_file"] is True
 
 
 def test_main_normalizes_absolute_measured_paths_and_rejects_outside_paths(
