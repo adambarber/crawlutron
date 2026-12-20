@@ -18,6 +18,7 @@ from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron.storage.safe_db import StorageBusy, StoreClosed, allow_on_loop
 from tests._clocks import advance_clock, arrange_clock, await_until
 from tests._job_drivers import job_limits
+from tests._job_harnesses import _RealStoreProxy
 from tests._job_store_doubles import make_job_store
 
 JOB_ID = "job-lease-keeper"
@@ -27,7 +28,7 @@ TOKEN = "keeper-token"
 CLAIM_SECONDS = 300.0
 
 
-class _RenewalStore(JobStore):
+class _RenewalStore(_RealStoreProxy, JobStore):
     """A real store whose renewals fail or refuse on a scripted schedule."""
 
     def __init__(
@@ -46,13 +47,6 @@ class _RenewalStore(JobStore):
         self._refuse = refuse
         self.attempts = 0
         self.renewals = 0
-
-    def close(self) -> None:
-        """Own nothing: the real store's life belongs to the test that built it."""
-        self._real.close()
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._real, name)
 
     async def arenew_job_claim(self, job_id: str, token: str, *, now: float) -> bool:
         self.attempts += 1

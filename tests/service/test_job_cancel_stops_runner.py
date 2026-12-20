@@ -13,9 +13,9 @@ from crawlutron.service import job_runner
 from crawlutron.storage.job_store import JobStatus, JobStore
 from tests._clocks import await_until, bounded_join
 from tests._job_drivers import _seed_job
+from tests._job_harnesses import SERVICE_POLICY as POLICY
+from tests._job_harnesses import SERVICE_ROOT_URL as ROOT
 from tests._job_harnesses import ScriptedExecute, _wait_status
-from tests._log_sink import SERVICE_POLICY as POLICY
-from tests._log_sink import SERVICE_ROOT_URL as ROOT
 
 
 def _store(tmp_path) -> JobStore:

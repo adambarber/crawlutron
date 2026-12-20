@@ -10,9 +10,13 @@ from crawlutron.service.job_liveness import revert_to_paused
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._job_drivers import _seed_job
-from tests._job_harnesses import arm_claim_then_shutdown, make_job_store
-from tests._log_sink import SERVICE_POLICY as POLICY
-from tests._log_sink import SERVICE_ROOT_URL as ROOT
+from tests._job_harnesses import SERVICE_POLICY as POLICY
+from tests._job_harnesses import SERVICE_ROOT_URL as ROOT
+from tests._job_harnesses import (
+    arm_claim_then_shutdown,
+    arm_first_claim_then_shutdown,
+    make_job_store,
+)
 
 
 def _pending_row(store):
@@ -122,22 +126,13 @@ class TestResumeOwnsTheShutdownInvariant:
         store = make_job_store(tmp_path)
         job = _pending_row(store)
         shutdown = asyncio.Event()
-        calls = 0
-        real_status = store.aset_status
 
-        async def _losing_status(*args, **kwargs):
-            nonlocal calls
-            first_call = calls == 0
-            calls += 1
-            if first_call:
-                claimed = await real_status(*args, **kwargs)
-                shutdown.set()
-                return claimed
+        async def _steal_claim(real_status, *args, **kwargs):
             with allow_on_loop():
                 assert store.claim_running(job.job_id, "thief", now=2**62)
             return await real_status(*args, **kwargs)
 
-        monkeypatch.setattr(store, "aset_status", _losing_status)
+        arm_first_claim_then_shutdown(monkeypatch, store, shutdown, on_later=_steal_claim)
         try:
             with caplog.at_level("WARNING", logger="crawlutron.service.job_liveness"):
                 task = job_runner.start_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)

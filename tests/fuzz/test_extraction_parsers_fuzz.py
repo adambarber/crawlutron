@@ -11,14 +11,10 @@ import random
 import zipfile
 from collections.abc import Callable
 
-import pytest
-
 from crawlutron_extract import Extraction, ExtractLimits, Quality, extract
 from safe_url.safe_regex import RegexTimeout
 from tests._fuzz_corpus import byte_samples, corpus, is_kind, mutations, text_samples, walk
 from tests.fuzz._edge_table import edges
-
-pytestmark = pytest.mark.fuzz
 
 SEED = 20260505
 Door = Callable[..., object]

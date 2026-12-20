@@ -63,6 +63,24 @@ async def test_stop_of_unregistered_target_refuses_with_typed_fields() -> None:
         await assert_unregistered_refused(scope)
 
 
+async def test_the_unregistered_cleanup_is_bounded_by_the_hang_guard(monkeypatch) -> None:
+    """Kills the mutant that drops wait_for from assert_unregistered_refused's cleanup."""
+    from tests.admission import _task_scope_harness as harness
+
+    recorded: list[float] = []
+    real_wait_for = asyncio.wait_for
+
+    async def recording_wait_for(awaitable, timeout):
+        recorded.append(timeout)
+        return await real_wait_for(awaitable, timeout)
+
+    async with lease_scope() as (_, scope, _):
+        monkeypatch.setattr(harness.asyncio, "wait_for", recording_wait_for)
+        monkeypatch.setattr(harness, "HANG_GUARD_SECONDS", 4.25)
+        await assert_unregistered_refused(scope)
+        assert recorded == [4.25]
+
+
 async def test_repeated_stop_of_known_handle_is_idempotent() -> None:
     async with lease_scope() as (_, scope, _):
         handle = await spawn_and_stop(scope)

@@ -170,6 +170,18 @@ def package_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     return tuple(root for root in python_bearing_roots(base) if (base / root).is_dir())
 
 
+def hatch_wheel_target(manifest: Mapping[str, object]) -> Mapping[str, object] | None:
+    """The ``[tool.hatch.build.targets.wheel]`` table from a parsed manifest, or None."""
+    node: object = manifest
+    for key in ("tool", "hatch", "build", "targets", "wheel"):
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(key)
+        if node is None:
+            return None
+    return node if isinstance(node, Mapping) else None
+
+
 def _member_import_packages(base: pathlib.Path, member: str) -> tuple[str, ...]:
     """The import names a member's wheel ships, from its own ``packages`` list.
 
@@ -183,7 +195,9 @@ def _member_import_packages(base: pathlib.Path, member: str) -> tuple[str, ...]:
             table = tomllib.load(handle)
     except tomllib.TOMLDecodeError:
         return ()
-    wheel = table.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
+    wheel = hatch_wheel_target(table)
+    if wheel is None:
+        return ()
     packages = wheel.get("packages")
     if not isinstance(packages, list):
         return ()

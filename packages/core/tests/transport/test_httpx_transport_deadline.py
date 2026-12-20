@@ -16,7 +16,7 @@ from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.transport import FetchRequest, FetchResult
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
-from tests._fetcher_factories import DeadlineSpy
+from tests._deadline_budget import DeadlineSpy
 from tests._policy_factories import canonical
 from tests._timing_harnesses import await_until
 

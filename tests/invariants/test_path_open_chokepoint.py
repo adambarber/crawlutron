@@ -108,7 +108,7 @@ def test_each_open_door_admits_one_file_and_one_function(door: str, function: st
 def test_the_open_ratchet_sees_inside_a_door_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """A door module is not exempt: `utils/paths.py` holds three raw opens today.
 
-    The sweep skips only this gate, so a planted row there must be counted (31 -> 32).
+    The sweep skips only this gate, so a planted row there must be counted (30 -> 31).
     """
     planted = REPO_ROOT / "utils" / "paths.py"
     probe = parsed_source("def project(path):\n    return path.open('rb')\n")

@@ -16,6 +16,7 @@ import yaml
 from tests._manifest_contract import console_scripts
 from tests._walk_primitives import discovered_files, import_roots, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import hatch_wheel_target
 
 SERVICE_APP = "crawlutron-api"
 SCRIPT = "crawlutron-service"
@@ -94,10 +95,8 @@ def _wheel_table() -> Mapping[str, object]:
     manifest = directory / "pyproject.toml"
     texts = discovered_files(directory, "pyproject.toml", include_content=True)
     assert manifest in texts, f"{manifest} is not a tracked member manifest"
-    loaded = tomllib.loads(texts[manifest])
-    table = loaded
-    wheel = table.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
-    assert isinstance(wheel, Mapping), f"{manifest} declares no wheel build target"
+    wheel = hatch_wheel_target(tomllib.loads(texts[manifest]))
+    assert wheel is not None, f"{manifest} declares no wheel build target"
     return wheel
 
 

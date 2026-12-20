@@ -15,4 +15,4 @@ def assert_rule_names_the_injected_violation(rule, broken: Job, hint: str | None
     assert findings[0].rule == rule.__name__.replace("_", "-")
     assert parent.path.name in findings[0].message
     if hint is not None:
-        assert any(hint in finding.message for finding in findings), [f.message for f in findings]
+        assert hint in findings[0].message, [f.message for f in findings]

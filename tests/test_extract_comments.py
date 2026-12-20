@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import pytest
 
@@ -17,6 +18,25 @@ def _text_of(path):
 
 
 BAD_DEDENT = "def f():\n    x = 1\n  y = 2\n"
+
+
+class _FenceTag(NamedTuple):
+    """One explicit extension-to-fence-language expectation."""
+
+    suffix: str
+    language: str
+
+
+_EXPECTED_FENCE_TAGS: tuple[_FenceTag, ...] = (
+    _FenceTag(".py", "python"),
+    _FenceTag(".sh", "bash"),
+    _FenceTag(".bash", "bash"),
+    _FenceTag(".yml", "yaml"),
+    _FenceTag(".yaml", "yaml"),
+    _FenceTag(".toml", "toml"),
+    _FenceTag(".json", "json"),
+    _FenceTag(".md", "markdown"),
+)
 
 
 def test_the_tokenizer_path_raises_syntaxerror_so_the_caller_names_the_file(
@@ -131,9 +151,11 @@ def test_touched_tags_every_supported_extension_and_leaves_unknown_untagged(
     tmp_path: Path, monkeypatch
 ) -> None:
     """Fence languages follow the extension table; an unknown suffix stays bare."""
+    assert LANGUAGE_TAGS == {entry.suffix: entry.language for entry in _EXPECTED_FENCE_TAGS}
+    expected = (*_EXPECTED_FENCE_TAGS, _FenceTag(".xyz", ""))
     files = []
-    for suffix in (*LANGUAGE_TAGS, ".xyz"):
-        path = tmp_path / f"sample{suffix}"
+    for entry in expected:
+        path = tmp_path / f"sample{entry.suffix}"
         path.write_text("body\n", encoding="utf-8")
         files.append(path)
     monkeypatch.setattr("scripts.extract_comments.REPO_ROOT", tmp_path)
@@ -141,9 +163,8 @@ def test_touched_tags_every_supported_extension_and_leaves_unknown_untagged(
     out = tmp_path / "out.txt"
     assert main(["--touched", "BASE", "-o", str(out)]) == 0
     text = _text_of(out)
-    for suffix, tag in LANGUAGE_TAGS.items():
-        assert f"sample{suffix}\n```{tag}\nbody\n```\n" in text
-    assert "sample.xyz\n```\nbody\n```\n" in text
+    for entry in expected:
+        assert f"sample{entry.suffix}\n```{entry.language}\nbody\n```\n" in text
 
 
 def test_untouched_extract_keeps_its_original_shape(tmp_path: Path, monkeypatch) -> None:

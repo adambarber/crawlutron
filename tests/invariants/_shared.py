@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from functools import cache, lru_cache
 from pathlib import Path
 
@@ -24,6 +24,7 @@ __all__ = [
     "_module_name",
     "all_value",
     "app_names",
+    "assert_ratchet_within",
     "assert_trees_clean",
     "function_defs",
     "module_level_bindings",
@@ -92,6 +93,20 @@ def assert_trees_clean(
         hit for path, tree in (app_trees() if trees is None else trees) for hit in detector(tree, path)
     ]
     assert not offenders, f"{message}: {'; '.join(offenders)}"
+
+
+def assert_ratchet_within(
+    row: str,
+    counts: Mapping[str, int],
+    ratchet: Mapping[str, int],
+    offenders: Callable[[str], list[str]],
+    *,
+    subject: str,
+) -> None:
+    """Fail when one ratchet row's measured count exceeds its pinned ceiling."""
+    found = counts[row]
+    pinned = ratchet[row]
+    assert found <= pinned, f"{row}: {found} {subject} exceed {pinned}:\n" + "\n  ".join(offenders(row))
 
 
 def top_level_bindings(tree: ast.Module, *, include_imports: bool = True) -> set[str]:

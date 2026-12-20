@@ -13,7 +13,6 @@ import re
 from urllib.parse import parse_qsl, urlparse, urlsplit
 
 import httpx
-import pytest
 
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service import webhooks
@@ -24,8 +23,6 @@ from safe_url.url_redaction import is_secret_name
 from tests._fuzz_corpus import byte_samples, corpus, mutations, text_samples, walk, walk_async
 from tests._webhook_doubles import record_webhook_delivery
 from tests.fuzz._edge_table import edges
-
-pytestmark = pytest.mark.fuzz
 
 SEED = 20260504
 SECRET = "fuzz-webhook-secret"

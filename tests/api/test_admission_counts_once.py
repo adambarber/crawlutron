@@ -22,7 +22,7 @@ from crawlutron.service.job_recovery import recover_and_start_pending_jobs
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron.storage.coordination_sync_slots import CoordinationSyncSlotsStore
 from crawlutron.storage.job_store import CrawlJobState, JobStore
-from tests._admission_hooks import parked_insert
+from tests._admission_hooks import ParkHooks, parked_insert
 from tests._app_harnesses import mounted_app
 from tests._async_harnesses import expect_quota_refused
 from tests._clocks import await_signalled, await_until
@@ -159,6 +159,16 @@ def _hold_until_open(window_open: asyncio.Event) -> Callable[[CrawlJobState], Aw
     return _hold
 
 
+def _recording_hooks(committed: list[str], window_open: asyncio.Event) -> ParkHooks:
+    """Record committed job ids and hold each commit until the test opens the window."""
+    return ParkHooks(observe=lambda job: committed.append(job.job_id), after=_hold_until_open(window_open))
+
+
+def _park_with_window(monkeypatch, store, method: str, door, committed, window_open) -> None:
+    """Install one recording door on a store method, holding commits on ``window_open``."""
+    monkeypatch.setattr(store, method, door(store, _recording_hooks(committed, window_open)))
+
+
 def _parked_areserve(
     real_areserve: Callable[..., Awaitable[str]],
     reached: asyncio.Event,
@@ -205,13 +215,7 @@ async def test_four_concurrent_anonymous_async_accepts_all_answer_202(
     async with _quota_client(tmp_path) as (client, store, _tracker, _keys):
         committed: list[str] = []
         window_open = asyncio.Event()
-        monkeypatch.setattr(
-            store,
-            "acreate_single_shot",
-            parked_insert(
-                store, observe=lambda job: committed.append(job.job_id), after=_hold_until_open(window_open)
-            ),
-        )
+        _park_with_window(monkeypatch, store, "acreate_single_shot", parked_insert, committed, window_open)
         tasks = [asyncio.create_task(post_crawl(client)) for _ in range(BOUND)]
         await await_until(
             lambda: len(committed) == BOUND or any(task.done() for task in tasks),
@@ -312,7 +316,7 @@ async def test_a_cancelled_async_accept_before_its_insert_reserves_nothing(
             await asyncio.Event().wait()
 
         monkeypatch.setattr(tracker, "reserve", _counted)
-        monkeypatch.setattr(store, "acreate_single_shot", parked_insert(store, park=_hold))
+        monkeypatch.setattr(store, "acreate_single_shot", parked_insert(store, ParkHooks(park=_hold)))
         task = asyncio.create_task(post_crawl(client))
         await await_signalled(entered, "the accept to reach its insert")
         task.cancel()
@@ -423,7 +427,7 @@ async def test_a_cancel_after_the_insert_leaves_one_pending_row(
             entered.set()
             await asyncio.Event().wait()
 
-        monkeypatch.setattr(store, "acreate_single_shot", parked_insert(store, after=_hold))
+        monkeypatch.setattr(store, "acreate_single_shot", parked_insert(store, ParkHooks(after=_hold)))
         task = asyncio.create_task(post_crawl(client))
         await await_signalled(entered, "the accept to hold its committed row")
         task.cancel()
@@ -463,13 +467,7 @@ async def test_four_concurrent_jobs_posts_all_answer_200(tmp_path: Path, monkeyp
     async with service_client(tmp_path, routers={"jobs": jobs_router}) as (client, store, _keys):
         committed: list[str] = []
         window_open = asyncio.Event()
-        monkeypatch.setattr(
-            store,
-            "acreate",
-            parked_create(
-                store, observe=lambda job: committed.append(job.job_id), after=_hold_until_open(window_open)
-            ),
-        )
+        _park_with_window(monkeypatch, store, "acreate", parked_create, committed, window_open)
         body = {"root_url": "http://example.com/"}
         tasks = [asyncio.create_task(client.post("/v1/jobs", json=body)) for _ in range(BOUND)]
         await await_until(lambda: len(committed) == BOUND, "four whole-site rows to commit")

@@ -16,7 +16,7 @@ from crawlutron.transport.cffi_transport import CffiTransport
 from crawlutron.transport.transport import FetchRequest
 from tests._cffi_doubles import CffiResponseDouble, RecordingSession
 from tests._clocks import Timeline
-from tests._fetcher_factories import DeadlineSpy
+from tests._deadline_budget import DeadlineSpy
 from tests._policy_factories import canonical
 
 URL = "http://example.test/page"

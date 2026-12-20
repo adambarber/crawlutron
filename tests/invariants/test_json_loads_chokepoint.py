@@ -13,6 +13,7 @@ from tests._walk_primitives import parsed_source
 from tests._walk_resolution import resolved_call_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import app_python_files, call_nodes, offender_at
+from tests.invariants._shared import assert_ratchet_within
 
 _PROBE_PATH = REPO_ROOT / "tests" / "_json_loads_probe.py"
 
@@ -85,10 +86,7 @@ def _row_offenders(row: str) -> list[str]:
 
 @pytest.mark.parametrize("row", sorted(_RATCHET))
 def test_json_loads_sites_never_exceed_the_ratchet(row: str) -> None:
-    found = _measured()[row]
-    assert found <= _RATCHET[row], (
-        f"{row}: {found} bare json.loads sites exceed {_RATCHET[row]}:\n" + "\n  ".join(_row_offenders(row))
-    )
+    assert_ratchet_within(row, _measured(), _RATCHET, _row_offenders, subject="bare json.loads sites")
 
 
 @pytest.mark.parametrize("row", sorted(_RATCHET))

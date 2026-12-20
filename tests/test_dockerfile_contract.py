@@ -13,6 +13,7 @@ from tests._ci_contract import service_dockerfile
 from tests._image_contract import (
     DOCKERFILE_PATH,
     SERVICE_ROOT,
+    RunOptions,
     dockerfile_stages,
     dockerignore,
     image_build_steps,
@@ -347,8 +348,7 @@ def test_only_main_pushes_export_the_image_cache(event: str, ref: str, expected:
     outputs = run_workflow_step(
         "packaging.yml",
         "Select the cache export",
-        values={"github.event_name": event, "github.ref": ref},
-        cwd=tmp_path,
+        options=RunOptions(values={"github.event_name": event, "github.ref": ref}, cwd=tmp_path),
     )
     assert outputs == {"to": expected}
 

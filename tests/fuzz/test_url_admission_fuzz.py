@@ -8,15 +8,11 @@ from __future__ import annotations
 
 import random
 
-import pytest
-
 from safe_url import normalized_url
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, refusal_literals
 from tests._fuzz_corpus import TEXT_ALPHABET, corpus, mutations, text_samples, walk
-from tests.fuzz import _edge_table
-
-pytestmark = pytest.mark.fuzz
+from tests.fuzz._edge_table import edges
 
 SEED = 20260501
 UNRESTRICTED = HostPolicy.unrestricted()
@@ -69,7 +65,7 @@ def _admitted(raw: str) -> bool:
 
 def test_the_edge_table_meets_the_admission_contract() -> None:
     """Every checked-in hostile shape is a declared refusal or a stable admission."""
-    walk("url/edges", _edge_table.edges("url"), _check_admission)
+    walk("url/edges", edges("url"), _check_admission)
 
 
 def test_the_seeded_corpus_meets_the_admission_contract() -> None:

@@ -3,7 +3,7 @@ agrees with the domain-health table the breaker reads."""
 
 from __future__ import annotations
 
-from typing import get_args
+from typing import NamedTuple, get_args
 
 import pytest
 
@@ -24,14 +24,24 @@ from crawlutron.vocabulary.taxonomy import (
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
 
-#: The status -> domain-health verdict, grouped by health so the production table cannot move it.
-_EXPECTED_STATUSES_BY_HEALTH: dict[DomainHealth, tuple[ResultStatus, ...]] = {
-    "success": ("success", "blocked"),
-    "failure": ("failed", "retry_exhausted"),
-    "none": ("skipped", "disallowed"),
-}
+
+class _StatusVerdict(NamedTuple):
+    """One independent expected (ResultStatus, DomainHealth) row."""
+
+    status: ResultStatus
+    health: DomainHealth
+
+
+_PINNED_VERDICTS: tuple[_StatusVerdict, ...] = (
+    _StatusVerdict("success", "success"),
+    _StatusVerdict("blocked", "success"),
+    _StatusVerdict("failed", "failure"),
+    _StatusVerdict("retry_exhausted", "failure"),
+    _StatusVerdict("skipped", "none"),
+    _StatusVerdict("disallowed", "none"),
+)
 _EXPECTED_DOMAIN_HEALTH: dict[ResultStatus, DomainHealth] = {
-    status: health for health, statuses in _EXPECTED_STATUSES_BY_HEALTH.items() for status in statuses
+    verdict.status: verdict.health for verdict in _PINNED_VERDICTS
 }
 
 
@@ -97,6 +107,8 @@ def test_failure_status_matches_the_domain_health_verdict(status: str, health: s
 def test_the_pinned_verdict_covers_exactly_the_declared_result_statuses() -> None:
     """A status added to the literal taxonomy must force the pinned table to grow."""
     declared = set(get_args(ResultStatus))
+    assert len(_PINNED_VERDICTS) == len(_EXPECTED_DOMAIN_HEALTH), "duplicate status rows in the pin"
+    assert {verdict.health for verdict in _PINNED_VERDICTS} == set(get_args(DomainHealth))
     assert set(_EXPECTED_DOMAIN_HEALTH) == declared, "the pinned verdict table drifted from ResultStatus"
     assert set(DOMAIN_HEALTH_BY_STATUS) == declared, "the production table drifted from ResultStatus"
 

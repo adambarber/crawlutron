@@ -41,6 +41,13 @@ def _shared(host: str) -> DomainPoliteness:
     return politeness_registry().shared(host)
 
 
+def _scheduler_with_floor(now: list[float]) -> DomainScheduler:
+    """A four-wide scheduler clocked by ``now`` with a five-second learned floor."""
+    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: now[0])
+    scheduler.set_domain_min_delay(HOST, 5.0)
+    return scheduler
+
+
 def _stub_sleep(monkeypatch) -> list[float]:
     """Record every nap and return at once: a row bills dials and naps, never elapsed seconds."""
     naps: list[float] = []
@@ -191,12 +198,7 @@ def test_a_refused_robots_value_never_restamps_a_learned_floor():
     caller re-committing ``inf`` restamps and the floor never ages out.
     """
     now = [100.0]
-
-    def clock():
-        return now[0]
-
-    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=clock)
-    scheduler.set_domain_min_delay(HOST, 5.0)
+    scheduler = _scheduler_with_floor(now)
     now[0] = 900.0
 
     scheduler.set_domain_min_delay(HOST, float("inf"))
@@ -213,8 +215,7 @@ def test_a_re_committed_floor_restamps_instead_of_ageing_out():
     stamp ages out and the purge drops a floor the host still obeys.
     """
     now = [100.0]
-    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: now[0])
-    scheduler.set_domain_min_delay(HOST, 5.0)
+    scheduler = _scheduler_with_floor(now)
     now[0] = 700.0
     scheduler.set_domain_min_delay(HOST, 5.0)
 

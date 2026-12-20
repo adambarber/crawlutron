@@ -7,7 +7,7 @@ with none the second request is refused on quota.
 import asyncio
 
 from crawlutron.storage.job_store import CrawlJobState
-from tests._admission_hooks import parked_insert
+from tests._admission_hooks import ParkHooks, parked_insert
 from tests._clocks import await_signalled
 from tests.factories.client import quota_client
 
@@ -53,7 +53,9 @@ async def test_webhook_probe_completes_before_the_admit_insert(tmp_path, monkeyp
         monkeypatch.setattr(
             store,
             "acreate_single_shot",
-            parked_insert(store, before=lambda: inserted_after.append(tuple(events)), observe=_sample),
+            parked_insert(
+                store, ParkHooks(before=lambda: inserted_after.append(tuple(events)), observe=_sample)
+            ),
         )
         issued = await keys.aissue_key("agent-a", max_concurrency=2)
         _released, response = await asyncio.gather(

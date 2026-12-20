@@ -39,7 +39,6 @@ from tests._crawl_runners import (
     strategy_request,
     xml_page,
 )
-from tests._deadline_budget import DeadlineSpy as DeadlineSpy
 from tests._fetch_doubles import FetcherDouble
 from tests._http_fetch_doubles import (
     FEED_ADVERTISING_PAGE,

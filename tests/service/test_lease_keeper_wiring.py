@@ -17,7 +17,7 @@ from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron.storage.safe_db import StorageBusy, allow_on_loop
 from tests._clocks import await_until
 from tests._job_drivers import _seed_job, job_limits
-from tests._job_harnesses import ScriptedExecute
+from tests._job_harnesses import ScriptedExecute, _RealStoreProxy
 from tests._job_store_doubles import make_job_store
 from tests._result_builders import engine_result
 
@@ -29,7 +29,7 @@ BUSY_CALLS = 2
 LEASE_SECONDS = 0.3
 
 
-class _RenewalLedger(JobStore):
+class _RenewalLedger(_RealStoreProxy, JobStore):
     """A real store that counts renewals landing while a batch is in flight.
 
     ``busy_before`` fails that many before it starts: the loop's own liveness renewal.
@@ -42,13 +42,6 @@ class _RenewalLedger(JobStore):
         self.entered = asyncio.Event()
         self.in_flight_attempts = 0
         self.in_flight_renewals = 0
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._real, name)
-
-    def close(self) -> None:
-        """Own nothing: the real store's life belongs to the test that built it."""
-        self._real.close()
 
     async def arenew_job_claim(self, job_id: str, token: str, *, now: float) -> bool:
         if self.entered.is_set():

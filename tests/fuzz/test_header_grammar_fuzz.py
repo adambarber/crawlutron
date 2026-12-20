@@ -9,8 +9,6 @@ from __future__ import annotations
 import random
 import re
 
-import pytest
-
 from crawlutron.safety import header_values
 from crawlutron.safety.header_values import (
     reject_injectable_header_name,
@@ -19,8 +17,6 @@ from crawlutron.safety.header_values import (
 )
 from tests._fuzz_corpus import TEXT_ALPHABET, corpus, mutations, text_samples, walk
 from tests.fuzz._edge_table import edges
-
-pytestmark = pytest.mark.fuzz
 
 SEED = 20260502
 #: RFC 7230 tchar: the independent restatement of what a header NAME may contain.

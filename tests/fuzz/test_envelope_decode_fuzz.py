@@ -9,8 +9,6 @@ from __future__ import annotations
 import json
 import random
 
-import pytest
-
 from crawlutron.safety.json_safe import ParseRefused, parse_stored_json
 from crawlutron.transport.content_cache_internals import decode_envelope
 from crawlutron.transport.cookie_records import load_record
@@ -18,8 +16,6 @@ from tests._fuzz_corpus import byte_samples, corpus, is_kind, mutations, text_sa
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 from tests.fuzz._edge_table import edges
-
-pytestmark = pytest.mark.fuzz
 
 SEED = 20260506
 DEEP_NAME = "tests/fuzz/corpus/deep_nesting_20000.json"

@@ -23,6 +23,7 @@ from tests.invariants._lifecycle_census import (
     _spawn_offenders,
 )
 from tests.invariants._lifecycle_door import DOOR_TEST_FILES
+from tests.invariants._shared import assert_ratchet_within
 
 # Wider detection (receivers, aliases, path doors) is the re-seed baseline; #2014 door cancels,
 # #1492 six consumers, #2258 delete/teardown retire, #2361 drain, #2404 cffi close owner.
@@ -39,11 +40,7 @@ _RATCHET = {
 
 @pytest.mark.parametrize("row", sorted(_RATCHET))
 def test_lifecycle_sites_never_exceed_the_ratchet(row: str) -> None:
-    found = _measured()[row]
-    pinned = _RATCHET[row]
-    assert found <= pinned, f"{row}: census {found} exceeds the pinned {pinned}:\n" + "\n  ".join(
-        _row_offenders(row)
-    )
+    assert_ratchet_within(row, _measured(), _RATCHET, _row_offenders, subject="census entries")
 
 
 @pytest.mark.parametrize("row", sorted(_RATCHET))

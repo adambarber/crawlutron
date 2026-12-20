@@ -83,7 +83,7 @@ async def assert_unregistered_refused(scope: TaskScope) -> None:
         assert caught.value.retry_after == scope.registry.retry_after
     finally:
         stray.cancel()
-        await asyncio.gather(stray, return_exceptions=True)
+        await asyncio.wait_for(asyncio.gather(stray, return_exceptions=True), HANG_GUARD_SECONDS)
 
 
 def _registry() -> NamedRegistry:

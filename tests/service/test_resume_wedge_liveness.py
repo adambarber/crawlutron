@@ -20,7 +20,7 @@ from crawlutron.storage import job_store_lease
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import StorageError, allow_on_loop
 from tests._clocks import HANG_GUARD_SECONDS, await_signalled, await_until
-from tests._job_harnesses import install_hung_scripted, pause_claimed
+from tests._job_harnesses import arm_first_claim_then_shutdown, install_hung_scripted, pause_claimed
 from tests._result_builders import GRAPH_ROOT
 
 _STORAGE_FAILURE = "database is locked: 5s busy timeout exceeded on the terminal write"
@@ -213,21 +213,13 @@ async def test_a_cancelled_runner_still_hands_its_claim_back(job_store, monkeypa
     shutdown = asyncio.Event()
     hand_back_started = asyncio.Event()
     release = asyncio.Event()
-    calls = 0
-    real_status = job_store.aset_status
 
-    async def _blocking_status(*args, **kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            claimed = await real_status(*args, **kwargs)
-            shutdown.set()
-            return claimed
+    async def _block_hand_back(real_status, *args, **kwargs):
         hand_back_started.set()
         await release.wait()
         return await real_status(*args, **kwargs)
 
-    monkeypatch.setattr(job_store, "aset_status", _blocking_status)
+    arm_first_claim_then_shutdown(monkeypatch, job_store, shutdown, on_later=_block_hand_back)
     task = job_runner.start_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), shutdown)
     await await_signalled(hand_back_started, "the hand-back CAS to start")
     task.cancel()

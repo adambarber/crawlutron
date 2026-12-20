@@ -13,13 +13,9 @@ from collections.abc import Generator, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-import pytest
-
 from crawlutron.storage.coordination_cookies import SharedCookieStore
 from tests._fuzz_corpus import BASE64_ALPHABET, TEXT_ALPHABET, corpus, is_kind, text_samples, walk
 from tests.fuzz._edge_table import edges
-
-pytestmark = pytest.mark.fuzz
 
 SEED = 20260503
 KEY = "fuzz-cookie-key"

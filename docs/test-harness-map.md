@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **259** support modules in **19** directories.
+The tree holds **258** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -132,7 +132,6 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_rule_test_helpers` | Shared urljoin rule-test helpers on the declared support surface. |
 | `_scheduler_doubles` | Scheduler doubles, and the one way a test should build or drive a scheduler. |
 | `_sdk_coverage_bodies` | Shared request/response bodies, client factories and deadline assertions for the SDK client tests. |
-| `_search_harness` | Shared builders for the search endpoint quota suite. |
 | `_settings_readers_doors` | Exercise every settings-backed door with one held settings object. |
 | `_settings_reset` | The test article for the settings seam: a store that re-reads the environment. |
 | `_shard_selection` | One canonical order for the shard split, the randomized order for the run. pytest-randomly gives every process a different tie-break order; the node id is the identity every process agrees on. |

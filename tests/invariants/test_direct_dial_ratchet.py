@@ -21,6 +21,7 @@ from tests._walk_primitives import (
 from tests._walk_resolution import resolved_call_name, resolved_expr_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import app_python_files, app_trees, call_nodes
+from tests.invariants._shared import assert_ratchet_within
 from tests.rules import Bites, Registry, Rule
 
 _SANCTIONED_APP = frozenset(
@@ -203,10 +204,7 @@ def _row_offenders(row: str) -> list[str]:
 @pytest.mark.parametrize("row", sorted(_RATCHET))
 def test_direct_dials_never_exceed_the_ratchet(row: str) -> None:
     """A new direct dial must be paid for by deleting an admitted one."""
-    found = _counts()[row]
-    assert found <= _RATCHET[row], f"{row}: {found} direct dials exceed {_RATCHET[row]}:\n" + "\n  ".join(
-        _row_offenders(row)
-    )
+    assert_ratchet_within(row, _counts(), _RATCHET, _row_offenders, subject="direct dials")
 
 
 @pytest.mark.parametrize("row", sorted(_RATCHET))

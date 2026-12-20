@@ -17,8 +17,6 @@ from tests._app_factory import service_app
 from tests._fuzz_corpus import byte_samples, corpus, mutations, text_samples
 from tests.fuzz._edge_table import edges
 
-pytestmark = pytest.mark.fuzz
-
 SEED = 20260507
 ENVELOPE_KEYS = frozenset({"code", "message", "details"})
 #: The one 5xx a test process legitimately sees: no lifespan-started browser pool.

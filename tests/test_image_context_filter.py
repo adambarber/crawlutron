@@ -9,6 +9,7 @@ from tests._ci_contract import workflow_files
 from tests._image_contract import (
     DOCKERFILE_PATH,
     SERVICE_ROOT,
+    RunOptions,
     dockerfile_stages,
     image_build_steps,
     read_tracked,
@@ -144,8 +145,9 @@ def test_only_a_pull_request_diff_can_skip_the_image(
     outputs = run_workflow_step(
         "ci.yml",
         "Decide whether the container build can be skipped",
-        values={"github.event_name": event, "steps.filter.outputs.image": changed},
-        cwd=tmp_path,
+        options=RunOptions(
+            values={"github.event_name": event, "steps.filter.outputs.image": changed}, cwd=tmp_path
+        ),
     )
     assert outputs == {"build": expected}
 
