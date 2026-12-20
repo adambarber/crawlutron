@@ -1,4 +1,4 @@
-"""Typed TOML scanner and statement parser that produces a TomlDocument."""
+"""Typed TOML statement parser that produces a TomlDocument over lexed tokens."""
 
 from __future__ import annotations
 
@@ -22,192 +22,10 @@ from utils.toml_document_model import (
     TomlToken,
     TomlValue,
 )
+from utils.toml_lexer import decode_basic_content, lex_tokens
 
-_PUNCTUATION = {
-    "=": TokenKind.EQUALS,
-    ".": TokenKind.DOT,
-    ",": TokenKind.COMMA,
-    "[": TokenKind.LBRACKET,
-    "]": TokenKind.RBRACKET,
-    "{": TokenKind.LBRACE,
-    "}": TokenKind.RBRACE,
-}
-_DELIMITERS = ("", " ", "\t", "\r", "\n", "#", "=", ".", ",", "[", "]", "{", "}", '"', "'")
-_SIMPLE_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
-_VERSION_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.!+*-"
-
-
-def _char(text: str, index: int) -> str:
-    return text[index] if index < len(text) else ""
-
-
-def _skip_horizontal(text: str, index: int) -> int:
-    while _char(text, index) in (" ", "\t"):
-        index += 1
-    return index
-
-
-def _hex_value(text: str, start: int, width: int) -> int:
-    digits = text[start : start + width]
-    if len(digits) != width or any(char not in "0123456789abcdefABCDEF" for char in digits):
-        raise TomlLexError(LexFailure.INVALID_UNICODE_ESCAPE, f"expected {width} hex digits at {start}")
-    return int(digits, 16)
-
-
-def _decode_basic_content(content: str, error: LexFailure) -> str:
-    out: list[str] = []
-    index = 0
-    while index < len(content):
-        if content[index] != "\\":
-            out.append(content[index])
-            index += 1
-            continue
-        char = _char(content, index + 1)
-        if char in _SIMPLE_ESCAPES:
-            out.append(_SIMPLE_ESCAPES[char])
-            index += 2
-        elif char in ("u", "U"):
-            width = 4 if char == "u" else 8
-            code = _hex_value(content, index + 2, width)
-            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
-                raise TomlLexError(error, f"codepoint {code:#x}")
-            out.append(chr(code))
-            index += 2 + width
-        else:
-            raise TomlLexError(error, f"backslash escape at {index}")
-    return "".join(out)
-
-
-class _Lexer:
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.tokens: list[TomlToken] = []
-        self.position = 0
-
-    def _emit(self, kind: TokenKind, end: int) -> None:
-        self.tokens.append(TomlToken(kind, TextSpan(self.position, end)))
-        self.position = end
-
-    def run(self) -> tuple[TomlToken, ...]:
-        while self.position < len(self.text):
-            self._lex_one()
-        cursor = 0
-        for token in self.tokens:
-            if token.span.start != cursor or token.span.end < token.span.start:
-                raise TomlLexError(LexFailure.INVALID_STATEMENT, "token stream is not contiguous")
-            cursor = token.span.end
-        if cursor != len(self.text):
-            raise TomlLexError(LexFailure.INVALID_STATEMENT, "token stream does not cover the text")
-        return tuple(self.tokens)
-
-    def _lex_one(self) -> None:
-        char = self.text[self.position]
-        if char in " \t":
-            end = self.position + 1
-            while _char(self.text, end) in (" ", "\t"):
-                end += 1
-            self._emit(TokenKind.WHITESPACE, end)
-        elif char == "\n":
-            self._emit(TokenKind.NEWLINE, self.position + 1)
-        elif char == "\r":
-            if _char(self.text, self.position + 1) != "\n":
-                raise TomlLexError(
-                    LexFailure.UNEXPECTED_CHARACTER, f"lone carriage return at {self.position}"
-                )
-            self._emit(TokenKind.NEWLINE, self.position + 2)
-        elif char == "#":
-            end = self.position + 1
-            while _char(self.text, end) not in ("", "\n", "\r"):
-                if ord(self.text[end]) < 0x20 and self.text[end] != "\t":
-                    raise TomlLexError(LexFailure.UNEXPECTED_CHARACTER, f"control char in comment at {end}")
-                end += 1
-            self._emit(TokenKind.COMMENT, end)
-        elif char in "\"'":
-            self._emit(TokenKind.STRING, self._string_end(self.position))
-        elif char in _PUNCTUATION:
-            self._emit(_PUNCTUATION[char], self.position + 1)
-        elif ord(char) >= 0x20 and char != "\x7f":
-            end = self.position + 1
-            while _char(self.text, end) not in _DELIMITERS:
-                end += 1
-            self._emit(TokenKind.BARE, end)
-        else:
-            raise TomlLexError(LexFailure.UNEXPECTED_CHARACTER, f"character {char!r} at {self.position}")
-
-    def _string_end(self, start: int) -> int:
-        quote = self.text[start]
-        if _char(self.text, start + 1) == quote and _char(self.text, start + 2) == quote:
-            return self._multiline_end(start + 3, quote, start)
-        end = start + 1
-        while True:
-            if end >= len(self.text):
-                raise TomlLexError(LexFailure.UNTERMINATED_STRING, f"string starting at {start}")
-            char = self.text[end]
-            if char == quote:
-                return end + 1
-            if char in ("\n", "\r"):
-                raise TomlLexError(LexFailure.UNTERMINATED_STRING, f"newline in string at {end}")
-            if ord(char) < 0x20 and char != "\t":
-                raise TomlLexError(LexFailure.UNEXPECTED_CHARACTER, f"control char in string at {end}")
-            if quote == '"' and char == "\\":
-                end = self._escape_end(end + 1, multi=False)
-            else:
-                end += 1
-
-    def _escape_end(self, escape_start: int, *, multi: bool) -> int:
-        char = _char(self.text, escape_start)
-        if char in _SIMPLE_ESCAPES:
-            return escape_start + 1
-        if char in ("u", "U"):
-            width = 4 if char == "u" else 8
-            code = _hex_value(self.text, escape_start + 1, width)
-            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
-                raise TomlLexError(LexFailure.INVALID_UNICODE_ESCAPE, f"codepoint {code:#x}")
-            return escape_start + 1 + width
-        if multi:
-            probe = _skip_horizontal(self.text, escape_start)
-            if _char(self.text, probe) in ("\n", "\r"):
-                return probe
-        raise TomlLexError(LexFailure.INVALID_ESCAPE, f"backslash escape at {escape_start - 1}")
-
-    def _multiline_end(self, end: int, quote: str, start: int) -> int:
-        while end < len(self.text):
-            char = self.text[end]
-            if char == quote:
-                run = end
-                while _char(self.text, run) == quote:
-                    run += 1
-                width = run - end
-                if width >= 6:
-                    raise TomlLexError(LexFailure.MULTILINE_QUOTE_RUN, f"quote run at {end}")
-                if width >= 3:
-                    return end + width
-                end = run
-                continue
-            if char == "\r" and _char(self.text, end + 1) != "\n":
-                raise TomlLexError(LexFailure.UNEXPECTED_CHARACTER, f"lone carriage return at {end}")
-            if char == "\\":
-                if quote == "'":
-                    end += 1
-                    continue
-                next_end = self._escape_end(end + 1, multi=True)
-                if _char(self.text, end + 1) in (" ", "\t", "\n", "\r"):
-                    probe = _skip_horizontal(self.text, end + 1)
-                    if _char(self.text, probe) in ("\n", "\r"):
-                        end = probe + (2 if _char(self.text, probe) == "\r" else 1)
-                        while _char(self.text, end) in (" ", "\t", "\n", "\r"):
-                            if self.text[end] == "\r" and _char(self.text, end + 1) != "\n":
-                                raise TomlLexError(
-                                    LexFailure.UNEXPECTED_CHARACTER, f"lone carriage return at {end}"
-                                )
-                            end += 1
-                        continue
-                end = next_end
-                continue
-            if ord(char) < 0x20 and char not in ("\t", "\n", "\r"):
-                raise TomlLexError(LexFailure.UNEXPECTED_CHARACTER, f"control char in string at {end}")
-            end += 1
-        raise TomlLexError(LexFailure.UNTERMINATED_STRING, f"multiline string starting at {start}")
+_SCALAR_CHARS = "+-_.:"
+_SPACE_CHAR = " "
 
 
 class _Parser:
@@ -235,8 +53,6 @@ class _Parser:
     def _line_span(self, start_offset: int, end_offset: int) -> TextSpan:
         first = max(0, bisect_right(self.starts, start_offset) - 1)
         last = bisect_left(self.ends, end_offset)
-        if last >= len(self.ends):
-            last = len(self.ends) - 1
         return TextSpan(self.starts[first], self.ends[last])
 
     def _peek(self) -> TomlToken | None:
@@ -284,7 +100,7 @@ class _Parser:
             if raw.startswith('"""') or raw.startswith("'''"):
                 raise TomlLexError(LexFailure.INVALID_KEY, "multiline string is not a key")
             if raw[0] == '"':
-                return _decode_basic_content(raw[1:-1], LexFailure.INVALID_KEY), token.span
+                return decode_basic_content(raw[1:-1]), token.span
             return raw[1:-1], token.span
         if token.kind is TokenKind.BARE:
             self.index += 1
@@ -352,7 +168,13 @@ class _Parser:
             raise TomlLexError(LexFailure.MISSING_EQUALS, f"key ending at {key_span.end}")
         self.index += 1
         self._skip_space()
-        value = self._parse_value(in_inline=in_inline)
+        if in_inline:
+            token = self._peek()
+            if token is not None and token.kind in (TokenKind.NEWLINE, TokenKind.COMMENT):
+                raise TomlLexError(
+                    LexFailure.INLINE_TABLE_NEWLINE, f"newline inside inline table at {token.span.start}"
+                )
+        value = self._parse_value()
         if top_level:
             self._statement_tail()
             absolute = self.table.child(*key_path.segments) if self.table.segments else key_path
@@ -362,7 +184,7 @@ class _Parser:
             return statement
         return TomlKeyValue(key_path, key_span, value, TextSpan(key_span.start, value.span.end))
 
-    def _parse_value(self, *, in_inline: bool) -> TomlValue:
+    def _parse_value(self) -> TomlValue:
         token = self._peek()
         if token is None or token.kind is TokenKind.NEWLINE:
             raise TomlLexError(LexFailure.MISSING_VALUE, "value expected")
@@ -378,7 +200,7 @@ class _Parser:
                 style = StringStyle.LITERAL
             return TomlString(token.span, style)
         if token.kind is TokenKind.LBRACKET:
-            return self._parse_array(in_inline=in_inline)
+            return self._parse_array()
         if token.kind is TokenKind.LBRACE:
             return self._parse_inline_table()
         if token.kind is TokenKind.BARE:
@@ -386,6 +208,36 @@ class _Parser:
         raise TomlLexError(
             LexFailure.INVALID_STATEMENT, f"value token {token.kind.value} at {token.span.start}"
         )
+
+    def _is_space_separated_datetime(self, raw: str) -> bool:
+        space = self._peek()
+        if space is None or space.kind is not TokenKind.WHITESPACE:
+            return False
+        if self.text[space.span.start : space.span.end] != _SPACE_CHAR:
+            return False
+        second_index = self.index + 1
+        if second_index >= len(self.tokens):
+            return False
+        second = self.tokens[second_index]
+        if second.kind is not TokenKind.BARE or second.span.start != space.span.end:
+            return False
+        end = self._scalar_end(second.span.end, second_index + 1)
+        candidate = f"{raw} {self.text[second.span.start : end]}"
+        try:
+            tomllib.loads(f"v = {candidate}")
+        except tomllib.TOMLDecodeError:
+            return False
+        return True
+
+    def _scalar_end(self, start: int, index: int) -> int:
+        end = start
+        while index < len(self.tokens):
+            token = self.tokens[index]
+            if token.kind not in (TokenKind.BARE, TokenKind.DOT) or token.span.start != end:
+                break
+            end = token.span.end
+            index += 1
+        return end
 
     def _parse_scalar(self) -> TomlScalar:
         first = self._take()
@@ -396,29 +248,21 @@ class _Parser:
             self.index += 1
             end = token.span.end
         raw = self.text[start:end]
-        if not raw or any(not (char.isascii() and (char.isalnum() or char in "+-_.:")) for char in raw):
+        if self._is_space_separated_datetime(raw):
+            raise TomlLexError(LexFailure.SPACE_SEPARATED_DATETIME, raw)
+        if not raw or any(not (char.isascii() and (char.isalnum() or char in _SCALAR_CHARS)) for char in raw):
             raise TomlLexError(LexFailure.INVALID_SCALAR, raw)
         try:
-            parsed = tomllib.loads(f"v = {raw}")
+            tomllib.loads(f"v = {raw}")
         except tomllib.TOMLDecodeError as error:
             raise TomlLexError(LexFailure.INVALID_SCALAR, raw) from error
-        if "v" not in parsed:
-            raise TomlLexError(LexFailure.INVALID_SCALAR, raw)
         return TomlScalar(TextSpan(start, end))
 
-    def _parse_array(self, *, in_inline: bool) -> TomlArray:
+    def _parse_array(self) -> TomlArray:
         opening = self._take()
         items: list[TomlValue] = []
         while True:
-            if in_inline:
-                self._skip_space()
-                token = self._peek()
-                if token is not None and token.kind in (TokenKind.NEWLINE, TokenKind.COMMENT):
-                    raise TomlLexError(
-                        LexFailure.INLINE_TABLE_NEWLINE, f"newline inside inline table at {token.span.start}"
-                    )
-            else:
-                self._skip_trivia()
+            self._skip_trivia()
             token = self._peek()
             if token is None:
                 raise TomlLexError(LexFailure.INVALID_ARRAY, "array missing closing bracket")
@@ -427,10 +271,11 @@ class _Parser:
                 return TomlArray(tuple(items), TextSpan(opening.span.start, token.span.end))
             if token.kind is TokenKind.COMMA:
                 raise TomlLexError(LexFailure.INVALID_ARRAY, f"unexpected comma at {token.span.start}")
-            items.append(self._parse_value(in_inline=in_inline))
-            while (sep := self._peek()) is not None and (
-                sep.kind is TokenKind.WHITESPACE
-                or (not in_inline and sep.kind in (TokenKind.NEWLINE, TokenKind.COMMENT))
+            items.append(self._parse_value())
+            while (sep := self._peek()) is not None and sep.kind in (
+                TokenKind.WHITESPACE,
+                TokenKind.NEWLINE,
+                TokenKind.COMMENT,
             ):
                 self.index += 1
             sep = self._peek()
@@ -447,7 +292,6 @@ class _Parser:
     def _parse_inline_table(self) -> TomlInlineTable:
         opening = self._take()
         entries: list[TomlKeyValue] = []
-        expects_entry = True
         after_comma = False
         while True:
             self._skip_space()
@@ -465,10 +309,7 @@ class _Parser:
                     )
                 self.index += 1
                 return TomlInlineTable(tuple(entries), TextSpan(opening.span.start, token.span.end))
-            if not expects_entry:
-                raise TomlLexError(LexFailure.INVALID_INLINE_TABLE, f"missing comma at {token.span.start}")
             entries.append(self._parse_key_value(top_level=False, in_inline=True))
-            expects_entry = False
             after_comma = False
             self._skip_space()
             sep = self._peek()
@@ -480,7 +321,6 @@ class _Parser:
                 )
             if sep.kind is TokenKind.COMMA:
                 self.index += 1
-                expects_entry = True
                 after_comma = True
                 continue
             if sep.kind is TokenKind.RBRACE:
@@ -495,6 +335,6 @@ def _is_key_char(char: str) -> bool:
 
 def parse_document(text: str) -> tuple[tuple[TomlToken, ...], tuple[TomlStatement, ...]]:
     """Return the token partition and parsed statements for one text."""
-    tokens = _Lexer(text).run()
+    tokens = lex_tokens(text)
     parser = _Parser(text, tokens)
     return tokens, parser.parse()

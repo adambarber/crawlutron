@@ -22,16 +22,24 @@ REPO_ROOT = _SCRIPTS_DIR.parent
 
 
 def _pin_modules() -> tuple[str, ...]:
-    """Every `scripts.<module>` the pin tooling imports, derived from its own AST."""
-    tree = ast.parse((_SCRIPTS_DIR / "pin_verify.py").read_text(encoding="utf-8"))
-    names = {
-        f"{alias.name}.py"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "scripts"
-        for alias in node.names
-    }
-    assert names, "pin_verify imports no sibling scripts module"
-    return tuple(sorted({"pin_verify.py", *names}))
+    """Every `scripts/` module the pin tooling imports, transitively from its AST."""
+    pending = ["pin_verify.py"]
+    found: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in found:
+            continue
+        found.add(name)
+        tree = ast.parse((_SCRIPTS_DIR / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            if node.module == "scripts":
+                pending.extend(f"{alias.name}.py" for alias in node.names)
+            elif node.module.startswith("scripts."):
+                pending.append(node.module.removeprefix("scripts.").replace(".", "/") + ".py")
+    assert len(found) > 1, "pin_verify imports no sibling scripts module"
+    return tuple(sorted(found))
 
 
 _PIN_MODULES = _pin_modules()

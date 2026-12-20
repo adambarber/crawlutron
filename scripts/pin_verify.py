@@ -12,6 +12,7 @@ from scripts import action_snapshots as snapshots
 from scripts import buildkit_pin
 from scripts import pin_grammar as grammar
 from scripts import upstream_pins as upstream
+from scripts.toml_document import KeyPath, TextEdit, TomlInlineTable, TomlString, apply_edits, lex_document
 from utils.paths import REPO_ROOT
 
 ROOT = REPO_ROOT
@@ -352,16 +353,29 @@ def refresh_registry() -> list[str]:
     return errors
 
 
+def _registry_edits(text: str, changes: dict[str, tuple[str, str, str, str]], label: str) -> list[TextEdit]:
+    """Replace only the typed version/sha literals of changed registry entries."""
+    document = lex_document(text, label)
+    edits: list[TextEdit] = []
+    for name, (_old_v, _old_sha, new_v, new_sha) in changes.items():
+        kvs = document.find(KeyPath(("actions", name)))
+        if not kvs:
+            raise ValueError(f"{label}: [actions] inline entry {name!r} is missing")
+        table = kvs[0].value
+        entries = table.entries if isinstance(table, TomlInlineTable) else ()
+        fields = {entry.path.segments[0]: entry for entry in entries if len(entry.path.segments) == 1}
+        for field, value in (("version", new_v), ("sha", new_sha)):
+            entry_value = fields[field].value
+            if isinstance(entry_value, TomlString):
+                edits.append(TextEdit(entry_value.span, f'"{value}"'))
+    return edits
+
+
 def _rewrite_registry(changes: dict[str, tuple[str, str, str, str]]) -> None:
-    lines = REGISTRY_PATH.read_text(encoding="utf-8").splitlines(keepends=True)
-    for name, (old_v, old_sha, new_v, new_sha) in changes.items():
-        for number, line in enumerate(lines):
-            if line.lstrip().startswith(f'"{name}"'):
-                lines[number] = line.replace(f'version = "{old_v}"', f'version = "{new_v}"', 1).replace(
-                    f'sha = "{old_sha}"', f'sha = "{new_sha}"', 1
-                )
-                break
-    REGISTRY_PATH.write_text("".join(lines), encoding="utf-8")
+    text = REGISTRY_PATH.read_text(encoding="utf-8")
+    label = REGISTRY_PATH.name
+    edits = _registry_edits(text, changes, label)
+    REGISTRY_PATH.write_text(apply_edits(text, edits, label), encoding="utf-8")
 
 
 def _rewrite_sites(changes: dict[str, tuple[str, str, str, str]]) -> None:

@@ -14,7 +14,7 @@ import coverage
 
 from scripts.git_files import tracked_paths
 from tests.invariants._coverage_floors import OVERALL_FLOOR
-from utils.paths import REPO_ROOT, member_src_roots
+from utils.paths import REPO_ROOT, member_src_roots, own_code_roots
 
 DATA_FILE = ".coverage"
 
@@ -41,8 +41,9 @@ def staleness_reason(data: Path, newest_tracked: float | None) -> str | None:
 
 
 def measured_total(cov: coverage.Coverage) -> float:
-    """Overall statement coverage percent for the measured surface."""
-    return cov.report(file=io.StringIO(), ignore_errors=True)
+    """Overall statement coverage percent for the floored package surface only."""
+    omit = [f"{root}/*" for root in own_code_roots()]
+    return cov.report(file=io.StringIO(), ignore_errors=True, omit=omit)
 
 
 def incomplete_members(cov: coverage.Coverage) -> list[str]:

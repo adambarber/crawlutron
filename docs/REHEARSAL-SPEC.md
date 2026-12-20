@@ -38,7 +38,7 @@ GITHUB_OUTPUT contract (emitted by emit_roster.py itself):
   - `packages=<JSON array>` — released roster entries (same entries `released()` returns)
   - `root_version=<string>` — version of the `crawlutron` entry, or `""`
   - `selected=<JSON array>` — zero or one entry, the component this event selects for side effects
-Coherence: `emit_roster.py` serializes the entries compactly into `GITHUB_OUTPUT packages=<JSON array>`, matching the compact form `released.yml:29-50` uses. `selected` is always re-resolved via `selected_component`, never copied from a stale value.
+Coherence: `emit_roster.py` serializes the entries compactly into `GITHUB_OUTPUT packages=<JSON array>` (`scripts/release/emit_roster.py:56-58` owns the compact form). `selected` is always re-resolved via `selected_component`, never copied from a stale value.
 
 ### Distribution build + version assert (release.yml:118-155, `publish-build`)
 

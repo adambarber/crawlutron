@@ -367,3 +367,20 @@ def test_refresh_requires_gh_on_path(registry: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(pv, "peel_to_commit", peel)
     assert pv.refresh_registry() == ["pin-verify refresh requires gh on PATH"]
     assert peel.calls == []
+
+
+def test_bump_refuses_a_registry_entry_not_spelled_as_an_inline_table(bump_tree: Path) -> None:
+    """Kills mutant: hand-scanning registry lines instead of refusing a non-inline entry."""
+    registry = bump_tree / ".github" / "versions.toml"
+    registry.write_text(
+        "[actions]\n"
+        f'"owner/current" = {{ version = "2.0.0", sha = "{_SHA_B}" }}\n'
+        f'[actions."owner/stale"]\nversion = "1.0.0"\nsha = "{_SHA_A}"\n'
+        "\n[outdated_waivers]\n",
+        encoding="utf-8",
+    )
+    before = read_file_text(registry)
+    with pytest.raises(ValueError) as raised:
+        _bump()
+    assert str(raised.value) == "versions.toml: [actions] inline entry 'owner/stale' is missing"
+    assert read_file_text(registry) == before

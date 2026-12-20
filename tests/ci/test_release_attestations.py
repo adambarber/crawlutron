@@ -400,6 +400,8 @@ def test_the_range_gate_bites_a_stale_citation_and_a_shifted_workflow() -> None:
     synthetic = "jobs:\n  first:\n    runs-on: x\n\n  second:\n    runs-on: y\n"
     spans = job_spans_from_text(synthetic)
     assert spans == {"first": (2, 3), "second": (5, 6)}
+    adjacent = "jobs:\n  first:\n    runs-on: x\n  second:\n    runs-on: y\n"
+    assert job_spans_from_text(adjacent) == {"first": (2, 3), "second": (4, 5)}
     spec = read_file_text(REHEARSAL_SPEC)
     planted = spec.replace("release.yml:118-155", "release.yml:101-163", 1)
     assert planted != spec

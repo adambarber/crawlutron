@@ -279,6 +279,12 @@ def scan_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     return tuple(sorted(packages | (set(python_bearing_roots(base)) - containers)))
 
 
+def own_code_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
+    """Top-level python roots outside workspace members, test homes and root modules."""
+    excluded = set(package_roots(base)) | set(get_test_roots(base)) | set(root_module_files(base))
+    return tuple(root for root in scan_roots(base) if root not in excluded)
+
+
 #: The ``allowed`` spelling of a row that exempts every value in one file.
 WHOLE_FILE = "\x00whole-file\x00"
 

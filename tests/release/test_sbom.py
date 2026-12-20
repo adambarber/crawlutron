@@ -139,12 +139,24 @@ def test_main_exports_generates_attaches_and_cleans_temp(
     assert fake.lock_parent.parent == tmp_path / "osp"
     assert cyclonedx == [*_CYCLONEDX, str(fake.lock_path), "-o", _SBOM, "--of", "json"]
     assert upload == ["gh", "release", "upload", _TAG, _SBOM, "--clobber"]
-    assert fake.kwargs[2]["env"] == {**os.environ, "GH_TOKEN": "gh-token"}
     assert fake.temp_existed_at_upload is False
     assert not fake.lock_parent.exists()
     assert read_file_text(tmp_path / _SBOM) == '{"bomFormat":"CycloneDX"}\n'
     assert not (tmp_path / "sbom.cdx.json").exists()
     assert capsys.readouterr().out == f"SBOM attached to release tag: {_TAG}\n"
+
+
+def test_gh_upload_forwards_the_explicit_token_over_a_distinct_ambient_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant S10: dropping the explicit GH_TOKEN from the forwarded upload env."""
+    monkeypatch.setenv("GH_TOKEN", "ambient-token")
+    monkeypatch.setenv("OTHER_VAR", "kept")
+    fake = _FakeSubprocess()
+    _install(monkeypatch, fake)
+    _common._gh_release_upload(_TAG, "forwarded-token", [_SBOM], "SBOM upload failed")
+    assert fake.kwargs[0]["env"] == {**os.environ, "GH_TOKEN": "forwarded-token"}
+    assert os.environ["GH_TOKEN"] == "ambient-token"
 
 
 def test_repeated_runs_leave_zero_temp_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

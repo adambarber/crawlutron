@@ -102,7 +102,7 @@ def test_the_helper_cli_emits_the_derived_flags_from_the_module_guard(tmp_path: 
     """Mutant: dropping the __main__ guard or argv dispatch emits no flags."""
     root = _synthetic_workspace(tmp_path)
     proc = run_cmd([sys.executable, "-m", HELPER_MODULE, HELPER_FLAG], cwd=root, check=True)
-    expected = ("--cov=alpha", "--cov=packages/core/src/alpha/migrations")
+    expected = ("--cov=alpha", "--cov=packages/core/src/alpha/migrations", "--cov=scripts", "--cov=utils")
     assert tuple(proc.stdout.split()) == expected
 
 
@@ -113,6 +113,8 @@ def test_a_new_declared_migration_directory_reaches_the_helper_cli(tmp_path: Pat
     assert tuple(before.stdout.split()) == (
         "--cov=alpha",
         "--cov=packages/core/src/alpha/migrations",
+        "--cov=scripts",
+        "--cov=utils",
     )
     _member(root, "extra", "beta")
     after = run_cmd([sys.executable, "-m", HELPER_MODULE, HELPER_FLAG], cwd=root, check=True)
@@ -120,6 +122,8 @@ def test_a_new_declared_migration_directory_reaches_the_helper_cli(tmp_path: Pat
         "--cov=alpha",
         "--cov=packages/core/src/alpha/migrations",
         "--cov=packages/extra/src/beta/migrations",
+        "--cov=scripts",
+        "--cov=utils",
     )
 
 

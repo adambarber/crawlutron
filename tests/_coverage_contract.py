@@ -11,7 +11,7 @@ from scripts.executables import require_executable
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
-from utils.paths import yoyo_migration_dirs
+from utils.paths import own_code_roots, yoyo_migration_dirs
 
 ACTION = REPO_ROOT / ".github" / "actions" / "run-tests" / "action.yml"
 MAKEFILE = REPO_ROOT / "Makefile"
@@ -31,11 +31,11 @@ def documented_coverage_command() -> str:
 
 
 def derived_sources() -> tuple[str, ...]:
-    """Independent expectation: pyproject source_pkgs plus live yoyo migration dirs."""
+    """Independent expectation: pyproject source_pkgs, migration dirs and own-code roots."""
     raw = tomllib.loads(read_file_text(PYPROJECT))
     declared = raw["tool"]["coverage"]["run"]["source_pkgs"]
     migrations = tuple(path.relative_to(REPO_ROOT).as_posix() for path in yoyo_migration_dirs())
-    return tuple(str(item) for item in declared) + migrations
+    return tuple(str(item) for item in declared) + migrations + own_code_roots()
 
 
 def derived_flags() -> tuple[str, ...]:

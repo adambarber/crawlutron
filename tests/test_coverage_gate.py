@@ -16,6 +16,7 @@ from scripts import coverage_gate
 from tests._ci_contract import COVERAGE_FLOOR_DOORS
 from tests.chokepoint_paths import REPO_ROOT
 from tests.invariants._coverage_floors import OVERALL_FLOOR
+from utils.paths import own_code_roots
 
 _FAR_FUTURE = 10**12
 
@@ -95,6 +96,24 @@ def test_the_door_reads_its_floor_from_the_json_artifact() -> None:
     source = (REPO_ROOT / "scripts" / "coverage_gate.py").read_text(encoding="utf-8")
     assert "OVERALL_FLOOR" in source
     assert f"--cov-fail-under={OVERALL_FLOOR:g}" not in source, "the door must not restate the floor"
+
+
+def test_measured_total_omits_own_code_roots_so_the_floor_surface_stays_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant: folding utils/scripts into the overall floor measurement."""
+    import coverage
+
+    seen: dict[str, object] = {}
+
+    def recorder(**kwargs: object) -> float:
+        seen.update(kwargs)
+        return 99.0
+
+    cov = coverage.Coverage(config_file=False, data_file=str(tmp_path / "empty.coverage"))
+    monkeypatch.setattr(cov, "report", recorder)
+    assert coverage_gate.measured_total(cov) == 99.0
+    assert seen["omit"] == [f"{root}/*" for root in own_code_roots()]
 
 
 def test_staleness_reason_names_the_measurement(tmp_path: Path) -> None:

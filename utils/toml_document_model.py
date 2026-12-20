@@ -52,6 +52,7 @@ class LexFailure(enum.Enum):
     INVALID_ARRAY = "invalid array element"
     INVALID_KEY = "invalid key"
     INVALID_SCALAR = "invalid scalar"
+    SPACE_SEPARATED_DATETIME = "space-separated datetime"
     MISSING_EQUALS = "missing equals"
     MISSING_VALUE = "missing value"
     UNEXPECTED_CHARACTER = "unexpected character"
@@ -189,19 +190,15 @@ class TomlDocument:
         return tuple(statement.line_span for statement in self.find(path))
 
     def table_region(self, header: TomlTableHeader) -> TextSpan:
-        """The header line through its last non-blank line, before the next table."""
+        """The header line plus every statement line owned by that table."""
         start = header.line_span.start
-        later = [
-            statement.line_span.start
-            for statement in self.statements
-            if isinstance(statement, TomlTableHeader) and statement.line_span.start > start
-        ]
-        boundary = min(later, default=len(self.text))
-        chunk = self.text[start:boundary]
-        lines = chunk.splitlines(keepends=True)
-        end = start + len(chunk)
-        while lines and not lines[-1].strip():
-            end -= len(lines.pop())
+        end = header.line_span.end
+        for statement in self.statements:
+            if statement.line_span.start <= start:
+                continue
+            if isinstance(statement, TomlTableHeader):
+                break
+            end = max(end, statement.line_span.end)
         return TextSpan(start, end)
 
 

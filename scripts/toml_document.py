@@ -69,6 +69,14 @@ def lex_toml(text: str) -> TomlDocument:
     return TomlDocument(text, tokens, statements)
 
 
+def lex_document(text: str, label: str) -> TomlDocument:
+    """Lex TOML text, refusing unmodellable spelling with a labelled plain ValueError."""
+    try:
+        return lex_toml(text)
+    except TomlLexError as error:
+        raise ValueError(f"{label}: not valid TOML: {error}") from error
+
+
 def apply_edits(text: str, edits: Sequence[TextEdit], label: str) -> str:
     """Validate and apply edits over original offsets in one deterministic pass."""
     ordered = sorted(edits, key=lambda edit: (edit.span.start, edit.span.end))
@@ -173,6 +181,8 @@ def _loads(text: str, label: str) -> dict[str, object]:
 def assert_preserved(original: str, rendered: str, owned: Iterable[KeyPath], label: str) -> None:
     """Refuse any rewrite that changes non-owned values, types or outside bytes."""
     owned_paths = tuple(owned)
+    left_doc = lex_document(original, label)
+    right_doc = lex_document(rendered, label)
     left = _loads(original, label)
     right = _loads(rendered, label)
     _same_tree(
@@ -181,7 +191,5 @@ def assert_preserved(original: str, rendered: str, owned: Iterable[KeyPath], lab
         KeyPath(()),
         label,
     )
-    left_doc = lex_toml(original)
-    right_doc = lex_toml(rendered)
     if _outside_text(left_doc, owned_paths) != _outside_text(right_doc, owned_paths):
         raise ValueError(f"{label}: bytes outside owned spans changed")

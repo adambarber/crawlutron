@@ -11,7 +11,7 @@ import sys
 import tomllib
 
 from scripts.walk_primitives import read_file_text
-from utils.paths import REPO_ROOT, member_import_names, yoyo_migration_dirs
+from utils.paths import REPO_ROOT, member_import_names, own_code_roots, yoyo_migration_dirs
 
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 
@@ -38,10 +38,11 @@ def _declared_source_pkgs(pyproject: pathlib.Path) -> tuple[str, ...]:
 
 
 def coverage_sources(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
-    """Every --cov source: declared source_pkgs plus every live yoyo migration dir."""
+    """Every --cov source: declared packages, migration dirs and own-code roots."""
     packages = _declared_source_pkgs(base / "pyproject.toml")
     migrations = tuple(path.relative_to(base).as_posix() for path in yoyo_migration_dirs(base))
-    sources = (*packages, *migrations)
+    own = own_code_roots(base)
+    sources = (*packages, *migrations, *own)
     if len(sources) != len(set(sources)):
         raise AssertionError(f"duplicate coverage sources derived: {sources}")
     return sources

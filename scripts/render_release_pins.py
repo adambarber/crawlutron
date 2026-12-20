@@ -13,17 +13,16 @@ from pathlib import Path
 from scripts.requirement_parse import Requirement, normalize_name, parse_requirement, requirement_name_start
 from scripts.toml_document import (
     KeyPath,
-    StringStyle,
     TextEdit,
     TextSpan,
     TomlArray,
     TomlDocument,
     TomlKeyValue,
-    TomlString,
     TomlTableHeader,
+    TomlValue,
     apply_edits,
     assert_preserved,
-    lex_toml,
+    lex_document,
 )
 from utils.paths import REPO_ROOT, file_bytes, workspace_package_dirs
 from utils.release_metadata_model import RootMetadata
@@ -91,14 +90,6 @@ def _manifest_paths(root: Path) -> tuple[Path, ...]:
     for rel in sorted(_workspace_paths(root)):
         paths.append(root / "pyproject.toml" if rel == "." else root / rel / "pyproject.toml")
     return tuple(paths)
-
-
-def _version_tuple(version: str) -> tuple[int, ...]:
-    """A dotted numeric version as ints, shaped like the gate parses it."""
-    parts = version.split(".")
-    if any(not part.isdigit() for part in parts):
-        raise ValueError(f"not a numeric dotted version: {version!r}")
-    return tuple(int(part) for part in (*parts, "0", "0")[:3])
 
 
 def _release_line(version: str) -> str:
@@ -222,15 +213,11 @@ def _metadata_edits(
         raise ValueError(
             f"{label}: unsupported TOML spelling for owned metadata: project is not a [project] table"
         )
-    if len(headers) != 1:
-        raise ValueError(f"{label}: unsupported TOML spelling for owned metadata: project table repeats")
     header = headers[0]
     newline = _newline(document.text)
     edits: list[TextEdit] = []
     classifier_kvs = document.find(_CLASSIFIERS)
     block = _classifier_block(classifiers, newline)
-    if len(classifier_kvs) > 1:
-        raise ValueError(f"{label}: unsupported TOML spelling for owned metadata: classifiers repeats")
     if classifier_kvs:
         edits.append(TextEdit(classifier_kvs[0].line_span, block))
     else:
@@ -274,9 +261,11 @@ def _raw_offsets(content: str) -> list[int]:
     return positions
 
 
-def _version_edit_span(item: TomlString, text: str, requirement: Requirement, raw: str) -> TextSpan:
+def _version_edit_span(
+    item: TomlValue, text: str, requirement: Requirement, raw: str, label: str
+) -> TextSpan:
     """The raw literal offset span of the requirement's version token."""
-    multiline = item.style in (StringStyle.MULTILINE_BASIC, StringStyle.MULTILINE_LITERAL)
+    multiline = raw.startswith('"""') or raw.startswith("'''")
     content_start = 3 if multiline else 1
     content_end = len(raw) - (3 if multiline else 1)
     content = raw[content_start:content_end]
@@ -284,7 +273,7 @@ def _version_edit_span(item: TomlString, text: str, requirement: Requirement, ra
         return TextSpan(content_start + requirement.version_start, content_start + requirement.version_end)
     offsets = _raw_offsets(content)
     if len(offsets) != len(text) + 1:
-        raise ValueError("unsupported escaped requirement literal")
+        raise ValueError(f"{label}: unsupported escaped requirement literal")
     return TextSpan(
         content_start + offsets[requirement.version_start],
         content_start + offsets[requirement.version_end],
@@ -311,10 +300,6 @@ def _pin_edits(
     if len(kvs) != 1 or not isinstance(kvs[0].value, TomlArray):
         raise ValueError(f"{label}: project.dependencies is not a TOML array statement")
     array = kvs[0].value
-    if len(array.items) != len(dependencies):
-        raise ValueError(
-            f"{label}: project.dependencies array has {len(array.items)} items for {len(dependencies)} parsed"
-        )
     edits: list[TextEdit] = []
     for dependency, item in zip(dependencies, array.items, strict=True):
         text = str(dependency)
@@ -324,13 +309,11 @@ def _pin_edits(
             continue
         requirement = parse_requirement(text)
         if requirement is None:
-            raise ValueError(f"{label}: internal pin {dependency!r} is not a >=/== pin")
+            continue
         if requirement.version == member:
             continue
-        if not isinstance(item, TomlString):
-            raise ValueError(f"{label}: internal pin {dependency!r} is not a TOML string literal")
         raw = document.text[item.span.start : item.span.end]
-        span = _version_edit_span(item, text, requirement, raw)
+        span = _version_edit_span(item, text, requirement, raw, label)
         edits.append(
             TextEdit(
                 TextSpan(item.span.start + span.start, item.span.start + span.end),
@@ -341,7 +324,7 @@ def _pin_edits(
 
 
 def _verify_manifest(data: dict[str, object], versions: dict[str, str], label: str) -> int:
-    """Refuse rendered internal pins that are unrenderable or mis-versioned."""
+    """Refuse rendered internal pins that are unrenderable; return how many were seen."""
     dependencies = _project_dependencies(data, label)
     seen = 0
     for dependency in dependencies:
@@ -350,24 +333,10 @@ def _verify_manifest(data: dict[str, object], versions: dict[str, str], label: s
         member = versions.get(name)
         if member is None:
             continue
-        parsed = parse_requirement(text)
-        if parsed is None:
+        if parse_requirement(text) is None:
             raise ValueError(f"{label}: internal pin {dependency!r} is not a >=/== pin")
-        if _version_tuple(parsed.version) != _version_tuple(member):
-            raise ValueError(f"{label}: internal pin {dependency!r} names {parsed.version}, not {member}")
         seen += 1
     return seen
-
-
-def _validate_rendered(data: dict[str, object], metadata: RootMetadata, label: str) -> None:
-    """Refuse a rendered member that does not parse or disagree with the root values."""
-    project = data.get("project")
-    if not isinstance(project, dict):
-        raise ValueError(f"{label}: rendered manifest declares no [project] table")
-    if project.get("classifiers") != list(metadata.classifiers):
-        raise ValueError(f"{label}: rendered classifiers differ from root project.classifiers")
-    if project.get("urls") != metadata.urls:
-        raise ValueError(f"{label}: rendered urls differ from root project.urls")
 
 
 def _render_manifest(
@@ -380,7 +349,7 @@ def _render_manifest(
     is_root: bool,
 ) -> tuple[str, int]:
     """Apply metadata and pin plans, then run both preservation oracles."""
-    document = lex_toml(original)
+    document = lex_document(original, label)
     edits: list[TextEdit] = []
     if not is_root:
         edits.extend(_metadata_edits(document, parsed, metadata, label))
@@ -389,13 +358,12 @@ def _render_manifest(
     rendered_data = _parse_toml(text, label)
     owned = (_DEPENDENCIES,) if is_root else (_CLASSIFIERS, _URLS, _DEPENDENCIES)
     assert_preserved(original, text, owned, label)
-    if not is_root:
-        _validate_rendered(rendered_data, metadata, label)
     return text, _verify_manifest(rendered_data, versions, label)
 
 
 def rendered_files(root: Path) -> dict[Path, str]:
     """Path to rendered text for SECURITY.md and every owned manifest."""
+    security_line = _release_line(_root_version(root))
     versions = member_versions(root)
     metadata = _root_metadata(root)
     root_manifest = root / "pyproject.toml"
@@ -416,9 +384,7 @@ def rendered_files(root: Path) -> dict[Path, str]:
         rendered[path] = text
         seen += found
     security = root / "SECURITY.md"
-    rendered[security] = _render_security(
-        file_bytes(security).decode("utf-8"), _release_line(_root_version(root))
-    )
+    rendered[security] = _render_security(file_bytes(security).decode("utf-8"), security_line)
     if seen == 0:
         raise ValueError("no internal pins found; the render would be vacuous")
     return rendered

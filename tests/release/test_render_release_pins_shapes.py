@@ -263,8 +263,11 @@ def test_unrenderable_internal_pin_forms_are_refused(tmp_path: Path) -> None:
         f"{URLS_BLOCK}"
     )
     _member(tmp_path, text)
-    with pytest.raises(ValueError, match="not a >=/== pin"):
+    with pytest.raises(ValueError) as raised:
         render_release_pins.check(tmp_path)
+    assert str(raised.value) == (
+        "packages/core/pyproject.toml: internal pin 'sample-extract~=0.5.0' is not a >=/== pin"
+    )
 
 
 def test_multiline_array_pins_pair_with_their_item_spans(tmp_path: Path) -> None:
@@ -330,6 +333,12 @@ def test_requirement_parser_typed_operators_canonical_names_and_lookalikes() -> 
     assert parse_requirement("sample-core~=0.5.0") is None
     assert parse_requirement("sample-core>=0.5.0,<1") is None
     assert parse_requirement("sample-core") is None
+    leading = parse_requirement("  sample-core >=0.5.0")
+    assert leading is not None and leading.name == "sample-core" and leading.version == "0.5.0"
+    assert parse_requirement("") is None
+    assert parse_requirement(">=0.5.0") is None
+    assert parse_requirement("sample-core[extra>=0.5.0") is None
+    assert parse_requirement("sample-core>=") is None
     assert normalize_name("A__b..C--d") == "a-b-c-d"
 
 

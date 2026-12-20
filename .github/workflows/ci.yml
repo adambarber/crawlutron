@@ -371,7 +371,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
           fetch-tags: false
           persist-credentials: false
       - uses: $/.github/actions/prepare
@@ -457,6 +457,10 @@ jobs:
         run: .venv/bin/python -m coverage combine
       - name: Enforce coverage floors (global and per-package)
         run: .venv/bin/python -m scripts.coverage_gate && .venv/bin/python -m scripts.coverage_floor_gate
+      - name: Enforce own-code diff coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: .venv/bin/python -m scripts.coverage_own_diff --base "$BASE_SHA"
       - name: Generate coverage reports
         if: ${{ !cancelled() }}
         run: .venv/bin/python -m scripts.coverage_reports

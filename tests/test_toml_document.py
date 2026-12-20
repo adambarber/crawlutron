@@ -60,6 +60,14 @@ def test_multiline_basic_line_ending_backslash_trims_per_character() -> None:
     assert _slice(text, kv.value) == '"""line one \\\n   \n  joined"""'
 
 
+def test_multiline_basic_line_ending_backslash_skips_horizontal_whitespace() -> None:
+    """Kills mutant: skipping the horizontal whitespace scan after a line-ending backslash."""
+    text = 'value = """line one \\  \t\n  joined"""\n'
+    document = lex_toml(text)
+    kv = document.find(KeyPath(("value",)))[0]
+    assert _slice(text, kv.value) == text.split(" = ", 1)[1].rstrip("\n")
+
+
 def test_multiline_basic_closes_at_column_zero() -> None:
     """Kills mutant: requiring content before the closing triple quote."""
     text = 'value = """\n"""\n'
@@ -107,9 +115,10 @@ def test_multiline_literal_backslash_is_ordinary_content() -> None:
 
 def test_basic_escapes_decode_into_keys_and_values() -> None:
     """Kills mutant: decoding quoted escapes by stripping quotes only."""
-    text = '"\\u0061\\U00000062" = "tab\\tquote\\"line\\n\\\\"\n'
+    text = '"\\u0061\\U00000062" = 1\n"a\\tb\\n" = "tab\\tquote\\"line\\n\\\\"\n'
     document = lex_toml(text)
-    kv = document.find(KeyPath(("ab",)))[0]
+    assert isinstance(document.find(KeyPath(("ab",)))[0].value, TomlScalar)
+    kv = document.find(KeyPath(("a\tb\n",)))[0]
     assert isinstance(kv.value, TomlString)
     assert kv.value.style is StringStyle.BASIC
     assert _slice(text, kv.value) == '"tab\\tquote\\"line\\n\\\\"'
@@ -221,17 +230,33 @@ def test_simple_scalars_and_quoted_key_with_literal_and_basic_forms() -> None:
     assert _slice(text, document.find(KeyPath(("raw",)))[0].value) == "'hello\\n'"
 
 
-def test_table_region_covers_header_through_last_content_and_trailing_blank() -> None:
-    """Kills mutant: truncating a table region at its header or swallowing blank lines."""
-    text = "[project.urls]\nHomepage = 'x'\n# note inside\n\n[project.scripts]\nmain = 'm'\n"
+def test_table_region_covers_header_and_owned_statement_lines_only() -> None:
+    """Kills mutant: truncating at header, keeping inter-key comments out, or overreaching."""
+    text = (
+        "[project.urls]\nHomepage = 'x'\n# inter-key note\nIssues = 'y'\n"
+        "# next table lead\n\n[project.scripts]\nmain = 'm'\n"
+    )
     document = lex_toml(text)
     header = next(statement for statement in document.statements if isinstance(statement, TomlTableHeader))
     region = document.table_region(header)
-    assert text[region.start : region.end] == "[project.urls]\nHomepage = 'x'\n# note inside\n"
-    assert document.key_value_spans(KeyPath(("project", "urls", "Homepage"))) == (
-        TextSpan(text.index("Homepage"), text.index("# note")),
+    assert (
+        text[region.start : region.end] == "[project.urls]\nHomepage = 'x'\n# inter-key note\nIssues = 'y'\n"
     )
-    assert len(document.descendants(KeyPath(("project", "urls")))) == 2
+    assert document.key_value_spans(KeyPath(("project", "urls", "Homepage"))) == (
+        TextSpan(text.index("Homepage"), text.index("# inter-key")),
+    )
+    assert len(document.descendants(KeyPath(("project", "urls")))) == 3
+
+
+def test_assert_preserved_table_region_keeps_next_table_lead_comment_outside() -> None:
+    """Kills mutant: table_region swallowing the next table's lead comment into owned bytes."""
+    owned = (KeyPath(("project", "urls")),)
+    original = '[project.urls]\nHomepage = "x"\n\n# lead for next table\n[project.scripts]\nmain = "m"\n'
+    preserved = '[project.urls]\nHomepage = "y"\n\n# lead for next table\n[project.scripts]\nmain = "m"\n'
+    assert_preserved(original, preserved, owned, "doc")
+    dropped_lead = '[project.urls]\nHomepage = "y"\n\n[project.scripts]\nmain = "m"\n'
+    with pytest.raises(ValueError, match="bytes outside owned spans changed"):
+        assert_preserved(original, dropped_lead, owned, "doc")
 
 
 def test_apply_edits_same_position_double_insert_is_deterministic_order() -> None:
@@ -327,8 +352,24 @@ def test_assert_preserved_refuses_non_owned_value_and_invalid_rendered_toml() ->
     changed = '[project]\nclassifiers = ["a"]\n[tool]\nx = 3\n'
     with pytest.raises(ValueError, match="non-owned tool.x changed value"):
         assert_preserved(original, changed, owned, "doc")
-    with pytest.raises(ValueError, match="doc: not valid TOML:"):
-        assert_preserved(original, "[project\n", owned, "doc")
+    broken_lex = "[project\n"
+    with pytest.raises(ValueError) as raised:
+        assert_preserved(original, broken_lex, owned, "doc")
+    assert type(raised.value) is ValueError
+    assert str(raised.value) == (
+        "doc: not valid TOML: invalid statement: table header missing closing bracket"
+    )
+    with pytest.raises(ValueError, match="non-owned tool.list.1 changed value"):
+        assert_preserved(
+            '[project]\nclassifiers = ["a"]\n[tool]\nlist = [1, 2]\n',
+            '[project]\nclassifiers = ["a"]\n[tool]\nlist = [1, 3]\n',
+            owned,
+            "doc",
+        )
+    with pytest.raises(ValueError) as duplicate:
+        assert_preserved("x = 1\n", "x = 1\nx = 2\n", (), "doc")
+    assert type(duplicate.value) is ValueError
+    assert str(duplicate.value).startswith("doc: not valid TOML:")
 
 
 class _CountingStr(str):
