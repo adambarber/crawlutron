@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sys
+import time
 
 from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
+from scripts.release import image_health
 from scripts.release._common import IMAGE_NAME as _IMAGE_NAME
 from scripts.release._common import _run
 from utils.paths import REPO_ROOT
@@ -44,37 +46,94 @@ def _run_container(name: str, image: str) -> None:
         sys.exit(3)
 
 
-def _wait_for_health(name: str) -> None:
-    """Poll /health from the host, then report the container state on timeout."""
-    health_passed = False
-    for _ in range(60):
-        result = _run(
-            ["curl", "--noproxy", "*", "-fsS", "http://127.0.0.1:8765/health"],
-            capture=True,
-        )
-        if result.returncode == 0:
-            health_passed = True
-            break
-        _run(["sleep", "1"], capture=True)
+#: Poll spacing for Docker health polling.
+_HEALTH_POLL_INTERVAL_SECONDS = 1.0
 
-    if not health_passed:
-        inspect = _run(
-            ["docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", name],
+
+def _now() -> float:
+    """The one clock; tests replace it so no row depends on wall time."""
+    return time.monotonic()
+
+
+def _pause(seconds: float) -> None:
+    """The one wait; tests replace it so no row ever sleeps."""
+    time.sleep(seconds)
+
+
+def _load_timing(fail_code: int) -> image_health.HealthTiming:
+    """Load the owning Dockerfile's timing, refusing cleanly before any probe spawns."""
+    try:
+        return image_health.load_health_timing()
+    except image_health.HealthBudgetRefusal as exc:
+        reason = image_health.refusal_message(
+            image_health.HealthRefusalReason.BUDGET_REFUSAL, detail=str(exc)
+        )
+        print(f"Smoke failed: {reason}", file=sys.stderr)
+        sys.exit(fail_code)
+
+
+def _refuse_inspect(reason: image_health.HealthRefusalReason, detail: str, fail_code: int) -> None:
+    """Print one clean inspect refusal line and exit without a traceback."""
+    print(
+        f"Smoke failed: {image_health.refusal_message(reason, detail=detail)}",
+        file=sys.stderr,
+    )
+    sys.exit(fail_code)
+
+
+def _fail_container(
+    name: str,
+    reason: image_health.HealthRefusalReason,
+    health: image_health.ContainerHealth,
+    timing: image_health.HealthTiming,
+    *,
+    fail_code: int,
+    detail: str = "",
+) -> None:
+    """Print the distinct triage lines and container logs, then exit with fail_code."""
+    message = image_health.refusal_message(reason, health=health)
+    print(f"Smoke failed: {message}", file=sys.stderr)
+    print(image_health.format_container_health(health, timing), file=sys.stderr)
+    if detail:
+        print(detail, file=sys.stderr)
+    logs = _run(["docker", "logs", name], capture=True)
+    print(f"logs: {logs.stdout}", file=sys.stderr)
+    sys.exit(fail_code)
+
+
+def _wait_for_health(name: str, *, fail_code: int = 3) -> int:
+    """Wait for host /health while Docker's own healthcheck bounds the budget."""
+    timing = _load_timing(fail_code)
+    deadline = _now() + timing.budget_seconds
+    health_url = "http://127.0.0.1:8765/health"
+    while True:
+        result = _run(image_health._curl_probe_argv(health_url, timing), capture=True)
+        if result.returncode == 0:
+            return 0
+        inspected = _run(
+            ["docker", "inspect", "--format", "{{json .State}}", name],
             capture=True,
         )
-        logs = _run(["docker", "logs", name], capture=True)
-        print("Smoke failed: health check timed out", file=sys.stderr)
-        print(f"inspect: {inspect.stdout}", file=sys.stderr)
-        print(f"logs: {logs.stdout}", file=sys.stderr)
-        sys.exit(3)
+        if inspected.returncode != 0:
+            _refuse_inspect(image_health.HealthRefusalReason.INSPECT_REFUSED, inspected.stderr, fail_code)
+        try:
+            health = image_health.parse_inspect_state(inspected.stdout)
+        except image_health.InspectStateRefusal as exc:
+            _refuse_inspect(image_health.HealthRefusalReason.INSPECT_MALFORMED, exc.detail, fail_code)
+        immediate = image_health.immediate_refusal(health)
+        if immediate is not None:
+            _fail_container(name, immediate, health, timing, fail_code=fail_code)
+        if _now() >= deadline:
+            reason = image_health.timeout_refusal(health.phase)
+            detail = f"host probe: {result.stderr.strip()}"
+            _fail_container(name, reason, health, timing, fail_code=fail_code, detail=detail)
+        _pause(_HEALTH_POLL_INTERVAL_SECONDS)
 
 
 def _check_ready() -> None:
     """Refuse a container that answers /health but never becomes ready."""
-    ready_result = _run(
-        ["curl", "--noproxy", "*", "-fsS", "http://127.0.0.1:8765/ready"],
-        capture=True,
-    )
+    timing = _load_timing(3)
+    ready_result = _run(image_health._curl_probe_argv("http://127.0.0.1:8765/ready", timing), capture=True)
     if ready_result.returncode != 0:
         print("Smoke failed: /ready not accessible", file=sys.stderr)
         sys.exit(3)

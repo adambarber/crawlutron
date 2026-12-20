@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.release import image_health
 from scripts.release._common import released, roster, selected_component
+from scripts.walk_primitives import read_file_text
 from tests import _release_tags
 from tests._ci_contract import SERVICE_ROOT
 from tests.chokepoint_paths import REPO_ROOT
@@ -165,13 +167,15 @@ def test_a_manual_retry_can_publish_an_existing_tag_from_the_fixed_workflow() ->
     tag_input = dispatch_triggers["workflow_dispatch"]["inputs"]["tag"]
     assert tag_input["type"] == "string"
     # The image job now calls the script; verify the smoke logic travels with it
-    # (the smoke family lives in image_smoke.py, split out of image.py).
+    # (the smoke family lives in image_smoke.py and image_health.py, split out of image.py).
     image_script = (SERVICE_ROOT / "scripts" / "release" / "image_smoke.py").read_text()
-    assert "range(60)" in image_script
-    assert '"curl"' in image_script
-    assert '"--noproxy"' in image_script
+    health_script = read_file_text(SERVICE_ROOT / "scripts" / "release" / "image_health.py")
+    smoke_surface = image_script + health_script
+    assert '"curl"' in smoke_surface
+    assert '"--noproxy"' in smoke_surface
     assert "version('crawlutron')" in image_script
     assert '"docker"' in image_script and '"inspect"' in image_script
+    assert image_health.load_health_timing().budget_seconds == 165.0
     released_job = workflow_doc["jobs"]["released"]
     assert released_job["uses"] == "$/.github/workflows/released.yml"
     called = yaml.safe_load(RELEASED_WORKFLOW_PATH.read_text(encoding="utf-8"))

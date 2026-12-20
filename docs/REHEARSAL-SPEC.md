@@ -64,7 +64,7 @@ Env contract:
 - Permissions required: `packages: write`, `attestations: write`, `id-token: write`.
 - Builds from the workflow's fixed Dockerfile (`apps/service/Dockerfile`, `target: runtime`, `push: false`, `load: true`); the release version comes from the resolver, not the checkout.
 Smoke contract:
-- Runs the image, polls `/health` up to 60s, then curls `/ready`.
+- Runs the image, polls `/health` through bounded curl probes (connect timeout 5s, max-time bounded by the parsed HEALTHCHECK timeout), classifies Docker's `.State.Status`/`.State.Health.Status`/`FailingStreak`/`ExitCode` into distinct never-started, exited, unhealthy, still-starting, no-health, healthy-host-unreachable and unknown-health failures, and bounds the wait by the Dockerfile HEALTHCHECK budget (start_period + retries * (interval + timeout) + margin); then curls `/ready` through the same bounded probe.
 - Bakes `version("crawlutron")` from `/app/.venv/bin/python` inside the container and asserts it equals `NATIVE_VERSION`.
 - Only after the smoke passes: `docker push`, then `actions/attest-build-provenance` with push-to-registry: true.
 Exit codes: 0 success (smoke passed, pushed, attested); 2 env/version error; 3 build or smoke failure; 4 push or attestation failure.

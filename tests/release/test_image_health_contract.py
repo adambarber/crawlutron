@@ -1,0 +1,40 @@
+"""Release workflow, rehearsal-spec and ownership contracts for the image health wait."""
+
+from __future__ import annotations
+
+import yaml
+
+from scripts.release import image_health
+from scripts.walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
+
+
+def test_release_image_job_timeout_covers_both_platform_health_waits() -> None:
+    """Kills a timeout-minutes mutant that drops the image job below two derived waits."""
+    document = yaml.safe_load(read_file_text(REPO_ROOT / ".github/workflows/release.yml"))
+    timeout_minutes = int(document["jobs"]["image"]["timeout-minutes"])
+    timing = image_health.load_health_timing()
+    argv = image_health._curl_probe_argv("http://127.0.0.1:8765/health", timing)
+    curl_max = float(argv[argv.index("--max-time") + 1])
+    worst_case_smoke = 2 * (timing.budget_seconds + curl_max)
+    assert timeout_minutes * 60 > worst_case_smoke
+
+
+def test_rehearsal_spec_states_the_derived_budget_and_triage_contract() -> None:
+    """Kills the stale 60s promise: the spec names the derived budget and triage fields."""
+    text = read_file_text(REPO_ROOT / "docs/REHEARSAL-SPEC.md")
+    assert "start_period + retries * (interval + timeout) + margin" in text
+    assert ".State.Status" in text and ".State.Health.Status" in text
+    assert "FailingStreak" in text and "ExitCode" in text
+    assert "bounded curl probes" in text
+    assert (
+        "Exit codes: 0 success (smoke passed, pushed, attested); 2 env/version error; "
+        "3 build or smoke failure; 4 push or attestation failure."
+    ) in text
+    assert " 60 s " not in text and "60s" not in text
+
+
+def test_codeowners_covers_the_health_chokepoint() -> None:
+    """Kills a new release module that lands without a CODEOWNERS row."""
+    text = read_file_text(REPO_ROOT / ".github/CODEOWNERS")
+    assert "scripts/release/image_health.py @adambarber" in text
