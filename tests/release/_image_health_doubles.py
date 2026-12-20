@@ -10,8 +10,13 @@ from pathlib import Path
 import pytest
 
 from scripts.release import image as image_module
-from scripts.release import image_smoke
+from scripts.release import image_health, image_smoke
 from tests._clocks import Timeline
+from utils.image_health_model import (
+    HealthOption,
+    HealthTimingRefusal,
+    HealthTimingRefusalReason,
+)
 
 REAL_HEALTHCHECK = 'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]'
 EXITED_137_LINE = "Smoke failed: container exited before health passed: exited 137"
@@ -227,17 +232,61 @@ def matching(commands: list[list[str]], *prefix: str) -> list[list[str]]:
 def assert_budget_refusal(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    *fragments: str,
+    expected_line: str,
+    *,
     fail_code: int = 3,
 ) -> None:
     """Assert a clean budget refusal before any probe and no spawned command."""
     code, err, commands = refuse_without_probes(monkeypatch, capsys, fail_code=fail_code)
     assert code == fail_code
     assert code not in (5, 6)
-    assert "Smoke failed: cannot derive health wait budget" in err
-    for fragment in fragments:
-        assert fragment in err
+    assert err == f"{expected_line}\n"
     assert commands == []
+
+
+def assert_exit(
+    call: Callable[[], object],
+    capsys: pytest.CaptureFixture[str],
+    *,
+    code: int,
+    line: str,
+) -> None:
+    """Assert a clean SystemExit carrying one exact stderr line."""
+    with pytest.raises(SystemExit) as refusal:
+        call()
+    assert refusal.value.code == code
+    assert capsys.readouterr().err == f"{line}\n"
+
+
+def assert_healthcheck_refusal(text: str, expected: str) -> None:
+    """Assert parse_healthcheck refuses with one exact full message."""
+    with pytest.raises(image_health.HealthDeclarationError) as refusal:
+        image_health.parse_healthcheck(text)
+    assert str(refusal.value) == expected
+
+
+def assert_timing_refusal(
+    make_timing: Callable[[], object],
+    option: HealthOption,
+    reason: HealthTimingRefusalReason,
+    message: str,
+) -> None:
+    """Assert a typed HealthTimingRefusal carries the exact option, reason and message."""
+    with pytest.raises(HealthTimingRefusal) as refusal:
+        make_timing()
+    assert refusal.value.option is option
+    assert refusal.value.reason is reason
+    assert str(refusal.value) == message
+
+
+def preview_token(token: str) -> str:
+    """The exact refusal preview spelling for one hostile option token."""
+    return repr(token) if len(token) <= 32 else repr(f"{token[:16]}...<{len(token)} chars>")
+
+
+def with_option(option: str, value: str) -> str:
+    """Replace one REAL_HEALTHCHECK option spelling with a test value."""
+    return REAL_HEALTHCHECK.replace(option, value)
 
 
 def assert_bounded_curl(argv: list[str], url: str, *, max_time: str = "10") -> None:

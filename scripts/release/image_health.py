@@ -7,8 +7,7 @@ from typing import TypeGuard
 
 from scripts.walk_primitives import read_file_text
 from utils.image_health_model import (
-    MAX_HEALTHCHECK_DURATION_NANOSECONDS,
-    MAX_HEALTHCHECK_RETRIES,
+    HEALTH_OPTION_FLAGS,
     ContainerHealth,
     DockerStatus,
     HealthBudgetRefusal,
@@ -17,6 +16,7 @@ from utils.image_health_model import (
     HealthPhase,
     HealthRefusalReason,
     HealthTiming,
+    HealthTimingRefusal,
     InspectStateRefusal,
 )
 from utils.paths import REPO_ROOT
@@ -24,29 +24,13 @@ from utils.paths import REPO_ROOT
 CURL_CONNECT_TIMEOUT_SECONDS = 5
 CURL_MAX_TIME_SECONDS = 10
 
-_OPTION_NAMES: dict[str, HealthOption] = {
-    "interval": HealthOption.INTERVAL,
-    "timeout": HealthOption.TIMEOUT,
-    "start-period": HealthOption.START_PERIOD,
-    "retries": HealthOption.RETRIES,
-}
-_OPTION_TEXT: dict[HealthOption, str] = {option: name for name, option in _OPTION_NAMES.items()}
+_OPTION_TEXT: dict[HealthOption, str] = {option: spec.flag for option, spec in HEALTH_OPTION_FLAGS.items()}
+_OPTION_NAMES: dict[str, HealthOption] = {flag: option for option, flag in _OPTION_TEXT.items()}
 _REQUIRED_OPTIONS: tuple[HealthOption, ...] = (
     HealthOption.INTERVAL,
     HealthOption.TIMEOUT,
     HealthOption.START_PERIOD,
     HealthOption.RETRIES,
-)
-
-_DURATION_UNITS: tuple[tuple[str, int], ...] = (
-    ("ns", 1),
-    ("us", 1_000),
-    ("µs", 1_000),
-    ("μs", 1_000),
-    ("ms", 1_000_000),
-    ("s", 1_000_000_000),
-    ("m", 60 * 1_000_000_000),
-    ("h", 3600 * 1_000_000_000),
 )
 
 _DOCKER_STATUS_NAMES: dict[str, DockerStatus] = {
@@ -155,70 +139,6 @@ def _parse_option_token(token: str) -> tuple[HealthOption, str]:
     return option, value
 
 
-def _preview(value: str) -> str:
-    """Keep refusal text readable for hostile oversized tokens."""
-    return repr(value) if len(value) <= 32 else repr(f"{value[:16]}...<{len(value)} chars>")
-
-
-def _duration_error(
-    option: HealthOption, value: str, *, out_of_range: bool = False
-) -> HealthDeclarationError:
-    reason = "is outside the int64-nanosecond range" if out_of_range else "has an invalid duration"
-    return HealthDeclarationError(f"HEALTHCHECK --{_OPTION_TEXT[option]} {reason}: {_preview(value)}")
-
-
-def _parse_duration(value: str, option: HealthOption) -> float:
-    """Parse a Go duration string into seconds within Go's int64-nanosecond range."""
-    index = 0
-    sign = 1
-    if value[0] in "+-":
-        sign = -1 if value[0] == "-" else 1
-        index = 1
-        if index == len(value):
-            raise _duration_error(option, value)
-    total_ns = 0
-    while index < len(value):
-        integer_start = index
-        while index < len(value) and "0" <= value[index] <= "9":
-            index += 1
-        integer_digits = value[integer_start:index]
-        fraction_digits = ""
-        if index < len(value) and value[index] == ".":
-            index += 1
-            fraction_start = index
-            while index < len(value) and "0" <= value[index] <= "9":
-                index += 1
-            fraction_digits = value[fraction_start:index]
-        if not integer_digits and not fraction_digits:
-            raise _duration_error(option, value)
-        unit = next(
-            (
-                (unit_text, nanoseconds)
-                for unit_text, nanoseconds in _DURATION_UNITS
-                if value.startswith(unit_text, index)
-            ),
-            None,
-        )
-        if unit is None:
-            raise _duration_error(option, value)
-        try:
-            whole = int(integer_digits) if integer_digits else 0
-            fraction = int(fraction_digits) if fraction_digits else 0
-        except ValueError as exc:
-            raise _duration_error(option, value) from exc
-        unit_text, unit_ns = unit
-        if whole > MAX_HEALTHCHECK_DURATION_NANOSECONDS // unit_ns:
-            raise _duration_error(option, value, out_of_range=True)
-        component_ns = whole * unit_ns
-        if fraction_digits:
-            component_ns += (fraction * unit_ns) // (10 ** len(fraction_digits))
-        if component_ns > MAX_HEALTHCHECK_DURATION_NANOSECONDS - total_ns:
-            raise _duration_error(option, value, out_of_range=True)
-        total_ns += component_ns
-        index += len(unit_text)
-    return (total_ns * sign) / 1_000_000_000
-
-
 def parse_healthcheck(text: str) -> HealthTiming:
     """Parse one Dockerfile's HEALTHCHECK into a frozen HealthTiming."""
     instruction = _healthcheck_instruction(text)
@@ -248,34 +168,15 @@ def parse_healthcheck(text: str) -> HealthTiming:
     if missing:
         named = ", ".join(f"--{_OPTION_TEXT[option]}" for option in missing)
         raise HealthDeclarationError(f"HEALTHCHECK is missing required option(s): {named}")
-    interval = _parse_duration(values[HealthOption.INTERVAL], HealthOption.INTERVAL)
-    timeout = _parse_duration(values[HealthOption.TIMEOUT], HealthOption.TIMEOUT)
-    start_period = _parse_duration(values[HealthOption.START_PERIOD], HealthOption.START_PERIOD)
-    if start_period < 0:
-        raise HealthDeclarationError("HEALTHCHECK --start-period must be a non-negative duration")
-    if interval <= 0 or timeout <= 0:
-        raise HealthDeclarationError("HEALTHCHECK --interval and --timeout must be positive durations")
-    retries_raw = values[HealthOption.RETRIES]
-    if not retries_raw or not all("0" <= character <= "9" for character in retries_raw):
-        raise HealthDeclarationError(
-            f"HEALTHCHECK --retries must be a positive integer: {_preview(retries_raw)}"
-        )
     try:
-        retries = int(retries_raw)
-    except ValueError as exc:
-        raise HealthDeclarationError(
-            f"HEALTHCHECK --retries is outside the supported range: {_preview(retries_raw)}"
-        ) from exc
-    if retries < 1 or retries > MAX_HEALTHCHECK_RETRIES:
-        raise HealthDeclarationError(
-            f"HEALTHCHECK --retries must be between 1 and {MAX_HEALTHCHECK_RETRIES}: {_preview(retries_raw)}"
+        return HealthTiming.parse(
+            start_period=values[HealthOption.START_PERIOD],
+            interval=values[HealthOption.INTERVAL],
+            timeout=values[HealthOption.TIMEOUT],
+            retries=values[HealthOption.RETRIES],
         )
-    return HealthTiming(
-        start_period_seconds=start_period,
-        interval_seconds=interval,
-        timeout_seconds=timeout,
-        retries=retries,
-    )
+    except HealthTimingRefusal as refusal:
+        raise HealthDeclarationError(str(refusal)) from refusal
 
 
 def load_health_timing() -> HealthTiming:

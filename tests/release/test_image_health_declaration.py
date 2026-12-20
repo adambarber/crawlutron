@@ -12,13 +12,17 @@ from tests.release._image_health_doubles import (
     REAL_HEALTHCHECK,
     assert_bounded_curl,
     assert_budget_refusal,
+    assert_exit,
+    assert_healthcheck_refusal,
     completed,
     forbid_probes,
     runner,
     use_dockerfile,
     write_dockerfile,
 )
+from utils.image_health_model import HealthDuration, HealthTiming
 
+_NS = 1_000_000_000
 _OPTIONS = "--interval=30s --timeout=10s --start-period=15s --retries=3"
 _CONTINUED_HEALTHCHECK = (
     'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \\\n    CMD ["true"]'
@@ -37,20 +41,25 @@ _CONTINUED_WITH_COMMENT = (
 )
 
 
-def test_live_dockerfile_health_timing_is_the_declared_worst_case_plus_margin() -> None:
-    """Kills a fixed 60s budget: the live HEALTHCHECK yields 15 + 3*(30+10) + 30 = 165."""
-    timing = image_health.load_health_timing()
-    assert timing == image_health.HealthTiming(
-        start_period_seconds=15.0,
-        interval_seconds=30.0,
-        timeout_seconds=10.0,
+def _live_timing() -> HealthTiming:
+    return HealthTiming(
+        start_period=HealthDuration(15 * _NS),
+        interval=HealthDuration(30 * _NS),
+        timeout=HealthDuration(10 * _NS),
         retries=3,
     )
+
+
+def test_live_dockerfile_health_timing_is_the_declared_worst_case_plus_margin() -> None:
+    """Kills m1-fixed-60s-budget: live HEALTHCHECK yields 15 + 3*(30+10) + 30 = 165s."""
+    timing = image_health.load_health_timing()
+    assert timing == _live_timing()
+    assert timing.budget_nanoseconds == 165 * _NS
     assert timing.budget_seconds == 165.0
 
 
 @pytest.mark.parametrize(
-    ("healthcheck", "expected"),
+    ("healthcheck", "expected_seconds"),
     [
         (REAL_HEALTHCHECK, 165.0),
         (REAL_HEALTHCHECK.replace("--interval=30s", "--interval=60s"), 255.0),
@@ -84,62 +93,139 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     healthcheck: str,
-    expected: float,
+    expected_seconds: float,
 ) -> None:
-    """Kills ignored fields, hardcoded 60s, skipped continuation/one-unit duration, zero start refusal."""
+    """Kills m2-ignore-* budget mutants, m3-hardcode-timing and skipped continuation/comment rows."""
     use_dockerfile(monkeypatch, write_dockerfile(tmp_path, healthcheck))
-    assert image_health.load_health_timing().budget_seconds == expected
+    timing = image_health.load_health_timing()
+    assert timing.budget_seconds == expected_seconds
+    assert timing.budget_nanoseconds == int(expected_seconds * _NS)
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "expected"),
     [
-        "",
-        "FROM scratch\n",
-        "HEALTHCHECK NONE\n",
-        "healthcheck none\n",
-        "HEALTHCHECK\n",
-        f"HEALTHCHECK {_OPTIONS}\n",
-        f"HEALTHCHECK {_OPTIONS} CMD\n",
-        'HEALTHCHECK --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s CMD ["true"]\n',
-        f'HEALTHCHECK {_OPTIONS} --extra=1 CMD ["true"]\n',
-        "HEALTHCHECK --interval=30s --interval=60s --timeout=10s "
-        '--start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 --retries=4 CMD ["true"]\n',
-        f"HEALTHCHECK {_OPTIONS}\nHEALTHCHECK {_OPTIONS}\n",
-        'HEALTHCHECK interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval= --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30x --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30sx --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30 --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=.s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=+ --retries=3 CMD ["true"]\n',
-        "HEALTHCHECK --interval="
-        + "9" * 5000
-        + 's --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        "HEALTHCHECK --interval="
-        + "1"
-        + "0" * 400
-        + 's --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=-30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=-10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=-15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=0s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=0s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=0 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=-1 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=three CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3.0 CMD ["true"]\n',
-        "HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries="
-        + "9" * 5000
-        + ' CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s junk --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"] \\\n',
+        ("", "Dockerfile declares no HEALTHCHECK instruction"),
+        ("FROM scratch\n", "Dockerfile declares no HEALTHCHECK instruction"),
+        ("HEALTHCHECK NONE\n", "HEALTHCHECK NONE declares no healthcheck budget"),
+        ("healthcheck none\n", "HEALTHCHECK NONE declares no healthcheck budget"),
+        ("HEALTHCHECK\n", "HEALTHCHECK is missing its command"),
+        (f"HEALTHCHECK {_OPTIONS}\n", "HEALTHCHECK declares no CMD"),
+        (f"HEALTHCHECK {_OPTIONS} CMD\n", "HEALTHCHECK declares no CMD command"),
+        (
+            'HEALTHCHECK --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK is missing required option(s): --interval",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK is missing required option(s): --timeout",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK is missing required option(s): --start-period",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s CMD ["true"]\n',
+            "HEALTHCHECK is missing required option(s): --retries",
+        ),
+        (
+            f'HEALTHCHECK {_OPTIONS} --extra=1 CMD ["true"]\n',
+            "HEALTHCHECK has unknown option: --extra",
+        ),
+        (
+            "HEALTHCHECK --interval=30s --interval=60s --timeout=10s "
+            '--start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK repeats option --interval",
+        ),
+        (
+            "HEALTHCHECK --interval=30s --timeout=10s --start-period=15s "
+            '--retries=3 --retries=4 CMD ["true"]\n',
+            "HEALTHCHECK repeats option --retries",
+        ),
+        (
+            f"HEALTHCHECK {_OPTIONS}\nHEALTHCHECK {_OPTIONS}\n",
+            "Dockerfile declares more than one HEALTHCHECK instruction",
+        ),
+        (
+            'HEALTHCHECK interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK has an invalid option token: 'interval=30s'",
+        ),
+        (
+            'HEALTHCHECK --interval --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK has an invalid option token: '--interval'",
+        ),
+        (
+            'HEALTHCHECK --=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK has an invalid option token: '--=30s'",
+        ),
+        (
+            'HEALTHCHECK --interval= --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK has an invalid option token: '--interval='",
+        ),
+        (
+            'HEALTHCHECK --interval=30x --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --interval has an invalid duration: '30x'",
+        ),
+        (
+            'HEALTHCHECK --interval=30sx --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --interval has an invalid duration: '30sx'",
+        ),
+        (
+            'HEALTHCHECK --interval=30 --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --interval has an invalid duration: '30'",
+        ),
+        (
+            'HEALTHCHECK --interval=.s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --interval has an invalid duration: '.s'",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=+ --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --start-period has an invalid duration: '+'",
+        ),
+        (
+            'HEALTHCHECK --interval=-30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --interval must be a positive duration",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=-10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --timeout must be a positive duration",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=-15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --start-period must be a non-negative duration",
+        ),
+        (
+            'HEALTHCHECK --interval=0s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --interval must be a positive duration",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=0s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK --timeout must be a positive duration",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=0 CMD ["true"]\n',
+            "HEALTHCHECK --retries must be between 1 and 2147483647: '0'",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=-1 CMD ["true"]\n',
+            "HEALTHCHECK --retries must be a positive integer: '-1'",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=three CMD ["true"]\n',
+            "HEALTHCHECK --retries must be a positive integer: 'three'",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3.0 CMD ["true"]\n',
+            "HEALTHCHECK --retries must be a positive integer: '3.0'",
+        ),
+        (
+            'HEALTHCHECK --interval=30s junk --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+            "HEALTHCHECK has an invalid option token: 'junk'",
+        ),
+        (
+            'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"] \\\n',
+            "Dockerfile HEALTHCHECK ends with an incomplete continuation",
+        ),
     ],
     ids=[
         "empty",
@@ -166,8 +252,6 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
         "bare-number-duration",
         "fraction-without-digits",
         "sign-only-duration",
-        "oversized-duration-digits",
-        "non-finite-duration",
         "negative-interval",
         "negative-timeout",
         "negative-start-period",
@@ -177,15 +261,13 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
         "negative-retries",
         "non-numeric-retries",
         "decimal-retries",
-        "oversized-retries",
         "stray-option-token",
         "incomplete-trailing-continuation",
     ],
 )
-def test_malformed_or_incomplete_healthcheck_is_refused(text: str) -> None:
-    """Kills the fallback mutant that quietly uses a default when HEALTHCHECK is malformed."""
-    with pytest.raises(image_health.HealthDeclarationError):
-        image_health.parse_healthcheck(text)
+def test_malformed_or_incomplete_healthcheck_is_refused_with_exact_message(text: str, expected: str) -> None:
+    """Kills m3-fallback-parse and m12-default-missing-options on every refusal row."""
+    assert_healthcheck_refusal(text, expected)
 
 
 def test_wait_refuses_to_guess_budget_when_dockerfile_has_no_healthcheck(
@@ -196,7 +278,11 @@ def test_wait_refuses_to_guess_budget_when_dockerfile_has_no_healthcheck(
     """Kills the fallback-to-60s mutant: a missing HEALTHCHECK exits 3 before any curl runs."""
     path = write_dockerfile(tmp_path, "RUN true")
     use_dockerfile(monkeypatch, path)
-    assert_budget_refusal(monkeypatch, capsys, path.as_posix(), "no HEALTHCHECK")
+    expected = (
+        "Smoke failed: cannot derive health wait budget: "
+        f"{path.as_posix()}: Dockerfile declares no HEALTHCHECK instruction"
+    )
+    assert_budget_refusal(monkeypatch, capsys, expected)
 
 
 def test_wait_refuses_when_the_owning_dockerfile_is_unreadable(
@@ -207,7 +293,12 @@ def test_wait_refuses_when_the_owning_dockerfile_is_unreadable(
     """Kills the mutant that lets a missing Dockerfile surface as an unhandled OSError."""
     missing = tmp_path / "missing" / "Dockerfile"
     use_dockerfile(monkeypatch, missing)
-    assert_budget_refusal(monkeypatch, capsys, missing.as_posix())
+    detail = f"[Errno 2] No such file or directory: '{missing.as_posix()}'"
+    assert_budget_refusal(
+        monkeypatch,
+        capsys,
+        f"Smoke failed: cannot derive health wait budget: {missing.as_posix()}: {detail}",
+    )
 
 
 def test_wait_refuses_when_the_owning_dockerfile_has_undecodable_bytes(
@@ -219,7 +310,12 @@ def test_wait_refuses_when_the_owning_dockerfile_has_undecodable_bytes(
     path = tmp_path / "Dockerfile"
     path.write_bytes(b"\xff\xfe")
     use_dockerfile(monkeypatch, path)
-    assert_budget_refusal(monkeypatch, capsys, path.as_posix())
+    detail = "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+    assert_budget_refusal(
+        monkeypatch,
+        capsys,
+        f"Smoke failed: cannot derive health wait budget: {path.as_posix()}: {detail}",
+    )
 
 
 def test_wait_refuses_when_the_owning_dockerfile_resolver_refuses(
@@ -232,7 +328,12 @@ def test_wait_refuses_when_the_owning_dockerfile_resolver_refuses(
         raise SystemExit("expected one service app owning a Dockerfile, found []")
 
     monkeypatch.setattr(image_module, "_dockerfile_path", refuse)
-    assert_budget_refusal(monkeypatch, capsys, "expected one service app owning a Dockerfile")
+    assert_budget_refusal(
+        monkeypatch,
+        capsys,
+        "Smoke failed: cannot derive health wait budget: "
+        "expected one service app owning a Dockerfile, found []",
+    )
 
 
 def test_budget_refusal_uses_the_fail_code_seam(
@@ -241,8 +342,13 @@ def test_budget_refusal_uses_the_fail_code_seam(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Kills a hardcoded exit code in _load_timing: the fail_code seam reaches refusals."""
-    use_dockerfile(monkeypatch, write_dockerfile(tmp_path, "RUN true"))
-    assert_budget_refusal(monkeypatch, capsys, "cannot derive health wait budget", fail_code=7)
+    path = write_dockerfile(tmp_path, "RUN true")
+    use_dockerfile(monkeypatch, path)
+    expected = (
+        "Smoke failed: cannot derive health wait budget: "
+        f"{path.as_posix()}: Dockerfile declares no HEALTHCHECK instruction"
+    )
+    assert_budget_refusal(monkeypatch, capsys, expected, fail_code=7)
 
 
 def test_ready_refuses_budget_before_spawning_curl(
@@ -254,12 +360,15 @@ def test_ready_refuses_budget_before_spawning_curl(
     path = write_dockerfile(tmp_path, "RUN true")
     use_dockerfile(monkeypatch, path)
     commands = forbid_probes(monkeypatch)
-    with pytest.raises(SystemExit) as refusal:
-        image_smoke._check_ready()
-    assert refusal.value.code == 3
-    err = capsys.readouterr().err
-    assert "Smoke failed: cannot derive health wait budget" in err
-    assert path.as_posix() in err
+    assert_exit(
+        image_smoke._check_ready,
+        capsys,
+        code=3,
+        line=(
+            "Smoke failed: cannot derive health wait budget: "
+            f"{path.as_posix()}: Dockerfile declares no HEALTHCHECK instruction"
+        ),
+    )
     assert commands == []
 
 
@@ -283,107 +392,40 @@ def test_ready_probe_failure_keeps_exit_three(
     """Kills a /ready refusal that loses its exit 3 and message."""
     monkeypatch.setattr(image_module, "_dockerfile_path", lambda: "apps/service/Dockerfile")
     monkeypatch.setattr(image_smoke, "_run", runner([], lambda: completed(22), None))
-    with pytest.raises(SystemExit) as refusal:
-        image_smoke._check_ready()
-    assert refusal.value.code == 3
-    assert "Smoke failed: /ready not accessible" in capsys.readouterr().err
+    assert_exit(image_smoke._check_ready, capsys, code=3, line="Smoke failed: /ready not accessible")
 
 
 def test_curl_probe_argv_is_bounded_and_derives_max_time_from_parsed_timeout() -> None:
-    """Kills dropped curl bounds and an unbound max-time: parsed timeout caps at 10s."""
+    """Kills m4-drop-max-time and m4-drop-connect-timeout; parsed timeout caps at 10s."""
     cases = [
-        (image_health.HealthTiming(15.0, 30.0, 10.0, 3), "10"),
-        (image_health.HealthTiming(15.0, 30.0, 20.0, 3), "10"),
-        (image_health.HealthTiming(15.0, 30.0, 5.0, 3), "5"),
+        (_live_timing(), "10"),
+        (
+            HealthTiming(
+                HealthDuration(15 * _NS),
+                HealthDuration(30 * _NS),
+                HealthDuration(20 * _NS),
+                3,
+            ),
+            "10",
+        ),
+        (
+            HealthTiming(
+                HealthDuration(15 * _NS),
+                HealthDuration(30 * _NS),
+                HealthDuration(5 * _NS),
+                3,
+            ),
+            "5",
+        ),
     ]
     for timing, expected_max in cases:
         argv = image_health._curl_probe_argv("http://127.0.0.1:8765/health", timing)
         assert_bounded_curl(argv, "http://127.0.0.1:8765/health", max_time=expected_max)
 
 
-def test_timeout_refusal_covers_every_health_phase() -> None:
-    """Kills any missing phase-to-reason arm in the timeout decision table."""
-    expected = {
-        image_health.HealthPhase.STARTING: image_health.HealthRefusalReason.TIMEOUT_STARTING,
-        image_health.HealthPhase.HEALTHY: image_health.HealthRefusalReason.TIMEOUT_HEALTHY_UNREACHABLE,
-        image_health.HealthPhase.UNHEALTHY: image_health.HealthRefusalReason.UNHEALTHY,
-        image_health.HealthPhase.MISSING: image_health.HealthRefusalReason.TIMEOUT_NO_HEALTH,
-        image_health.HealthPhase.UNKNOWN: image_health.HealthRefusalReason.TIMEOUT_UNKNOWN_HEALTH,
-    }
-    assert set(expected) == set(image_health.HealthPhase)
-    for phase, reason in expected.items():
-        assert image_health.timeout_refusal(phase) is reason
-
-
-def test_immediate_refusal_classifies_every_terminal_docker_state() -> None:
-    """Kills ignored created/exited/dead statuses and ignored unhealthy phases."""
-    cases = [
-        (
-            image_health.DockerStatus.CREATED,
-            image_health.HealthPhase.MISSING,
-            image_health.HealthRefusalReason.NEVER_STARTED,
-        ),
-        (
-            image_health.DockerStatus.EXITED,
-            image_health.HealthPhase.MISSING,
-            image_health.HealthRefusalReason.EXITED,
-        ),
-        (
-            image_health.DockerStatus.DEAD,
-            image_health.HealthPhase.MISSING,
-            image_health.HealthRefusalReason.EXITED,
-        ),
-        (
-            image_health.DockerStatus.RUNNING,
-            image_health.HealthPhase.UNHEALTHY,
-            image_health.HealthRefusalReason.UNHEALTHY,
-        ),
-        (image_health.DockerStatus.RUNNING, image_health.HealthPhase.STARTING, None),
-        (image_health.DockerStatus.UNKNOWN, image_health.HealthPhase.UNKNOWN, None),
-    ]
-    for status, phase, expected in cases:
-        health = image_health.ContainerHealth(status, phase, 0, 0)
-        assert image_health.immediate_refusal(health) is expected
-
-
-def test_refusal_message_table_prints_exact_text_for_every_reason() -> None:
-    """Kills a missing or stale message table entry for any refusal reason."""
-    health = image_health.ContainerHealth(
-        status=image_health.DockerStatus.EXITED,
-        phase=image_health.HealthPhase.MISSING,
-        failing_streak=3,
-        exit_code=137,
-    )
-    expected = {
-        image_health.HealthRefusalReason.NEVER_STARTED: (
-            "container never started before health passed: created"
-        ),
-        image_health.HealthRefusalReason.EXITED: "container exited before health passed: exited 137",
-        image_health.HealthRefusalReason.UNHEALTHY: (
-            "container healthcheck reported unhealthy after 3 failed check(s)"
-        ),
-        image_health.HealthRefusalReason.TIMEOUT_STARTING: "health check timed out: container still starting",
-        image_health.HealthRefusalReason.TIMEOUT_NO_HEALTH: (
-            "health check timed out: container reports no health status"
-        ),
-        image_health.HealthRefusalReason.TIMEOUT_HEALTHY_UNREACHABLE: (
-            "health check timed out: container reports healthy but host /health is unreachable"
-        ),
-        image_health.HealthRefusalReason.TIMEOUT_UNKNOWN_HEALTH: (
-            "health check timed out: container health status is not healthy"
-        ),
-        image_health.HealthRefusalReason.INSPECT_REFUSED: "docker inspect failed: boom",
-        image_health.HealthRefusalReason.INSPECT_MALFORMED: "docker inspect returned malformed state: boom",
-        image_health.HealthRefusalReason.BUDGET_REFUSAL: "cannot derive health wait budget: boom",
-    }
-    assert set(expected) == set(image_health.HealthRefusalReason)
-    for reason, message in expected.items():
-        assert image_health.refusal_message(reason, health=health, detail="boom") == message
-
-
 def test_format_container_health_prints_exact_structured_fields() -> None:
-    """Kills a triage line that drops status, health, streak, exit code or budget."""
-    timing = image_health.HealthTiming(15.0, 30.0, 10.0, 3)
+    """Kills m7-drop-exit-code-parse and a triage line dropping status/health/streak/budget."""
+    timing = _live_timing()
     exited = image_health.ContainerHealth(
         image_health.DockerStatus.EXITED, image_health.HealthPhase.MISSING, 3, 137
     )

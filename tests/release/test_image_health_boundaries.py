@@ -1,4 +1,4 @@
-"""Derived-budget, Go-duration, heredoc and fail-code boundary rows."""
+"""Inspect-boundary, fail-code seam and hostile derived-budget rows."""
 
 from __future__ import annotations
 
@@ -21,9 +21,6 @@ from tests.release._image_health_doubles import (
     write_dockerfile,
 )
 
-_E20 = "1" + "0" * 20
-_E308 = "1" + "0" * 308
-_MAX_GO_DURATION = "2562047h47m16.854775807s"
 _INSPECT_STATE_CASES = (
     (
         '{"Status":"created","ExitCode":0}',
@@ -109,28 +106,46 @@ def test_parse_inspect_state_translates_external_names_into_typed_values(
     streak: int,
     exit_code: int | None,
 ) -> None:
-    """Kills raw-string decisions and unpreprocessed status/health translations."""
+    """Kills m14-status-no-normalization and m14-health-no-normalization."""
     assert image_health.parse_inspect_state(raw) == image_health.ContainerHealth(
         status, phase, streak, exit_code
     )
 
 
 @pytest.mark.parametrize(
-    ("healthcheck", "fragment"),
+    ("healthcheck", "expected"),
     [
-        (REAL_HEALTHCHECK.replace("--retries=3", "--retries=" + "9" * 310), "between 1 and"),
-        (REAL_HEALTHCHECK.replace("--retries=3", "--retries=" + "9" * 4299), "between 1 and"),
         (
-            REAL_HEALTHCHECK.replace("--retries=3", f"--retries={image_health.MAX_HEALTHCHECK_RETRIES + 1}"),
-            "between 1 and",
+            REAL_HEALTHCHECK.replace("--retries=3", "--retries=" + "9" * 310),
+            "Smoke failed: cannot derive health wait budget: "
+            "{path}: HEALTHCHECK --retries must be between 1 and 2147483647: "
+            "'9999999999999999...<310 chars>'",
         ),
         (
-            REAL_HEALTHCHECK.replace("--interval=30s", f"--interval={_E308}s").replace(
-                "--timeout=10s", f"--timeout={_E308}s"
+            REAL_HEALTHCHECK.replace("--retries=3", "--retries=" + "9" * 4299),
+            "Smoke failed: cannot derive health wait budget: "
+            "{path}: HEALTHCHECK --retries must be between 1 and 2147483647: "
+            "'9999999999999999...<4299 chars>'",
+        ),
+        (
+            REAL_HEALTHCHECK.replace("--retries=3", "--retries=2147483648"),
+            "Smoke failed: cannot derive health wait budget: "
+            "{path}: HEALTHCHECK --retries must be between 1 and 2147483647: '2147483648'",
+        ),
+        (
+            REAL_HEALTHCHECK.replace("--interval=30s", "--interval=" + "1" + "0" * 308 + "s").replace(
+                "--timeout=10s", "--timeout=" + "1" + "0" * 308 + "s"
             ),
-            "int64-nanosecond",
+            "Smoke failed: cannot derive health wait budget: "
+            "{path}: HEALTHCHECK --interval is outside the int64-nanosecond range: "
+            "'1000000000000000...<310 chars>'",
         ),
-        (REAL_HEALTHCHECK.replace("--interval=30s", f"--interval={_E20}s"), "int64-nanosecond"),
+        (
+            REAL_HEALTHCHECK.replace("--interval=30s", "--interval=" + "1" + "0" * 20 + "s"),
+            "Smoke failed: cannot derive health wait budget: "
+            "{path}: HEALTHCHECK --interval is outside the int64-nanosecond range: "
+            "'100000000000000000000s'",
+        ),
     ],
     ids=[
         "retries-310-digits",
@@ -145,77 +160,12 @@ def test_wait_refuses_hostile_derived_budgets_with_exit3_and_no_probes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     healthcheck: str,
-    fragment: str,
+    expected: str,
 ) -> None:
-    """Kills removed derived-budget validation and missing retry upper bounds."""
-    use_dockerfile(monkeypatch, write_dockerfile(tmp_path, healthcheck))
-    assert_budget_refusal(monkeypatch, capsys, fragment)
-
-
-def test_health_timing_rejects_unrepresentable_or_nonfinite_derived_budgets() -> None:
-    """Kills the model guard removal and inf-accepting mutants."""
-    with pytest.raises(image_health.HealthDeclarationError, match="unrepresentable budget"):
-        image_health.HealthTiming(15.0, 30.0, 10.0, 10**400)
-    with pytest.raises(image_health.HealthDeclarationError, match="non-finite budget"):
-        image_health.HealthTiming(15.0, 1e308, 1e308, 3)
-    with pytest.raises(image_health.HealthDeclarationError, match="invalid timing fields"):
-        image_health.HealthTiming(-1.0, 30.0, 10.0, 3)
-
-
-@pytest.mark.parametrize(
-    ("duration", "expected_seconds"),
-    [
-        ("1ns", 1e-9),
-        ("1us", 1e-6),
-        ("1µs", 1e-6),
-        ("1μs", 1e-6),
-        ("1ms", 1e-3),
-        ("1s", 1.0),
-        ("1m", 60.0),
-        ("1h", 3600.0),
-        ("1m30s", 90.0),
-        (".5s", 0.5),
-        ("30.s", 30.0),
-        ("+30s", 30.0),
-    ],
-    ids=[
-        "nanoseconds",
-        "micro-ascii",
-        "micro-sign",
-        "micro-greek",
-        "milliseconds",
-        "seconds",
-        "minutes",
-        "hours",
-        "compound",
-        "leading-dot",
-        "trailing-dot",
-        "plus-sign",
-    ],
-)
-def test_go_duration_grammar_accepts_units_and_forms(duration: str, expected_seconds: float) -> None:
-    """Kills narrowed duration grammars dropping Go forms or any unit."""
-    timing = image_health.parse_healthcheck(
-        REAL_HEALTHCHECK.replace("--start-period=15s", f"--start-period={duration}")
-    )
-    assert timing.start_period_seconds == expected_seconds
-
-
-def test_go_duration_range_bounds_are_exact() -> None:
-    """Kills unguarded int64-nanosecond duration range and off-by-one bounds."""
-    timing = image_health.parse_healthcheck(
-        REAL_HEALTHCHECK.replace("--start-period=15s", f"--start-period={_MAX_GO_DURATION}")
-    )
-    assert timing.start_period_seconds == 9223372036.854776
-    for overflow in (
-        "2562047h47m16.854775808s",
-        "2562047h47m16s854775808ns",
-        "9223372037s",
-    ):
-        with pytest.raises(image_health.HealthDeclarationError, match="int64-nanosecond"):
-            image_health.parse_healthcheck(
-                REAL_HEALTHCHECK.replace("--start-period=15s", f"--start-period={overflow}")
-            )
+    """Kills m13-no-retry-upper-bound and m15-go-duration-no-range-guard."""
+    path = write_dockerfile(tmp_path, healthcheck)
+    use_dockerfile(monkeypatch, path)
+    assert_budget_refusal(monkeypatch, capsys, expected.format(path=path.as_posix()))
 
 
 def test_heredoc_syntax_is_refused_with_named_message(
@@ -223,12 +173,18 @@ def test_heredoc_syntax_is_refused_with_named_message(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills heredoc-body parsing and missing heredoc refusal message."""
+    """Kills m13-heredoc-parsed: heredoc body is refused before parsing its fake HEALTHCHECK."""
     heredoc = REAL_HEALTHCHECK + "\nRUN <<EOF\nHEALTHCHECK NONE\nEOF"
-    with pytest.raises(image_health.HealthDeclarationError, match="heredoc syntax is not supported"):
+    with pytest.raises(image_health.HealthDeclarationError) as refusal:
         image_health.parse_healthcheck(heredoc)
-    use_dockerfile(monkeypatch, write_dockerfile(tmp_path, heredoc))
-    assert_budget_refusal(monkeypatch, capsys, "heredoc syntax is not supported")
+    assert str(refusal.value) == ("Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation")
+    path = write_dockerfile(tmp_path, heredoc)
+    use_dockerfile(monkeypatch, path)
+    expected = (
+        "Smoke failed: cannot derive health wait budget: "
+        f"{path.as_posix()}: Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation"
+    )
+    assert_budget_refusal(monkeypatch, capsys, expected)
 
 
 def test_fail_code_seam_covers_immediate_inspect_timeout_and_malformed_refusals(
@@ -264,3 +220,83 @@ def test_fail_code_seam_covers_immediate_inspect_timeout_and_malformed_refusals(
             fail_code=7,
         )
         assert err.splitlines()[0] == expected
+
+
+def test_timeout_refusal_covers_every_health_phase() -> None:
+    """Kills any missing phase-to-reason arm in the timeout decision table."""
+    expected = {
+        image_health.HealthPhase.STARTING: image_health.HealthRefusalReason.TIMEOUT_STARTING,
+        image_health.HealthPhase.HEALTHY: image_health.HealthRefusalReason.TIMEOUT_HEALTHY_UNREACHABLE,
+        image_health.HealthPhase.UNHEALTHY: image_health.HealthRefusalReason.UNHEALTHY,
+        image_health.HealthPhase.MISSING: image_health.HealthRefusalReason.TIMEOUT_NO_HEALTH,
+        image_health.HealthPhase.UNKNOWN: image_health.HealthRefusalReason.TIMEOUT_UNKNOWN_HEALTH,
+    }
+    assert set(expected) == set(image_health.HealthPhase)
+    for phase, reason in expected.items():
+        assert image_health.timeout_refusal(phase) is reason
+
+
+def test_immediate_refusal_classifies_every_terminal_docker_state() -> None:
+    """Kills m5-unhealthy-ignored and ignored created/exited/dead statuses."""
+    cases = [
+        (
+            image_health.DockerStatus.CREATED,
+            image_health.HealthPhase.MISSING,
+            image_health.HealthRefusalReason.NEVER_STARTED,
+        ),
+        (
+            image_health.DockerStatus.EXITED,
+            image_health.HealthPhase.MISSING,
+            image_health.HealthRefusalReason.EXITED,
+        ),
+        (
+            image_health.DockerStatus.DEAD,
+            image_health.HealthPhase.MISSING,
+            image_health.HealthRefusalReason.EXITED,
+        ),
+        (
+            image_health.DockerStatus.RUNNING,
+            image_health.HealthPhase.UNHEALTHY,
+            image_health.HealthRefusalReason.UNHEALTHY,
+        ),
+        (image_health.DockerStatus.RUNNING, image_health.HealthPhase.STARTING, None),
+        (image_health.DockerStatus.UNKNOWN, image_health.HealthPhase.UNKNOWN, None),
+    ]
+    for status, phase, expected in cases:
+        health = image_health.ContainerHealth(status, phase, 0, 0)
+        assert image_health.immediate_refusal(health) is expected
+
+
+def test_refusal_message_table_prints_exact_text_for_every_reason() -> None:
+    """Kills a missing or stale message table entry for any refusal reason."""
+    health = image_health.ContainerHealth(
+        status=image_health.DockerStatus.EXITED,
+        phase=image_health.HealthPhase.MISSING,
+        failing_streak=3,
+        exit_code=137,
+    )
+    expected = {
+        image_health.HealthRefusalReason.NEVER_STARTED: (
+            "container never started before health passed: created"
+        ),
+        image_health.HealthRefusalReason.EXITED: "container exited before health passed: exited 137",
+        image_health.HealthRefusalReason.UNHEALTHY: (
+            "container healthcheck reported unhealthy after 3 failed check(s)"
+        ),
+        image_health.HealthRefusalReason.TIMEOUT_STARTING: "health check timed out: container still starting",
+        image_health.HealthRefusalReason.TIMEOUT_NO_HEALTH: (
+            "health check timed out: container reports no health status"
+        ),
+        image_health.HealthRefusalReason.TIMEOUT_HEALTHY_UNREACHABLE: (
+            "health check timed out: container reports healthy but host /health is unreachable"
+        ),
+        image_health.HealthRefusalReason.TIMEOUT_UNKNOWN_HEALTH: (
+            "health check timed out: container health status is not healthy"
+        ),
+        image_health.HealthRefusalReason.INSPECT_REFUSED: "docker inspect failed: boom",
+        image_health.HealthRefusalReason.INSPECT_MALFORMED: "docker inspect returned malformed state: boom",
+        image_health.HealthRefusalReason.BUDGET_REFUSAL: "cannot derive health wait budget: boom",
+    }
+    assert set(expected) == set(image_health.HealthRefusalReason)
+    for reason, message in expected.items():
+        assert image_health.refusal_message(reason, health=health, detail="boom") == message
