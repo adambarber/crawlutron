@@ -21,13 +21,16 @@ def test_release_image_job_timeout_covers_both_platform_health_waits() -> None:
 
 
 def test_rehearsal_spec_states_the_derived_budget_and_triage_contract() -> None:
-    """Kills the stale 60s promise: the spec names the derived budget and triage fields."""
+    """Kills m18-spec-max-time-phrase and m55-spec-heredoc-quote-removed."""
     text = read_file_text(REPO_ROOT / "docs/REHEARSAL-SPEC.md")
     assert "start_period + retries * (interval + timeout) + margin" in text
     assert ".State.Status" in text and ".State.Health.Status" in text
     assert "FailingStreak" in text and "ExitCode" in text
     assert "bounded curl probes" in text
     assert "max-time = min(parsed timeout, 10s)" in text
+    assert "Dockerfile heredoc syntax" in text
+    assert "quote literal bitshift `<<`" in text
+    assert "exact integer nanoseconds" in text
     assert (
         "Exit codes: 0 success (smoke passed, pushed, attested); 2 env/version error; "
         "3 build or smoke failure; 4 push or attestation failure."
