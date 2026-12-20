@@ -356,7 +356,6 @@ async def _fetch_sync_crawl(
         timeout_seconds=timeout_seconds,
         caller_timeout_seconds=timeout_seconds,
         bounds=EffectBounds(
-            caller_timeout_seconds=timeout_seconds,
             floor_seconds=SYNC_CRAWL_EFFECT_FLOOR_SECONDS,
             min_seconds=SYNC_CRAWL_EFFECT_MIN_SECONDS,
         ),

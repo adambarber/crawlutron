@@ -1,4 +1,5 @@
-"""Sitemap seed fetches fail soft at every seed consumer (#2404)."""
+"""Sitemap seed fetches: pipeline seed consumers fail soft; admission raises
+FAILURE/CRASHED and returns no candidates on TIMED_OUT (#2404, #2410)."""
 
 from __future__ import annotations
 

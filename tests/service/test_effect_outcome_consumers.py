@@ -36,15 +36,14 @@ _REDACTED_CRASH = "boom https://[REDACTED]@example.com/path?token=[REDACTED]"
 
 
 class _DisconnectedRequest(Request):
-    """A client that disconnects after the sync crawl has started."""
+    """A client that yields once so the crawl task starts, then disconnects."""
 
     def __init__(self) -> None:
         super().__init__(_SCOPE)
-        self.checks = 0
 
     async def is_disconnected(self) -> bool:
-        self.checks += 1
-        return self.checks >= 2
+        await asyncio.sleep(0)
+        return True
 
 
 def _install_execute_crawl(monkeypatch, op: Callable[[], Awaitable[object]]) -> None:
@@ -135,7 +134,8 @@ async def test_rest_sync_crawl_value_error_refusal_logs_and_counts_metric(
         "message": "Request validation failed",
         "details": {"errors": [{"msg": "invalid_url"}]},
     }
-    assert "crawl_request_rejected" in caplog.text
+    messages = [record.getMessage() for record in caplog.records]
+    assert "crawl_request_rejected" in messages
     assert (await metrics.snapshot()).crawl_errors_total == before_errors + 1
     assert READINESS_STATE.snapshot().active_requests == before_active
 
@@ -143,10 +143,15 @@ async def test_rest_sync_crawl_value_error_refusal_logs_and_counts_metric(
 async def test_rest_sync_crawl_disconnect_499_keeps_http_exception_envelope(tmp_path, monkeypatch):
     """Mutant: classifying HTTPException(499) as CRASHED returns 500 internal_error."""
     started: list[int] = []
+    cancelled: list[int] = []
 
     async def _hang() -> object:
         started.append(1)
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(1)
+            raise
         return None
 
     _install_execute_crawl(monkeypatch, _hang)
@@ -163,6 +168,7 @@ async def test_rest_sync_crawl_disconnect_499_keeps_http_exception_envelope(tmp_
         )
     assert excinfo.value.status_code == 499
     assert started == [1]
+    assert cancelled == [1]
     response = await http_exception_handler(request, excinfo.value)
     assert response.status_code == 499
     assert json.loads(bytes(response.body)) == {

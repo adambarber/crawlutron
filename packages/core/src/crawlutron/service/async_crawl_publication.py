@@ -305,7 +305,6 @@ async def deliver_webhook(
         timeout_seconds=read_timeout,
         caller_timeout_seconds=read_timeout,
         bounds=EffectBounds(
-            caller_timeout_seconds=read_timeout,
             floor_seconds=read_timeout,
             min_seconds=webhook_drain_deadline_seconds(),
         ),

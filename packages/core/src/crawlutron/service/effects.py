@@ -89,7 +89,8 @@ def raise_for_effect_failure(result: EffectResult | CollectedBatch | CrawlClaimR
 
 @dataclass(frozen=True)
 class EffectBounds:
-    caller_timeout_seconds: float
+    """Per-door timeout adjustment bounds; the caller timeout comes from ``run``."""
+
     floor_seconds: float
     min_seconds: float
 
@@ -151,11 +152,7 @@ class EffectContainer:
     ) -> EffectResult:
         """Run ``op`` under ``kind``'s semaphore and a derived timeout bound."""
         if bounds is None:
-            bounds = EffectBounds(
-                caller_timeout_seconds=caller_timeout_seconds,
-                floor_seconds=0.0,
-                min_seconds=0.0,
-            )
+            bounds = EffectBounds(floor_seconds=0.0, min_seconds=0.0)
         timeout = self.derive_timeout(
             caller_timeout_seconds=caller_timeout_seconds,
             floor_seconds=bounds.floor_seconds,

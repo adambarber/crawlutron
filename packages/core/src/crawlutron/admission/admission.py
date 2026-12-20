@@ -274,10 +274,10 @@ def requeue_admitted_pages(
 async def fetch_job_sitemap_candidates(
     root_url: str, context: JobAdmissionContext, container: EffectContainer
 ) -> list[str]:
-    """Sitemap candidates for a job root; TIMED_OUT returns none and refusals raise.
+    """Sitemap candidates for a job root; TIMED_OUT returns none and FAILURE/CRASHED raise.
 
-    The origin comes from the admitted ``NormalizedUrl`` and the fetch runs under
-    the container's FETCH bound, so admission itself does no origin I/O.
+    FAILURE re-raises its refusal; CRASHED raises its StorageError cause or EffectCrashError;
+    the origin comes from the admitted ``NormalizedUrl`` and runs under the FETCH bound.
     """
     try:
         canonical_root = NormalizedUrl(root_url, policy=context.host_policy)

@@ -19,12 +19,8 @@ from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
 from crawlutron_admit.values import Count, Duration
 
 
-def _bounds(caller: float) -> EffectBounds:
-    return EffectBounds(
-        caller_timeout_seconds=caller,
-        floor_seconds=0.0,
-        min_seconds=0.0,
-    )
+def _bounds() -> EffectBounds:
+    return EffectBounds(floor_seconds=0.0, min_seconds=0.0)
 
 
 async def _sleep_forever() -> None:
@@ -85,11 +81,42 @@ async def test_run_times_out_returns_timed_out() -> None:
         EffectKind.FETCH,
         _sleep_forever,
         caller_timeout_seconds=0.05,
-        bounds=_bounds(0.05),
+        bounds=_bounds(),
     )
     assert result.outcome is EffectOutcome.TIMED_OUT
     assert result.kind is EffectKind.FETCH
     assert result.error_code == "effect_timeout"
+
+
+async def test_run_derives_timeout_from_caller_argument_and_bounds_floor_min(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutant: run ignoring bounds floor/min or deriving from a duplicated timeout."""
+    container = EffectContainer(concurrency_per_kind={EffectKind.FETCH: 1})
+    derived: list[tuple[float, float, float, float]] = []
+
+    def _record(*, caller_timeout_seconds: float, floor_seconds: float, min_seconds: float) -> float:
+        timeout = EffectContainer.derive_timeout(
+            caller_timeout_seconds=caller_timeout_seconds,
+            floor_seconds=floor_seconds,
+            min_seconds=min_seconds,
+        )
+        derived.append((caller_timeout_seconds, floor_seconds, min_seconds, timeout))
+        return timeout
+
+    monkeypatch.setattr(container, "derive_timeout", _record)
+
+    async def _work() -> str:
+        return "ok"
+
+    result = await container.run(
+        EffectKind.FETCH,
+        _work,
+        caller_timeout_seconds=11.0,
+        bounds=EffectBounds(floor_seconds=5.0, min_seconds=10.0),
+    )
+    assert result.outcome is EffectOutcome.SUCCESS
+    assert derived == [(11.0, 5.0, 10.0, 16.0)]
 
 
 async def test_run_success_path() -> None:
@@ -103,7 +130,7 @@ async def test_run_success_path() -> None:
         EffectKind.FETCH,
         _work,
         caller_timeout_seconds=1.0,
-        bounds=_bounds(1.0),
+        bounds=_bounds(),
     )
     assert result.outcome is EffectOutcome.SUCCESS
     assert result.elapsed_seconds >= 0.0
@@ -117,7 +144,7 @@ async def test_run_releases_semaphore_after_cancellation() -> None:
             EffectKind.FETCH,
             _sleep_forever,
             caller_timeout_seconds=1.0,
-            bounds=_bounds(1.0),
+            bounds=_bounds(),
         )
     )
     await asyncio.sleep(0)
@@ -131,7 +158,7 @@ async def test_run_releases_semaphore_after_cancellation() -> None:
         EffectKind.FETCH,
         lambda: asyncio.sleep(0),
         caller_timeout_seconds=1.0,
-        bounds=_bounds(1.0),
+        bounds=_bounds(),
     )
     assert result.outcome is EffectOutcome.SUCCESS
 
