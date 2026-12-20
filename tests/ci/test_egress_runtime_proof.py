@@ -36,12 +36,12 @@ from tests.ci._egress_health import (
     derive_setup_deadline,
     healthcheck_timing,
     merge_compose_layers,
-    prepare_bind_mounts,
     require_verdict,
     serving_wait,
     with_probe_output,
 )
 from tests.ci._egress_lock import STACK_LOCK_WAIT_SECONDS, refuse_held_stack, stack_lock_path
+from tests.ci._egress_mounts import stack_mount_env
 
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 TEST_COMPOSE_FILE = REPO_ROOT / "docker-compose.test.yml"
@@ -264,15 +264,14 @@ def test_extract_crawl_artifact_parses_observed_plain_text_contract() -> None:
 
 
 @pytest.fixture(scope="module")
-def egress_stack():
+def egress_stack(tmp_path_factory):
     """Bring up the egress topology stack, holding the one stack lock while it is up.
 
     The lock is the serialization: a scheduler group cannot pin these rows on pytest 9 + xdist 3.
     """
     lock_path = stack_lock_path()
     project_name = f"crawlutron-egress-test-{uuid.uuid4().hex[:8]}"
-    # Empty host port = Docker auto-allocates; merge env for subprocess PATH
-    env = {**os.environ, "COMPOSE_HOST_PORT": ""}
+    mount_root = tmp_path_factory.mktemp("egress-bind-mounts")
     lock_fd = battery_lock.acquire_exclusive_lock(lock_path, STACK_LOCK_WAIT_SECONDS)
     if lock_fd is None:
         raise refuse_held_stack(lock_path)
@@ -284,9 +283,8 @@ def egress_stack():
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "state.txt").write_text("the egress stack: setup started\n", encoding="utf-8")
         source = _diagnostics_source(project_name)
-        # The compose bind mounts shadow the image's dirs; Docker would create them
-        # root-owned on a fresh checkout, so prepare them writable first (#2347).
-        prepare_bind_mounts(REPO_ROOT)
+        # Scratch mounts keep repo cache/logs absent; files 0666/dirs 0777 admit the non-root app (#2347).
+        env = stack_mount_env(mount_root, os.environ)
 
         # Build images (uses cached base images by default)
         print("Building egress test images...")

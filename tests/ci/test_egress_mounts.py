@@ -9,11 +9,21 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
-import tests.ci._egress_health as egress_health
+import tests.ci._egress_mounts as egress_mounts
 from crawlutron.config.file_read import read_bytes
 from scripts.walk_primitives import read_file_text
-from tests.ci._egress_health import BIND_MOUNTS, prepare_bind_mounts
+from tests.chokepoint_paths import REPO_ROOT
+from tests.ci._egress_mounts import (
+    BIND_MOUNTS,
+    COMPOSE_CACHE_DIR_ENV,
+    COMPOSE_LOGS_DIR_ENV,
+    bind_mount_env,
+    prepare_bind_mounts,
+    refuse_checkout_mount_root,
+    stack_mount_env,
+)
 
 
 def _mode(path: Path) -> int:
@@ -126,7 +136,7 @@ def test_symlink_mount_path_is_not_followed(tmp_path: Path) -> None:
 
 def _budget_refusal(root: Path, monkeypatch, limit: int) -> str:
     """Run mount repair with a patched budget and return the exact RuntimeError message."""
-    monkeypatch.setattr(egress_health, "BIND_MOUNT_ENTRY_LIMIT", limit)
+    monkeypatch.setattr(egress_mounts, "BIND_MOUNT_ENTRY_LIMIT", limit)
     with pytest.raises(RuntimeError) as caught:
         prepare_bind_mounts(root)
     return str(caught.value)
@@ -203,14 +213,14 @@ def test_unreadable_directory_fails_loud_with_named_error(tmp_path: Path, monkey
     cache = tmp_path / "cache"
     nested = cache / "blocked"
     nested.mkdir(parents=True)
-    real_scandir = egress_health.scandir
+    real_scandir = egress_mounts.scandir
 
     def refuse(path):
         if Path(path) == nested:
             raise PermissionError(13, "Permission denied", str(path))
         return real_scandir(path)
 
-    monkeypatch.setattr(egress_health, "scandir", refuse)
+    monkeypatch.setattr(egress_mounts, "scandir", refuse)
     with pytest.raises(RuntimeError) as caught:
         prepare_bind_mounts(tmp_path)
     assert str(caught.value) == f"bind mount {cache} cannot read {nested}: PermissionError"
@@ -234,4 +244,59 @@ def test_default_entry_limit_keeps_headroom_over_content_cache_default() -> None
     from crawlutron.transport.content_cache import ContentCache
 
     default = inspect.signature(ContentCache).parameters["max_entries"].default
-    assert egress_health.BIND_MOUNT_ENTRY_LIMIT == default * 5
+    assert egress_mounts.BIND_MOUNT_ENTRY_LIMIT == default * 5
+
+
+def test_bind_mount_env_routes_app_mounts_into_scratch(tmp_path: Path) -> None:
+    """Kills repo-relative and swapped-root mutants: env points under scratch, never the checkout."""
+    env = bind_mount_env(tmp_path)
+    assert env == {
+        COMPOSE_CACHE_DIR_ENV: str(tmp_path / "cache"),
+        COMPOSE_LOGS_DIR_ENV: str(tmp_path / "logs"),
+    }
+    for raw in env.values():
+        target = Path(raw).resolve()
+        assert target.is_relative_to(tmp_path.resolve())
+        assert not target.is_relative_to(REPO_ROOT.resolve())
+
+
+def test_stack_mount_env_prepares_scratch_mounts_and_keeps_base_env(tmp_path: Path) -> None:
+    """Kills dropped-prepare and dropped-base-env mutants: dirs exist and compose env is complete."""
+    env = stack_mount_env(tmp_path, {"PATH": "/bin"})
+    assert env == {
+        "PATH": "/bin",
+        "COMPOSE_HOST_PORT": "",
+        COMPOSE_CACHE_DIR_ENV: str(tmp_path / "cache"),
+        COMPOSE_LOGS_DIR_ENV: str(tmp_path / "logs"),
+    }
+    for name in BIND_MOUNTS:
+        mount = tmp_path / name
+        assert mount.is_dir()
+        assert _mode(mount) == 0o777
+
+
+def test_base_compose_bind_mounts_are_scratch_relocatable() -> None:
+    """Kills literal repo-volume mutants: base compose binds the scratch interpolation vars."""
+    document = yaml.safe_load(read_file_text(REPO_ROOT / "docker-compose.yml"))
+    volumes = document["services"]["crawlutron"]["volumes"]
+    assert volumes == [
+        f"${{{COMPOSE_LOGS_DIR_ENV}:-./logs}}:/app/logs",
+        f"${{{COMPOSE_CACHE_DIR_ENV}:-./cache}}:/app/cache",
+    ]
+
+
+def test_checkout_mount_root_is_refused_before_preparing(monkeypatch, tmp_path: Path) -> None:
+    """Kills removed-guard mutants: checkout roots and symlink aliases refuse before mkdir."""
+    nested = REPO_ROOT / "tmp" / "egress-mounts"
+    alias = tmp_path / "alias"
+    alias.symlink_to(REPO_ROOT)
+
+    def must_not_prepare(root: Path) -> None:
+        raise AssertionError(f"prepared refused root {root}")
+
+    monkeypatch.setattr(egress_mounts, "prepare_bind_mounts", must_not_prepare)
+    for root in (REPO_ROOT, nested, alias):
+        with pytest.raises(ValueError) as caught:
+            stack_mount_env(root, {})
+        assert str(caught.value) == f"egress bind mounts must live outside the checkout: {root}"
+    refuse_checkout_mount_root(tmp_path)

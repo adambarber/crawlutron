@@ -173,6 +173,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_egress_crawl` | The host-loopback crawl clients the runtime proof drives (#2285 split). |
 | `_egress_health` | Named states for the egress topology, decided without Docker and without a clock (#2285). |
 | `_egress_lock` | One egress stack at a time: the lock path, the wait, and the refusal that names the holder. |
+| `_egress_mounts` | Bind-mount directories for the egress test stack: scratch-hosted and container-writable. |
 
 ## tests/cli/
 
