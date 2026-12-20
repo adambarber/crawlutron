@@ -272,6 +272,8 @@ def egress_stack(tmp_path_factory):
     lock_path = stack_lock_path()
     project_name = f"crawlutron-egress-test-{uuid.uuid4().hex[:8]}"
     mount_root = tmp_path_factory.mktemp("egress-bind-mounts")
+    # Scratch mounts keep repo cache/logs absent; files 0666/dirs 0777 admit the non-root app (#2347).
+    env = stack_mount_env(mount_root, os.environ)
     lock_fd = battery_lock.acquire_exclusive_lock(lock_path, STACK_LOCK_WAIT_SECONDS)
     if lock_fd is None:
         raise refuse_held_stack(lock_path)
@@ -283,8 +285,6 @@ def egress_stack(tmp_path_factory):
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "state.txt").write_text("the egress stack: setup started\n", encoding="utf-8")
         source = _diagnostics_source(project_name)
-        # Scratch mounts keep repo cache/logs absent; files 0666/dirs 0777 admit the non-root app (#2347).
-        env = stack_mount_env(mount_root, os.environ)
 
         # Build images (uses cached base images by default)
         print("Building egress test images...")

@@ -9,13 +9,17 @@ from __future__ import annotations
 import ast
 import inspect
 import os
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.ci._egress_lock import STACK_LOCK_NAME, git_common_dir, stack_lock_path
+from tests.ci._egress_mounts import COMPOSE_CACHE_DIR_ENV, COMPOSE_LOGS_DIR_ENV
 
 _HOLDER = """\
 import sys
@@ -115,3 +119,44 @@ def test_every_worker_and_worktree_resolves_one_lock_path() -> None:
     assert path == stack_lock_path()
     assert path.parent == Path(git_common_dir(["rev-parse", "--path-format=absolute", "--git-common-dir"]))
     assert path.name == STACK_LOCK_NAME
+
+
+def test_stack_setup_failure_preserves_error_and_teardown_scratch_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills late-env-binding mutants: setup failure keeps its own error and teardown has scratch env."""
+    from tests.ci import test_egress_runtime_proof as proof
+    from tests.ci._egress_health import DeadlineDerivationError
+
+    mount_root = tmp_path / "egress-bind-mounts"
+
+    class _Factory:
+        def mktemp(self, name: str) -> Path:
+            assert name == "egress-bind-mounts"
+            return mount_root
+
+    def fail_setup() -> float:
+        raise DeadlineDerivationError("original setup failure")
+
+    calls: list[tuple[str, list[str], dict[str, str] | None]] = []
+
+    def fake_docker(project_name: str, cmd: list[str], **kwargs: object):
+        env = kwargs.get("env")
+        typed_env = env if isinstance(env, dict) else None
+        calls.append((project_name, cmd, typed_env))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(proof, "stack_lock_path", lambda: tmp_path / "stack.lock")
+    monkeypatch.setattr(proof, "setup_deadline_seconds", fail_setup)
+    monkeypatch.setattr(proof, "_docker_compose", fake_docker)
+    generator = inspect.unwrap(proof.egress_stack)(_Factory())
+    with pytest.raises(DeadlineDerivationError) as caught:
+        next(generator)
+
+    assert str(caught.value) == "original setup failure"
+    assert len(calls) == 1
+    _, cmd, env = calls[0]
+    assert cmd == ["down", "-v", "--remove-orphans"]
+    assert env is not None
+    assert env[COMPOSE_CACHE_DIR_ENV] == str(mount_root / "cache")
+    assert env[COMPOSE_LOGS_DIR_ENV] == str(mount_root / "logs")

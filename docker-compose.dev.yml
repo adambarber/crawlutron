@@ -16,8 +16,8 @@ services:
       CRAWLUTRON_EGRESS_PROXY_URL: ""
     # Keep volumes for development iteration
     volumes:
-      - ./logs:/app/logs
-      - ./cache:/app/cache
+      - ${COMPOSE_LOGS_DIR:-./logs}:/app/logs
+      - ${COMPOSE_CACHE_DIR:-./cache}:/app/cache
     # Remove test-only networks for standalone development
     networks: []
 

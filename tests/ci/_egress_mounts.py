@@ -31,9 +31,29 @@ def bind_mount_env(root: Path) -> dict[str, str]:
     }
 
 
+def _checkout_contains(root: Path) -> bool:
+    """Whether root resolves to the checkout, using nearest existing ancestor same-file identity."""
+    candidate = root.expanduser().resolve(strict=False)
+    while not candidate.exists():
+        parent = candidate.parent
+        if parent == candidate:
+            return False
+        candidate = parent
+    while True:
+        try:
+            if candidate.samefile(REPO_ROOT):
+                return True
+        except OSError:
+            pass
+        parent = candidate.parent
+        if parent == candidate:
+            return False
+        candidate = parent
+
+
 def refuse_checkout_mount_root(root: Path) -> None:
     """Refuse bind mounts under the checkout: test runs must never write repo cache/logs."""
-    if root.resolve().is_relative_to(REPO_ROOT.resolve()):
+    if _checkout_contains(root):
         raise ValueError(f"egress bind mounts must live outside the checkout: {root}")
 
 

@@ -13,7 +13,7 @@ import yaml
 
 import tests.ci._egress_mounts as egress_mounts
 from crawlutron.config.file_read import read_bytes
-from scripts.walk_primitives import read_file_text
+from scripts.walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.ci._egress_mounts import (
     BIND_MOUNTS,
@@ -261,8 +261,14 @@ def test_bind_mount_env_routes_app_mounts_into_scratch(tmp_path: Path) -> None:
 
 
 def test_stack_mount_env_prepares_scratch_mounts_and_keeps_base_env(tmp_path: Path) -> None:
-    """Kills dropped-prepare and dropped-base-env mutants: dirs exist and compose env is complete."""
-    env = stack_mount_env(tmp_path, {"PATH": "/bin"})
+    """Kills dropped-prepare and precedence mutants: scratch mounts and empty port win over base."""
+    base = {
+        "PATH": "/bin",
+        "COMPOSE_HOST_PORT": "9999",
+        COMPOSE_CACHE_DIR_ENV: str(REPO_ROOT / "cache"),
+        COMPOSE_LOGS_DIR_ENV: str(REPO_ROOT / "logs"),
+    }
+    env = stack_mount_env(tmp_path, base)
     assert env == {
         "PATH": "/bin",
         "COMPOSE_HOST_PORT": "",
@@ -285,18 +291,87 @@ def test_base_compose_bind_mounts_are_scratch_relocatable() -> None:
     ]
 
 
+def _assert_checkout_refused(root: Path) -> None:
+    """Assert stack_mount_env refuses root with the exact checkout message."""
+    with pytest.raises(ValueError) as caught:
+        stack_mount_env(root, {})
+    assert str(caught.value) == f"egress bind mounts must live outside the checkout: {root}"
+
+
 def test_checkout_mount_root_is_refused_before_preparing(monkeypatch, tmp_path: Path) -> None:
-    """Kills removed-guard mutants: checkout roots and symlink aliases refuse before mkdir."""
-    nested = REPO_ROOT / "tmp" / "egress-mounts"
+    """Kills removed-guard mutants: checkout, nested, relative and symlink roots refuse cleanly."""
+    nested = REPO_ROOT / "tmp" / f"egress-mounts-refused-{tmp_path.name}"
+    relative = Path("tmp") / f"egress-mounts-refused-rel-{tmp_path.name}"
     alias = tmp_path / "alias"
     alias.symlink_to(REPO_ROOT)
+    prefix = REPO_ROOT.with_name(REPO_ROOT.name + "-sibling-absent")
+    cache_before = (REPO_ROOT / "cache").exists()
+    logs_before = (REPO_ROOT / "logs").exists()
+    assert not nested.exists() and not (REPO_ROOT / relative).exists() and not prefix.exists()
+    for name in ("cache", "logs", "tmp"):
+        assert not (tmp_path / name).exists()
 
-    def must_not_prepare(root: Path) -> None:
-        raise AssertionError(f"prepared refused root {root}")
-
-    monkeypatch.setattr(egress_mounts, "prepare_bind_mounts", must_not_prepare)
-    for root in (REPO_ROOT, nested, alias):
-        with pytest.raises(ValueError) as caught:
-            stack_mount_env(root, {})
-        assert str(caught.value) == f"egress bind mounts must live outside the checkout: {root}"
+    monkeypatch.chdir(REPO_ROOT)
+    for root in (REPO_ROOT, nested, relative, alias):
+        _assert_checkout_refused(root)
+    refuse_checkout_mount_root(prefix)
     refuse_checkout_mount_root(tmp_path)
+
+    assert not nested.exists()
+    assert not (REPO_ROOT / relative).exists()
+    assert not prefix.exists()
+    assert (REPO_ROOT / "cache").exists() == cache_before
+    assert (REPO_ROOT / "logs").exists() == logs_before
+    assert alias.is_symlink()
+    for name in ("cache", "logs", "tmp"):
+        assert not (tmp_path / name).exists()
+
+
+def test_case_insensitive_checkout_alias_is_refused_when_volume_is_insensitive() -> None:
+    """Kills case-sensitive containment mutants on case-insensitive volumes; Linux stays green."""
+    alias = Path(str(REPO_ROOT).lower())
+    if not alias.exists():
+        return
+    assert alias.samefile(REPO_ROOT)
+    for root in (alias, alias / "tmp" / "egress-mounts-never-created"):
+        _assert_checkout_refused(root)
+
+
+def _compose_volume_bindings(entry: object) -> tuple[str, str] | None:
+    """A compose volume entry's source and target, string or long syntax."""
+    if isinstance(entry, str):
+        source, separator, target = entry.rpartition(":")
+        return (source, target) if separator else None
+    if isinstance(entry, dict):
+        long_source = entry.get("source")
+        long_target = entry.get("target")
+        if isinstance(long_source, str) and isinstance(long_target, str):
+            return long_source, long_target
+    return None
+
+
+def test_every_compose_app_mount_uses_scratch_interpolation() -> None:
+    """Kills literal-volume mutants in every compose layer, dev included."""
+    expected = {
+        "/app/logs": f"${{{COMPOSE_LOGS_DIR_ENV}:-./logs}}:/app/logs",
+        "/app/cache": f"${{{COMPOSE_CACHE_DIR_ENV}:-./cache}}:/app/cache",
+    }
+    compose_files = discovered_files(REPO_ROOT, "docker-compose*.yml")
+    assert compose_files, "no compose file discovered"
+    seen: dict[str, list[str]] = {}
+    for path in compose_files:
+        document = yaml.safe_load(read_file_text(path))
+        services = document.get("services") or {}
+        for definition in services.values():
+            for entry in definition.get("volumes") or []:
+                binding = _compose_volume_bindings(entry)
+                if binding is None:
+                    continue
+                source, target = binding
+                if target not in expected:
+                    continue
+                seen.setdefault(path.name, []).append(f"{source}:{target}")
+                assert f"{source}:{target}" == expected[target], (
+                    f"{path.name} binds {target} from {source!r}, not the scratch interpolation var"
+                )
+    assert seen, "no compose file declares /app/logs or /app/cache bind mounts"
