@@ -19,3 +19,8 @@ f9da6c32bb9db5e311f69f47a81ea2027fafb9b2:tests/api/test_key_throttle.py:generic-
 # Commit 58ca131ee accidentally restated that flagged fixture wording in this
 # file's comment; corrected here, and no secret exists.
 58ca131eea47cbafa9b6f48bce234b4526b53718:.gitleaksignore:generic-api-key:16
+
+# Rewritten predecessor commits of this branch carried the same invalid-option
+# fixture false positive (duplicate history match; no secret exists).
+23a519c991781ff0f2fb97937c3b5952818ffaa9:tests/release/test_image_health_declaration.py:generic-api-key:151
+4b8a5e744fc62c6718aee05482c10a01aa3fb7d7:tests/release/test_image_health_declaration.py:generic-api-key:151
