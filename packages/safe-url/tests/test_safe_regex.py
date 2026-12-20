@@ -38,13 +38,17 @@ def test_compile_bounded_bad_pattern_raises():
         compile_bounded("(")
 
 
+def _assert_hostile_pattern_times_out() -> None:
+    compiled = compile_bounded(r"(a+)+$")
+    with pytest.raises(RegexTimeout):
+        match_bounded(compiled, "a" * 1000 + "b")
+
+
 def test_match_bounded_raises_regex_timeout_on_hostile_input():
     """Hostile input against a literal (catastrophic-backtracking) pattern
     raises RegexTimeout -- fail-closed, never hangs. Assert the refusal,
     never elapsed time (no wall-clock oracle)."""
-    compiled = compile_bounded(r"(a+)+$")
-    with pytest.raises(RegexTimeout):
-        match_bounded(compiled, "a" * 1000 + "b")
+    _assert_hostile_pattern_times_out()
 
 
 def test_match_bounded_clean_pattern_still_matches():
@@ -85,9 +89,7 @@ def test_compile_bounded_rejects_invalid_shapes():
 def test_match_bounded_timeout_is_raised_not_returned():
     """match_bounded raises RegexTimeout on timeout; it never returns None
     for a timed-out match (fail-closed)."""
-    compiled = compile_bounded(r"(a+)+$")
-    with pytest.raises(RegexTimeout):
-        match_bounded(compiled, "a" * 1000 + "b")
+    _assert_hostile_pattern_times_out()
 
 
 def test_finditer_timeout_during_iteration_is_a_regex_timeout():

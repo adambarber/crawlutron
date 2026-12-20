@@ -20,8 +20,6 @@ def test_image_version_0_0_0_refusal_message(pin_tree: PinTree):
         "name: pv\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n"
         f"    steps:\n      - uses: {DEPENDENCY}@{sha}  # v0.0.0\n",
     )
-    result = pin_tree.check()
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert result.stdout.splitlines() == [
+    pin_tree.assert_single_error(
         f".github/workflows/{WORKFLOW_NAME}:7: {DEPENDENCY} declares '0.0.0', registry says {version!r}"
-    ]
+    )

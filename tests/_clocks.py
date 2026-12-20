@@ -114,6 +114,17 @@ def lagged_gate(
     )
 
 
+def assert_lag_probe_lifecycle(gate) -> None:
+    """The opt-in probe lifecycle: off until started, live while sampling, off on close."""
+    assert gate.lag_probe_active() is False
+    gate.start_lag_probe()
+    try:
+        assert gate.lag_probe_active() is True
+    finally:
+        gate.close()
+    assert gate.lag_probe_active() is False
+
+
 class Timeline:
     """A mutable monotonic clock the test advances (or that advances on sleep)."""
 
@@ -356,6 +367,7 @@ __all__ = [
     "advance_clock",
     "advance_on_sleep",
     "arrange_clock",
+    "assert_lag_probe_lifecycle",
     "await_signalled",
     "await_until",
     "bounded_join",

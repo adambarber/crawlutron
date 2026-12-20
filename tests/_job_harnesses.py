@@ -356,3 +356,22 @@ __all__ = [
     "submit_blocked_job",
     "write_row_policy",
 ]
+
+
+def pause_claimed(job_store, job):
+    """Move a PENDING job through RUNNING to PAUSED, asserting both transitions."""
+    assert job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
+    assert job_store.set_status(job.job_id, JobStatus.PAUSED, expected=JobStatus.RUNNING)
+    return job
+
+
+def install_hung_scripted(root: str | None = None) -> asyncio.Event:
+    """Install a scripted engine that hangs on an event; return that hang event."""
+    from crawlutron.service import job_runner
+    from tests._result_builders import GRAPH_ROOT
+
+    hang = asyncio.Event()
+    job_runner.install_execute_crawl(
+        ScriptedExecute(results=[engine_result(root or GRAPH_ROOT, "rendered")], hang=hang)
+    )
+    return hang

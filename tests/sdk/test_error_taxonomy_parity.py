@@ -88,9 +88,13 @@ def test_the_derivation_finds_the_service_statuses() -> None:
     assert {401, 404, 409, 422, 429, 502, 503, 504} <= set(statuses), sorted(statuses)
 
 
+def _error_for(status: int, code: str | None):
+    return error_from_response(status, {"code": code or "x", "message": "x"})
+
+
 @pytest.mark.parametrize(("status", "code"), sorted(emitted_statuses().items()))
 def test_every_emitted_status_has_an_explicit_sdk_class(status: int, code: str | None) -> None:
-    error = error_from_response(status, {"code": code or "x", "message": "x"})
+    error = _error_for(status, code)
     assert type(error) is not CrawlutronError, (
         f"status {status} ({code}) fell back to the base error: add a class for it"
     )
@@ -101,7 +105,7 @@ def test_every_emitted_status_has_an_explicit_sdk_class(status: int, code: str |
 
 @pytest.mark.parametrize(("status", "code"), sorted(emitted_statuses().items()))
 def test_every_emitted_status_is_catchable_by_family(status: int, code: str | None) -> None:
-    error = error_from_response(status, {"code": code or "x", "message": "x"})
+    error = _error_for(status, code)
     family = CrawlutronClientError if 400 <= status < 500 else CrawlutronServerError
     assert isinstance(error, family), (status, type(error).__name__, family.__name__)
 

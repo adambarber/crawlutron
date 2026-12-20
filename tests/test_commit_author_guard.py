@@ -12,12 +12,7 @@ from pathlib import Path
 
 import pytest
 
-import scripts.commit_citation_gate as gate
-import scripts.git_files as git_files
-from scripts.executables import GIT, require_executable
-from tests._release_git import git_env
-from tests._subprocess_helpers import run_cmd
-from tests.chokepoint_paths import REPO_ROOT
+from tests import _commit_gate_support as support
 
 OWNER_NAME, OWNER_EMAIL = "Adam Owner", "owner@crawlutron.dev"
 PROBE_NAME, PROBE_EMAIL = "Gate Probe", "gate@example.invalid"
@@ -25,19 +20,13 @@ SUBJECT = "test(guard): a cited subject"
 CITED = f"{SUBJECT}\n\nCloses #1898\n"
 
 
-def _git(root: Path, *args: str) -> None:
-    """One setup command; a setup failure must be loud, never a silent skip."""
-    completed = run_cmd([require_executable(GIT), "-C", str(root), *args], env=git_env())
-    assert completed.returncode == 0, completed.stderr
-
-
 def _repository(tmp_path: Path, email: str, name: str = OWNER_NAME) -> Path:
     """A scratch repository whose local config carries ``name``/``email``."""
     root = tmp_path / "repo"
     root.mkdir()
-    _git(root, "init", "-q")
-    _git(root, "config", "user.name", name)
-    _git(root, "config", "user.email", email)
+    support.git(root, "init", "-q")
+    support.git(root, "config", "user.name", name)
+    support.git(root, "config", "user.email", email)
     return root
 
 
@@ -63,19 +52,25 @@ def _commit(
     subject: str = SUBJECT,
 ) -> subprocess.CompletedProcess[str]:
     """Attempt one commit through the installed hook as ``name``/``email``."""
-    env = git_env(
+    env = support.git_env(
         GIT_AUTHOR_NAME=name,
         GIT_AUTHOR_EMAIL=email,
         GIT_COMMITTER_NAME=name,
         GIT_COMMITTER_EMAIL=email,
-        PYTHONPATH=str(REPO_ROOT),
+        PYTHONPATH=str(support.REPO_ROOT),
     )
     message = f"{subject}\n\nCloses #1898\n{trailer}"
-    return run_cmd(
-        [require_executable(GIT), "-C", str(root), "commit", "-q", "--allow-empty", "-m", message],
-        env=env,
-        cwd=root,
-    )
+    command = [
+        support.require_executable(support.GIT),
+        "-C",
+        str(root),
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        message,
+    ]
+    return support.run_cmd(command, env=env, cwd=root)
 
 
 @pytest.mark.parametrize(
@@ -141,16 +136,16 @@ def test_an_owner_authored_breaking_feat_still_reaches_the_schema_law(
     In-process against a scratch repo, so the verdict never needs this checkout's ``.git``.
     """
     root = _repository(tmp_path, OWNER_EMAIL)
-    policy = root / gate._POLICY_PATH
+    policy = root / support.gate._POLICY_PATH
     policy.parent.mkdir(parents=True)
     policy.write_text('POLICY_SCHEMA_VERSION = "9"\nother = 1\n', encoding="utf-8")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "base")
+    support.git(root, "add", "-A")
+    support.git(root, "commit", "-q", "-m", "base")
     policy.write_text(body, encoding="utf-8")
-    _git(root, "add", "-A")
+    support.git(root, "add", "-A")
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", OWNER_EMAIL)
     monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
-    monkeypatch.setattr(git_files, "REPO_ROOT", root)
+    monkeypatch.setattr(support.git_files, "REPO_ROOT", root)
     code, err = _judge(tmp_path, capsys, "feat(policy)!: drop the wire version\n\nCloses #1898\n")
     assert code == expected
     if marker:
@@ -229,15 +224,15 @@ def test_a_newline_before_the_colon_is_not_a_trailer(repo: Path) -> None:
 
 def test_the_candidate_pre_filter_never_spans_a_newline() -> None:
     """The pre-filter is a line-local match; a newline before the colon is not its shape."""
-    assert gate._CO_AUTHOR_CANDIDATE.search("Co-authored-by\n: x\n") is None
-    assert gate._CO_AUTHOR_CANDIDATE.search("Co-authored-by:\tx\n") is not None
+    assert support.gate._CO_AUTHOR_CANDIDATE.search("Co-authored-by\n: x\n") is None
+    assert support.gate._CO_AUTHOR_CANDIDATE.search("Co-authored-by:\tx\n") is not None
 
 
 def test_an_unparseable_message_is_refused_not_assumed_clean(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A git that cannot parse trailers leaves the law unknown, which is a refusal."""
-    monkeypatch.setattr(gate, "run_git", lambda *args, **kwargs: None)
+    monkeypatch.setattr(support.gate, "run_git", lambda *args, **kwargs: None)
     code, err = _judge(tmp_path, capsys, CITED + "\nCo-authored-by: Gate Probe <gate@example.invalid>\n")
     assert code == 1
     assert "cannot be judged" in err
@@ -247,7 +242,7 @@ def test_an_unparseable_message_is_refused_not_assumed_clean(
 def _judge(tmp_path: Path, capsys, text: str) -> tuple[int, str]:
     message = tmp_path / "COMMIT_EDITMSG"
     message.write_text(text, encoding="utf-8")
-    code = gate.main([str(message)])
+    code = support.gate.main([str(message)])
     return code, capsys.readouterr().err
 
 
@@ -255,7 +250,7 @@ def _probe_cases() -> list[tuple[str, int]]:
     """One case per declared probe domain, exact and subdomain, plus the shape edges."""
     cases = [
         shape
-        for domain in gate._PROBE_DOMAINS
+        for domain in support.gate._PROBE_DOMAINS
         for shape in ((f"probe@{domain}", 1), (f"probe@sub.{domain}", 1))
     ]
     return cases + [("gate@example.invalid.", 1), ("gate@notexample.invalid", 0), ("owner@crawlutron.dev", 0)]
@@ -276,7 +271,7 @@ def test_the_author_law_matches_the_probe_domains_exactly(
 ) -> None:
     root = _repository(tmp_path, email)
     monkeypatch.delenv("GIT_AUTHOR_EMAIL", raising=False)
-    monkeypatch.setattr(git_files, "REPO_ROOT", root)
+    monkeypatch.setattr(support.git_files, "REPO_ROOT", root)
     code, err = _judge(tmp_path, capsys, CITED)
     assert code == expected
     if expected:
@@ -287,7 +282,7 @@ def test_the_author_law_matches_the_probe_domains_exactly(
 
 def test_the_declared_probe_domain_roster_equals_the_gate_tuple() -> None:
     """The pinned roster and the gate's tuple are one fact with two derivations."""
-    assert gate._PROBE_DOMAINS == DECLARED_PROBE_DOMAINS
+    assert support.gate._PROBE_DOMAINS == DECLARED_PROBE_DOMAINS
 
 
 @pytest.mark.parametrize("answer", [None, b"not an identity"], ids=["no-answer", "malformed"])
@@ -298,7 +293,7 @@ def test_an_unreadable_identity_is_refused_not_assumed(
     answer: bytes | None,
 ) -> None:
     monkeypatch.delenv("GIT_AUTHOR_EMAIL", raising=False)
-    monkeypatch.setattr(gate, "run_git", lambda *args, **kwargs: answer)
+    monkeypatch.setattr(support.gate, "run_git", lambda *args, **kwargs: answer)
     code, err = _judge(tmp_path, capsys, CITED)
     assert code == 1
     assert "cannot be judged" in err

@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **240** support modules in **19** directories.
+The tree holds **259** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -19,13 +19,17 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_app_harnesses` | The one builder every harness app derives from: the app-shape contract. |
 | `_asgi_request` | The one ASGI Request builder the body-cap suites share: every test spelled the same scope and receive-closure, and the copies drifted (jscpd clone-pairs). |
 | `_assertions` | DNS-resolver assertion helpers for the resolution and pinning tests. |
+| `_ast_copy_probe` | Shared assertion that two parsed copies are mutation-isolated. |
+| `_async_crawl_harness` | Shared fixtures for the service-level async-crawl runner suites. |
 | `_async_harnesses` | Async harnesses: what an API test is handed, and the pooled-client rebind. |
 | `_audit_cases` | Shared deployment-audit fixture cases for the core and CLI test modules. |
 | `_breaker_park_helpers` | Helper for building crawl tasks in transport tests. |
 | `_browser_double_surface` | The browser-double protocol surface census: production members vs fake members. |
 | `_browser_doubles` | One browser object replacing the ten once-rebound private methods. |
+| `_browser_home_helpers` | Shared source-inspection helpers for the browser-module home suites. |
 | `_browser_page_doubles` | Browser-page doubles for the render phases. |
 | `_browser_pool_doubles` | The resource lifecycle doubles: renderers that record or gate their closes. |
+| `_browser_pool_helpers` | Shared cancellation-race scenario for the browser-pool test suites. |
 | `_cache_fixtures` | Shared content-cache fixtures: scoped caches and watch doubles. |
 | `_cffi_doubles` | cffi doubles: a recording session and a stream-shaped response. |
 | `_chain_policies` | The one strategy-chain policy these crawl-side chain scenarios hand the chain. ``execute_crawl_chain`` takes a whole policy; every scenario needs the same three things -- a ladder, no-robots limits, no profile -- so it is written once. |
@@ -34,16 +38,22 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_clocks` | The suite's one clock home (#843): every clock-like symbol lives here. |
 | `_clone_funnel_detectors` | AST detectors behind the clone-funnel sweep. |
 | `_clone_funnel_table` | The clone-funnel funnel table (FUNNELS rows) the sweep clones. |
+| `_commit_gate_support` | Shared infrastructure for the commit-msg gate test suites. |
 | `_concurrency_probe` | Shared in-process concurrency-bound probing for the sync-crawl and search doors. |
 | `_cookie_helpers` | Writer for the legacy on-disk cookie jar format. |
 | `_cookie_retry_chain` | The one cookie-retry chain scenario the cffi-retry tests share. |
 | `_coverage_contract` | Independent oracle and readers for every coverage-source consumer. |
 | `_coverage_repo` | Shared real-repository helpers for coverage guard tests. |
+| `_crawl_response_fixtures` | Shared payload builders for stored single-shot crawl responses. |
 | `_crawl_runners` | Crawl runners: payloads, pages, chains and strategy entry. |
+| `_deadline_budget` | The asyncio.timeout spy shared by the transport deadline suites. |
 | `_deferred_close_harnesses` | Reusable deferred-close doubles and loop drivers shared by runtime and transport rows. |
 | `_delivery_gate_harness` | Shared rig for the delivery gate tests: scratch repositories, gh shims, and gate runs. |
+| `_dependency_audit_reports` | The pip-audit report shape the dependency-audit suites share. |
 | `_dependency_overrides` | Shared FastAPI dependency-override installs for the harness apps. |
+| `_discovery_parse_counter` | Counts post-fetch discovery HTML parses through the monkeypatched seam. |
 | `_dns_lock_scope` | Shared AST lock-scope helpers for the pinned_dns lock discipline tests. |
+| `_door_imports` | Shared import-door offender builders for the invariant door rules. |
 | `_double_fidelity` | Real-class fidelity for harness doubles: a double may not invent a member. |
 | `_double_surface` | The member surface a double and its real class are read on. |
 | `_duration_store_guard` | Degrade a corrupt pytest-split duration store to a named verdict, not a crash. pytest-split 0.11.0 reads the store at configure and catches only FileNotFoundError; the root conftest's hook runs first and quarantines anything it could not… |
@@ -56,8 +66,11 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_fetch_doubles` | The one import door for every fetch double (#314, 3.3): ``FetcherDouble`` is the primitive, ``make_fetch`` builds its result, and ``Route``/``PageData``/``PageMap`` are the input grammar. |
 | `_fetch_outcome` | What one fetch produced, typed across the queue; a bare ``None`` reads as a worker that died, so the reason travels as a type and the success arm is the production result verbatim, never a copy. |
 | `_fetcher_factories` | Sanctioned fetch fakes; definitions live in the sibling helper modules. |
+| `_frontier_job_policy` | Shared frontier-window worker helpers. |
+| `_frontier_window_harness` | Shared fixtures for the frontier head-window suites. |
 | `_fuzz_corpus` | Deterministic corpora for the trust-boundary fuzz harnesses. |
 | `_gate_script_harness` | Shared harness for the shell gate-script tests: hermetic env, script runner. |
+| `_gh_cli_calls` | Shared recorder for fake ``gh`` command runners. |
 | `_hook_surface` | The declared enforcement surface a config-level ``exclude`` must not hide (#1284). |
 | `_host_assert` | Test-only host assertion: exact canonical-host membership, never substring. |
 | `_host_policy_entry_table` | The host-policy entry-point table, declared beside the tests that check it. |
@@ -72,6 +85,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_job_store_doubles` | Job-store doubles whose subscription precedes the first read. |
 | `_job_store_seeding` | Seeded job-store fixture helpers for tests: rows, frontiers, snapshots. |
 | `_jscpd_gate_helpers` | The duplication gate wrapper fails closed on thin scans. |
+| `_json_nonfinite_cases` | Shared parametrization for the two JSON doors' non-finite refusal suites. |
 | `_labels_fixtures` | Shared fixtures for the issue-label tagger suites: a manifest, a plan, and a `gh` stub. |
 | `_lag_scheduling` | Loop-lag probe scripting, re-exported from the one clock home (#843). |
 | `_lifespan_doubles` | Lifespan teardown doubles: observe each close and still release the pool. |
@@ -87,6 +101,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_member_manifest` | Strict typed projection of a workspace member manifest. |
 | `_metrics_budget_ledger` | Hermetic budget ledger for the metrics gates (#253). |
 | `_metrics_rebind_harness` | Shared doubles and thread helpers for the metrics rebind and counter teardown suites. |
+| `_model_validation_support` | Shared assertions for the typed-model validation suites. |
 | `_numeric_surface` | Shared mechanics for the numeric request-surface gates (core service and SDK). |
 | `_office_container_harnesses` | In-memory Office container builders shared by the extraction behavior tests. |
 | `_office_cost` | Counted-work instrument for the office scan bounds. |
@@ -104,6 +119,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_ratchet` | The ratchet funnel: every budget gate supplies its own budgets, collector and prose, and gets back the work-list, not-exceeded/tight/deterministic assertions and a whole-tree proof -- written once, not five copies. ``Offender`` stays… |
 | `_read_door_helpers` | Shared assertions and work-drivers for the read-door test modules. |
 | `_recursive_harnesses` | Harnesses for driving ``run_recursive_crawl`` from a test: a dispatch test is about at most four of twenty keywords, so ``drive_recursive_crawl`` binds the uncontested defaults against production's own signature rather than restating it. |
+| `_redirect_walk_harness` | Shared single-hop scripted redirect walk for transport tests. |
 | `_redirect_walker_helpers` | Shared doubles and walk runners for the RedirectWalker test modules. |
 | `_release_git` | Hermetic git environment for release-script scratch repositories. |
 | `_release_tags` | The release tag vocabulary, derived from the roster rather than hand-listed. |
@@ -116,6 +132,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_rule_test_helpers` | Shared urljoin rule-test helpers on the declared support surface. |
 | `_scheduler_doubles` | Scheduler doubles, and the one way a test should build or drive a scheduler. |
 | `_sdk_coverage_bodies` | Shared request/response bodies, client factories and deadline assertions for the SDK client tests. |
+| `_search_harness` | Shared builders for the search endpoint quota suite. |
 | `_settings_readers_doors` | Exercise every settings-backed door with one held settings object. |
 | `_settings_reset` | The test article for the settings seam: a store that re-reads the environment. |
 | `_shard_selection` | One canonical order for the shard split, the randomized order for the run. pytest-randomly gives every process a different tie-break order; the node id is the identity every process agrees on. |
@@ -125,8 +142,10 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_store_leak_ledger` | The sqlite connection ledger: every connection a test opens, with its owner. |
 | `_store_leak_session` | Nested-session harness for the end-to-end store-leak proofs (#1110). |
 | `_subprocess_helpers` | Shared subprocess helpers to keep the call-site ratchet honest. |
+| `_test_frames` | The one innermost-test-frame walk shared by the leak ledger and the DNS test double. |
 | `_thread_fanout` | The N-way thread fan-out a concurrency test needs, written once: it starts and joins all threads and returns whatever raised, so several modules no longer each spell the same launch-and-join loops. |
 | `_ticket_arch_review_gate` | The arch-review gate's runner and its verbatim board fixtures. |
+| `_ticket_review_helpers` | Shared certification check for the ticket architecture review suites. |
 | `_timing_harnesses` | Zero-wall instruments, re-exported from the one clock home (#843). |
 | `_transport_doubles` | Transport-level test seams: a scripted httpx transport, and the genuine curl_cffi fetcher in an isolated spawned interpreter (in-process curl_cffi busy-spins the GIL). |
 | `_typing_classifier` | The annotation classifier: which annotations carry an undeclared record or an ``Any``. |
@@ -138,6 +157,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_walk_primitives` | The test tree's one door onto the walk primitives, whose bodies live in ``scripts``. |
 | `_walk_readers` | Call, assignment and function readers over one tree. |
 | `_walk_resolution` | Callee and import resolution: names behind calls. |
+| `_walk_surface` | The walk-primitives shim's declared surface, grouped by where each name lives. |
 | `_walk_trees` | File-tree walks with exemptions and offender sweeps. |
 | `_watch_harnesses` | The watches API over a test's own store: the real router with store and settings overridden, lived in its own module because both the endpoint suite and the store-offload guard need the same app. |
 | `_webhook_doubles` | The webhook delivery path's HTTP answer, staged as a real httpx exchange: two files each stood a fake second-httpx in front of ``deliver_pinned_webhook``, so this patches the ``AsyncClient`` constructor to build a real client over… |
@@ -154,7 +174,6 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_image_types` | Type definitions for image.py. |
 | `_interleaving` | Seeded interleaving harness: pooled clients -> egress proxy -> job lifecycle -> throttle -> webhook/watch. |
 | `_jscpd_report_types` | The jscpd report's shape, declared once: jscpd's JSON report is an external boundary whose key set the duplication gate depends on (``firstFile``/``secondFile``/ ``fragment``/``tokens``); a dropped key fails at the consumer instead of as… |
-| `_probe_types` | Type definitions for probe_session. |
 
 ## tests/admission/
 
@@ -325,14 +344,13 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_facts` | Typed facts parsed once from a step's shell and expressions. |
 | `_model` | The single typed projection of every workflow file on disk. |
 | `_names` | Typed workflow primitives. |
-| `_nightly_rules` | Typed rules for the nightly workflow contract. |
 | `_policy` | Admitted policy: constructing one IS admission against the live workflow tree. |
 | `_publish_rules` | Publish doors: trusted-publish authentication and cache-free ancestry. |
 | `_registry` | Typed decision registration. |
 | `_rules` | Total rules over the typed workflow model; waivers are named and ratcheted. |
+| `_scheduled_rules` | Typed rules for the nightly and weekly workflow contracts. |
 | `_suite_reach` | Whether a CI step reaches pytest, resolved through the files that declare it. |
 | `_triggers` | Trigger readers shared by the workflow rules: one spelling of a cron list (#2285). |
-| `_weekly_rules` | Typed rules for the weekly workflow contract. |
 | `_workflow_rules` | Workflow-scoped rules and the registry that groups them. |
 
 ## tests/workflows/bites/
@@ -340,3 +358,4 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | Module | Purpose |
 | --- | --- |
 | `_assertions` | Shared assertion for the workflow rule bite tables. |
+| `_workflow_fixture` | Shared workflow fixtures for the publish bite suites. |

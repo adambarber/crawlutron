@@ -52,19 +52,25 @@ class _RecordingEngine:
         raise StorageBusy("database is locked")
 
 
+def _reloaded_ranked(tmp_path, *, frontier_limit=None):
+    store = make_job_store(tmp_path)
+    job = _ranked_job(store)
+    try:
+        with allow_on_loop():
+            if frontier_limit is None:
+                return store.reload_state(job.job_id)
+            return store.reload_state(job.job_id, frontier_limit=frontier_limit)
+    finally:
+        store.close()
+
+
 def test_a_ranker_refuses_a_head_window(tmp_path) -> None:
     """Ranking a window is refused: the head is not the queue.
 
     Killer mutant: drop the guard, so a windowed state ranks its 8 rows and the
     tail rows a ranker would pick are never seen.
     """
-    store = make_job_store(tmp_path)
-    job = _ranked_job(store)
-    try:
-        with allow_on_loop():
-            windowed = store.reload_state(job.job_id, frontier_limit=BATCH_SIZE)
-    finally:
-        store.close()
+    windowed = _reloaded_ranked(tmp_path, frontier_limit=BATCH_SIZE)
     assert windowed is not None and windowed.frontier_windowed is True
 
     with pytest.raises(ValueError, match="head window"):
@@ -73,13 +79,7 @@ def test_a_ranker_refuses_a_head_window(tmp_path) -> None:
 
 def test_a_ranker_over_the_whole_queue_takes_the_ranked_tail(tmp_path) -> None:
     """A whole load ranks the queue, not the head; the two tail rows come first."""
-    store = make_job_store(tmp_path)
-    job = _ranked_job(store)
-    try:
-        with allow_on_loop():
-            whole = store.reload_state(job.job_id)
-    finally:
-        store.close()
+    whole = _reloaded_ranked(tmp_path)
     assert whole is not None and whole.frontier_windowed is False
 
     batch = pop_frontier(whole, priority=_ranked)
@@ -91,13 +91,7 @@ def test_a_ranker_over_the_whole_queue_takes_the_ranked_tail(tmp_path) -> None:
 
 def test_a_windowed_pop_without_a_ranker_still_takes_the_head(tmp_path) -> None:
     """The control: FIFO over a window takes the head and never ranks."""
-    store = make_job_store(tmp_path)
-    job = _ranked_job(store)
-    try:
-        with allow_on_loop():
-            windowed = store.reload_state(job.job_id, frontier_limit=BATCH_SIZE)
-    finally:
-        store.close()
+    windowed = _reloaded_ranked(tmp_path, frontier_limit=BATCH_SIZE)
     assert windowed is not None
 
     batch = pop_frontier(windowed)

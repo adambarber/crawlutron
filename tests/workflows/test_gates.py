@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from tests.chokepoint_walks import calls_to_any
+
 _SUITE = Path(__file__).parent
 _PARSERS = frozenset(
     {
@@ -35,13 +37,18 @@ def _yaml_violations(path: Path) -> list[tuple[int, str]]:
     if path.name == "_model.py":
         return []
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    aliases = {"yaml"}
-    found: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            aliases.update(item.asname for item in node.names if item.name == "yaml" and item.asname)
-        if isinstance(node, ast.ImportFrom) and node.module == "yaml":
-            found.append((node.lineno, "yaml import"))
+    aliases = {"yaml"} | {
+        item.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for item in node.names
+        if item.name == "yaml" and item.asname
+    }
+    found = [
+        (node.lineno, "yaml import")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "yaml"
+    ]
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Attribute)
@@ -74,12 +81,7 @@ def _parse_door_calls(source: str) -> set[str]:
 
 
 def _cast_calls(source: str) -> list[int]:
-    tree = ast.parse(source)
-    return [
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "cast"
-    ]
+    return [node.lineno for node in calls_to_any(ast.parse(source), {"cast"})]
 
 
 def test_the_parse_door_actually_parses() -> None:

@@ -29,6 +29,19 @@ async def _post_crawl(client, payload, token=None, *, header_name=_HEADER):
     return await client.post("/v1/crawl", json=payload, headers=headers)
 
 
+async def _post_pair(crawl_api, first_payload, second_payload, token: str):
+    first = await _post_crawl(crawl_api.client, first_payload, token)
+    second = await _post_crawl(crawl_api.client, second_payload, token)
+    assert first.status_code == second.status_code == 202
+    return first, second
+
+
+async def _post_distinct_pair(crawl_api, payload, token: str):
+    first, second = await _post_pair(crawl_api, payload, payload, token)
+    assert first.json()["request_id"] != second.json()["request_id"]
+    return first, second
+
+
 def _assert_invalid_state(response, marker: str) -> None:
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "invalid_state"
@@ -61,11 +74,10 @@ class TestCrawlRetryIdentity:
         assert await store.acount_jobs() == before + 1, "a retry must not persist a second crawl"
 
     async def test_same_token_different_payload_creates_distinct_jobs(self, crawl_api):
-        first = await _post_crawl(crawl_api.client, crawl_api.payload(async_mode=True), "crawl-retry-two")
         other = make_crawl_payload(f"{crawl_api.base}/different", async_mode=True)
-        second = await _post_crawl(crawl_api.client, other, "crawl-retry-two")
-
-        assert first.status_code == second.status_code == 202
+        first, second = await _post_pair(
+            crawl_api, crawl_api.payload(async_mode=True), other, "crawl-retry-two"
+        )
         assert first.json()["request_id"] != second.json()["request_id"]
 
     async def test_no_token_keeps_fresh_request_ids(self, crawl_api):
@@ -104,10 +116,7 @@ class TestCrawlRetryIdentity:
         assert "deleted" not in retry.json()["message"]
 
     async def test_empty_token_is_untokened_behavior(self, crawl_api):
-        first = await _post_crawl(crawl_api.client, crawl_api.payload(async_mode=True), "")
-        second = await _post_crawl(crawl_api.client, crawl_api.payload(async_mode=True), "")
-        assert first.status_code == second.status_code == 202
-        assert first.json()["request_id"] != second.json()["request_id"]
+        await _post_distinct_pair(crawl_api, crawl_api.payload(async_mode=True), "")
 
     async def test_oversized_token_is_refused(self, crawl_api):
         response = await _post_crawl(crawl_api.client, crawl_api.payload(async_mode=True), "t" * 257)

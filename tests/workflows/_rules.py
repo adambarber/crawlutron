@@ -36,22 +36,22 @@ from tests.workflows._codeql_rules import (
     codeql_single_sarif_upload,
 )
 from tests.workflows._model import POLICY, WORKFLOWS, Job, Step, Workflow
-from tests.workflows._nightly_rules import (
-    nightly_artifacts as nightly_artifacts,
-)
-from tests.workflows._nightly_rules import (
-    nightly_coverage_reports,
-    nightly_door_call,
-)
 from tests.workflows._policy import Finding, RuleId, Scope
 from tests.workflows._publish_rules import (
     publish_no_cache_restore,
     publish_trusted_only,
 )
-from tests.workflows._weekly_rules import (
+from tests.workflows._scheduled_rules import (
+    nightly_artifacts as nightly_artifacts,
+)
+from tests.workflows._scheduled_rules import (
+    nightly_coverage_reports,
+    nightly_door_call,
+    weekly_lowest_direct,
+)
+from tests.workflows._scheduled_rules import (
     weekly_artifacts as weekly_artifacts,
 )
-from tests.workflows._weekly_rules import weekly_lowest_direct
 from tests.workflows._workflow_rules import (
     WORKFLOW_RULES,
 )

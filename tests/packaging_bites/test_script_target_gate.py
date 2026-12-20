@@ -36,11 +36,9 @@ def gate_tree(tmp_path: Path) -> Path:
     """A disposable repo shape so the gate installs wheels without touching the tree."""
     root = tmp_path / "gate_tree"
     (root / "scripts").mkdir(parents=True)
-    shutil.copy2(REPO_ROOT / "scripts" / "check_packaging.py", root / "scripts" / "check_packaging.py")
-    for name in ("__init__.py",):
-        shutil.copy2(REPO_ROOT / "scripts" / name, root / "scripts" / name)
+    for relative in ("scripts/check_packaging.py", "scripts/__init__.py", "pyproject.toml"):
+        shutil.copy2(REPO_ROOT / relative, root / relative)
     shutil.copytree(REPO_ROOT / "utils", root / "utils", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
     return root
 
 

@@ -9,20 +9,23 @@ import ast
 import asyncio
 import contextlib
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.caller_identity import CallerIdentity
-from crawlutron.models.search_request import SearchRequest
-from crawlutron.models.search_response import SearchResponse
-from crawlutron.models.search_result_item import SearchResultItem
 from crawlutron.search import endpoint
 from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION, Tracking
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.service.errors import QuotaRefusal
+from tests._search_harness import search_caller, search_request, search_result_item
 from tests._timing_harnesses import await_until
 from tests.chokepoint_walks import discovered_files
+
+if TYPE_CHECKING:
+    from crawlutron.models.caller_identity import CallerIdentity
+    from crawlutron.models.search_response import SearchResponse
+    from crawlutron.models.search_result_item import SearchResultItem
 
 
 def _settings() -> CrawlerSettings:
@@ -32,7 +35,7 @@ def _settings() -> CrawlerSettings:
 
 
 def _caller(caller_id: str, max_concurrency: int) -> CallerIdentity:
-    return CallerIdentity(caller_id=caller_id, authenticated=True, max_concurrency=max_concurrency)
+    return search_caller(caller_id, max_concurrency)
 
 
 def _tracking(tracker: CallerConcurrencyTracker) -> Tracking:
@@ -44,7 +47,7 @@ async def _admitted_search(
 ) -> SearchResponse:
     """One endpoint-direct search under the given caller's tracking."""
     return await endpoint.search(
-        SearchRequest(query=query), settings=_settings(), caller=caller, tracking=_tracking(tracker)
+        search_request(query), settings=_settings(), caller=caller, tracking=_tracking(tracker)
     )
 
 
@@ -70,7 +73,7 @@ class _CountingProvider:
         self._calls.append((query, limit))
         if self._release is not None:
             await self._release.wait()
-        return [SearchResultItem(url="https://example.gov/a", title="A", description="d")]
+        return [search_result_item("https://example.gov/a", "A", "d")]
 
 
 def _stub_provider(
@@ -102,12 +105,16 @@ def _tracked_provider(
     return tracker, resolved, calls
 
 
+async def _refused_at_quota(tracker) -> None:
+    with pytest.raises(QuotaRefusal):
+        await _admitted_search(tracker, _caller("k1", 1))
+
+
 async def test_a_caller_at_quota_never_reaches_the_provider(monkeypatch: pytest.MonkeyPatch):
     """At the concurrency budget the search is refused before the provider resolves."""
     tracker, resolved, calls = _tracked_provider(monkeypatch)
     await _spend(tracker, "k1", 1)
-    with pytest.raises(QuotaRefusal):
-        await _admitted_search(tracker, _caller("k1", 1))
+    await _refused_at_quota(tracker)
     assert resolved == []
     assert calls == []
 
@@ -126,8 +133,7 @@ async def test_a_refused_search_consumes_no_budget(monkeypatch: pytest.MonkeyPat
     """The refusal spends nothing: with the spent slot returned, the caller is admitted."""
     tracker, resolved, calls = _tracked_provider(monkeypatch)
     await _spend(tracker, "k1", 1)
-    with pytest.raises(QuotaRefusal):
-        await _admitted_search(tracker, _caller("k1", 1))
+    await _refused_at_quota(tracker)
     await tracker.release("k1")
     response = await _admitted_search(tracker, _caller("k1", 1))
     assert response.success is True, response
@@ -194,7 +200,7 @@ async def test_a_direct_search_without_tracking_still_enters_the_quota_door(monk
 
     monkeypatch.setattr(CALLER_QUOTA_ADMISSION, "admit", _counted)
     _tracked_provider(monkeypatch)
-    response = await endpoint.search(SearchRequest(query="x"), settings=_settings())
+    response = await endpoint.search(search_request("x"), settings=_settings())
     assert response.success is True, response
     assert entered == [1]
 

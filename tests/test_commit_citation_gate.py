@@ -3,19 +3,13 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-import scripts.commit_citation_gate as gate
-import scripts.git_files as git_files
-from scripts.executables import GIT, require_executable
-from tests._release_git import git_env
-from tests._subprocess_helpers import run_cmd
-from tests.chokepoint_paths import REPO_ROOT
+from tests import _commit_gate_support as support
 
-SERVICE_ROOT = REPO_ROOT
+SERVICE_ROOT = support.REPO_ROOT
 POLICY_PATH = "packages/core/src/crawlutron/models/crawl_policy.py"
 # The gate resolves the author from GIT_AUTHOR_EMAIL, then `git var GIT_AUTHOR_IDENT`;
 # the scratch repo must name this owner itself, never inherit the host's identity.
@@ -39,18 +33,14 @@ SCRATCH_IDENTITY = {
 }
 
 
+def _run_gate(msg_file: Path) -> subprocess.CompletedProcess[str]:
+    return support.run_gate(msg_file, SCRATCH_IDENTITY)
+
+
 def _run(message: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     msg_file = tmp_path / "COMMIT_EDITMSG"
     msg_file.write_text(message, encoding="utf-8")
-    return subprocess.run(
-        [sys.executable, "-m", "scripts.commit_citation_gate", str(msg_file)],
-        cwd=SERVICE_ROOT,
-        env=git_env(**SCRATCH_IDENTITY),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    return _run_gate(msg_file)
 
 
 def test_an_uncited_message_fails_naming_the_file(tmp_path):
@@ -90,7 +80,7 @@ def policy_repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     (root / POLICY_PATH).parent.mkdir(parents=True)
     (root / POLICY_PATH).write_text('POLICY_SCHEMA_VERSION = "2026-06-23"\n', encoding="utf-8")
-    git = require_executable(GIT)
+    git = support.require_executable(support.GIT)
     for args in (
         ("init", "-q"),
         ("config", "user.name", SCRATCH_NAME),
@@ -98,7 +88,7 @@ def policy_repo(tmp_path: Path) -> Path:
         ("add", POLICY_PATH),
         ("commit", "-qm", "base"),
     ):
-        completed = run_cmd([git, "-C", str(root), *args], env=git_env())
+        completed = support.run_cmd([git, "-C", str(root), *args], env=support.git_env())
         assert completed.returncode == 0, completed.stderr
     return root
 
@@ -106,7 +96,8 @@ def policy_repo(tmp_path: Path) -> Path:
 def _stage_decl(root: Path, decl: str) -> None:
     """Stage one edit of the policy module inside ``root``."""
     (root / POLICY_PATH).write_text(f"{decl}\n", encoding="utf-8")
-    completed = run_cmd([require_executable(GIT), "-C", str(root), "add", POLICY_PATH], env=git_env())
+    command = [support.require_executable(support.GIT), "-C", str(root), "add", POLICY_PATH]
+    completed = support.run_cmd(command, env=support.git_env())
     assert completed.returncode == 0, completed.stderr
 
 
@@ -124,8 +115,8 @@ def _judge(
     # A hook-run battery inherits the committing tree's index; the scratch repo has its own.
     monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
     # A hook-run battery inherits the committing tree's index; the scratch repo has its own.
-    monkeypatch.setattr(git_files, "REPO_ROOT", root)
-    verdict = gate.main([str(msg_file)])
+    monkeypatch.setattr(support.git_files, "REPO_ROOT", root)
+    verdict = support.gate.main([str(msg_file)])
     return verdict, capsys.readouterr().err
 
 
@@ -157,21 +148,13 @@ def test_a_probe_author_with_no_bump_is_refused_on_the_author_law_first(
     monkeypatch.setenv("GIT_AUTHOR_EMAIL", "gate@example.invalid")
     message = tmp_path / "COMMIT_EDITMSG"
     message.write_text(BREAKING, encoding="utf-8")
-    assert gate.main([str(message)]) == 1
+    assert support.gate.main([str(message)]) == 1
     err = capsys.readouterr().err
     assert "PROBE-AUTHOR LAW" in err
     assert "SCHEMA LAW" not in err
 
 
 def test_a_missing_message_file_fails_loudly(tmp_path):
-    completed = subprocess.run(
-        [sys.executable, "-m", "scripts.commit_citation_gate", str(tmp_path / "absent")],
-        cwd=SERVICE_ROOT,
-        env=git_env(**SCRATCH_IDENTITY),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    completed = _run_gate(tmp_path / "absent")
     assert completed.returncode == 2
     assert "cannot read" in completed.stderr

@@ -192,9 +192,13 @@ def test_extreme_finite_scores_are_ordered_not_refused(caplog):
     assert _refusals(caplog) == []
 
 
+def _tied_entries():
+    return [_scored(f"https://example.test/{name}", 0.0) for name in ("a", "b", "c")]
+
+
 def test_exactly_equal_scores_keep_sequence_order():
     job = CrawlJobState(job_id="ties", policy=CrawlPolicy())
-    entries = [_scored(f"https://example.test/{name}", 0.0) for name in ("a", "b", "c")]
+    entries = _tied_entries()
     job.frontier = entries
 
     popped = pop_frontier(job, priority=lambda _entry: 0.5)
@@ -205,7 +209,7 @@ def test_exactly_equal_scores_keep_sequence_order():
 def test_the_fifo_pop_records_truncation_and_drops_the_unpopped_tail():
     """No ranker, page cap binding: the tail is dropped from the queue and reported."""
     job = CrawlJobState(job_id="truncated", policy=CrawlPolicy.model_validate({"limits": {"max_pages": 2}}))
-    entries = [_scored(f"https://example.test/{name}", 0.0) for name in ("a", "b", "c")]
+    entries = _tied_entries()
     job.frontier = entries
 
     popped = pop_frontier(job)

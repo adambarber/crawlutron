@@ -8,6 +8,16 @@ from tests._delivery_gate_harness import DELIVERY_GATE, delivery_gate, pr, pushe
 from tests._gate_script_harness import run_gate
 
 
+def _resolve_unknown_gate(tmp_path: Path, resolve: str | None):
+    """Run the delivery gate on one UNKNOWN-mergeability PR with the given resolve mode."""
+    repo = pushed_repo(tmp_path, ["work/snag"])
+    return delivery_gate(
+        repo,
+        [pr(9, head="work/snag", mergeable="UNKNOWN", checks=0)],
+        resolve=resolve,
+    )
+
+
 def test_delivery_gate_derives_the_root_and_reds_on_an_unreachable_origin(tmp_path: Path) -> None:
     """From a subdirectory of any checkout it derives that root and fails on a dead origin."""
     repo = scratch_repo(tmp_path)
@@ -166,12 +176,7 @@ def test_delivery_gate_reports_an_unresolved_mergeability(tmp_path: Path) -> Non
 
 def test_delivery_gate_resolves_a_bulk_unknown_into_the_conflict_class(tmp_path: Path) -> None:
     """The bulk sweep says UNKNOWN until GitHub computes it; one resolve must name the conflict."""
-    repo = pushed_repo(tmp_path, ["work/snag"])
-    completed = delivery_gate(
-        repo,
-        [pr(9, head="work/snag", mergeable="UNKNOWN", checks=0)],
-        resolve="CONFLICTING",
-    )
+    completed = _resolve_unknown_gate(tmp_path, "CONFLICTING")
     assert completed.returncode == 0, completed.stdout
     assert "CI-BLOCKED-BY-CONFLICT #9" in completed.stdout, completed.stdout
     assert "CI-UNVERIFIED #" not in completed.stdout, completed.stdout
@@ -181,12 +186,7 @@ def test_delivery_gate_refuses_a_failed_mergeability_resolve(
     tmp_path: Path,
 ) -> None:
     """A resolve that cannot run leaves the PR unclassified, which is unverifiable, not clean."""
-    repo = pushed_repo(tmp_path, ["work/snag"])
-    completed = delivery_gate(
-        repo,
-        [pr(9, head="work/snag", mergeable="UNKNOWN", checks=0)],
-        resolve=None,
-    )
+    completed = _resolve_unknown_gate(tmp_path, None)
     assert completed.returncode == 2, completed.stdout
     assert "gh-unavailable" in completed.stdout, completed.stdout
     assert "pr view" in completed.stdout, completed.stdout

@@ -48,8 +48,7 @@ from tests.invariants._route_layer_helpers import (
 )
 
 
-async def _refuse_boot(monkeypatch: pytest.MonkeyPatch) -> RuntimeError:
-    """Boot under the applied monkeypatch expecting a refusal; close what it opened."""
+def _track_boot_apps(monkeypatch: pytest.MonkeyPatch) -> list[FastAPI]:
     built: list[FastAPI] = []
     validate = _boot_module.validate_exempt_routes
 
@@ -58,6 +57,12 @@ async def _refuse_boot(monkeypatch: pytest.MonkeyPatch) -> RuntimeError:
         validate(app)
 
     monkeypatch.setattr(_boot_module, "validate_exempt_routes", _capture)
+    return built
+
+
+async def _refuse_boot(monkeypatch: pytest.MonkeyPatch) -> RuntimeError:
+    """Boot under the applied monkeypatch expecting a refusal; close what it opened."""
+    built = _track_boot_apps(monkeypatch)
     with pytest.raises(RuntimeError) as exc_info:
         fresh_app()
     for app in built:
@@ -82,19 +87,16 @@ async def _declare_exempt_row_and_accept(monkeypatch: pytest.MonkeyPatch, row: E
         "LAYER_EXEMPT_RATCHET",
         LAYER_EXEMPT_RATCHET + (row,),
     )
-    built: list[FastAPI] = []
-    validate = _boot_module.validate_exempt_routes
-
-    def _capture(app: FastAPI) -> None:
-        built.append(app)
-        validate(app)
-
-    monkeypatch.setattr(_boot_module, "validate_exempt_routes", _capture)
+    built = _track_boot_apps(monkeypatch)
     try:
         fresh_app()
     finally:
         for app in built:
             await close_app_stores(app)
+
+
+def _row_keys(rows) -> set[tuple[str, str]]:
+    return {(row.method, row.path) for row in rows}
 
 
 def _route_key(row: ExemptRow) -> tuple[str, str]:
@@ -126,8 +128,8 @@ def test_every_served_route_is_guarded_or_exempt():
     """
     guarded = _guarded_keys()
     exempt = {_route_key(row) for row in LAYER_EXEMPT_RATCHET}
-    anonymous = {(row.method, row.path) for row in ANONYMOUS_METERED}
-    refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
+    anonymous = _row_keys(ANONYMOUS_METERED)
+    refused = _row_keys(HANDLER_REFUSAL_ROUTES)
     # Defensive rewrite: framework HEAD routes fold onto GET here, so a HEAD key
     # can only come from the framework docs routes this table never serves.
     served = _head_folded(_served_routes())
@@ -277,8 +279,8 @@ def test_every_meter_only_guarded_route_is_declared_anonymous_or_refusing():
 
     An undeclared one is the vocabulary gap a new meter-only guard would reopen.
     """
-    declared = {(row.method, row.path) for row in ANONYMOUS_METERED}
-    refused = {(row.method, row.path) for row in HANDLER_REFUSAL_ROUTES}
+    declared = _row_keys(ANONYMOUS_METERED)
+    refused = _row_keys(HANDLER_REFUSAL_ROUTES)
     undeclared = _head_folded(_meter_only_keys()) - declared - refused
     assert not undeclared, (
         "a meter-only guard never refuses, so its door must be declared: add it to "

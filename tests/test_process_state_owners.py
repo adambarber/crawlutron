@@ -13,6 +13,7 @@ from typing import cast
 import pytest
 
 from crawlutron.runtime import process_state
+from tests.chokepoint_walks import assignment_targets
 
 # Registered owners the registry tests reach into directly (these pin the names).
 # One registry serves both packages: core's modules and safe_url's own both register here.
@@ -46,8 +47,7 @@ def _module_level_state(module: ast.Module) -> set[str]:
     bound: set[str] = set()
     for node in module.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            bound.update(t.id for t in targets if isinstance(t, ast.Name))
+            bound.update(t.id for t in assignment_targets(node) if isinstance(t, ast.Name))
     return bound
 
 

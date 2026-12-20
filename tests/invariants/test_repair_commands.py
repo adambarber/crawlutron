@@ -186,12 +186,15 @@ def test_compare_mode_rejects_a_drifted_copy(case: _RepairCase, tmp_path: pathli
     assert case.verdict in output, output
 
 
+def _live_snapshot(document: str):
+    live_path = REPO_ROOT / document
+    return live_path, read_file_text(live_path), _signature(live_path)
+
+
 @pytest.mark.parametrize("case", GENERATORS, ids=lambda case: case.module)
 def test_each_documented_render_verb_repairs_a_stale_copy(case: _RepairCase, tmp_path: pathlib.Path) -> None:
     """``--render`` restores the copy to the live text read before the run, and leaves the live tree alone."""
-    live_path = REPO_ROOT / case.document
-    live_before = read_file_text(live_path)
-    live_signature = _signature(live_path)
+    live_path, live_before, live_signature = _live_snapshot(case.document)
     target = isolated_document(tmp_path, case.document, case.stale)
     planted = read_file_text(target)
     assert planted != live_before, "the planted copy is not stale"
@@ -222,9 +225,7 @@ def test_the_cli_default_document_is_the_documented_one(case: _RepairCase) -> No
 @pytest.mark.parametrize("case", GENERATORS, ids=lambda case: case.module)
 def test_no_repair_verb_can_write_the_live_tree(case: _RepairCase, tmp_path: pathlib.Path) -> None:
     """The write lands on the given copy and nowhere else: no module constant can redirect it."""
-    live_path = REPO_ROOT / case.document
-    live_before = read_file_text(live_path)
-    live_signature = _signature(live_path)
+    live_path, live_before, live_signature = _live_snapshot(case.document)
     target = isolated_document(tmp_path, case.document, case.stale)
     status, output = run_generator(case.module, target, ["--render"])
     assert status == 0, output

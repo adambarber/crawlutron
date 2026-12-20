@@ -10,6 +10,7 @@ import httpx
 
 from crawlutron_sdk import wire
 from crawlutron_sdk.wire import DEFAULT_BASE_URL, Endpoint
+from tests._sdk_coverage_bodies import recording_handler
 
 
 def test_a_base_url_loses_its_trailing_slash() -> None:
@@ -37,6 +38,12 @@ def test_an_empty_string_key_is_sent_verbatim() -> None:
     assert wire.api_key_headers("") == {"X-API-Key": ""}
 
 
+def _assert_keyed_client(client) -> None:
+    assert str(client.base_url) == "http://service:8765"
+    assert client.headers["X-API-Key"] == "k3y"
+    assert client.timeout == httpx.Timeout(12.0)
+
+
 async def test_the_endpoint_client_carries_the_url_the_auth_and_the_transport() -> None:
     """One endpoint yields a client whose every knob came from its arguments."""
     endpoint = Endpoint(
@@ -47,9 +54,7 @@ async def test_the_endpoint_client_carries_the_url_the_auth_and_the_transport() 
     )
     client = endpoint.async_client()
     try:
-        assert str(client.base_url) == "http://service:8765"
-        assert client.headers["X-API-Key"] == "k3y"
-        assert client.timeout == httpx.Timeout(12.0)
+        _assert_keyed_client(client)
     finally:
         await client.aclose()
 
@@ -67,10 +72,7 @@ async def test_an_unkeyed_endpoint_still_dials_the_normalised_base_url() -> None
 def test_the_sync_client_is_the_same_door_as_the_async_one() -> None:
     """The blocking twin normalises, sends the same auth map, and dials the given transport."""
     seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json={})
+    handler = recording_handler(seen)
 
     client = wire.sync_client(
         "http://service:8765/",
@@ -79,9 +81,7 @@ def test_the_sync_client_is_the_same_door_as_the_async_one() -> None:
         transport=httpx.MockTransport(handler),
     )
     try:
-        assert str(client.base_url) == "http://service:8765"
-        assert client.headers["X-API-Key"] == "k3y"
-        assert client.timeout == httpx.Timeout(12.0)
+        _assert_keyed_client(client)
         client.get("/health")
         assert [str(request.url) for request in seen] == ["http://service:8765/health"]
     finally:

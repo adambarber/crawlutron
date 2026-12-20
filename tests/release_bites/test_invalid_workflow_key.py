@@ -20,8 +20,6 @@ def test_invalid_workflow_key_refusal_message(pin_tree: PinTree):
         "name: pv\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n"
         f"    steps:\n      - uses: {DEPENDENCY}@not-a-sha  # v{version}\n",
     )
-    result = pin_tree.check()
-    assert result.returncode == 1, result.stdout + result.stderr
-    assert result.stdout.splitlines() == [
+    pin_tree.assert_single_error(
         f".github/workflows/{WORKFLOW_NAME}:7: {DEPENDENCY} pin 'not-a-sha' is not a commit SHA"
-    ]
+    )

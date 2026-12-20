@@ -6,29 +6,15 @@ length bounds, so an SDK mirror cannot accept a body the service refuses with 42
 
 from __future__ import annotations
 
-import importlib
-import pkgutil
-
 import pytest
 from pydantic import BaseModel, ValidationError
 
 import crawlutron.models as core_models_package
 import crawlutron_sdk.models as sdk_models
+from tests._numeric_surface import models_in
 
 #: The constraint names a mirror can drift on; anything else is the shape gate's job.
 _BOUNDS = ("max_length", "min_length", "ge", "le", "gt", "lt")
-
-
-def _core_models() -> dict[str, type[BaseModel]]:
-    """Every model the service's models package defines, keyed by class name."""
-    found: dict[str, type[BaseModel]] = {}
-    for info in pkgutil.walk_packages(core_models_package.__path__, prefix="crawlutron.models."):
-        module = importlib.import_module(info.name)
-        for attribute in dir(module):
-            value = getattr(module, attribute)
-            if isinstance(value, type) and issubclass(value, BaseModel) and value.__module__ == info.name:
-                found.setdefault(attribute, value)
-    return found
 
 
 def _bound_values(model: type[BaseModel], field_name: str) -> tuple[object, ...]:
@@ -53,7 +39,7 @@ def _describe(model: type[BaseModel], field_name: str) -> str:
 
 def _mirror_pairs() -> list[tuple[str, type[BaseModel], type[BaseModel]]]:
     """(name, sdk model, core model) for every mirror the two packages both name."""
-    cores = _core_models()
+    cores = models_in(core_models_package)
     return [(name, getattr(sdk_models, name), cores[name]) for name in sdk_models.__all__ if name in cores]
 
 

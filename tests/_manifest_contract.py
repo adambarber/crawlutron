@@ -65,14 +65,38 @@ def crawlutron_deps_exclude_patterns(base: pathlib.Path = REPO_ROOT) -> list[str
     return excludes
 
 
-def mutmut_dev_pin() -> str:
-    """The mutmut pin from [project.optional-dependencies] dev, derived from the manifest."""
+def coverage_source_pkgs(path: Path) -> list[str]:
+    """The committed [tool.coverage.run].source_pkgs from a pyproject manifest."""
+    with path.open("rb") as handle:
+        data = tomllib.load(handle)
+    source_pkgs = data.get("tool", {}).get("coverage", {}).get("run", {}).get("source_pkgs", [])
+    assert isinstance(source_pkgs, list), "source_pkgs must be a list"
+    return [str(pkg) for pkg in source_pkgs]
+
+
+def console_scripts(distribution: str) -> dict[str, str]:
+    """Every console script one installed wheel declares, as ``{name: target}``."""
+    import importlib.metadata
+
+    return {
+        entry.name: entry.value
+        for entry in importlib.metadata.distribution(distribution).entry_points
+        if entry.group == "console_scripts"
+    }
+
+
+def _dev_pin(prefix: str, missing: str) -> str:
     data = tomllib.loads((SERVICE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dev_deps = data.get("project", {}).get("optional-dependencies", {}).get("dev", [])
     for dep in dev_deps:
-        if str(dep).startswith("mutmut=="):
+        if str(dep).startswith(prefix):
             return str(dep)
-    raise AssertionError("mutmut==<version> not found in [project.optional-dependencies] dev")
+    raise AssertionError(missing)
+
+
+def mutmut_dev_pin() -> str:
+    """The mutmut pin from [project.optional-dependencies] dev, derived from the manifest."""
+    return _dev_pin("mutmut==", "mutmut==<version> not found in [project.optional-dependencies] dev")
 
 
 def twine_dev_pin() -> str:
@@ -81,12 +105,7 @@ def twine_dev_pin() -> str:
     The single source of truth for the pinned twine used by every release-time
     twine check; no second version literal may appear anywhere else.
     """
-    data = tomllib.loads((SERVICE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    dev_deps = data.get("project", {}).get("optional-dependencies", {}).get("dev", [])
-    for dep in dev_deps:
-        if str(dep).startswith("twine=="):
-            return str(dep)
-    raise AssertionError("twine==<version> not found in [project.optional-dependencies] dev")
+    return _dev_pin("twine==", "twine==<version> not found in [project.optional-dependencies] dev")
 
 
 _PIN_EXACT = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^;\s#]+)")

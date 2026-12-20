@@ -15,13 +15,16 @@ def release_tag_patterns() -> tuple[str, ...]:
     return ("v*", *patterns)
 
 
+def _declared_set(declared: object) -> set[str]:
+    return {str(item) for item in declared} if isinstance(declared, (list, tuple, set)) else set()
+
+
 def undeclared_tag_patterns(declared: object) -> list[str]:
     """Patterns the roster needs that ``declared`` does not carry, or ``[]`` when complete.
 
     Read as a set: the workflow's order is cosmetic, its completeness is not.
     """
-    found = {str(item) for item in declared} if isinstance(declared, (list, tuple, set)) else set()
-    return sorted(set(release_tag_patterns()) - found)
+    return sorted(set(release_tag_patterns()) - _declared_set(declared))
 
 
 def unexpected_tag_patterns(declared: object) -> list[str]:
@@ -30,5 +33,4 @@ def unexpected_tag_patterns(declared: object) -> list[str]:
     A stale pattern fires the release workflow on a tag nothing publishes, which reads
     as a green run that shipped nothing.
     """
-    found = {str(item) for item in declared} if isinstance(declared, (list, tuple, set)) else set()
-    return sorted(found - set(release_tag_patterns()))
+    return sorted(_declared_set(declared) - set(release_tag_patterns()))

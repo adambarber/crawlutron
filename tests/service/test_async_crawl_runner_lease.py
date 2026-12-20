@@ -5,26 +5,20 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable
 
-from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service import async_crawl_runner
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
+from tests._async_crawl_harness import (
+    ResultStoreRecorder,
+    crawl_store,
+    create_single_shot_job,
+    run_async_crawl_for_test,
+)
 from tests._clocks import HANG_GUARD_SECONDS
-from tests._job_harnesses import make_job_store
-from tests._policy_factories import canonical
-
-
-class _ResultStore:
-    def __init__(self) -> None:
-        self.puts: list[tuple[str, dict[str, object], str]] = []
-
-    async def aput(self, request_id: str, payload: dict[str, object], *, owner: str = "") -> None:
-        self.puts.append((request_id, payload, owner))
 
 
 def _store(tmp_path):
-    return make_job_store(tmp_path)
+    return crawl_store(tmp_path)
 
 
 async def _immediate_timeout(awaitable, timeout):
@@ -72,8 +66,7 @@ async def test_renew_failure_aborts_inflight_crawl_without_foreign_clobber(tmp_p
     """A lost lease must stop in-flight work and never publish as owner."""
     store = _store(tmp_path)
     request_id = "crawl_async_lease_lost"
-    with allow_on_loop():
-        job = store.create_single_shot(request_id, "http://example.com/", {}, owner="caller")
+    job = create_single_shot_job(store, request_id, "http://example.com/")
     assert job.status is JobStatus.PENDING
     aborted = asyncio.Event()
 
@@ -89,20 +82,9 @@ async def test_renew_failure_aborts_inflight_crawl_without_foreign_clobber(tmp_p
     monkeypatch.setattr(store, "renew_job_claim", renew_then_lose)
     monkeypatch.setattr(store, "arenew_job_claim", arenew)
     monkeypatch.setattr(async_crawl_runner.asyncio, "wait_for", _immediate_timeout)
-    result_store = _ResultStore()
+    result_store = ResultStoreRecorder()
     try:
-        await _guard(
-            async_crawl_runner.run_async_crawl(
-                request_id,
-                CrawlRequest(urls=["http://example.com/"]),
-                None,
-                CrawlerSettings.from_mapping({}),
-                store,
-                result_store,
-                asyncio.Event(),
-                url_pairs=[("http://example.com/", canonical("http://example.com/"))],
-            )
-        )
+        await _guard(run_async_crawl_for_test(request_id, "http://example.com/", store, result_store))
         assert aborted.is_set(), "in-flight crawl must be aborted on renew failure"
         assert result_store.puts == []
         reloaded = await store.aload(request_id)

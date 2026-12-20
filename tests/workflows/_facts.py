@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tests.workflows._admission import admit_or_none as _admit_or_none
+from tests.workflows._admission import AdmittedModel
 
 _SEGMENT = re.compile(r"&&|;|\||\n")
 _EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
@@ -26,7 +26,7 @@ def has_marker_filter(text: str) -> bool:
     return any(match.group(1).lower() != "pytest" for match in _MARKER.finditer(text))
 
 
-class ExpressionFacts(BaseModel):
+class ExpressionFacts(AdmittedModel):
     model_config = ConfigDict(frozen=True)
     source: str
     references_event: bool
@@ -36,12 +36,6 @@ class ExpressionFacts(BaseModel):
         if not isinstance(raw, str):
             raise ValueError("invalid_expression")
         return cls.parse(raw)
-
-    @classmethod
-    def admit_or_none(
-        cls, raw: object, *, context: Mapping[str, object] | None = None
-    ) -> ExpressionFacts | None:
-        return _admit_or_none(lambda value: cls.create(value), raw)
 
     @classmethod
     def parse(cls, text: str) -> ExpressionFacts:
@@ -60,29 +54,8 @@ class Invocation(BaseModel):
     filtered: bool
 
 
-def _unquoted(text: str) -> str:
-    """Quoted spans removed; only the matching quote closes, escapes honoured."""
-    kept: list[str] = []
-    quote = ""
-    escaped = False
-    for char in text:
-        if quote:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == quote:
-                quote = ""
-            continue
-        if char in "'\"":
-            quote = char
-            continue
-        kept.append(char)
-    return "".join(kept)
-
-
-def _first_open(text: str) -> int:
-    """Index of the first unquoted '('; the same scanner as _unquoted."""
+def _scan_unquoted(text: str) -> Iterator[tuple[int, str]]:
+    """Every ``(index, char)`` outside quotes, honouring escapes and both quote kinds."""
     quote = ""
     escaped = False
     for index, char in enumerate(text):
@@ -97,6 +70,17 @@ def _first_open(text: str) -> int:
         if char in "'\"":
             quote = char
             continue
+        yield index, char
+
+
+def _unquoted(text: str) -> str:
+    """Quoted spans removed; only the matching quote closes, escapes honoured."""
+    return "".join(char for _, char in _scan_unquoted(text))
+
+
+def _first_open(text: str) -> int:
+    """Index of the first unquoted '('; the same scanner as _unquoted."""
+    for index, char in _scan_unquoted(text):
         if char == "(":
             return index
     return -1
@@ -125,7 +109,7 @@ def _export_value(text: str) -> str:
     return "".join(token)
 
 
-class CommandFacts(BaseModel):
+class CommandFacts(AdmittedModel):
     model_config = ConfigDict(frozen=True)
     source: str = ""
     segments: tuple[str, ...] = Field(default_factory=tuple)
@@ -140,12 +124,6 @@ class CommandFacts(BaseModel):
         inherited = (context or {}).get("env")
         env = inherited if isinstance(inherited, Mapping) else None
         return cls.parse(raw, env)
-
-    @classmethod
-    def admit_or_none(
-        cls, raw: object, *, context: Mapping[str, object] | None = None
-    ) -> CommandFacts | None:
-        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
 
     @classmethod
     def parse(cls, run: str, env: Mapping[str, object] | None = None) -> CommandFacts:

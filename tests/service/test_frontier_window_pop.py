@@ -8,10 +8,14 @@ from __future__ import annotations
 
 from contextlib import closing
 
-from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
-from crawlutron.service.job_frontier import BATCH_SIZE, pop_frontier
-from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
+from tests._frontier_window_harness import (
+    BATCH_SIZE,
+    CrawlJobState,
+    CrawlPolicy,
+    FrontierEntry,
+    pop_frontier,
+    windowed_job,
+)
 from tests._job_store_doubles import stored_frontier
 from tests._policy_factories import canonical
 from tests._policy_factories import job_store as store_on
@@ -22,11 +26,7 @@ def _entry(url: str, depth: int = 1) -> FrontierEntry:
 
 
 def _windowed(entries: list[FrontierEntry], *, max_pages: int | None = None) -> CrawlJobState:
-    """A state shaped like a windowed load: a short list over a longer table."""
-    policy = (
-        CrawlPolicy() if max_pages is None else CrawlPolicy(limits=CrawlPolicyLimits(max_pages=max_pages))
-    )
-    return CrawlJobState(job_id="windowed-job", frontier=entries, policy=policy, frontier_windowed=True)
+    return windowed_job(entries, max_pages=max_pages)
 
 
 def _urls(entries: list[FrontierEntry]) -> list[str]:

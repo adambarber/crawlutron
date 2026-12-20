@@ -13,6 +13,7 @@ import pytest
 from crawlutron.runtime import process_state
 from crawlutron.transport import cookie_jar
 from safe_url.normalized_url import NormalizedUrl
+from tests._fetcher_factories import strategy_context
 from tests._job_store_doubles import LoopGuardSharedCookieStore
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
@@ -81,26 +82,22 @@ async def test_building_request_headers_from_the_async_frame_stays_off_the_loop(
     read (the Cookie header) is a SQLite read there, so the resolver awaits it
     off the loop."""
     from crawlutron.transport.http_cache import resolve_http_limits
-    from crawlutron.transport.http_response import HttpStrategyContext
     from tests._fetch_doubles import FetcherDouble
 
     jar = cookie_jar.global_cookie_jar()
     await jar.aadd_cookie_header(_url(), "session=abc; Path=/", namespace="")
     # resolve_http_limits never calls the fetcher; the double satisfies the
     # HttpFetcher contract so the context is honestly typed.
-    ctx = HttpStrategyContext(
+    fetcher = FetcherDouble(lambda *_: (200, b"", "text/html"))
+    ctx = strategy_context(
         original_url="https://example.test/a",
         normalized_url=_url(),
-        strategy="HTTP_DECLARED_CRAWLER",
         policy=_policy_with_cookie_jar(),
         host_policy=UNRESTRICTED_HOST_POLICY,
-        http_fetcher=FetcherDouble(lambda *_: (200, b"", "text/html")),
-        cache=None,
-        content_cache=None,
+        http_fetcher=fetcher,
         caller_validators={},
         robots_sitemaps=[],
         global_concurrency=2,
-        started=0.0,
     )
     await resolve_http_limits(ctx)
     assert ctx.base_headers.get("Cookie") == "session=abc"

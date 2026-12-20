@@ -89,6 +89,12 @@ def test_an_odd_length_salt_hex_fails_closed(tmp_path):
     assert store.verify_key(issued.secret) is None
 
 
+def _assert_corrupt_row_refused(store: CallerKeyStore, issued) -> None:
+    assert store.verify_key(issued.secret) is None
+    assert store.get_for_id(issued.key_id) is None
+    assert store.list_keys() == []
+
+
 def test_a_negative_stored_quota_refuses_the_row(tmp_path):
     """A negative quota is corruption, never a legacy spelling of unbounded 0:
     every read door refuses the row instead of widening it to the most permissive value."""
@@ -100,9 +106,7 @@ def test_a_negative_stored_quota_refuses_the_row(tmp_path):
                 (issued.key_id,),
             )
             conn.commit()
-        assert store.verify_key(issued.secret) is None
-        assert store.get_for_id(issued.key_id) is None
-        assert store.list_keys() == []
+        _assert_corrupt_row_refused(store, issued)
 
 
 @pytest.mark.parametrize(("statement", "_case"), _CORRUPTIONS, ids=[case for _sql, case in _CORRUPTIONS])
@@ -113,9 +117,7 @@ def test_a_row_the_wire_model_cannot_build_is_refused_not_raised(tmp_path, state
         with closing(sqlite3.connect(tmp_path / "keys.db")) as conn:
             conn.execute(statement, (issued.key_id,))
             conn.commit()
-        assert store.verify_key(issued.secret) is None
-        assert store.get_for_id(issued.key_id) is None
-        assert store.list_keys() == []
+        _assert_corrupt_row_refused(store, issued)
 
 
 def test_a_corrupt_row_does_not_hide_a_healthy_sibling(tmp_path):

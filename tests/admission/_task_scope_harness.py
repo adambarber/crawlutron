@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from crawlutron_admit import Count, Duration
-from crawlutron_admit.task_scope import Grace, NamedRegistry, ScopeRefused, TaskScope
+from crawlutron_admit.task_scope import Grace, Handle, NamedRegistry, RefusalReason, ScopeRefused, TaskScope
 from tests._clocks import HANG_GUARD_SECONDS
 from tests._support._doors import _GENERAL_ONE, _finish, _live
 from tests._support._gate_factory import build_gate
@@ -69,6 +69,21 @@ async def swallows_one_cancel_then_waits(started: asyncio.Event, release: asynci
 async def fails_at_once() -> None:
     """A task that dies before the exit door ever waits for it."""
     raise ValueError("work failed before the exit door")
+
+
+async def assert_unregistered_refused(scope: TaskScope) -> None:
+    """Stopping a never-registered handle refuses with the registry's typed fields."""
+    stray = asyncio.create_task(never())
+    foreign = Handle(id="never-registered", task=stray)
+    try:
+        with pytest.raises(ScopeRefused) as caught:
+            await scope.stop(foreign, Grace(0.1))
+        assert caught.value.reason is RefusalReason.TARGET_NOT_REGISTERED
+        assert caught.value.limit == scope.registry.limit
+        assert caught.value.retry_after == scope.registry.retry_after
+    finally:
+        stray.cancel()
+        await asyncio.gather(stray, return_exceptions=True)
 
 
 def _registry() -> NamedRegistry:

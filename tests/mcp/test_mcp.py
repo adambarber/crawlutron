@@ -185,11 +185,9 @@ class TestRequestMetadataValidation:
         assert resp.content == b""
 
     async def test_malformed_json_returns_parse_error(self, async_client):
-        resp = await async_client.post(
-            "/mcp",
-            content="{not json",
-            headers={"MCP-Protocol-Version": _PROTOCOL_VERSION, "Mcp-Method": "server/discover"},
-        )
+        from tests._mcp_wire_helpers import post_malformed_json
+
+        resp = await post_malformed_json(async_client)
         assert resp.status_code == 400
         assert _error_of(resp)["code"] == -32700
 

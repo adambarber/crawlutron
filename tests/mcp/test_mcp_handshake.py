@@ -105,20 +105,25 @@ async def test_the_stdio_accepts_the_initialized_notification_silently(monkeypat
     assert responses[0]["id"] == 7
 
 
-async def test_the_stdio_reaches_the_tool_when_a_call_omits_arguments(monkeypatch) -> None:
-    """Kills the isinstance gate: ``arguments`` is optional, so the relay sees ``{}``."""
-    body = _body("tools/call", params={"name": "list_jobs", "_meta": {**_META}})
+async def _assert_list_jobs_call(monkeypatch, body) -> None:
     responses, transport = await _stdio_exchange(monkeypatch, [body])
     _result_of(responses[0])
     assert transport.calls == [("list_jobs", {})], transport.calls
+
+
+async def test_the_stdio_reaches_the_tool_when_a_call_omits_arguments(monkeypatch) -> None:
+    """Kills the isinstance gate: ``arguments`` is optional, so the relay sees ``{}``."""
+    await _assert_list_jobs_call(
+        monkeypatch, _body("tools/call", params={"name": "list_jobs", "_meta": {**_META}})
+    )
 
 
 async def test_the_stdio_accepts_a_null_arguments_member(monkeypatch) -> None:
     """Kills a truthiness check: an explicit null is the omitted-arguments call."""
-    body = _body("tools/call", params={"name": "list_jobs", "arguments": None, "_meta": {**_META}})
-    responses, transport = await _stdio_exchange(monkeypatch, [body])
-    _result_of(responses[0])
-    assert transport.calls == [("list_jobs", {})], transport.calls
+    await _assert_list_jobs_call(
+        monkeypatch,
+        _body("tools/call", params={"name": "list_jobs", "arguments": None, "_meta": {**_META}}),
+    )
 
 
 async def test_the_stdio_refuses_a_non_object_arguments_member(monkeypatch) -> None:
@@ -324,16 +329,9 @@ async def test_the_library_answers_a_real_client_initialize_without_custom_heade
     Mutant: running ``_validate_transport`` for every method refuses this body with
     -32020, so the handshake is unobservable from a real client.
     """
-    body: dict[str, JsonValue] = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": _PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": "real-client", "version": "1.0"},
-        },
-    }
+    from tests._mcp_wire_helpers import _initialize_request
+
+    body = _initialize_request()
     status, payload = await handle_mcp_request(
         body,
         protocol_version_header=None,

@@ -109,13 +109,18 @@ def test_a_failing_vendor_keeps_every_snapshot_on_disk(
     assert previous.is_file(), "a failing vendor deleted the only snapshot on disk"
 
 
+def _settled_bump_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = _pin_tree(tmp_path, monkeypatch)
+    _vendor_manifest(monkeypatch)
+    assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
+    return root
+
+
 def test_one_atomic_bump_moves_registry_sites_and_snapshots_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """One command moves the registry, every workflow site, and the snapshot set."""
-    root = _pin_tree(tmp_path, monkeypatch)
-    _vendor_manifest(monkeypatch)
-    assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
+    root = _settled_bump_tree(tmp_path, monkeypatch)
     assert pv.load_registry()[_DEPENDENCY] == ("1.1.0", _SHA_B)
     nightly = (root / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
     assert f"{_DEPENDENCY}@{_SHA_B} # v1.1.0" in nightly
@@ -165,9 +170,7 @@ def test_a_failed_vendoring_step_fails_the_atomic_bump(
 
 def test_bumping_twice_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The prune path is idempotent: a settled tree is byte-identical on rerun."""
-    root = _pin_tree(tmp_path, monkeypatch)
-    _vendor_manifest(monkeypatch)
-    assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
+    root = _settled_bump_tree(tmp_path, monkeypatch)
     settled = _contents(root)
     assert pv.bump(_latest("1.1.0"), _peel(_SHA_B)) == []
     assert _contents(root) == settled

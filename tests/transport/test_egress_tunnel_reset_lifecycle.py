@@ -288,6 +288,12 @@ async def _reset(writer: asyncio.StreamWriter) -> None:
     writer.transport.abort()
 
 
+def _short_lifetime(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Arm the tunnel lifetime and pin the public resolution both expiry tests share."""
+    monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+
+
 # Past the 0.25 s lifetime, far below the 30 s drain the ceiling-less mutant waits out.
 _RELEASE_GUARD = 10.0
 
@@ -297,8 +303,7 @@ async def test_a_client_that_never_reads_cannot_pin_the_tunnel_past_its_lifetime
 ) -> None:
     """Kills mutants: the relay ceiling deleted (the client drain pins the tunnel past
     the guard) and the ceiling re-raising (an unhandled handler traceback)."""
-    monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
-    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    _short_lifetime(monkeypatch)
     accepted: list[asyncio.StreamWriter] = []
     proxied: list[asyncio.StreamWriter] = []
     async with _proxy_logs() as records:
@@ -320,8 +325,7 @@ async def test_a_silent_origin_after_the_request_eof_still_expires_quietly(
 ) -> None:
     """Kills mutants: the relay ceiling deleted (the idle half's own expiry logs as a
     tunnel fault) and the ceiling re-raising (an unhandled handler traceback)."""
-    monkeypatch.setattr(egress_mod, "TUNNEL_LIFETIME", 0.25)
-    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    _short_lifetime(monkeypatch)
     seen: list[asyncio.StreamWriter] = []
     idle: list[bool] = []
     async with _proxy_logs() as records:

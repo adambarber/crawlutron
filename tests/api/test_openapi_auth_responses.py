@@ -126,10 +126,15 @@ def _served_responses() -> dict[tuple[str, str], set[str]]:
     }
 
 
-def _missing_401(
-    required: dict[tuple[str, str], str], responses: dict[tuple[str, str], set[str]]
+def _auth_401_offenders(
+    required: dict[tuple[str, str], str], responses: dict[tuple[str, str], set[str]], *, unearned: bool
 ) -> list[str]:
-    """The auth-required operations whose spec omits the 401 they can raise."""
+    if unearned:
+        return [
+            f"{method.upper()} {path}"
+            for (method, path), codes in sorted(responses.items())
+            if "401" in codes and (method, path) not in required
+        ]
     return [
         f"{method.upper()} {path} ({module})"
         for (method, path), module in sorted(required.items())
@@ -137,15 +142,14 @@ def _missing_401(
     ]
 
 
-def _unearned_401(
-    required: dict[tuple[str, str], str], responses: dict[tuple[str, str], set[str]]
-) -> list[str]:
+def _missing_401(required, responses):
+    """The auth-required operations whose spec omits the 401 they can raise."""
+    return _auth_401_offenders(required, responses, unearned=False)
+
+
+def _unearned_401(required, responses):
     """The operations declaring a 401 they cannot raise."""
-    return [
-        f"{method.upper()} {path}"
-        for (method, path), codes in sorted(responses.items())
-        if "401" in codes and (method, path) not in required
-    ]
+    return _auth_401_offenders(required, responses, unearned=True)
 
 
 async def _planted_route() -> None:

@@ -7,7 +7,6 @@ httpx's own timeout never trips; only the end-to-end deadline ends the hop.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import time
 
 import pytest
@@ -17,6 +16,7 @@ from crawlutron.transport.httpx_transport import HttpxTransport
 from crawlutron.transport.transport import FetchRequest, FetchResult
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, NamedRegistry, TaskScope
+from tests._fetcher_factories import DeadlineSpy
 from tests._policy_factories import canonical
 from tests._timing_harnesses import await_until
 
@@ -31,7 +31,7 @@ def _allow_private_targets(monkeypatch):
     monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "1")
 
 
-async def _drip_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+async def _drip_response(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     """Answer with headers then drip one byte just under the read timeout forever."""
     await reader.read(1)
     writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n")
@@ -45,25 +45,15 @@ async def _drip_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
         pass  # the far side closed after the deadline; stop dripping
 
 
+async def _drip_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    await _drip_response(reader, writer)
+
+
 async def _quick_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     """A prompt complete response."""
     await reader.read(1)
     writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nab")
     await writer.drain()
-
-
-class _DeadlineSpy:
-    """Records every end-to-end deadline the transport opens, then behaves exactly
-    like ``asyncio.timeout``: the budget handed to the wrapper is the observable."""
-
-    def __init__(self) -> None:
-        self.budgets: list[float | None] = []
-        # Captured before the patch lands: the module patch is global to asyncio.
-        self._real = asyncio.timeout
-
-    def timeout(self, delay: float | None) -> contextlib.AbstractAsyncContextManager:
-        self.budgets.append(delay)
-        return self._real(delay)
 
 
 class _FrozenClock:
@@ -127,7 +117,7 @@ class TestDripFeedEndToEndDeadline:
         The hop opens one wrapper carrying the caller's own budget and raises; the
         frozen clock makes that budget exact, so no host speed enters the verdict.
         """
-        spy = _DeadlineSpy()
+        spy = DeadlineSpy()
         monkeypatch.setattr(httpx_transport.asyncio, "timeout", spy.timeout)
         with pytest.raises(TimeoutError):
             await self._fetch(_drip_handler, clock=_FrozenClock())
@@ -148,16 +138,7 @@ class TestDripFeedEndToEndDeadline:
         async def gated_handler(reader, writer):
             lifecycle["task"] = asyncio.current_task()
             lifecycle["writer"] = writer
-            await reader.read(1)
-            writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\n\r\n")
-            await writer.drain()
-            try:
-                while True:
-                    writer.write(b"x")
-                    await writer.drain()
-                    await asyncio.sleep(_DRIP_INTERVAL)
-            except OSError:
-                pass
+            await _drip_response(reader, writer)
             lifecycle["parked"] = True
             lifecycle["cleaned"] = True
             await release.wait()

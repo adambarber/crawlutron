@@ -61,16 +61,18 @@ def test_a_later_inserted_higher_priority_entry_is_popped_first() -> None:
     assert _raw(job.frontier) == [canonical(urls[BATCH_SIZE - 1]).raw]
 
 
+def _assert_capped_overflow(job, removed: tuple[str, ...]) -> None:
+    assert job.frontier == []
+    assert job.stats["cap_truncated"] == 1
+    assert sorted(url.raw for url in job.frontier_removed) == sorted(canonical(url).raw for url in removed)
+
+
 def test_page_cap_truncation_keeps_the_best_entries_and_drops_the_rest() -> None:
     job = _with_depths(_job(tuple(f"http://a/p{i}" for i in range(4)), max_pages=2), (0, 3, 1, 2))
     batch = pop_frontier(job, priority=lambda entry: float(entry.depth))
     assert [entry.depth for entry in batch] == [3, 2]
-    assert job.frontier == []
     assert job.frontier_mark == 0
-    assert job.stats["cap_truncated"] == 1
-    assert sorted(url.raw for url in job.frontier_removed) == sorted(
-        canonical(f"http://a/p{i}").raw for i in range(4)
-    )
+    _assert_capped_overflow(job, tuple(f"http://a/p{i}" for i in range(4)))
 
 
 def test_a_full_page_budget_drains_the_frontier() -> None:
@@ -79,9 +81,7 @@ def test_a_full_page_budget_drains_the_frontier() -> None:
     job = _job(urls, max_pages=1)
     job.visited.add(canonical("http://a/seen"))
     assert pop_frontier(job) == []
-    assert job.frontier == []
-    assert job.stats["cap_truncated"] == 1
-    assert sorted(url.raw for url in job.frontier_removed) == sorted(canonical(url).raw for url in urls)
+    _assert_capped_overflow(job, urls)
 
 
 def test_a_partial_page_budget_without_focus_drops_the_overflow() -> None:
@@ -92,9 +92,7 @@ def test_a_partial_page_budget_without_focus_drops_the_overflow() -> None:
     batch = pop_frontier(job)
 
     assert _raw(batch) == [canonical(url).raw for url in urls[:2]]
-    assert job.frontier == []
-    assert job.stats["cap_truncated"] == 1
-    assert sorted(url.raw for url in job.frontier_removed) == sorted(canonical(url).raw for url in urls)
+    _assert_capped_overflow(job, urls)
 
 
 def test_a_prioritized_pop_leaves_the_mark_on_the_persisted_prefix() -> None:

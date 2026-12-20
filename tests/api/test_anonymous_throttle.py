@@ -20,6 +20,7 @@ from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron_mcp.constants import THROTTLED
 from crawlutron_rest.api.anonymous_meter_middleware import throttle_anonymous_surfaces
 from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, shared_throttle
+from tests._asgi_request import endpoint_request
 
 
 def _app_client() -> httpx.AsyncClient:
@@ -398,20 +399,9 @@ async def test_valid_key_does_not_burn_anonymous_ip_bucket():
 
 def _built_request(path: str, headers: dict[str, str], remote: str = "10.0.0.9") -> Request:
     """A constructed ASGI HTTP request scope with a fixed remote client."""
-    scope = {
-        "type": "http",
-        "http_version": "1.1",
-        "method": "POST" if path != "/metrics" else "GET",
-        "path": path,
-        "raw_path": path.encode(),
-        "headers": httpx.Headers(headers).raw,
-        "client": (remote, 1234),
-        "server": ("test", 80),
-        "scheme": "http",
-        "query_string": b"",
-        "root_path": "",
-    }
-    return Request(scope)
+    return endpoint_request(
+        method="POST" if path != "/metrics" else "GET", path=path, headers=headers, remote=remote
+    )
 
 
 async def _call_through(path: str, headers: dict[str, str]) -> None:

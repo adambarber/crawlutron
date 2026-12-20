@@ -14,7 +14,12 @@ from crawlutron.models.render_options import RenderOptions
 from crawlutron.models.screenshot_diagnostics import ScreenshotDiagnostics
 from crawlutron.transport.browser_driver import BrowserDriver
 from crawlutron.vocabulary.browser import BrowserAction
-from tests._browser_doubles import BrowserFakeContextManager, ScriptedPage, scripted_renderer
+from tests._browser_doubles import (
+    BrowserFakeContextManager,
+    FakeBrowser,
+    ScriptedPage,
+    scripted_renderer,
+)
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
 
@@ -81,27 +86,9 @@ class FakePage(ScriptedPage):
         return b"fakepngbytes"
 
 
-class FakeBrowser:
-    """Hands out a fresh page per tab and counts the tabs it has opened."""
-
-    def __init__(self):
-        self.pages = 0
-        self.fail_first_goto: BaseException | None = None
-
-    async def new_page(self, **kwargs):
-        self.pages += 1
-        page = FakePage()
-        page.fail_first_goto = self.fail_first_goto
-        self.fail_first_goto = None  # only the first attempt's first goto fails
-        return page
-
-    def is_connected(self) -> bool:
-        return True
-
-
 def _renderer():
     """A renderer over a fresh fake browser, for a test that keeps no handle on it."""
-    return scripted_renderer(FakeBrowser())
+    return scripted_renderer(FakeBrowser(page_factory=FakePage))
 
 
 def _reuse_renderer():
@@ -110,7 +97,7 @@ def _reuse_renderer():
     A reuse assertion is about how many times those two were entered and how
     many pages they handed out, so the test has to be holding them.
     """
-    browser = FakeBrowser()
+    browser = FakeBrowser(page_factory=FakePage)
     cm = BrowserFakeContextManager(browser)
     return browser, cm, scripted_renderer(browser, cm)
 

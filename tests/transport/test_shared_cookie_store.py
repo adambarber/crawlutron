@@ -93,26 +93,32 @@ def test_clearing_the_anonymous_namespace_spares_keyed_namespaces(tmp_path):
     Every unauthenticated caller shares the ``""`` slot, so treating it as the
     delete-everything sentinel would wipe a keyed tenant's cookies too.
     """
-    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
-    store.merge("", "anon.example", {"sid": "anon"})
-    store.merge("tenant-a", "shared.example", {"sid": "a"})
+    store = _seeded_shared(tmp_path)
 
     store.clear("")
 
-    assert store.load("", "anon.example") == {}
     assert store.load("tenant-a", "shared.example") == {"sid": "a"}
+    assert store.load("", "anon.example") == {}
+
+
+def _seeded_shared(tmp_path):
+    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
+    for namespace, host, cookie in (
+        ("", "anon.example", {"sid": "anon"}),
+        ("tenant-a", "shared.example", {"sid": "a"}),
+    ):
+        store.merge(namespace, host, cookie)
+    return store
 
 
 def test_clear_all_removes_every_namespace(tmp_path):
     """The delete-everything path is a distinct verb, not an empty default."""
-    store = SharedCookieStore(tmp_path / "coordination.db", encryption_key="test-cookie-key")
-    store.merge("", "anon.example", {"sid": "anon"})
-    store.merge("tenant-a", "shared.example", {"sid": "a"})
+    store = _seeded_shared(tmp_path)
 
     store.clear_all()
 
-    assert store.load("", "anon.example") == {}
     assert store.load("tenant-a", "shared.example") == {}
+    assert store.load("", "anon.example") == {}
 
 
 def test_a_worker_reads_a_sibling_write_through_the_shared_store(store_path):

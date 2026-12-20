@@ -14,7 +14,17 @@ from fastapi import HTTPException
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.health.readiness import READINESS_STATE
+from crawlutron.models.caller_identity import CallerIdentity
+from crawlutron.service.errors import QuotaRefusal
 from crawlutron.service.main_helpers import request_gate
+from crawlutron_rest.api import caller_auth
+
+
+def _quota_identities() -> tuple[CallerIdentity, CallerIdentity]:
+    return (
+        CallerIdentity(caller_id="k", authenticated=True, max_pages=5),
+        CallerIdentity(caller_id="k", authenticated=True, max_concurrency=2),
+    )
 
 
 def test_domain_errors_module_exposes_the_named_carriers():
@@ -231,12 +241,9 @@ def test_mcp_tool_result_catches_domain_error():
 
 def test_quota_refusal_across_the_sweep_predicate_covers_every_site():
     """The census's quota raise sites are check_page_quota + check_concurrency_quota."""
-    from crawlutron.models.caller_identity import CallerIdentity
-    from crawlutron.service.errors import QuotaRefusal, is_quota_refusal
-    from crawlutron_rest.api import caller_auth
+    from crawlutron.service.errors import is_quota_refusal
 
-    pages = CallerIdentity(caller_id="k", authenticated=True, max_pages=5)
-    conc = CallerIdentity(caller_id="k", authenticated=True, max_concurrency=2)
+    pages, conc = _quota_identities()
     for raise_ in (
         lambda: caller_auth.check_page_quota(pages, 10),
         lambda: caller_auth.check_concurrency_quota(conc, 2),
@@ -248,13 +255,9 @@ def test_quota_refusal_across_the_sweep_predicate_covers_every_site():
 
 def test_every_quota_raise_site_shares_one_message_and_structured_details(tmp_path):
     """One stable message and {limit, requested} at all three QuotaRefusal raises."""
-    from crawlutron.models.caller_identity import CallerIdentity
     from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
-    from crawlutron.service.errors import QuotaRefusal
-    from crawlutron_rest.api import caller_auth
 
-    pages = CallerIdentity(caller_id="k", authenticated=True, max_pages=5)
-    conc = CallerIdentity(caller_id="k", authenticated=True, max_concurrency=2)
+    pages, conc = _quota_identities()
 
     def _sync_slot():
         async def _go():

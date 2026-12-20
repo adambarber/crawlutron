@@ -6,6 +6,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.orchestration.engine import crawl_request
 from crawlutron.storage.result_store import CrawlSpillStore
 from crawlutron.transport.cache import HttpCache
+from tests._crawl_runners import scripted_page_answer
 from tests._fetch_doubles import FetcherDouble
 
 
@@ -14,18 +15,6 @@ def _pages() -> dict[str, tuple[int, str, str]]:
         "/": (200, "<html>root</html>", "text/html"),
         "/a": (200, "<html>page-a</html>", "text/html"),
         "/b": (200, "<html>page-b</html>", "text/html"),
-    }
-
-
-def _page_answer(url, *_):
-    entry = _pages().get(url.path or "/")
-    if entry is None:
-        return {"status": 404, "body": b"<html></html>", "ctype": "text/html"}
-    status, body_text, ctype = entry
-    return {
-        "status": status,
-        "body": body_text.encode("utf-8") if isinstance(body_text, str) else body_text,
-        "ctype": ctype,
     }
 
 
@@ -47,7 +36,7 @@ class _FailingSpillStore(CrawlSpillStore):
 
 
 async def _crawl_multi(urls: list[str], spill_store: CrawlSpillStore):
-    fetcher = FetcherDouble(_page_answer)
+    fetcher = FetcherDouble(scripted_page_answer(_pages()))
     return await crawl_request(
         {"urls": urls, "policy": {"limits": {}}},
         http_fetcher=fetcher,

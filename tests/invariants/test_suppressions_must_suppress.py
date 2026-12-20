@@ -12,6 +12,7 @@ from functools import cache
 
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import assignment_targets, call_nodes
 from tests.invariants import _layer_skips
 
 #: The rule keywords whose string values name exempt paths.
@@ -33,12 +34,9 @@ def _module_strings(tree: ast.Module) -> dict[str, str]:
     """Every module-level name bound to a string constant."""
     strings: dict[str, str] = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign):
-            targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            targets = [node.target.id]
-        else:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
             continue
+        targets = [t.id for t in assignment_targets(node) if isinstance(t, ast.Name)]
         if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             strings.update({target: node.value.value for target in targets})
     return strings
@@ -52,9 +50,7 @@ def _skip_paths(tree: ast.Module) -> list[tuple[int, str]]:
     """
     constants = _module_strings(tree)
     rows: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in call_nodes(tree):
         for keyword in node.keywords:
             if keyword.arg in _SKIP_KEYWORDS:
                 rows.extend(_rows_from(keyword.value, constants))

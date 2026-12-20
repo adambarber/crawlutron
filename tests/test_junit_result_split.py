@@ -29,36 +29,38 @@ def _cases(path: Path) -> list[str]:
     return [case.get("name", "") for suite in root.findall("testsuite") for case in suite.findall("testcase")]
 
 
-def test_a_mixed_worker_file_splits_by_classname(tmp_path: Path) -> None:
+def _split_suite(tmp_path: Path, name: str, cases: list[tuple[str, str, str]]) -> Path:
+    """Write one worker JUnit file into ``junit/``, split it, and return the destination."""
     source = tmp_path / "junit"
     source.mkdir()
-    _write_suite(
-        source,
+    _write_suite(source, name, cases)
+    dest = tmp_path / "split"
+    split(source, dest)
+    return dest
+
+
+def test_a_mixed_worker_file_splits_by_classname(tmp_path: Path) -> None:
+    dest = _split_suite(
+        tmp_path,
         "junit-1.xml",
         [
             ("tests.invariants.test_z", "inv", "passed"),
             ("tests.orchestration.test_a", "beh", "passed"),
         ],
     )
-    dest = tmp_path / "split"
-    split(source, dest)
     assert _cases(dest / "behavioral" / "junit-1.xml") == ["beh"]
     assert _cases(dest / "invariants" / "junit-1.xml") == ["inv"]
 
 
 def test_member_test_home_invariants_are_classified(tmp_path: Path) -> None:
-    source = tmp_path / "junit"
-    source.mkdir()
-    _write_suite(
-        source,
+    dest = _split_suite(
+        tmp_path,
         "junit-member.xml",
         [
             ("packages.core.tests.invariants.test_y", "member_inv", "passed"),
             ("tests.orchestration.test_a", "beh", "passed"),
         ],
     )
-    dest = tmp_path / "split"
-    split(source, dest)
     assert _cases(dest / "invariants" / "junit-member.xml") == ["member_inv"]
     assert _cases(dest / "behavioral" / "junit-member.xml") == ["beh"]
 

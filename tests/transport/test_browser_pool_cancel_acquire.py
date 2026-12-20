@@ -10,6 +10,15 @@ from crawlutron.transport.browser_pool import BrowserPool, BrowserPoolExhaustedE
 from tests._browser_doubles import SpyRenderer
 
 
+async def _assert_renderer_requeued(pool, spy, *, message: str) -> None:
+    """The cancelled renderer is back in the queue and can be checked out again."""
+    assert pool._available.qsize() == 1, message
+    assert spy not in pool._checked_out
+    fresh = await asyncio.wait_for(pool.acquire(timeout=1.0), timeout=1.0)
+    assert fresh is spy
+    pool.release(fresh)
+
+
 async def test_cancelled_acquire_requeues_the_popped_renderer():
     """Cancelling an acquire after it popped a renderer but before checkout
     must re-queue the renderer so the pool does not lose one."""
@@ -29,12 +38,7 @@ async def test_cancelled_acquire_requeues_the_popped_renderer():
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    assert pool._available.qsize() == 1, "the cancelled acquire did not re-queue the renderer"
-    assert spy not in pool._checked_out
-
-    fresh = await pool.acquire(timeout=1.0)
-    assert fresh is spy
-    pool.release(fresh)
+    await _assert_renderer_requeued(pool, spy, message="the cancelled acquire did not re-queue the renderer")
 
 
 async def test_cancelled_acquire_requeues_renderer_in_wait_available():
@@ -58,25 +62,17 @@ async def test_cancelled_acquire_requeues_renderer_in_wait_available():
         await task
 
     # Renderer must be back in the queue
-    assert pool._available.qsize() == 1, "renderer not requeued after cancellation in _wait_available"
-    assert spy not in pool._checked_out
-
-    fresh = await pool.acquire(timeout=1.0)
-    assert fresh is spy
-    pool.release(fresh)
+    await _assert_renderer_requeued(
+        pool, spy, message="renderer not requeued after cancellation in _wait_available"
+    )
 
 
 async def test_close_race_refuses_without_losing_renderer():
     """Closing-flag race: if close() races with acquire after queue pop,
     the acquire must be refused cleanly without losing the renderer."""
-    spy = SpyRenderer()
-    pool = BrowserPool.for_testing([spy])
+    from tests._browser_pool_helpers import raced_close_acquire
 
-    holder = await pool.acquire(timeout=1.0)
-    waiter = asyncio.ensure_future(pool.acquire(timeout=1.0))
-    await asyncio.sleep(0)  # waiter suspended on empty queue
-    pool.release(holder)  # requeues renderer; waiter's get() resolves
-    await pool.close()  # sweep must not close the requeued renderer into waiter
+    spy, pool, waiter = await raced_close_acquire()
 
     with pytest.raises(BrowserPoolExhaustedError):
         await waiter

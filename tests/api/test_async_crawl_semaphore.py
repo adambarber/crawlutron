@@ -12,8 +12,14 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service.async_crawl_runner import run_async_crawl
 from crawlutron.storage.job_store import JobStatus
-from crawlutron.storage.result_store import CrawlResultStore
-from tests._api_harnesses import admitted_webhook
+from tests._api_harnesses import (
+    admitted_webhook,
+    crawl_result_store,
+    never_runs_crawl,
+    patched_async_crawl,
+    run_async_crawl_once,
+    webhook_recorder,
+)
 from tests._api_harnesses import run_with_webhook as _run_with_webhook
 
 
@@ -63,7 +69,7 @@ class TestSemaphoreHoldsTheCrawlOnly:
         try:
             runner = asyncio.create_task(
                 _run_with_webhook(
-                    request_id, quick_crawl, None, job_store, CrawlResultStore(tmp_path / "r.db")
+                    request_id, quick_crawl, None, job_store, crawl_result_store(tmp_path, "r.db")
                 )
             )
             for _ in range(50):
@@ -93,17 +99,13 @@ class TestSemaphoreHoldsTheCrawlOnly:
             nonlocal delivery_seen_inside
             delivery_seen_inside = async_crawl_semaphore().locked()
 
-        with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=quick_crawl):
-            with patch("crawlutron.service.webhooks.post_webhook_guarded", new=watching_delivery):
-                await run_async_crawl(
-                    request_id,
-                    CrawlRequest.model_validate({"url": "http://example.com/"}),
-                    admitted_webhook("https://webhook.example.com/cb"),
-                    CrawlerSettings.from_mapping(),
-                    job_store,
-                    CrawlResultStore(tmp_path / "results.db"),
-                    asyncio.Event(),
-                )
+        with patched_async_crawl(quick_crawl, watching_delivery):
+            await run_async_crawl_once(
+                request_id,
+                admitted_webhook("https://webhook.example.com/cb"),
+                job_store,
+                crawl_result_store(tmp_path),
+            )
 
         assert (await job_store.aload(request_id)).status == JobStatus.COMPLETED, "delivery never ran"
         assert not delivery_seen_inside, "the webhook was delivered while still holding the crawl semaphore"
@@ -142,7 +144,7 @@ class TestSemaphoreHoldsTheCrawlOnly:
                         target,
                         CrawlerSettings.from_mapping(),
                         job_store,
-                        CrawlResultStore(tmp_path / "results.db"),
+                        crawl_result_store(tmp_path),
                         asyncio.Event(),
                     )
                 )
@@ -187,33 +189,25 @@ class TestTheQueueWaitIsBounded:
 
         request_id = "crawl_queue_bounded"
         _seed_single_shot(job_store, request_id)
-        deliveries: list[dict[str, object]] = []
+        deliveries, recording_webhook = webhook_recorder()
+        never_runs = never_runs_crawl
 
-        async def recording_webhook(target, payload):
-            deliveries.append(payload)
-
-        async def never_runs(*args, **kwargs):
-            raise AssertionError("a crawl that never got a slot must never execute")
-
-        payload = CrawlRequest.model_validate(
-            {"url": "http://example.com/", "policy": {"limits": {"total_url_budget_seconds": 0.1}}}
-        )
         slot = async_crawl_semaphore()
         await slot.acquire()
-        results = CrawlResultStore(tmp_path / "results.db")
+        results = crawl_result_store(tmp_path)
         try:
-            with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=never_runs):
-                with patch("crawlutron.service.webhooks.post_webhook_guarded", new=recording_webhook):
-                    async with asyncio.timeout(10):
-                        await run_async_crawl(
-                            request_id,
-                            payload,
-                            admitted_webhook("https://webhook.example.com/cb"),
-                            CrawlerSettings.from_mapping(),
-                            job_store,
-                            results,
-                            asyncio.Event(),
-                        )
+            with patched_async_crawl(never_runs, recording_webhook):
+                async with asyncio.timeout(10):
+                    await run_async_crawl_once(
+                        request_id,
+                        admitted_webhook("https://webhook.example.com/cb"),
+                        job_store,
+                        results,
+                        payload={
+                            "url": "http://example.com/",
+                            "policy": {"limits": {"total_url_budget_seconds": 0.1}},
+                        },
+                    )
         finally:
             slot.release()
             results.close()
@@ -238,21 +232,13 @@ class TestTheQueueWaitIsBounded:
         async def quick_crawl(*args, **kwargs):
             return _quick_crawl_result(request_id)
 
-        results = CrawlResultStore(tmp_path / "results.db")
+        results = crawl_result_store(tmp_path)
         try:
             with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=quick_crawl):
                 # Open the gate one loop pass in: the acquire genuinely waits, then proceeds.
                 asyncio.get_running_loop().call_soon(recorder.gate.set)
                 async with asyncio.timeout(10):
-                    await run_async_crawl(
-                        request_id,
-                        CrawlRequest.model_validate({"url": "http://example.com/"}),
-                        None,
-                        CrawlerSettings.from_mapping(),
-                        job_store,
-                        results,
-                        asyncio.Event(),
-                    )
+                    await run_async_crawl_once(request_id, None, job_store, results)
         finally:
             results.close()
 
@@ -274,19 +260,11 @@ class TestTheQueueWaitIsBounded:
                 await asyncio.sleep(0)
             return _quick_crawl_result(request_id)
 
-        results = CrawlResultStore(tmp_path / "results.db")
+        results = crawl_result_store(tmp_path)
         try:
             with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=yielding_crawl):
                 async with asyncio.timeout(10):
-                    await run_async_crawl(
-                        request_id,
-                        CrawlRequest.model_validate({"url": "http://example.com/"}),
-                        None,
-                        CrawlerSettings.from_mapping(),
-                        job_store,
-                        results,
-                        asyncio.Event(),
-                    )
+                    await run_async_crawl_once(request_id, None, job_store, results)
         finally:
             results.close()
 

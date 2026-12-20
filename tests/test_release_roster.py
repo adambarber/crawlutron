@@ -149,11 +149,7 @@ def test_per_component_selection_runs_the_gates_and_publishes() -> None:
     ):
         assert "needs.released.outputs.selected != '[]'" in jobs[name]["if"], name
     # Publish side-effect jobs matrix over the selected single component, not the full set
-    for name in ("publish-build", "publish", "install-graph", "sbom", "release-artifacts"):
-        matrix = jobs[name]["strategy"]["matrix"]
-        rendered = " ".join(str(value) for value in matrix.values())
-        assert "fromJSON(needs.released.outputs.selected)" in rendered, name
-        assert "fromJSON(needs.released.outputs.packages)" not in rendered, name
+    _assert_selected_matrix(jobs, forbid_roster=False)
     # validate-all keeps validating the full released set before any upload
     validate_steps = jobs["validate-all"]["steps"]
     validate_step = next(s for s in validate_steps if "env" in s and "PACKAGES" in s.get("env", {}))
@@ -229,15 +225,20 @@ def test_the_root_declares_every_workspace_member_as_a_runtime_dependency() -> N
     assert declared == members
 
 
-def test_the_publish_matrix_is_the_selected_component_never_a_hand_typed_list() -> None:
-    """Publish side-effect jobs matrix over the selected single component, never hand-typed names."""
-    document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
+def _assert_selected_matrix(jobs, *, forbid_roster: bool) -> None:
     for name in ("publish-build", "publish", "install-graph", "sbom", "release-artifacts"):
-        matrix = document["jobs"][name]["strategy"]["matrix"]
+        matrix = jobs[name]["strategy"]["matrix"]
         rendered = " ".join(str(value) for value in matrix.values())
         assert "fromJSON(needs.released.outputs.selected)" in rendered, name
         assert "fromJSON(needs.released.outputs.packages)" not in rendered, name
-        assert "fromJSON(needs.roster" not in rendered, name
+        if forbid_roster:
+            assert "fromJSON(needs.roster" not in rendered, name
+
+
+def test_the_publish_matrix_is_the_selected_component_never_a_hand_typed_list() -> None:
+    """Publish side-effect jobs matrix over the selected single component, never hand-typed names."""
+    document = yaml.safe_load(RELEASE_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    _assert_selected_matrix(document["jobs"], forbid_roster=True)
 
 
 def _mk_entry(name: str, version: str) -> dict[str, str]:

@@ -25,6 +25,11 @@ def _mutate_target(makefile: Makefile, name: str, recipe: tuple[RecipeLine, ...]
     return makefile.model_copy(update={"targets": targets})
 
 
+def _replace_step(job: Job, step_name: str, new_step: Step) -> Job:
+    steps = tuple(new_step if s.name == step_name else s for s in job.steps)
+    return job.model_copy(update={"steps": steps})
+
+
 def _mutate_step_waived(job: Job, step_name: str, **changes) -> Job:
     """Rebuild one step with the given changes, admitting truthy continue-on-error via waiver."""
     step = next(s for s in job.steps if s.name == step_name)
@@ -34,17 +39,13 @@ def _mutate_step_waived(job: Job, step_name: str, **changes) -> Job:
         raw["continue-on-error"] = coerced.pop("continue_on_error")
     raw.update(coerced)
     context = {"waived_lines": {step.line}} if raw.get("continue-on-error") is True else None
-    new_step = Step.create(raw, context=context)
-    steps = tuple(new_step if s.name == step_name else s for s in job.steps)
-    return job.model_copy(update={"steps": steps})
+    return _replace_step(job, step_name, Step.create(raw, context=context))
 
 
 def _set_step_field(job: Job, step_name: str, field: str, value: object) -> Job:
     """Set one field on a step via a dict update (no ``shell=`` keyword, which ruff S604 flags)."""
     step = next(s for s in job.steps if s.name == step_name)
-    new_step = step.model_copy(update={field: value})
-    steps = tuple(new_step if s.name == step_name else s for s in job.steps)
-    return job.model_copy(update={"steps": steps})
+    return _replace_step(job, step_name, step.model_copy(update={field: value}))
 
 
 def _broken_workflow(broken_job: Job) -> Workflow:

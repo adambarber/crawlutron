@@ -9,16 +9,13 @@ import httpx
 import crawlutron.transport.pinned_dns as pinned_dns
 from crawlutron.transport import http_client_pool as pool_mod
 from crawlutron.transport.fetchers import default_http_fetcher
-from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.transport import FetchRequest
-from tests._fetch_doubles import make_fetch
 from tests._fetcher_factories import (
     MockResponse,
-    ScriptedTransport,
-    _void_store_cookies,
     scripted_transport_client,
 )
 from tests._policy_factories import canonical
+from tests._redirect_walk_harness import ok_redirect_transport, walk_once
 
 
 def _forbid_app_dns(monkeypatch, calls: list[str]):
@@ -54,11 +51,9 @@ async def test_http_fetcher_never_runs_app_side_dns(monkeypatch):
 async def test_redirect_walk_never_runs_app_side_dns(monkeypatch):
     calls: list[str] = []
     _forbid_app_dns(monkeypatch, calls)
-    transport = ScriptedTransport(
-        [make_fetch(status=200, body=b"ok", url="http://example.com/", final_url="http://example.com/")]
-    )
+    transport = ok_redirect_transport()
 
-    await RedirectWalker(transport, _void_store_cookies).walk(canonical("http://example.com/"), {}, 10)
+    await walk_once(transport, {})
 
     assert calls == []
     request = transport.calls[0][0]

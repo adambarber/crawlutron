@@ -9,15 +9,13 @@ from __future__ import annotations
 import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_runner
 from crawlutron.storage.job_store import JobStatus, JobStore
 from tests._clocks import await_until, bounded_join
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute, _wait_status
-
-ROOT = "http://example.test/root"
-POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}
+from tests._log_sink import SERVICE_POLICY as POLICY
+from tests._log_sink import SERVICE_ROOT_URL as ROOT
 
 
 def _store(tmp_path) -> JobStore:

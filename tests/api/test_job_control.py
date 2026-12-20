@@ -361,10 +361,11 @@ class TestTheRunnerClaim:
 
         The claim is the flip the two paths below exercise; the state setup
         does not differ between them."""
+        from tests._job_harnesses import pause_claimed
+
         job = TestTheRunnerClaim._seeded(job_store)
         with allow_on_loop():
-            assert job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
-            assert job_store.set_status(job.job_id, JobStatus.PAUSED, expected=JobStatus.RUNNING)
+            pause_claimed(job_store, job)
         engine = ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")])
         job_runner.install_execute_crawl(engine)
         return job, engine

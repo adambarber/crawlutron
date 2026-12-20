@@ -11,11 +11,15 @@ import threading
 from pathlib import Path
 from typing import overload
 
-from crawlutron.runtime import metrics as runtime_metrics
-from crawlutron.runtime.metrics import MetricsStore
-from crawlutron.storage.coordination_counters import CoordinationCounters
-from tests._clocks import await_until
-from tests._metrics_rebind_harness import ParkedCounterStore, bind_in_thread, join_thread
+from tests._metrics_rebind_harness import (
+    CoordinationCounters,
+    MetricsStore,
+    ParkedCounterStore,
+    await_until,
+    bind_in_thread,
+    join_thread,
+    runtime_metrics,
+)
 
 _KEY = "admin_auth_failures_total"
 

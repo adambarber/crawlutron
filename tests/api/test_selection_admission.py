@@ -13,26 +13,23 @@ from tests.api._asgi_base import _AsgiEndpointTests
 class TestSelectionAdmission(_AsgiEndpointTests):
     """A css/xpath request is admitted before any crawl runs."""
 
-    async def test_a_css_selector_request_is_admitted(self):
-        """Kills: a policy model that forbids the selector knob (422 instead of a crawl)."""
-        response = await self.client.post(
+    async def _crawl_with_policy(self, **policy):
+        return await self.client.post(
             "/v1/crawl",
             json={
                 "url": f"{self.base}/",
-                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "css_selector": "main"},
+                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], **policy},
             },
         )
+
+    async def test_a_css_selector_request_is_admitted(self):
+        """Kills: a policy model that forbids the selector knob (422 instead of a crawl)."""
+        response = await self._crawl_with_policy(css_selector="main")
         assert response.status_code == 200, response.text
 
     async def test_an_xpath_request_is_admitted(self):
         """Kills: an xpath knob the schema never declares (unknown key, 422)."""
-        response = await self.client.post(
-            "/v1/crawl",
-            json={
-                "url": f"{self.base}/",
-                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "xpath": "//main"},
-            },
-        )
+        response = await self._crawl_with_policy(xpath="//main")
         assert response.status_code == 200, response.text
 
     async def test_the_retired_dom_extraction_method_is_refused(self):
@@ -41,13 +38,7 @@ class TestSelectionAdmission(_AsgiEndpointTests):
         ``dom`` had no distinct semantics: full, document and dom hashed identically
         (54a6e548b397a6f4), so the value only advertised a path the pipeline lacks.
         """
-        response = await self.client.post(
-            "/v1/crawl",
-            json={
-                "url": f"{self.base}/",
-                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "extraction": "dom"},
-            },
-        )
+        response = await self._crawl_with_policy(extraction="dom")
         assert response.status_code == 422, response.text
         errors = response.json()["details"]["errors"]
         # An unknown-field refusal shares the same ``loc``, so require the value's own message.
@@ -57,11 +48,5 @@ class TestSelectionAdmission(_AsgiEndpointTests):
 
     async def test_the_retired_dom_refusal_is_the_value_not_the_field(self):
         """Kills: a refusal keyed on the field's presence rather than its retired value."""
-        response = await self.client.post(
-            "/v1/crawl",
-            json={
-                "url": f"{self.base}/",
-                "policy": {"strategies": [HTTP_DECLARED_CRAWLER], "extraction": "full"},
-            },
-        )
+        response = await self._crawl_with_policy(extraction="full")
         assert response.status_code == 200, response.text

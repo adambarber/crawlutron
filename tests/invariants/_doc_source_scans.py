@@ -25,13 +25,18 @@ ACTIVE_DOCS = (
 NOTICE_SOURCE = "NOTICE"
 
 
-def read_doc(relative: str) -> str:
-    """Read a tracked doc through the shared filesystem door."""
-    path = REPO_ROOT / relative
+def read_tracked_text(root: pathlib.Path, relative: str) -> str:
+    """Read one tracked file under ``root`` through the shared filesystem door."""
+    path = root / relative
     found = discovered_files(path.parent, path.name, include_content=True)
     assert isinstance(found, Mapping), f"{relative}: document is missing"
     assert path in found, f"{relative}: document is missing"
     return found[path]
+
+
+def read_doc(relative: str) -> str:
+    """Read a tracked doc through the shared filesystem door."""
+    return read_tracked_text(REPO_ROOT, relative)
 
 
 def repo_relative(path: pathlib.Path) -> str:

@@ -464,13 +464,7 @@ async def test_a_hanging_webhook_does_not_stall_the_sweep_pass(watch_store, etag
     from crawlutron.service import watch_sweep
     from crawlutron.service.webhooks import drain_webhook_deliveries
 
-    watch = watch_store.create(
-        canonical(loopback_url(etag_server)),
-        webhook_url=_webhook(),
-        owner="key_a",
-        interval_seconds=INTERVAL,
-        now=0.0,
-    )
+    watch = _registered_webhook_watch(watch_store, etag_server)
     started = asyncio.Event()
     release = asyncio.Event()
 

@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping
 from typing import cast
 
 import pytest
 
 from crawlutron.models.taxonomy import Classification
 from tests._policy_factories import canonical
-from tests._walk_primitives import canonical_tree, discovered_files, import_roots
+from tests._walk_primitives import canonical_tree, import_roots
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import app_offenders
+from tests.chokepoint_walks import app_offenders, single_target_name_assignments
+from tests.invariants._doc_source_scans import read_tracked_text
 
 #: Every generated projection, named here so a new one cannot slip in unnamed.
 GENERATED = (
@@ -29,10 +29,7 @@ def test_generated_projections_are_the_source_of_the_committed_files():
     rendered = dict(render_all(REPO_ROOT))
     assert set(rendered) == set(GENERATED), "the generator's output set changed; name every projection"
     for relative in GENERATED:
-        path = REPO_ROOT / relative
-        found = discovered_files(path.parent, path.name, include_content=True)
-        assert isinstance(found, Mapping) and path in found, f"{relative}: generated projection is missing"
-        assert found[path] == rendered[relative], (
+        assert read_tracked_text(REPO_ROOT, relative) == rendered[relative], (
             f"{relative} is not the projection of its source; regenerate with scripts/generate_taxonomies.py"
         )
 
@@ -77,13 +74,9 @@ def _declared_value_sets(tree: ast.Module) -> list[tuple[int, frozenset[str]]]:
             isinstance(base, ast.Name) and base.id == "StrEnum" for base in node.bases
         ):
             values = tuple(
-                stmt.value.value
-                for stmt in node.body
-                if isinstance(stmt, ast.Assign)
-                and len(stmt.targets) == 1
-                and isinstance(stmt.targets[0], ast.Name)
-                and isinstance(stmt.value, ast.Constant)
-                and isinstance(stmt.value.value, str)
+                value.value
+                for _stmt, _name in single_target_name_assignments(node.body, lambda _v: True)
+                if isinstance(value := _stmt.value, ast.Constant) and isinstance(value.value, str)
             )
             if values:
                 found.append((node.lineno, frozenset(values)))

@@ -166,6 +166,15 @@ def _substitutes_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any(_is_mask_substitution(node) for node in _own_scope_nodes(func))
 
 
+def _is_split_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "split"
+        and any(isinstance(arg, ast.Constant) and arg.value in _SPLIT_BOUNDS for arg in node.args)
+    )
+
+
 def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Branchless masking: splits a query/URL boundary and joins a mask abbreviation."""
     body = func.body
@@ -173,12 +182,7 @@ def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         body = body[1:]
     splits = literals = False
     for node in _nodes_outside_nested_scopes(body):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "split"
-            and any(isinstance(arg, ast.Constant) and arg.value in _SPLIT_BOUNDS for arg in node.args)
-        ):
+        if _is_split_call(node):
             splits = True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             literals = literals or any(abbr in node.value for abbr in _MASK_ABBREVIATIONS)

@@ -160,20 +160,22 @@ def _job_level_caller(keys: dict[str, str], callee: str = "callee.yml") -> str:
     )
 
 
-def test_job_level_reusable_workflow_unknown_input_refused(tmp_path: Path):
+def _job_level_caller_repo(tmp_path: Path, keys: dict[str, str]) -> tuple[Path, Path]:
     root = _gate_root(tmp_path)
     _write_callee(root)
     caller = root / ".github" / "workflows" / "caller.yml"
-    caller.write_text(_job_level_caller({"name": "ok", "bogus": "value"}), encoding="utf-8")
+    caller.write_text(_job_level_caller(keys), encoding="utf-8")
+    return root, caller
+
+
+def test_job_level_reusable_workflow_unknown_input_refused(tmp_path: Path):
+    root, caller = _job_level_caller_repo(tmp_path, {"name": "ok", "bogus": "value"})
     errors = check_workflow(caller, root)
     assert any("caller.yml:8" in e and "bogus" in e for e in errors), errors
 
 
 def test_job_level_reusable_workflow_valid_input_passes(tmp_path: Path):
-    root = _gate_root(tmp_path)
-    _write_callee(root)
-    caller = root / ".github" / "workflows" / "caller.yml"
-    caller.write_text(_job_level_caller({"name": "ok"}), encoding="utf-8")
+    root, caller = _job_level_caller_repo(tmp_path, {"name": "ok"})
     assert check_workflow(caller, root) == []
 
 

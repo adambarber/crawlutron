@@ -22,7 +22,13 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
-from tests.cli._cli_harness import _failing_handler, _json_handler, _trace_handler, _transport
+from tests.cli._cli_harness import (
+    _accept_then_complete,
+    _failing_handler,
+    _json_handler,
+    _trace_handler,
+    _transport,
+)
 from tests.cli._contract_fixture import CONTRACT
 
 SERVICE_BASE = "http://service.example"
@@ -225,26 +231,15 @@ def test_async_returns_202_envelope_and_exits_zero(capsys):
 
 
 def test_wait_polls_until_terminal_and_returns_result(capsys):
-    state = {"first": True}
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        if state["first"]:
-            state["first"] = False
-            return httpx.Response(
-                202,
-                content=json.dumps(
-                    {
-                        "status": "accepted",
-                        "request_id": "r1",
-                        "status_url": "/v1/crawl/r1",
-                        "webhook_url": None,
-                    }
-                ).encode(),
-                headers={"content-type": "application/json"},
-            )
-        return _success_response()
-
-    transport = _transport(handle)
+    first = json.dumps(
+        {
+            "status": "accepted",
+            "request_id": "r1",
+            "status_url": "/v1/crawl/r1",
+            "webhook_url": None,
+        }
+    ).encode()
+    transport = _transport(_accept_then_complete(first, _success_response().content))
     with _crawl_client(transport) as client:
         code = run_crawl([DEFAULT_URL, "--wait"], client=client)
     assert code == EXIT_SUCCESS

@@ -65,12 +65,9 @@ def test_a_live_owning_store_left_open_is_owned_open_not_pending(tmp_path, monke
 
 def test_a_dropped_store_in_a_cycle_is_finalized_by_the_one_collect(tmp_path) -> None:
     """QUIET: the pending owner gets one collect, and a working finalizer counts finalized."""
-    from tests._policy_factories import job_store
+    from tests._policy_factories import cyclic_job_store
 
-    store = job_store(tmp_path / "cyclic.db")
-    conn = store._conn
-    cycle: list[object] = [store]
-    cycle.append(cycle)
+    store, conn, cycle = cyclic_job_store(tmp_path)
     ref = weakref.ref(store)
     del store, cycle
     with _isolated_session_ledger():
@@ -235,15 +232,19 @@ def test_an_explicit_job_store_close_detaches_its_gc_finalizer(tmp_path) -> None
     assert still_executing(conn) is False
 
 
+def _probe_verdict(conn) -> list[bool]:
+    verdict: list[bool] = []
+    prober = threading.Thread(target=lambda: verdict.append(still_executing(conn)))
+    prober.start()
+    prober.join()
+    return verdict
+
+
 def test_a_cross_thread_probe_of_an_open_connection_is_live() -> None:
     """A probe from another thread must not read as closed: an open leak stays visible."""
     conn = _REAL_CONNECT(":memory:")
-    verdict: list[bool] = []
     try:
-        prober = threading.Thread(target=lambda: verdict.append(still_executing(conn)))
-        prober.start()
-        prober.join()
-        assert verdict == [True]
+        assert _probe_verdict(conn) == [True]
     finally:
         conn.close()
 
@@ -280,11 +281,7 @@ def test_a_closed_connection_probed_from_another_thread_stays_quiet() -> None:
     """
     conn = _REAL_CONNECT(":memory:", check_same_thread=False)
     conn.close()
-    verdict: list[bool] = []
-    prober = threading.Thread(target=lambda: verdict.append(still_executing(conn)))
-    prober.start()
-    prober.join()
-    assert verdict == [False]
+    assert _probe_verdict(conn) == [False]
 
 
 def test_the_sweep_problem_joins_this_process_and_every_worker() -> None:

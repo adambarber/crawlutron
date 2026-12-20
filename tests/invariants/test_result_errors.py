@@ -11,7 +11,9 @@ from tests.chokepoint_walks import (
     calls_named_leaf,
     dict_displays,
     offender_at,
+    offender_list,
     resolved_expr_name,
+    string_argument_node,
     tree_paths_under,
     trees_excluding,
     try_blocks,
@@ -126,49 +128,43 @@ def _classification_literal_nodes(tree: ast.AST, node: ast.AST) -> list[ast.Cons
                 and isinstance(kw.value.value, str)
             ):
                 out.append(kw.value)
-        if (
-            _is_classification_ctor(tree, node)
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-        ):
-            out.append(node.args[0])
+        if _is_classification_ctor(tree, node) and (constant := string_argument_node(node)) is not None:
+            out.append(constant)
     return out
 
 
 def _broad_except_classification_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    offenders: list[str] = []
-    for tr in try_blocks(tree):
-        for h in tr.handlers:
-            if not _is_broad_except(h):
-                continue
-            for node in ast.walk(h):
-                for lit in _classification_literal_nodes(tree, node):
-                    offenders.append(
-                        offender_at(
-                            path,
+    def hits():
+        for tr in try_blocks(tree):
+            for h in tr.handlers:
+                if not _is_broad_except(h):
+                    continue
+                for node in ast.walk(h):
+                    for lit in _classification_literal_nodes(tree, node):
+                        yield (
                             lit,
-                            f"broad except maps classification to string literal {lit.value!r}; "
-                            "use a Classification member reference",
+                            (
+                                f"broad except maps classification to string literal {lit.value!r}; "
+                                "use a Classification member reference"
+                            ),
                         )
-                    )
-                if (
-                    isinstance(node, ast.Assign)
-                    and len(node.targets) == 1
-                    and isinstance(node.targets[0], ast.Name)
-                    and node.targets[0].id == "classification"
-                    and isinstance(node.value, ast.Constant)
-                    and isinstance(node.value.value, str)
-                ):
-                    offenders.append(
-                        offender_at(
-                            path,
+                    if (
+                        isinstance(node, ast.Assign)
+                        and len(node.targets) == 1
+                        and isinstance(node.targets[0], ast.Name)
+                        and node.targets[0].id == "classification"
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                    ):
+                        yield (
                             node.value,
-                            f"broad except maps classification to string literal {node.value.value!r}; "
-                            "use a Classification member reference",
+                            (
+                                f"broad except maps classification to string literal {node.value.value!r}; "
+                                "use a Classification member reference"
+                            ),
                         )
-                    )
-    return offenders
+
+    return offender_list(path, hits())
 
 
 NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT = Rule(
@@ -245,18 +241,25 @@ _INV_D_SURFACE_PATHS = tuple(path for root in _INV_D_ROOTS for path in tree_path
 _IO_DEADLINE_SANCTIONED: frozenset[str] = frozenset()
 
 
-def _io_await_names(loop_node: ast.AST) -> list[tuple[int, str]]:
-    names: list[tuple[int, str]] = []
+def _awaited_calls(loop_node: ast.AST) -> list[tuple[ast.Await, ast.Call]]:
+    """Every awaited call inside a loop, with the call narrowed."""
+    found: list[tuple[ast.Await, ast.Call]] = []
     for n in ast.walk(loop_node):
         if isinstance(n, ast.Await) and isinstance(n.value, ast.Call):
-            call = n.value
-            fname: str | None = None
-            if isinstance(call.func, ast.Attribute):
-                fname = call.func.attr
-            elif isinstance(call.func, ast.Name):
-                fname = call.func.id
-            if fname in {"wait_for", "read", "recv", "drain", "evaluate", "readuntil"}:
-                names.append((n.lineno, fname))
+            found.append((n, n.value))
+    return found
+
+
+def _io_await_names(loop_node: ast.AST) -> list[tuple[int, str]]:
+    names: list[tuple[int, str]] = []
+    for n, call in _awaited_calls(loop_node):
+        fname: str | None = None
+        if isinstance(call.func, ast.Attribute):
+            fname = call.func.attr
+        elif isinstance(call.func, ast.Name):
+            fname = call.func.id
+        if fname in {"wait_for", "read", "recv", "drain", "evaluate", "readuntil"}:
+            names.append((n.lineno, fname))
     return names
 
 
@@ -281,34 +284,27 @@ def _has_computed_wait_for(loop_node: ast.AST) -> bool:
     def _is_computed(arg: ast.expr) -> bool:
         return isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Sub)
 
-    for n in ast.walk(loop_node):
-        if isinstance(n, ast.Await) and isinstance(n.value, ast.Call):
-            call = n.value
-            if isinstance(call.func, ast.Name) and call.func.id == "wait_for":
-                if any(_is_computed(kw.value) for kw in call.keywords if kw.arg == "timeout"):
-                    return True
-                if any(_is_computed(a) for a in call.args):
-                    return True
+    for _, call in _awaited_calls(loop_node):
+        if isinstance(call.func, ast.Name) and call.func.id == "wait_for":
+            if any(_is_computed(kw.value) for kw in call.keywords if kw.arg == "timeout"):
+                return True
+            if any(_is_computed(a) for a in call.args):
+                return True
     return False
 
 
 def _deadline_loop_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    offenders: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.While, ast.AsyncFor)):
-            continue
-        if not _io_await_names(node):
-            continue
-        if _has_deadline_precheck(node) or _has_computed_wait_for(node):
-            continue
-        offenders.append(
-            offender_at(
-                path,
-                node,
-                "loop awaits I/O with no monotonic deadline or computed-remaining wait_for",
-            )
-        )
-    return offenders
+    def hits():
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.While, ast.AsyncFor)):
+                continue
+            if not _io_await_names(node):
+                continue
+            if _has_deadline_precheck(node) or _has_computed_wait_for(node):
+                continue
+            yield node, "loop awaits I/O with no monotonic deadline or computed-remaining wait_for"
+
+    return offender_list(path, hits())
 
 
 NO_UNBOUND_IO_WAIT_LOOP = Rule(

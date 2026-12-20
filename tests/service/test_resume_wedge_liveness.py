@@ -20,18 +20,15 @@ from crawlutron.storage import job_store_lease
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import StorageError, allow_on_loop
 from tests._clocks import HANG_GUARD_SECONDS, await_signalled, await_until
-from tests._job_harnesses import ScriptedExecute
-from tests._result_builders import GRAPH_ROOT, engine_result
+from tests._job_harnesses import install_hung_scripted, pause_claimed
+from tests._result_builders import GRAPH_ROOT
 
 _STORAGE_FAILURE = "database is locked: 5s busy timeout exceeded on the terminal write"
 
 
 def _paused_row(job_store):
     """A PAUSED row no live runner owns: the state a resume retries from."""
-    job = job_store.create(GRAPH_ROOT, CrawlPolicy())
-    assert job_store.set_status(job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING)
-    assert job_store.set_status(job.job_id, JobStatus.PAUSED, expected=JobStatus.RUNNING)
-    return job
+    return pause_claimed(job_store, job_store.create(GRAPH_ROOT, CrawlPolicy()))
 
 
 def _run_job_task(job, job_store, settings, **kwargs):
@@ -108,10 +105,7 @@ async def test_a_predecessor_that_dies_on_its_terminal_write_does_not_strand_the
     release = asyncio.Event()
     predecessor = _register_failing_predecessor(job.job_id, release)
     looks = _die_when_looked_at(monkeypatch, release)
-    hang = asyncio.Event()
-    job_runner.install_execute_crawl(
-        ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")], hang=hang)
-    )
+    hang = install_hung_scripted()
     settings = CrawlerSettings.from_mapping({})
     try:
         outcome = await job_runner.resume_job(

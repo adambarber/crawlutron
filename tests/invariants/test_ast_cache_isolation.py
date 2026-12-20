@@ -16,6 +16,7 @@ import tests.invariants.test_no_timing_assertions as timing_gate
 import tests.invariants.test_registry_robots as registry_robots
 import tests.test_metrics_budget as metrics_budget
 from scripts import walk_primitives as script_walk
+from tests._ast_copy_probe import assert_copies_mutation_isolated
 from tests._walk_primitives import _PARSE_CACHE, _RESULT_CACHE_OWNER, _parsed_copy
 from tests._walk_readers import local_calls, local_subtree
 from tests._walk_resolution import _import_bindings
@@ -65,24 +66,7 @@ def test_ast_cache_returns_isolated_copies_with_metadata():
 def test_ast_cache_mutation_isolation():
     """Mutating one caller's tree must not affect another caller's tree."""
     test_file = REPO_ROOT / "scripts" / "walk_primitives.py"
-
-    tree1 = _parsed_copy(test_file)
-    tree2 = _parsed_copy(test_file)
-
-    # Record initial structure
-    initial_dump1 = ast.dump(tree1)
-    initial_dump2 = ast.dump(tree2)
-
-    # Mutate tree1 by adding a bogus node (this should not affect tree2)
-    # We add a constant expression to the body - this is a structural mutation
-    bogus_node = ast.Expr(value=ast.Constant(value="MUTATED", lineno=99999))
-    tree1.body.append(bogus_node)
-
-    # tree2 must be unchanged
-    assert ast.dump(tree2) == initial_dump2, "tree2 was corrupted by tree1's mutation"
-
-    # tree1 must show the mutation
-    assert ast.dump(tree1) != initial_dump1, "tree1 mutation not reflected"
+    assert_copies_mutation_isolated(lambda: _parsed_copy(test_file))
 
 
 def test_ast_cache_canonical_tree_stored_once(tmp_path: Path) -> None:

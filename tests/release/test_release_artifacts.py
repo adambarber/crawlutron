@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.release._script_loader import load_script
-from tests.release._test_base import _make_script_runner
+from tests.release._test_base import _make_script_runner, assert_missing_env_is_exit_2, capture_uploads
 from utils.paths import file_bytes
 
 _run_script = _make_script_runner("release_artifacts.py")
@@ -39,16 +39,14 @@ def _expect_exit3(capsys: pytest.CaptureFixture[str], action, message: str) -> N
 
 def test_missing_tag_is_error() -> None:
     """Missing TAG → exit 2."""
-    result = _run_script({"GH_TOKEN": "dummy"})
-    assert result.returncode == 2
-    assert "TAG environment variable is required" in result.stderr
+    assert_missing_env_is_exit_2(_run_script, {"GH_TOKEN": "dummy"}, "TAG environment variable is required")
 
 
 def test_missing_gh_token_is_error() -> None:
     """Missing GH_TOKEN → exit 2."""
-    result = _run_script({"TAG": "crawlutron-v0.5.2"})
-    assert result.returncode == 2
-    assert "GH_TOKEN environment variable is required" in result.stderr
+    assert_missing_env_is_exit_2(
+        _run_script, {"TAG": "crawlutron-v0.5.2"}, "GH_TOKEN environment variable is required"
+    )
 
 
 def test_missing_dist_dir_is_exit_3(
@@ -230,11 +228,6 @@ def test_main_uploads_the_collected_files(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("GH_TOKEN", "dummy")
     monkeypatch.setattr(module, "_build_checksums", lambda: None)
     monkeypatch.setattr(module, "_collect_files", lambda: ["dist/pkg.whl", "dist/SHA256SUMS"])
-    uploads: list[list[str]] = []
-
-    def capture_upload(tag: str, token: str, files: list[str], error: str) -> None:
-        uploads.append(files)
-
-    monkeypatch.setattr(module, "_gh_release_upload", capture_upload)
+    uploads = capture_uploads(monkeypatch, module)
     assert module.main() == 0
-    assert uploads == [["dist/pkg.whl", "dist/SHA256SUMS"]]
+    assert [files for _tag, _token, files in uploads] == [["dist/pkg.whl", "dist/SHA256SUMS"]]

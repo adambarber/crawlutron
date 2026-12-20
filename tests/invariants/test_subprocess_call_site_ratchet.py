@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 
 from tests._walk_primitives import canonical_tree, python_bearing_roots, python_files_under
+from tests.chokepoint_walks import attribute_calls
 from utils.paths import REPO_ROOT
 
 _CALL_NAMES = frozenset({"run", "Popen", "call", "check_output", "check_call"})
@@ -25,12 +26,10 @@ def _sites(tree: ast.Module) -> list[ast.Call]:
     """Return subprocess call nodes in one module AST."""
     return [
         node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "subprocess"
-        and node.func.attr in _CALL_NAMES
+        for node, callee in attribute_calls(tree)
+        if isinstance(callee.value, ast.Name)
+        and callee.value.id == "subprocess"
+        and callee.attr in _CALL_NAMES
     ]
 
 

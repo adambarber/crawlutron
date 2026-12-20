@@ -5,8 +5,13 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import from_imports, tree_paths_under, trees_under
+from tests._door_imports import (
+    TESTS_DIR_PATHS,
+    TESTS_PROOF_PATH,
+    door_tree_scope,
+    governed_import_offenders,
+    surface_import_offenders,
+)
 from tests.rules import Registry, Rule
 
 #: The one door every engine-result builder imports through.
@@ -44,50 +49,17 @@ RESULT_BUILDER_NAMES = frozenset(
     }
 )
 
-_TESTS_DIR = REPO_ROOT / "tests"
-_TESTS_DIR_PATHS = tree_paths_under(_TESTS_DIR)
-
-
-def _imported_offender_names(
-    tree: ast.Module,
-    *,
-    door: str,
-    governed: frozenset[str] | None,
-) -> list[tuple[ast.alias, ast.ImportFrom]]:
-    """Which ``alias`` off which from-import is this rule's business.
-
-    ``governed`` selects a names-set off modules other than ``door``; ``None``
-    selects non-private, non-surface names off ``door`` itself."""
-    hits: list[tuple[ast.alias, ast.ImportFrom]] = []
-    for node in from_imports(tree):
-        if not node.module:
-            continue
-        wants_door = governed is None
-        if wants_door == (node.module == door):
-            # governed set: skip the door itself; surface check: only the door.
-            for alias in node.names:
-                if governed is not None:
-                    if alias.name in governed:
-                        hits.append((alias, node))
-                elif not alias.name.startswith("_") and alias.name not in DOOR_SURFACE:
-                    hits.append((alias, node))
-    return hits
-
 
 def _builder_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A governed builder name imported off any module but the door, file and line named."""
-    return [
-        f"{relative_posix(path)}:{node.lineno}: {alias.name} must import from {_RESULT_DOOR}"
-        for alias, node in _imported_offender_names(tree, door=_RESULT_DOOR, governed=RESULT_BUILDER_NAMES)
-    ]
+    return governed_import_offenders(
+        tree, path, door=_RESULT_DOOR, governed=RESULT_BUILDER_NAMES, mention_module=False
+    )
 
 
 def _surface_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A non-private name imported off the door beyond its sanctioned surface."""
-    return [
-        f"{relative_posix(path)}:{node.lineno}: {alias.name} is outside the sanctioned {_RESULT_DOOR} surface"
-        for alias, node in _imported_offender_names(tree, door=_RESULT_DOOR, governed=None)
-    ]
+    return surface_import_offenders(tree, path, door=_RESULT_DOOR, surface=DOOR_SURFACE)
 
 
 RESULT_BUILDERS_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
@@ -99,8 +71,8 @@ RESULT_BUILDERS_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "importing from elsewhere is the harness-sprawl defect the chokepoint "
         "exists to make obvious"
     ),
-    scope=lambda *, exclude: trees_under(_TESTS_DIR),
-    surface=_TESTS_DIR_PATHS,
+    scope=door_tree_scope,
+    surface=TESTS_DIR_PATHS,
     bite=lambda: (
         # A moved-away sibling module is still a second home.
         "from tests._result_profiles import engine_result\n",
@@ -116,7 +88,7 @@ RESULT_BUILDERS_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         # A name the door does not govern is not this rule's business.
         "from tests._crawl_runners import crawled_results\n",
     ),
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=TESTS_PROOF_PATH,
 )
 
 DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER = Rule(
@@ -127,8 +99,8 @@ DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER = Rule(
         "surface; the door owns one EngineCrawlResult builder, so a new public "
         "constructor on the door is forbidden -- shape the call at the site"
     ),
-    scope=lambda *, exclude: trees_under(_TESTS_DIR),
-    surface=_TESTS_DIR_PATHS,
+    scope=door_tree_scope,
+    surface=TESTS_DIR_PATHS,
     bite=lambda: (
         # A deleted thin profile, back as an import.
         "from tests._result_builders import make_engine_result\n",
@@ -143,7 +115,7 @@ DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER = Rule(
         "from tests._result_builders import _link\n",
         "import tests._result_builders as door\nbuild = door.engine_result\n",
     ),
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=TESTS_PROOF_PATH,
 )
 
 RULES = Registry((RESULT_BUILDERS_IMPORT_ONLY_THROUGH_THE_DOOR, DOOR_SURFACE_IS_EXACTLY_THE_ONE_BUILDER))

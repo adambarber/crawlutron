@@ -4,7 +4,7 @@ import inspect
 from collections.abc import Callable
 
 from crawlutron.transport.browser_driver import BrowserDriver
-from tests._browser_doubles import BrowserFakeContextManager
+from tests._browser_doubles import BrowserFakeContextManager, FakeBrowser
 from tests._policy_factories import canonical
 
 
@@ -15,24 +15,11 @@ class _ExplodingContextManager:
 
     async def __aenter__(self):
         self.enters += 1
-        return _BrowserDouble()
+        return FakeBrowser()
 
     async def __aexit__(self, *args):
         self.exits += 1
         raise RuntimeError("teardown failed")
-
-
-class _BrowserDouble:
-    """The minimum a driver needs from a browser: one page, per open."""
-
-    def __init__(self):
-        self.connected = True
-
-    def is_connected(self) -> bool:
-        return self.connected
-
-    async def new_page(self, **_kwargs):
-        return _page()
 
 
 def _driver_with_exploding_cm(*, max_browser_renders: int = 1):

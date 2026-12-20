@@ -53,9 +53,13 @@ def _positive_delay(call: ast.Call, constants: dict[str, ast.expr | None], fn: a
     )
 
 
+def _sleep_clock_set(root: ast.AST):
+    return _sleep_clocks(root if isinstance(root, ast.Module) else ast.Module(body=[], type_ignores=[]))
+
+
 def _positive_sleeps(root: ast.AST) -> list[ast.Call]:
     """Every recognized sleep under ``root`` whose delay is a fixed positive value, once each."""
-    clocks = _sleep_clocks(root if isinstance(root, ast.Module) else ast.Module(body=[], type_ignores=[]))
+    clocks = _sleep_clock_set(root)
     constants = dict(assignments(root))
     found: dict[int, ast.Call] = {}
     for node in ast.walk(root):
@@ -73,7 +77,7 @@ def _positive_sleeps(root: ast.AST) -> list[ast.Call]:
 
 def _any_sleeps(root: ast.AST) -> list[ast.Call]:
     """Every recognized ``sleep`` call under ``root``, whatever the delay argument is."""
-    clocks = _sleep_clocks(root if isinstance(root, ast.Module) else ast.Module(body=[], type_ignores=[]))
+    clocks = _sleep_clock_set(root)
     return [node for node in ast.walk(root) if isinstance(node, ast.Call) and _is_sleep(node, clocks)]
 
 

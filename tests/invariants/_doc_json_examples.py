@@ -14,7 +14,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_request import RenderRequest
 from tests._workflow_documents import _live_documents
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import discovered_files
+from tests.invariants._doc_source_scans import read_tracked_text
 
 _FENCED_JSON = re.compile(r"```json\n(.*?)```", re.DOTALL)
 
@@ -36,10 +36,8 @@ def _doc_example_offenders(root: pathlib.Path = REPO_ROOT, documents: list[str] 
     Blocks that do not parse or do not name a request shape are skipped.
     """
     offenders: list[str] = []
-    contents = discovered_files(root, "*.md", include_content=True)
     for name in _live_documents() if documents is None else documents:
-        document = root / name
-        for index, block in enumerate(_FENCED_JSON.findall(contents[document]), start=1):
+        for index, block in enumerate(_FENCED_JSON.findall(read_tracked_text(root, name)), start=1):
             try:
                 payload = json.loads(block)
             except json.JSONDecodeError:

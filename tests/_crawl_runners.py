@@ -152,6 +152,23 @@ async def run_scoped_crawl(scope=None, *, max_depth=1, max_pages=10, pages=None)
     return {r.normalized_url.raw for r in out["results"] if r.normalized_url is not None}
 
 
+def scripted_page_answer(pages: PageMap):
+    """A fetcher answer over a scripted page map; a missing path answers 404."""
+
+    def _page_answer(url: NormalizedUrl, *_):
+        entry = pages.get(url.path or "/")
+        if entry is None:
+            return {"status": 404, "body": b"<html></html>", "ctype": "text/html"}
+        status, body, ctype = entry
+        return {
+            "status": status,
+            "body": body.encode("utf-8") if isinstance(body, str) else body,
+            "ctype": ctype,
+        }
+
+    return _page_answer
+
+
 async def crawled_results(
     pages: PageMap,
     *,
@@ -169,18 +186,7 @@ async def crawled_results(
     cannot differ from a routed one; ``limits`` is the limits sub-mapping."""
     body: dict[str, JsonValue] = {"limits": dict(limits or {}), **(policy or {})}
 
-    def _page_answer(url: NormalizedUrl, *_):
-        entry = pages.get(url.path or "/")
-        if entry is None:
-            return {"status": 404, "body": b"<html></html>", "ctype": "text/html"}
-        status, body, ctype = entry
-        return {
-            "status": status,
-            "body": body.encode("utf-8") if isinstance(body, str) else body,
-            "ctype": ctype,
-        }
-
-    base = FetcherDouble(_page_answer)
+    base = FetcherDouble(scripted_page_answer(pages))
     fetcher = (
         FetcherDouble(lambda url, headers, timeout, cap: base(url, headers, timeout, cap), calls)
         if calls is not None

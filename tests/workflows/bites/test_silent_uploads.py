@@ -6,6 +6,7 @@ import pytest
 
 from tests.workflows._model import JOBS, Job, Step, parent_workflow
 from tests.workflows._rules import no_silent_uploads
+from tests.workflows.bites._assertions import assert_rule_names_the_injected_violation
 
 _SAMPLE: Job = next(job for job in JOBS if job.steps)
 _ALIAS = {"if_": "if", "with_": "with", "continue_on_error": "continue-on-error"}
@@ -18,13 +19,12 @@ def _mutate(**changes) -> Job:
 
 
 def _step(**changes) -> Step:
-    raw = {**_SAMPLE.steps[0].model_dump(by_alias=True)}
-    for key, value in changes.items():
-        raw[_ALIAS.get(key, key)] = value
-    if "run" in changes:
-        raw.pop("uses", None)
+    raw = dict(_SAMPLE.steps[0].model_dump(by_alias=True))
+    raw.update({_ALIAS.get(key, key): value for key, value in changes.items()})
     if "uses" in changes:
         raw.pop("run", None)
+    if "run" in changes:
+        raw.pop("uses", None)
     return Step.create(raw)
 
 
@@ -60,13 +60,7 @@ def _codecov_step(**changes) -> Step:
     ],
 )
 def test_a_silent_upload_token_is_named(broken) -> None:
-    parent = parent_workflow(broken)
-    findings = list(no_silent_uploads(parent, broken))
-    assert findings
-    assert findings[0].rule == "no-silent-uploads"
-    assert findings[0].workflow == broken.workflow
-    assert findings[0].job == broken.key
-    assert parent.path.name in findings[0].message
+    assert_rule_names_the_injected_violation(no_silent_uploads, broken)
 
 
 def test_a_fail_ci_if_error_true_step_is_clean() -> None:
@@ -98,30 +92,18 @@ def test_codecov_with_fail_ci_if_error_false_is_clean() -> None:
 
 def test_non_codecov_with_fail_ci_if_error_false_reds_file_line() -> None:
     broken = _mutate(steps=(_step(with_={"fail_ci_if_error": False}),))
-    parent = parent_workflow(broken)
-    findings = list(no_silent_uploads(parent, broken))
-    assert findings
-    assert findings[0].rule == "no-silent-uploads"
-    assert str(broken.steps[0].line) in findings[0].message
+    assert_rule_names_the_injected_violation(no_silent_uploads, broken, str(broken.steps[0].line))
 
 
 def test_lookalike_codecov_with_fail_ci_if_error_false_reds() -> None:
     clean = _SAMPLE.model_copy(
         update={"steps": (_codecov_step(uses=_LOOKALIKE, with_={"fail_ci_if_error": False}),)}
     )
-    parent = parent_workflow(clean)
-    findings = list(no_silent_uploads(parent, clean))
-    assert findings
-    assert findings[0].rule == "no-silent-uploads"
-    assert "9" in findings[0].message
+    assert_rule_names_the_injected_violation(no_silent_uploads, clean, "9")
 
 
 def test_codecov_with_if_no_files_found_warn_reds() -> None:
     clean = _SAMPLE.model_copy(
         update={"steps": (_codecov_step(with_={"fail_ci_if_error": True, "if_no_files_found": "warn"}),)}
     )
-    parent = parent_workflow(clean)
-    findings = list(no_silent_uploads(parent, clean))
-    assert findings
-    assert findings[0].rule == "no-silent-uploads"
-    assert "9" in findings[0].message
+    assert_rule_names_the_injected_violation(no_silent_uploads, clean, "9")

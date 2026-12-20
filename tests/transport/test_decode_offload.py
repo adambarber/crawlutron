@@ -25,6 +25,7 @@ from crawlutron.transport.http_response import FetchedResponse, HttpStrategyCont
 from crawlutron.transport.transport import finish_fetch
 from tests._assertions import install_to_thread_spy
 from tests._fetch_doubles import FetcherDouble, make_fetch
+from tests._fetcher_factories import strategy_context
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
 #: Past the charset detector's confident-prefix size, so an inline fallback is
@@ -43,20 +44,12 @@ def _fetch() -> HttpFetchResult:
 
 
 def _ctx() -> HttpStrategyContext:
-    return HttpStrategyContext(
+    return strategy_context(
         original_url=_URL.raw,
         normalized_url=_URL,
-        strategy="HTTP_DECLARED_CRAWLER",
         policy=CrawlPolicy(),
         host_policy=UNRESTRICTED_HOST_POLICY,
         http_fetcher=_fetcher(),
-        cache=None,
-        content_cache=None,
-        caller_validators=None,
-        robots_sitemaps=None,
-        global_concurrency=None,
-        started=0.0,
-        ckey=None,
         max_content_length=len(_HOSTILE_BODY),
     )
 

@@ -11,13 +11,7 @@ from tests._support._gate_factory import FakeGauge, GateSpec, build_gate
 
 def _policy(*, cold_probe: int) -> PacingPolicy:
     """The minimal legal policy with the cold-probe knob varied."""
-    return PacingPolicy(
-        ramp_floor=Count(1),
-        ramp_max=Count(64),
-        ramp_multiplier=Multiplier(1.10),
-        floor_fraction=FloorDivisor(4),
-        cold_probe=Count(cold_probe),
-    )
+    return GateSpec(ramp_floor=1, ramp_max=64, cold_probe=cold_probe).pacing()
 
 
 def test_zero_cold_probe_is_refused_at_construction() -> None:

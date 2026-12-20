@@ -8,9 +8,9 @@ from crawlutron.transport import pinned_transport as pinned_mod
 from crawlutron.transport.pinned_dns import DNS_WAIT_SECONDS, dns_wait_for
 from crawlutron.transport.redirect_walker import RedirectWalker
 from crawlutron.transport.transport import FetchRequest
-from tests._fetch_doubles import make_fetch
 from tests._fetcher_factories import ScriptedTransport, _void_store_cookies
 from tests._policy_factories import canonical
+from tests._redirect_walk_harness import ok_redirect_transport, walk_once
 
 
 def test_the_derivation_never_exceeds_the_posture():
@@ -35,12 +35,8 @@ class TestHeaderValueWireGuard:
             )
 
     async def test_clean_multibyte_headers_reach_the_walk_untouched(self):
-        transport = ScriptedTransport(
-            [make_fetch(status=200, body=b"ok", url="http://example.com/", final_url="http://example.com/")]
-        )
-        await RedirectWalker(transport, _void_store_cookies).walk(
-            canonical("http://example.com/"), {"X-Tenant": "Café"}, 10
-        )
+        transport = ok_redirect_transport()
+        await walk_once(transport, {"X-Tenant": "Café"})
         request = transport.calls[0][0]
         assert isinstance(request, FetchRequest)
         assert request.headers["X-Tenant"] == "Café"

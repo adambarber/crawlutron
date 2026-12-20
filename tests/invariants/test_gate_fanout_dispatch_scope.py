@@ -279,15 +279,20 @@ def test_the_signal_door_delivers_sigkill_to_a_held_group(monkeypatch: pytest.Mo
     assert seen == [(4242, 9)]
 
 
-def test_a_wall_kill_of_a_foreign_group_still_reports_the_wall(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Parity: the wait path's kill of a zombie group keeps its diagnostic tail."""
+def _plant_wait_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: str) -> Path:
     status = tmp_path / "status"
     status.mkdir()
     (status / "battery.pid").write_text("4242")
     monkeypatch.setattr(gate_fanout, "_alive", lambda _pid: True)
-    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "0.01")
+    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", seconds)
+    return status
+
+
+def test_a_wall_kill_of_a_foreign_group_still_reports_the_wall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Parity: the wait path's kill of a zombie group keeps its diagnostic tail."""
+    status = _plant_wait_status(tmp_path, monkeypatch, "0.01")
 
     def foreign(_pid: int, _sig: int) -> None:
         raise PermissionError
@@ -341,11 +346,7 @@ def test_a_malformed_wall_never_masks_the_verdict_in_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Kills the mask mutant: a broken wall in the finally must not raise."""
-    status = tmp_path / "status"
-    status.mkdir()
-    (status / "battery.pid").write_text("4242")
-    monkeypatch.setattr(gate_fanout, "_alive", lambda _pid: True)
-    monkeypatch.setenv("GATE_FANOUT_WALL_SECONDS", "not-a-number")
+    status = _plant_wait_status(tmp_path, monkeypatch, "not-a-number")
     gate_fanout._cleanup(status)
     assert (status / "battery.pid").exists()
 

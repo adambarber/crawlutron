@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pathlib
-import tomllib
 
 import pytest
 
@@ -12,6 +11,7 @@ from tests._coverage_contract import (
     action_literal_cov_flags,
     derived_flags,
 )
+from tests._manifest_contract import coverage_source_pkgs
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from utils.paths import member_import_names
@@ -25,11 +25,7 @@ RUN_TESTS_ACTION_PATH = WORKFLOW_PATH.parent.parent / "actions" / "run-tests" / 
 
 def committed_source_pkgs() -> list[str]:
     """The committed [tool.coverage.run].source_pkgs from pyproject.toml."""
-    with PYPROJECT_PATH.open("rb") as handle:
-        data = tomllib.load(handle)
-    source_pkgs = data.get("tool", {}).get("coverage", {}).get("run", {}).get("source_pkgs", [])
-    assert isinstance(source_pkgs, list), "source_pkgs must be a list"
-    return [str(pkg) for pkg in source_pkgs]
+    return coverage_source_pkgs(PYPROJECT_PATH)
 
 
 def derived_source_pkgs() -> tuple[str, ...]:

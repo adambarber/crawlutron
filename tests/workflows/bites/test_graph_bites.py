@@ -8,20 +8,20 @@ from tests.workflows import test_graph_integrity as graph
 from tests.workflows._model import JOBS, WORKFLOWS, workflow
 
 
-def test_a_ghost_reusable_call_is_caught(monkeypatch) -> None:
+def _assert_missing_reusable_call(monkeypatch, uses: str) -> None:
     job = next(job for job in JOBS if job.uses and ".github/workflows/" in job.uses)
-    broken = job.model_copy(update={"uses": "$/.github/workflows/ghost.yml"})
+    broken = job.model_copy(update={"uses": uses})
     monkeypatch.setattr(graph, "JOBS", (broken,))
     with pytest.raises(AssertionError, match="missing workflow"):
         graph.test_every_local_reusable_call_resolves_to_a_workflow_on_disk()
+
+
+def test_a_ghost_reusable_call_is_caught(monkeypatch) -> None:
+    _assert_missing_reusable_call(monkeypatch, "$/.github/workflows/ghost.yml")
 
 
 def test_a_ghost_call_in_dot_slash_form_is_caught(monkeypatch) -> None:
-    job = next(job for job in JOBS if job.uses and ".github/workflows/" in (job.uses or ""))
-    broken = job.model_copy(update={"uses": "./.github/workflows/ghost.yml"})
-    monkeypatch.setattr(graph, "JOBS", (broken,))
-    with pytest.raises(AssertionError, match="missing workflow"):
-        graph.test_every_local_reusable_call_resolves_to_a_workflow_on_disk()
+    _assert_missing_reusable_call(monkeypatch, "./.github/workflows/ghost.yml")
 
 
 def test_a_missing_local_action_is_caught(monkeypatch) -> None:

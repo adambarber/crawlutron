@@ -8,16 +8,11 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import cast
 
 import pytest
 
-from crawlutron.storage.job_store import CrawlJobState
 from crawlutron.storage.job_store_lease import claim_stamp, stamp_or_warn
-from crawlutron.storage.job_store_state import CrawlJobRow
-from tests._policy_factories import UNRESTRICTED_HOST_POLICY, deployment_tier
 from tests.storage._numeric_corruption import (
-    _DECLARED_ROW,
     _record,
     _store_and_job,
     _update_row,
@@ -32,13 +27,16 @@ def _warned(caplog, field: str) -> bool:
     )
 
 
+def _state_from_corrupt_row(caplog, field: str, value: bool):
+    from tests.storage._numeric_corruption import _read_row
+
+    return _read_row(caplog, field, value)
+
+
 @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
 def test_the_timestamp_door_repairs_a_bool_to_its_default_with_a_warning(caplog, value):
     """created_at=True is 0.0 + a warning: the timestamp door never admits a bool as 1.0."""
-    row = cast(CrawlJobRow, {**_DECLARED_ROW, "created_at": value})
-
-    with caplog.at_level(logging.WARNING):
-        state = CrawlJobState.from_json(row, host_policy=UNRESTRICTED_HOST_POLICY, tier=deployment_tier())
+    state = _state_from_corrupt_row(caplog, "created_at", value)
 
     assert state.created_at == 0.0
     assert _warned(caplog, "created_at")
@@ -57,10 +55,7 @@ def test_the_lease_stamp_door_reads_a_bool_as_undated_and_quiet(caplog, value):
 @pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
 def test_the_count_door_drops_a_bool_with_a_warning(caplog, value):
     """retries/generation=True is a named refusal, logged and dropped -- never a count of 1."""
-    row = cast(CrawlJobRow, {**_DECLARED_ROW, "generation": value})
-
-    with caplog.at_level(logging.WARNING):
-        state = CrawlJobState.from_json(row, host_policy=UNRESTRICTED_HOST_POLICY, tier=deployment_tier())
+    state = _state_from_corrupt_row(caplog, "generation", value)
 
     assert state.generation == 0
     assert _record(caplog, "persisted_numeric_corrupt").__dict__["field"] == "generation"

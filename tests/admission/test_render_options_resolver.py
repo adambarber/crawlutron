@@ -28,6 +28,12 @@ from crawlutron.vocabulary.limits import (
 from tests._browser_doubles import _fake_browser
 from tests._fetcher_factories import strategy_request
 
+
+def _assert_knob_refused(key: str, bad: JsonValue) -> None:
+    with pytest.raises(ValueError, match=key):
+        resolve_render_options({key: bad}, {})
+
+
 #: The two knobs the resolver reads off settings, set away from the dataclass defaults so a merge assertion
 #: cannot pass by coincidence.
 SETTINGS_OVERRIDES = {
@@ -329,8 +335,7 @@ class TestRawDictCallerFloors:
         ("key", "bad"), [("timeout_seconds", -5), ("timeout_seconds", 0), ("max_retries", -3)]
     )
     def test_an_off_floor_caller_knob_is_refused(self, key, bad):
-        with pytest.raises(ValueError, match=key):
-            resolve_render_options({key: bad}, {})
+        _assert_knob_refused(key, bad)
 
     def test_a_timeout_of_one_and_zero_retries_stand(self):
         options = resolve_render_options({"timeout_seconds": 1, "max_retries": 0}, {})
@@ -356,8 +361,7 @@ class TestRawDictCallerFloors:
         """``int(inf)`` raises OverflowError past every named refusal and ``int(nan)`` an unnamed
         ValueError: the resolver owns the refusal, so both name the key like every other floor.
         """
-        with pytest.raises(ValueError, match=key):
-            resolve_render_options({key: bad}, {})
+        _assert_knob_refused(key, bad)
 
     @pytest.mark.parametrize("key", ["timeout_seconds", "max_retries"])
     def test_a_non_finite_default_knob_is_refused_by_name(self, key):
@@ -392,8 +396,7 @@ class TestBooleanRenderKnobs:
         """``bool("false")`` is True, so the old coercion admitted a value the
         type cannot represent: refuse it here with the key named, like numerics.
         """
-        with pytest.raises(ValueError, match=key):
-            resolve_render_options({key: bad}, {})
+        _assert_knob_refused(key, bad)
 
     @pytest.mark.parametrize("key", ["respect_robots", "include_html", "include_text"])
     def test_a_real_bool_crosses_for_each_render_knob(self, key):

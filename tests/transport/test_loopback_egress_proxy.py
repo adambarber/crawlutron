@@ -38,6 +38,24 @@ async def _connect(port: int, first: bytes, then: bytes | None = None) -> bytes:
     return await proxy_exchange(port, first, then)
 
 
+def _resolved_proxy_capture(monkeypatch) -> tuple[list[bytes], list[tuple[str, int]]]:
+    """Arrange the pinned resolver and the two capture lists every proxy request row uses."""
+    resolves_in_sequence(monkeypatch, PUBLIC_IP)
+    return [], []
+
+
+def _refused_proxy_start(*, host: str = "127.0.0.1", sidecar_bind: ipaddress.IPv4Address | None = None):
+    async def start() -> ProxyServer:
+        return await serve_proxy(
+            policy=UNRESTRICTED_HOST_POLICY,
+            host=host,
+            dial=dial_to(1, []),
+            sidecar_bind=sidecar_bind,
+        )
+
+    return start
+
+
 async def _answered(request: bytes) -> tuple[bytes, list[tuple[str, int]]]:
     """Send one raw request through a fresh proxy that must never dial; the answer and dial log."""
     dial_seen: list[tuple[str, int]] = []
@@ -48,9 +66,7 @@ async def _answered(request: bytes) -> tuple[bytes, list[tuple[str, int]]]:
 
 async def test_http_absolute_form_forwards_with_logical_host_and_pinned_dial(monkeypatch) -> None:
     """The proxy accepts absolute-form HTTP and dials the pinned IP with Host logical."""
-    resolves_in_sequence(monkeypatch, PUBLIC_IP)
-    origin_capture: list[bytes] = []
-    dial_seen: list[tuple[str, int]] = []
+    origin_capture, dial_seen = _resolved_proxy_capture(monkeypatch)
     response = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
     async with origin_server(origin_capture, response=response) as origin_port:
         async with running_proxy(dial_to(origin_port, dial_seen)) as proxy_server:
@@ -69,9 +85,7 @@ async def test_http_absolute_form_forwards_with_logical_host_and_pinned_dial(mon
 
 async def test_connect_tunnel_preserves_client_tls_bytes_and_identity(monkeypatch) -> None:
     """CONNECT tunnels raw bytes verbatim: client SNI and origin cert stay logical."""
-    resolves_in_sequence(monkeypatch, PUBLIC_IP)
-    origin_capture: list[bytes] = []
-    dial_seen: list[tuple[str, int]] = []
+    origin_capture, dial_seen = _resolved_proxy_capture(monkeypatch)
     async with origin_server(origin_capture, response=CERT_BYTES) as origin_port:
         async with running_proxy(dial_to(origin_port, dial_seen)) as proxy_server:
             answer = await _connect(proxy_server.port, CONNECT_LINE, SNI_BYTES)
@@ -257,33 +271,17 @@ async def test_default_serve_proxy_is_loopback_only() -> None:
 @pytest.mark.parametrize(
     "start",
     [
+        pytest.param(_refused_proxy_start(host="0.0.0.0"), id="lan-facing-host"),
         pytest.param(
-            lambda: serve_proxy(policy=UNRESTRICTED_HOST_POLICY, host="0.0.0.0", dial=dial_to(1, [])),
-            id="lan-facing-host",
-        ),
-        pytest.param(
-            lambda: serve_proxy(
-                policy=UNRESTRICTED_HOST_POLICY,
-                dial=dial_to(1, []),
-                sidecar_bind=ipaddress.IPv4Address("192.168.1.100"),
-            ),
+            _refused_proxy_start(sidecar_bind=ipaddress.IPv4Address("192.168.1.100")),
             id="concrete-sidecar",
         ),
         pytest.param(
-            lambda: serve_proxy(
-                policy=UNRESTRICTED_HOST_POLICY,
-                dial=dial_to(1, []),
-                sidecar_bind=ipaddress.IPv4Address("127.0.0.1"),
-            ),
+            _refused_proxy_start(sidecar_bind=ipaddress.IPv4Address("127.0.0.1")),
             id="loopback-sidecar",
         ),
         pytest.param(
-            lambda: serve_proxy(
-                policy=UNRESTRICTED_HOST_POLICY,
-                host="0.0.0.0",
-                dial=dial_to(1, []),
-                sidecar_bind=ipaddress.IPv4Address(socket.INADDR_ANY),
-            ),
+            _refused_proxy_start(host="0.0.0.0", sidecar_bind=ipaddress.IPv4Address(socket.INADDR_ANY)),
             id="conflicting-host-and-sidecar",
         ),
     ],

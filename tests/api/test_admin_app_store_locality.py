@@ -7,6 +7,7 @@ from pathlib import Path
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.store_shutdown import close_app_stores
+from tests._app_factory import assert_store_in_scratch
 
 
 async def test_admin_client_store_is_in_suite_scratch_dir():
@@ -24,9 +25,10 @@ async def test_admin_client_store_is_in_suite_scratch_dir():
     assert_settings_point_at(settings, cache_dir=scratch, log_file=scratch / "crawlutron.log")
     app = checked_create_app(settings)
     try:
-        db_path = app.state.caller_key_store.db_path.resolve()
-        assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
-        assert db_path != Path("./cache/crawler.db").resolve(), "all workers share ./cache"
+        assert_store_in_scratch(app, attr="caller_key_store")
+        assert app.state.caller_key_store.db_path.resolve() != Path("./cache/crawler.db").resolve(), (
+            "all workers share ./cache"
+        )
     finally:
         await close_app_stores(app)
     assert repo_artifact_snapshot() == before, "admin app touched repo cache/logs"

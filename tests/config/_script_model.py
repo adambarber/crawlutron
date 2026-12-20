@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tests._ci_contract import SERVICE_ROOT
 from tests._walk_primitives import canonical_tree
+from tests.chokepoint_walks import call_leaf_name
 
 STRICT = ConfigDict(extra="forbid", frozen=True)
 
@@ -70,11 +71,7 @@ def _name(node: ast.AST) -> str | None:
 
 
 def _call_name(node: ast.Call) -> str | None:
-    if isinstance(node.func, ast.Name):
-        return node.func.id
-    if isinstance(node.func, ast.Attribute):
-        return node.func.attr
-    return None
+    return call_leaf_name(node) or None
 
 
 def _operator(node: ast.cmpop) -> str:

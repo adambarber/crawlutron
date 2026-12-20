@@ -13,6 +13,7 @@ import scripts.labels_milestones as milestones_module
 from scripts.labels import GhError
 from scripts.labels_manifest import Refusal, allow, load_config, milestone_prefix
 from scripts.labels_milestones import counts, main, mapping, resolve, rows
+from tests._gh_cli_calls import record_argv
 from tests._labels_fixtures import Stub, assert_module_entrypoint, assert_script_help
 
 #: The nine milestone titles the API served on 2026-12-13; a fixture, not a live read.
@@ -249,7 +250,7 @@ class Repo:
         return json.dumps([rows])
 
     def __call__(self, argv: Sequence[str]) -> str:
-        self.calls.append(list(argv))
+        record_argv(self.calls, argv)
         if argv[:2] == ["label", "list"]:
             return json.dumps(self.label_objects)
         if argv[:2] == ["label", "delete"]:

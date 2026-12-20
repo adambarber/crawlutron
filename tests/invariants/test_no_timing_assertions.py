@@ -339,17 +339,27 @@ def test_no_elapsed_time_assertions(home: pathlib.Path) -> None:
         rule.check_clean(trees)
 
 
-def test_the_surface_reads_committed_blobs_not_half_written_worktree_files(tmp_path, monkeypatch):
-    """A sibling worker's mid-write file cannot reach the parser; a committed error still does."""
+def _install_scratch_timing_surface(tmp_path, monkeypatch, *, make_tests: bool = False):
     from tests.invariants import _timing_surface
-    from tests.release._scratch_repo import commit, stand_up, write
+    from tests.release._scratch_repo import stand_up
 
     repo = stand_up(tmp_path / "repo")
-    write(repo / "tests" / "test_good.py", "value = 1\n")
-    commit(repo, "one good module")
+    if make_tests:
+        (repo / "tests").mkdir()
     monkeypatch.setattr(_timing_surface, "REPO_ROOT", repo)
     monkeypatch.setattr(_timing_surface, "_test_homes", lambda: (repo / "tests",))
     _timing_surface.test_trees.cache_clear()
+    return repo
+
+
+def test_the_surface_reads_committed_blobs_not_half_written_worktree_files(tmp_path, monkeypatch):
+    """A sibling worker's mid-write file cannot reach the parser; a committed error still does."""
+    from tests.invariants import _timing_surface
+    from tests.release._scratch_repo import commit, write
+
+    repo = _install_scratch_timing_surface(tmp_path, monkeypatch)
+    write(repo / "tests" / "test_good.py", "value = 1\n")
+    commit(repo, "one good module")
     try:
         # The worktree is shared: a sibling xdist worker is mid-write right now.
         write(repo / "tests" / "test_half_written.py", "def broken(:\n")
@@ -368,13 +378,8 @@ def test_the_surface_reads_committed_blobs_not_half_written_worktree_files(tmp_p
 def test_the_surface_refuses_an_empty_enumeration_as_vacuous(tmp_path, monkeypatch):
     """An empty test home enumerates nothing: a vacuous pass is named, never returned."""
     from tests.invariants import _timing_surface
-    from tests.release._scratch_repo import stand_up
 
-    repo = stand_up(tmp_path / "repo")
-    (repo / "tests").mkdir()
-    monkeypatch.setattr(_timing_surface, "REPO_ROOT", repo)
-    monkeypatch.setattr(_timing_surface, "_test_homes", lambda: (repo / "tests",))
-    _timing_surface.test_trees.cache_clear()
+    _install_scratch_timing_surface(tmp_path, monkeypatch, make_tests=True)
     try:
         with pytest.raises(AssertionError, match="vacuous pass"):
             _timing_surface.test_trees()

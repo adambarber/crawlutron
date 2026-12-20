@@ -113,11 +113,30 @@ def _many_at(length: int) -> str:
     return (" @x" * (length // 3 + 1))[:length]
 
 
-def _probe_counts(length: int) -> tuple[int, int]:
+def _probe_bounds(counts, lengths) -> dict[int, tuple[int, int]]:
+    """Probe each text length through one shared counting helper."""
+    return {length: counts(length) for length in lengths}
+
+
+def _probe_counts(length: int, builder=_many_at) -> tuple[int, int]:
     """``(calls, characters read)`` for one mask of a ``length``-character many-'@' text."""
-    text = ProbedText(_many_at(length))
+    text = ProbedText(builder(length))
     masked_text(text)
     return len(text.probes), sum(text.probes)
+
+
+def _dense_probe_counts(length: int) -> tuple[int, int]:
+    """``(calls, characters read)`` for one pass over a ``length``-character masked text."""
+    return _probe_counts(length, _credential_dense)
+
+
+def _assert_bounded_reads(bounds: dict[int, tuple[int, int]], *, per_character: int) -> None:
+    """Every probe length stays inside the per-character read budget."""
+    assert all(calls and total for calls, total in bounds.values()), bounds
+    over_budget = {
+        length: counts for length, counts in bounds.items() if max(counts) > per_character * length
+    }
+    assert not over_budget, over_budget
 
 
 def test_the_mask_reads_each_character_a_bounded_number_of_times():
@@ -126,10 +145,7 @@ def test_the_mask_reads_each_character_a_bounded_number_of_times():
     Killer mutant: recomputing the authority span from index 0 for each '@' (the old
     ``_span_start``), which measures ~200 probe calls per character here, not ~2.
     """
-    bounds = {length: _probe_counts(length) for length in (600, 1200, 2400, 4800)}
-    assert all(calls and total for calls, total in bounds.values()), bounds
-    over_budget = {length: counts for length, counts in bounds.items() if max(counts) > 8 * length}
-    assert not over_budget, over_budget
+    _assert_bounded_reads(_probe_bounds(_probe_counts, (600, 1200, 2400, 4800)), per_character=8)
 
 
 #: A credential-dense corpus: one mask per 16 characters, so the mask count scales with
@@ -139,20 +155,10 @@ def _credential_dense(length: int) -> str:
     return ("user:secret@host " * (length // 16 + 1))[:length]
 
 
-def _dense_probe_counts(length: int) -> tuple[int, int]:
-    """``(calls, characters read)`` for one pass over a ``length``-character masked text."""
-    text = ProbedText(_credential_dense(length))
-    masked_text(text)
-    return len(text.probes), sum(text.probes)
-
-
 def test_a_credential_dense_text_is_read_a_bounded_number_of_times():
     """Masks on every row still cost ~2 reads per character, so nothing re-scans them.
 
     Killer mutant: recomputing the authority span from index 0 for each '@' with masks
     present, which measures 9.4 -> 71.6 probe calls per character here, not ~2.
     """
-    bounds = {length: _dense_probe_counts(length) for length in (300, 600, 1200, 2400)}
-    assert all(calls and total for calls, total in bounds.values()), bounds
-    over_budget = {length: counts for length, counts in bounds.items() if max(counts) > 3 * length}
-    assert not over_budget, over_budget
+    _assert_bounded_reads(_probe_bounds(_dense_probe_counts, (300, 600, 1200, 2400)), per_character=3)

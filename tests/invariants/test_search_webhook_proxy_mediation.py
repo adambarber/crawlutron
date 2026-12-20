@@ -98,46 +98,36 @@ _SANCTIONED_WEBHOOK_HOMES = frozenset(
 )
 
 
+def _require_proxy(call, path, offenders: list[str], client: str) -> None:
+    if any(kw.arg == "proxy" for kw in call.keywords):
+        return
+    offenders.append(
+        offender_at(
+            path,
+            call,
+            f"webhook delivery constructs unproxied {client}; must use get_async_http_client()",
+        )
+    )
+
+
 def _webhook_proxy_mediation_offenders(tree, path) -> list[str]:
     """Flag webhook module that constructs independent outbound clients."""
     relative = relative_posix(path)
     if relative not in _SANCTIONED_WEBHOOK_HOMES:
         return []
-    offenders = []
+    offenders: list[str] = []
     for call in call_nodes(tree):
         callee = call.func
         if not isinstance(callee, ast.Attribute):
             continue
         if callee.attr in ("AsyncClient", "Client") and getattr(callee.value, "id", None) == "httpx":
             # Allow if proxy= keyword is present (sanctioned proxied construction)
-            has_proxy = any(kw.arg == "proxy" for kw in call.keywords)
-            if not has_proxy:
-                offenders.append(
-                    offender_at(
-                        path,
-                        call,
-                        (
-                            "webhook delivery constructs unproxied httpx client; "
-                            "must use get_async_http_client()"
-                        ),
-                    )
-                )
+            _require_proxy(call, path, offenders, "httpx client")
         elif callee.attr == "AsyncSession" and getattr(callee.value, "id", None) in (
             "curl_cffi",
             "cffi_requests",
         ):
-            has_proxy = any(kw.arg == "proxy" for kw in call.keywords)
-            if not has_proxy:
-                offenders.append(
-                    offender_at(
-                        path,
-                        call,
-                        (
-                            "webhook delivery constructs unproxied curl_cffi session; "
-                            "must use get_async_http_client()"
-                        ),
-                    )
-                )
+            _require_proxy(call, path, offenders, "curl_cffi session")
     return offenders
 
 

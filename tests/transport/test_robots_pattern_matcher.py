@@ -2,26 +2,8 @@
 
 from __future__ import annotations
 
-from typing import SupportsIndex
-
 from crawlutron.transport.robots import robots_pattern_to_regex
-
-
-class _ProbedPath(str):
-    """A path whose ``find`` calls record how many characters they scanned."""
-
-    probes: list[int]
-
-    def __new__(cls, value: str) -> _ProbedPath:
-        path = super().__new__(cls, value)
-        path.probes = []
-        return path
-
-    def find(self, needle: str, start: SupportsIndex | None = None, end: SupportsIndex | None = None) -> int:
-        found = super().find(needle, start) if end is None else super().find(needle, start, end)
-        begun = 0 if start is None else int(start)
-        self.probes.append(max((len(self) if found == -1 else found) - begun, 0))
-        return found
+from tests._probe_counters import ProbedPath
 
 
 def test_pathological_wildcard_rule_reads_the_path_once():
@@ -32,7 +14,7 @@ def test_pathological_wildcard_rule_reads_the_path_once():
     """
     pattern = "/*a*" * 30
     matcher = robots_pattern_to_regex("example.com", pattern)
-    path = _ProbedPath("/" + "b" * 2000 + "a")
+    path = ProbedPath("/" + "b" * 2000 + "a")
 
     assert matcher.match(path) is False
     assert path.probes, "the matcher never probed the path: the one-pass bound is vacuous"

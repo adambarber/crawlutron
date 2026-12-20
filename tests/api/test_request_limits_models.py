@@ -186,22 +186,23 @@ class TestCallerKnobsBehindClosedKeysAreCeilinged:
         )
         assert policy.browser_profile["lazy_scroll_steps"] == MAX_LAZY_SCROLL_STEPS
 
+    def _driver(self):
+        from crawlutron.transport.browser_driver import BrowserDriver
+
+        return BrowserDriver(lazy_scroll_steps=3, lazy_scroll_delay_seconds=0.5, harvest_timeout_seconds=2.0)
+
     def test_the_readers_clamp_too_even_when_the_model_is_bypassed(self):
         """Defence in depth, asserted at the call path: by render time the profile
         is a dict and the validator is gone, so the readers (never ``_profile_int``,
         whose contract is to pass a value through) are what actually bound work.
         """
-        from crawlutron.transport.browser_driver import BrowserDriver
         from crawlutron.vocabulary.limits import (
             MAX_COOKIE_HARVEST_TIMEOUT_SECONDS,
             MAX_LAZY_SCROLL_DELAY_SECONDS,
             MAX_LAZY_SCROLL_STEPS,
         )
 
-        driver = BrowserDriver(
-            lazy_scroll_steps=3, lazy_scroll_delay_seconds=0.5, harvest_timeout_seconds=2.0
-        )
-
+        driver = self._driver()
         steps, delay = driver.scroll_config_for(
             {"lazy_scroll_steps": 10**12, "lazy_scroll_delay_seconds": 10**9}
         )
@@ -226,11 +227,7 @@ class TestCallerKnobsBehindClosedKeysAreCeilinged:
         """An infinite knob is not a large number: ``int(inf)`` raises OverflowError past the
         reader's catch and ``float(inf)`` silently clamps to the ceiling, so both keep the default.
         """
-        from crawlutron.transport.browser_driver import BrowserDriver
-
-        driver = BrowserDriver(
-            lazy_scroll_steps=3, lazy_scroll_delay_seconds=0.5, harvest_timeout_seconds=2.0
-        )
+        driver = self._driver()
         for poison in (float("inf"), float("-inf"), float("nan"), "inf", "nan"):
             assert driver.scroll_config_for(
                 {"lazy_scroll_steps": poison, "lazy_scroll_delay_seconds": poison}
@@ -256,16 +253,13 @@ class TestCallerKnobsBehindClosedKeysAreCeilinged:
         """10**400 is an int but not a float: ``float()`` of it overflows exactly where
         ``int(inf)`` does, so the door refuses it before any coercion runs.
         """
-        from crawlutron.transport.browser_driver import BrowserDriver
         from crawlutron.vocabulary.limits import (
             MAX_COOKIE_HARVEST_TIMEOUT_SECONDS,
             MAX_LAZY_SCROLL_DELAY_SECONDS,
             MAX_LAZY_SCROLL_STEPS,
         )
 
-        driver = BrowserDriver(
-            lazy_scroll_steps=3, lazy_scroll_delay_seconds=0.5, harvest_timeout_seconds=2.0
-        )
+        driver = self._driver()
         huge = 10**400
         assert driver.scroll_config_for({"lazy_scroll_steps": huge, "lazy_scroll_delay_seconds": huge}) == (
             3,

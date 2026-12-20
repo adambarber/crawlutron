@@ -2,46 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 import pathlib
-from collections.abc import Callable, Iterable
-from typing import TypedDict, Unpack
 
 import pytest
 
+from tests._rule_test_helpers import _urljoin_rule
 from tests.chokepoint_walks import trees_under
-from tests.rules import Detector, Proof, Rule
-
-
-class _UrljoinRuleKwargs(TypedDict, total=False):
-    name: str
-    find: Detector
-    bite: Callable[[], Proof | list[Proof]]
-    summary: str
-    excludes: frozenset[str]
-    allow_empty: bool
-    empty_reason: str
-    scope: Callable[..., Iterable[tuple[pathlib.Path, ast.Module]]] | None
-
-
-def _calls_urljoin(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    return [
-        f"{path}:{node.lineno}: raw urljoin"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "urljoin"
-    ]
-
-
-def _urljoin_rule(**overrides: Unpack[_UrljoinRuleKwargs]) -> Rule:
-    kwargs: _UrljoinRuleKwargs = {
-        "name": "no_raw_urljoin",
-        "find": _calls_urljoin,
-        "bite": lambda: "def f(a, b):\n    return urljoin(a, b)\n",
-        "summary": "URLs are joined only through the chokepoint",
-        "excludes": frozenset(),
-    }
-    kwargs.update(overrides)
-    return Rule(**kwargs)
 
 
 class TestRuleVacuity:

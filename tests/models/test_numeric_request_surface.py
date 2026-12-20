@@ -30,6 +30,7 @@ from tests._numeric_surface import (
     assert_refuses_boolean,
     base_type,
     door_kinds,
+    kinds_for,
     refusals,
     walk,
 )
@@ -112,7 +113,7 @@ def _field(model_name: str, field_name: str) -> tuple[type[BaseModel], FieldInfo
 
 
 def _kinds(model_name: str, field_name: str) -> frozenset[str]:
-    return door_kinds(_MODELS[model_name].model_fields[field_name], refuse_boolean_numeric)
+    return kinds_for(_MODELS, model_name, field_name, refuse_boolean_numeric)
 
 
 def test_the_roster_pins_every_mcp_tool() -> None:

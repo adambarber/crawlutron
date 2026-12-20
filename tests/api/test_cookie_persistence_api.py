@@ -1,21 +1,12 @@
 """Cookie persistence through the /v1/crawl API (real server, real cookie jar)."""
 
-import pytest
-
 from tests._assertions import completed_crawl, wire_result
 from tests._fetcher_factories import make_crawl_payload
-from tests.helpers.server import WEBHOOK_RECEIVED
+from tests.api._asgi_base import _AsgiEndpointTests
 
 
-class TestCookiePersistenceApi:
+class TestCookiePersistenceApi(_AsgiEndpointTests):
     """Cookie persistence integration tests (real server, real cookie jar)."""
-
-    @pytest.fixture(autouse=True)
-    def setup(self, async_client, base_url):
-        self.client = async_client
-        self.base = base_url
-        WEBHOOK_RECEIVED.clear()
-        yield
 
     async def test_cookie_persistence_across_requests(self):
         # First request: sets a cookie

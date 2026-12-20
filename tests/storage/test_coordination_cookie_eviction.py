@@ -60,9 +60,8 @@ def test_merge_bounds_one_slot_to_the_byte_cap(tmp_path: Path) -> None:
     with closing(
         SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=400)
     ) as store:
-        store.merge("", "example.com", {"old": "x" * 200})
-
-        store.merge("", "example.com", {"new": "y" * 200})
+        for payload in ({"old": "x" * 200}, {"new": "y" * 200}):
+            store.merge("", "example.com", payload)
 
         assert _slot_bytes(store, "", "example.com") <= 400
         assert "new" in store.load("", "example.com")
@@ -95,9 +94,8 @@ def test_load_bounds_an_oversized_directly_inserted_slot_and_reports_it(tmp_path
         SharedCookieStore(tmp_path / "cookies.db", encryption_key="test-cookie-key", max_slot_bytes=100)
     ) as store:
         result = store.load("", "example.com")
-
-        assert len(json.dumps(result).encode("utf-8")) <= 100
-        assert store.last_load_bounded is True
+        encoded_size = len(json.dumps(result).encode("utf-8"))
+        assert encoded_size <= 100 and store.last_load_bounded is True
 
 
 def test_load_within_budget_does_not_set_bounded_flag(tmp_path: Path) -> None:
@@ -235,14 +233,18 @@ def test_the_stored_frame_carries_no_unused_bytes(tmp_path: Path) -> None:
     assert len(base64.b64decode(row[0])) == 53 + plaintext_len
 
 
+def _merge_session_and_theme(store) -> None:
+    store.merge("", "example.com", {"session": "SECRET123"})
+    store.merge("", "example.com", {"theme": "dark"})
+
+
 def test_merge_without_a_key_succeeds_unpersisted_and_counts_the_refusal(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """An unconfigured key costs the cookie, never the request: no raise, no row (#1531)."""
     with closing(SharedCookieStore(tmp_path / "cookies.db")) as store:
         with caplog.at_level(logging.WARNING):
-            store.merge("", "example.com", {"session": "SECRET123"})
-            store.merge("", "example.com", {"theme": "dark"})
+            _merge_session_and_theme(store)
 
         assert store.load("", "example.com") == {}
         assert store.refused_writes == 2
@@ -262,8 +264,7 @@ def test_every_refused_write_reaches_the_observer_not_only_the_first(tmp_path: P
     with closing(
         SharedCookieStore(tmp_path / "cookies.db", on_refused_write=lambda: seen.append(1))
     ) as store:
-        store.merge("", "example.com", {"session": "SECRET123"})
-        store.merge("", "example.com", {"theme": "dark"})
+        _merge_session_and_theme(store)
 
         assert store.refused_writes == 2
         assert len(seen) == 2, seen

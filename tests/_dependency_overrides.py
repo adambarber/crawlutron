@@ -18,6 +18,11 @@ from crawlutron.storage.job_store import JobStore
 from crawlutron_rest.api.dependencies import get_job_store, get_settings, get_shutdown_event
 
 
+def override_settings(app: FastAPI) -> None:
+    """Pin the app's settings dependency to the empty test mapping."""
+    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping({})
+
+
 def bind_base_overrides(app: FastAPI, *, job_store: JobStore, shutdown_event: asyncio.Event) -> None:
     """Install the job-store / settings / shutdown overrides onto ``app``."""
     app.state.concurrency_tracker = CallerConcurrencyTracker()

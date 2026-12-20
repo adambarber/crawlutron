@@ -11,6 +11,7 @@ import inspect
 import pathlib
 from collections.abc import Iterator
 
+from tests._double_fidelity import _import_bindings
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, SAFE_URL_ROOT, TESTS_DIR
 from tests.chokepoint_walks import trees_under
 
@@ -105,12 +106,7 @@ def _module_census(tree: ast.Module) -> tuple[dict[str, ast.ClassDef], dict[str,
     ``from pydantic import BaseModel as BM``, ``BM`` binds ``pydantic.BaseModel``.
     """
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
-    bindings: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            for alias in node.names:
-                bindings[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-    return classes, bindings
+    return classes, _import_bindings(tree)
 
 
 class _RecordCensus:
@@ -403,7 +399,7 @@ def test_the_invented_member_direction_bites() -> None:
     from tests._double_fidelity import invented_members
     from tests._walk_primitives import read_file_text
 
-    home = TESTS_DIR / "transport" / "test_browser_features.py"
+    home = TESTS_DIR / "_browser_page_doubles.py"
     tree = ast.parse(read_file_text(home))
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == "FakeBrowser":

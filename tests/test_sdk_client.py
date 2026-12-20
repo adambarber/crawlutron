@@ -37,11 +37,14 @@ from crawlutron_sdk.models import (
     SiteMapResponse,
 )
 from tests._sdk_coverage_bodies import (
+    AsyncOnlyTransport,
     _assert_two_poll_attempts,
     _client,
     _crawl_and_wait_handler,
     _path_checked_result_handler,
     _sync_client,
+    assert_sync_refuses_async_only,
+    capturing_handler,
 )
 from tests.sdk.deadline_harness import DeadlineHarness
 
@@ -119,18 +122,6 @@ def _url_handler(path: str, body: dict[str, object]) -> Callable[[httpx.Request]
         return httpx.Response(200, json=body)
 
     return url_handler
-
-
-def _capturing_handler(
-    payload: dict[str, object],
-) -> tuple[list[httpx.Request], Callable[[httpx.Request], httpx.Response]]:
-    captured: list[httpx.Request] = []
-
-    def capture_handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        return httpx.Response(200, json=payload)
-
-    return captured, capture_handler
 
 
 @pytest.mark.asyncio
@@ -217,7 +208,7 @@ async def test_admit_returns_response():
 
 @pytest.mark.asyncio
 async def test_api_key_is_sent_as_header():
-    captured, handler = _capturing_handler({"admitted": True, "checks": {}})
+    captured, handler = capturing_handler({"admitted": True, "checks": {}})
 
     client = CrawlutronClient(
         transport=httpx.MockTransport(handler),
@@ -344,13 +335,8 @@ def test_sync_mirrors_the_injected_transport():
     assert response.request_id == "abc"
 
 
-class _AsyncOnlyTransport(httpx.AsyncBaseTransport):
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=_CRAWL_BODY)
-
-
 def test_sync_refuses_an_async_only_transport():
-    async_client = CrawlutronClient(transport=_AsyncOnlyTransport(), base_url="http://test")
+    async_client = CrawlutronClient(transport=AsyncOnlyTransport(), base_url="http://test")
     sync_handle = async_client.sync()
     try:
         with pytest.raises(CrawlutronTransportError, match="async-only transport"):
@@ -360,12 +346,7 @@ def test_sync_refuses_an_async_only_transport():
 
 
 def test_sync_client_refuses_an_async_only_transport_directly():
-    client = CrawlutronClientSync(transport=_AsyncOnlyTransport(), base_url="http://test")
-    try:
-        with pytest.raises(CrawlutronTransportError, match="async-only transport"):
-            client.crawl(CrawlRequest(url="https://example.com/"))
-    finally:
-        client.close()
+    assert_sync_refuses_async_only(lambda client: client.crawl(CrawlRequest(url="https://example.com/")))
 
 
 _ASYNC_ONLY_SUBSET = frozenset({"aclose", "crawl_and_wait", "sync"})

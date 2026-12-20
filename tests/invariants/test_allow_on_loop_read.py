@@ -18,6 +18,7 @@ from tests._walk_primitives import (
     trees_under,
 )
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import call_nodes
 from tests.rules import Registry, Rule
 
 _ALLOW_ON_LOOP_READ_SURFACE_PATHS = tuple(
@@ -35,9 +36,7 @@ def _offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """Every `allow_on_loop_read()` call except the sanctioned (file, function)."""
     out: list[str] = []
     parents = parent_map(tree)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in call_nodes(tree):
         func = node.func
         callee_name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
         if callee_name != "allow_on_loop_read":

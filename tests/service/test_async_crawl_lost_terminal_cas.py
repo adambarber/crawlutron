@@ -2,50 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
-from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service import async_crawl_runner
-from crawlutron.storage.job_store import JobStatus
-from crawlutron.storage.safe_db import allow_on_loop
-from tests._job_harnesses import make_job_store
-from tests._policy_factories import canonical
+from tests._async_crawl_harness import (
+    ResultStoreRecorder,
+    crawl_store,
+    create_single_shot_job,
+    finish_as_foreign_runner,
+    run_async_crawl_for_test,
+)
 
 REQUEST_ID = "crawl_async_terminal_cas_lost"
 ROOT = "http://example.com/"
 CRAWLER_LOG = "crawlutron.service.async_crawl_runner"
-
-
-class _ResultStore:
-    """Records what the publisher would have stored."""
-
-    def __init__(self) -> None:
-        self.puts: list[tuple[str, dict[str, object], str]] = []
-
-    async def aput(self, request_id: str, payload: dict[str, object], *, owner: str = "") -> None:
-        self.puts.append((request_id, payload, owner))
-
-
-async def _finish_as_a_sibling_runner(store) -> None:
-    """Take the row to COMPLETED while the crawl is still in flight, as a second runner would."""
-    row = await store.aload(REQUEST_ID)
-    assert row is not None and row.claimed_by is not None
-    with allow_on_loop():
-        assert store.release_job_claim(REQUEST_ID, row.claimed_by) is True
-        assert store.claim_running(REQUEST_ID, "foreign", now=10.0, claim_seconds=300.0) is True
-        assert (
-            store.set_status(
-                REQUEST_ID,
-                JobStatus.COMPLETED,
-                expected=JobStatus.RUNNING,
-                claimed_by="foreign",
-                require_owner=True,
-                clear_claim=True,
-            )
-            is True
-        )
 
 
 async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monkeypatch, caplog):
@@ -53,12 +23,11 @@ async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monk
 
     The refused results save names itself beside the pinned terminal-CAS trace.
     """
-    store = make_job_store(tmp_path)
-    with allow_on_loop():
-        store.create_single_shot(REQUEST_ID, ROOT, {}, owner="caller")
+    store = crawl_store(tmp_path)
+    create_single_shot_job(store, REQUEST_ID, ROOT)
 
     async def lapsing_execute(*args, **kwargs):
-        await _finish_as_a_sibling_runner(store)
+        await finish_as_foreign_runner(store, REQUEST_ID)
         return {
             "request_id": REQUEST_ID,
             "results": [],
@@ -67,19 +36,10 @@ async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monk
         }
 
     monkeypatch.setattr(async_crawl_runner, "execute_crawl", lapsing_execute)
-    result_store = _ResultStore()
+    result_store = ResultStoreRecorder()
     try:
         with caplog.at_level(logging.WARNING, logger=CRAWLER_LOG):
-            await async_crawl_runner.run_async_crawl(
-                REQUEST_ID,
-                CrawlRequest(urls=[ROOT]),
-                None,
-                CrawlerSettings.from_mapping({}),
-                store,
-                result_store,
-                asyncio.Event(),
-                url_pairs=[(ROOT, canonical(ROOT))],
-            )
+            await run_async_crawl_for_test(REQUEST_ID, ROOT, store, result_store)
         traces = [r.message for r in caplog.records if r.name == CRAWLER_LOG]
         assert "crawl_completion_cas_lost" in traces, "a lost terminal CAS must leave a trace"
         assert "async_crawl_results_write_refused" in traces, (

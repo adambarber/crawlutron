@@ -27,6 +27,15 @@ async def _register(watch_store, *, keyed: bool = False, **payload) -> Response:
         return await client.post("/v1/watches", json=payload)
 
 
+async def _anonymous_webhook_register(watch_store) -> Response:
+    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
+    assert response.status_code == 401, response.text
+    body = response.json()
+    assert body["code"] == "invalid_api_key"
+    assert await watch_store.alist_watches() == []
+    return response
+
+
 async def test_registration_admits_the_url_and_schedules_the_first_check(watch_store):
     response = await _register(
         watch_store, keyed=True, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK
@@ -54,14 +63,11 @@ async def test_a_poll_only_watch_registers_with_no_webhook(watch_store):
 
 async def test_an_anonymous_caller_cannot_register_a_webhook_watch(watch_store):
     """#1151: a webhook target turns the watch into a relay; the relay needs identity."""
-    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
+    response = await _anonymous_webhook_register(watch_store)
 
-    assert response.status_code == 401, response.text
     body = response.json()
-    assert body["code"] == "invalid_api_key"
     assert "API key" in body["message"]
     assert "watch limit" not in body["message"].lower()
-    assert await watch_store.alist_watches() == []
 
 
 async def test_the_webhook_refusal_is_authentication_not_the_anonymous_cap(watch_store, monkeypatch):
@@ -99,12 +105,8 @@ async def test_an_anonymous_webhook_registration_spends_no_admission_work(watch_
 
     monkeypatch.setattr(watch_router, "admit_webhook_target", _spy)
 
-    response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url=WEBHOOK)
-
-    assert response.status_code == 401, response.text
-    assert response.json()["code"] == "invalid_api_key"
+    await _anonymous_webhook_register(watch_store)
     assert admitted == [], f"admission ran for a refused caller: {admitted}"
-    assert await watch_store.alist_watches() == []
 
 
 async def test_an_empty_webhook_url_is_refused_not_silently_polled(watch_store):

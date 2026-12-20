@@ -10,6 +10,7 @@ from pathlib import Path
 from tests._ci_contract import workflow_files
 from tests._workflow_documents import _live_documents
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import numbered_lines
 
 _MANIFEST = REPO_ROOT / ".release-please-manifest.json"
 _PROJECT = REPO_ROOT / "pyproject.toml"
@@ -184,7 +185,7 @@ def _write_valid_adoption(root: Path) -> None:
 
 def _notice_dead_paths(text: str) -> list[str]:
     offenders: list[str] = []
-    for number, raw in enumerate(text.splitlines(), start=1):
+    for number, raw in numbered_lines(text):
         for span in _BACKTICK.findall(raw):
             token = span.strip()
             if "/" not in token or token.startswith(("http://", "https://")):

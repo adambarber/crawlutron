@@ -11,16 +11,13 @@ import pathlib
 from collections.abc import Callable, Iterable, Sequence
 from typing import TypedDict, Unpack
 
+from tests.chokepoint_walks import calls_to_any
 from tests.rules import Detector, Proof, Rule, Silent
 
 
 def _calls_urljoin(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """Flag every raw urljoin call, naming file, line, and property."""
-    return [
-        f"{path}:{node.lineno}: raw urljoin"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "urljoin"
-    ]
+    return [f"{path}:{node.lineno}: raw urljoin" for node in calls_to_any(tree, {"urljoin"})]
 
 
 class _UrljoinRuleKwargs(TypedDict, total=False):

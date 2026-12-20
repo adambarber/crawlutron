@@ -10,12 +10,10 @@ import argparse
 import json
 import re
 import sys
-from collections import Counter
 
 import yaml
 
 from scripts import _jscpd_pair_resolution as resolver
-from scripts import _jscpd_ratchet as ratchet
 from scripts.walk_primitives import discovered_files
 from tests._support._jscpd_report_types import JscpdDuplicate
 
@@ -97,11 +95,6 @@ def _test_tree_source_count() -> int:
     return len(discovered_files(SERVICE_ROOT / "tests", "*.py"))
 
 
-def _load_ledger() -> dict[str, int]:
-    """The accepted residual, read through one patchable door so a stub can own it."""
-    return ratchet.load_ledger()
-
-
 def _scan_shortfall(sources: int, profile: str) -> str | None:
     """Why a run analyzed too little to answer, or None when its scope is real."""
     if sources < MIN_SOURCES[profile]:
@@ -133,41 +126,18 @@ def _footprint(duplicate: JscpdDuplicate) -> int:
 
 
 def _score_duplicates(duplicates: list[JscpdDuplicate], profile: str) -> int:
-    """Name every clone the ledger does not declare, and every entry gone stale.
+    """Refuse every clone: the sealed gate allows zero duplicates and names each one.
 
-    0 means the accounting holds; 1 means a clone arrived or an entry stopped
-    reproducing, and the ledger may only ever fall.
+    0 means no clone was reported; 1 means at least one clone arrived and is named with
+    both files so the offender can be removed.
     """
-    ledger = _load_ledger()
-    declared = sum(ledger.values())
-    if declared > ratchet.RATCHET_CEILING:
-        print(
-            f"jscpd {profile}: the ratchet ledger declares {declared} clone(s), above "
-            f"its {ratchet.RATCHET_CEILING} ceiling; the ledger may only fall",
-            file=sys.stderr,
-        )
-        return 1
-    allowance = Counter(ledger)
-    undeclared = 0
     for duplicate in duplicates:
         pair = resolver._pair_for(duplicate, profile)
-        key = ratchet.clone_key(pair[0][0], pair[1][0], str(duplicate.get("fragment", "")))
-        if allowance[key] > 0:
-            allowance[key] -= 1
-            continue
-        undeclared += 1
         print(
             f"jscpd {profile}: [{resolver._tree_of(duplicate, profile)}] duplicate: {pair}",
             file=sys.stderr,
         )
-    stale = {key: count for key, count in allowance.items() if count > 0}
-    for key, count in sorted(stale.items()):
-        print(
-            f"jscpd {profile}: ratchet entry no longer reproduces ({count}): {key}; "
-            f"delete the entry so the ledger keeps falling",
-            file=sys.stderr,
-        )
-    return 1 if undeclared or stale else 0
+    return 1 if duplicates else 0
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -187,7 +157,6 @@ def _run(args: argparse.Namespace) -> int:
     duplicated_lines = int(statistics["duplicatedLines"])
     total_lines = int(statistics.get("lines", 0))
     percentage = 100 * duplicated_lines / total_lines if total_lines else 0.0
-    # The ledger is read on every run: an entry that stopped reproducing is a finding.
     if _score_duplicates(duplicates, args.profile):
         return 1
 
@@ -211,9 +180,9 @@ def _run(args: argparse.Namespace) -> int:
         print(f"jscpd {args.profile}: declared exemption {glob} -- {reason}")
 
     print(
-        f"jscpd {args.profile}: 0 undeclared pairs at {floor[0]} lines/{floor[1]} tokens, "
-        f"{len(duplicates)} declared residual clone(s) within the {ratchet.RATCHET_CEILING} "
-        f"ceiling, {duplicated_lines} duplicated lines of {total_lines} ({sources} sources)"
+        f"jscpd {args.profile}: 0 clones allowed at {floor[0]} lines/{floor[1]} tokens, "
+        f"{len(duplicates)} duplicate(s), {duplicated_lines} duplicated lines of {total_lines} "
+        f"({sources} sources)"
     )
     return 0
 

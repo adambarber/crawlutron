@@ -111,8 +111,8 @@ def _catalogue_resolves() -> None:
 def _atwin_twins(tree: ast.Module) -> frozenset[str]:
     """Every async twin the tree declares as ``a_name = atwin(sync_name)``."""
     twins: set[str] = set()
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+    for node in (node for node in nodes_of(tree) if isinstance(node, ast.Assign)):
+        if not isinstance(node.value, ast.Call):
             continue
         callee = node.value.func
         spelled = callee.id if isinstance(callee, ast.Name) else getattr(callee, "attr", "")
@@ -147,17 +147,21 @@ _SQLITE_CONVENTIONAL = {
 def _sqlite_receivers(function: ast.AST, tree: ast.Module) -> dict[str, str]:
     """Local name -> sqlite type, from annotations, ``connect`` assignments and convention."""
     receivers: dict[str, str] = {}
+    arg_nodes = [n for n in nodes_of(function) if isinstance(n, ast.arg) and n.annotation is not None]
+    for arg_node in arg_nodes:
+        annotation = arg_node.annotation
+        assert annotation is not None
+        spelled = resolved_expr_name(tree, annotation)
+        if spelled in {"sqlite3.Connection", "sqlite3.Cursor"}:
+            receivers[arg_node.arg] = spelled
     for node in nodes_of(function):
-        if isinstance(node, ast.arg) and node.annotation is not None:
-            spelled = resolved_expr_name(tree, node.annotation)
-            if spelled in {"sqlite3.Connection", "sqlite3.Cursor"}:
-                receivers[node.arg] = spelled
-        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-            if resolved_call_name(tree, node.value) != "sqlite3.connect":
-                continue
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    receivers[target.id] = "sqlite3.Connection"
+        if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)):
+            continue
+        if resolved_call_name(tree, node.value) != "sqlite3.connect":
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                receivers[target.id] = "sqlite3.Connection"
     for name, owner in _SQLITE_CONVENTIONAL.items():
         receivers.setdefault(name, owner)
     return receivers

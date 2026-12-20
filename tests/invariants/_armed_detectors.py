@@ -69,6 +69,12 @@ def _subject_imports(module_path: pathlib.Path) -> Callable[[], None]:
     return premise
 
 
+def _assert_json_safe_tree() -> None:
+    from tests.chokepoint_walks import app_trees
+
+    assert any(str(path).endswith("safety/json_safe.py") for path, _ in app_trees(exclude=frozenset()))
+
+
 def _premises() -> dict[str, Callable[[], None]]:
     from tests.invariants._encoding_sets import _ALWAYS_DECODABLE_ENCODINGS
     from tests.invariants._env_knobs import _consumed_knobs
@@ -89,9 +95,7 @@ def _premises() -> dict[str, Callable[[], None]]:
         assert len(SCAN_ROOTS) >= 4, "the lifecycle gate's derived surface is empty"
 
     def json_fallback_tree() -> None:
-        from tests.chokepoint_walks import app_trees
-
-        assert any(str(path).endswith("safety/json_safe.py") for path, _ in app_trees(exclude=frozenset()))
+        _assert_json_safe_tree()
 
     def json_loads_premise() -> None:
         from tests.chokepoint_paths import REPO_ROOT
@@ -99,9 +103,7 @@ def _premises() -> dict[str, Callable[[], None]]:
         assert (REPO_ROOT / "packages/core/src/crawlutron/safety/json_safe.py").is_file()
 
     def json_emission_tree() -> None:
-        from tests.chokepoint_walks import app_trees
-
-        assert any(str(path).endswith("safety/json_safe.py") for path, _ in app_trees(exclude=frozenset()))
+        _assert_json_safe_tree()
 
     return {
         "undecodable-encoding": encoding,

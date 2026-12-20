@@ -38,10 +38,14 @@ def _fabricated_tree(tmp_path: Path) -> tuple[Path, Path]:
     return tree, script
 
 
+def _override_env(tmp_path: Path) -> dict[str, str]:
+    override = _shim(tmp_path / "override" / "python", "OVERRIDE")
+    return {**os.environ, "CRAWLUTRON_PYTHON": str(override)}
+
+
 def test_the_runner_resolves_the_repository_root_from_a_foreign_cwd(tmp_path: Path) -> None:
     """The suite dir is the script's own parent, never the caller's directory."""
-    override = _shim(tmp_path / "override" / "python", "OVERRIDE")
-    env = {**os.environ, "CRAWLUTRON_PYTHON": str(override)}
+    env = _override_env(tmp_path)
 
     code, out, err = _run(SCRIPT, "-k", "cookie_namespace", cwd=tmp_path, env=env)
 
@@ -71,8 +75,7 @@ def test_the_runner_override_wins_over_the_tree_venv(tmp_path: Path) -> None:
     """An explicit CRAWLUTRON_PYTHON beats the suite tree's own venv."""
     tree, script = _fabricated_tree(tmp_path)
     _shim(tree / ".venv" / "bin" / "python", "TREE-VENV")
-    override = _shim(tmp_path / "override" / "python", "OVERRIDE")
-    env = {**os.environ, "CRAWLUTRON_PYTHON": str(override)}
+    env = _override_env(tmp_path)
 
     code, out, err = _run(script, "--version", cwd=tmp_path, env=env)
 

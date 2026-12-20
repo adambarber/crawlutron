@@ -38,3 +38,8 @@ class Finding:
     target: str
     line: int
     message: str
+
+
+def finding(rule: RuleId, target: str, line: int, message: str) -> Finding:
+    """One rule finding over a named target at its source line."""
+    return Finding(rule, target, line, message)

@@ -15,6 +15,7 @@ from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     nodes_of,
     offender_at,
+    offender_list,
     parent_map,
     parsed_source,
     resolved_call_name,
@@ -139,20 +140,21 @@ def _is_bare_spawn_replacement(tree: ast.Module, expr: ast.AST) -> bool:
 
 
 def _substitution_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    offenders: list[str] = []
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.Call) or len(node.args) < 3:
-            continue
-        name = _call_name(tree, node)
-        if "monkeypatch" not in name.lower() or _leaf(node) not in _MONKEY_LEAVES:
-            continue
-        target = _literal(node.args[1]).lower()
-        if not any(token in target for token in _SEAM_TOKENS):
-            continue
-        replacement = node.args[2]
-        if _is_noop(replacement) or _is_bare_spawn_replacement(tree, replacement):
-            offenders.append(offender_at(path, node, "lifecycle seam substituted"))
-    return offenders
+    def hits():
+        for node in nodes_of(tree):
+            if not isinstance(node, ast.Call) or len(node.args) < 3:
+                continue
+            name = _call_name(tree, node)
+            if "monkeypatch" not in name.lower() or _leaf(node) not in _MONKEY_LEAVES:
+                continue
+            target = _literal(node.args[1]).lower()
+            if not any(token in target for token in _SEAM_TOKENS):
+                continue
+            replacement = node.args[2]
+            if _is_noop(replacement) or _is_bare_spawn_replacement(tree, replacement):
+                yield node, "lifecycle seam substituted"
+
+    return offender_list(path, hits())
 
 
 _DETECTORS = {

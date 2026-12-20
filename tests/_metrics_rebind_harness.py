@@ -8,8 +8,22 @@ import threading
 from collections.abc import Mapping
 from pathlib import Path
 
+from crawlutron.runtime import metrics as runtime_metrics
 from crawlutron.runtime.metrics import MetricsStore
 from crawlutron.storage.coordination_counters import CoordinationCounters
+from tests._clocks import await_until
+
+__all__ = [
+    "ArmedCounterStore",
+    "CoordinationCounters",
+    "CountingCounterStore",
+    "MetricsStore",
+    "ParkedCounterStore",
+    "await_until",
+    "bind_in_thread",
+    "join_thread",
+    "runtime_metrics",
+]
 
 
 def bind_in_thread(

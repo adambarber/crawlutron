@@ -18,6 +18,13 @@ from tests.chokepoint_walks import (
 _DEDUP_SURFACE_PATHS = tree_paths_under(TESTS_DIR)
 from tests.rules import Bites, Registry, Rule
 
+
+def _tests_scope(*, exclude: frozenset[str]):
+    return trees_excluding(TESTS_DIR, *exclude)
+
+
+_PROOF_PATH = REPO_ROOT / "tests" / "_synthetic.py"
+
 # --------------------------------------------------------------------------- robots.txt scanning
 # ---------------------------------------------------------------------------
 
@@ -103,9 +110,9 @@ FETCH_FAKES_COME_FROM_THE_SANCTIONED_BUILDER = Rule(
         "make_fetch",
     ),
     clean=lambda: ("def f():\n    return make_fetch(url='u')\n",),
-    scope=lambda *, exclude: trees_excluding(TESTS_DIR, *exclude),
+    scope=_tests_scope,
     surface=_DEDUP_SURFACE_PATHS,
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=_PROOF_PATH,
 )
 
 
@@ -161,9 +168,9 @@ TESTS_USE_THE_SANCTIONED_POLLER = Rule(
         "    await asyncio.wait_for(_runner(), timeout=timeout)\n"
         "    pytest.fail(message)\n",
     ),
-    scope=lambda *, exclude: trees_excluding(TESTS_DIR, *exclude),
+    scope=_tests_scope,
     surface=_DEDUP_SURFACE_PATHS,
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=_PROOF_PATH,
 )
 
 

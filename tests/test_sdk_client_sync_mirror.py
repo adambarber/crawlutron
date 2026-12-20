@@ -26,6 +26,7 @@ from crawlutron_sdk.models import (
     WatchListResponse,
     WatchState,
 )
+from tests._sdk_coverage_bodies import recording_handler, watch_state
 
 
 @contextmanager
@@ -51,20 +52,6 @@ _CRAWL_BODY = {
     "success": True,
     "results": [],
 }
-
-
-def _watch_state(watch_id: str = "w1") -> dict[str, object]:
-    return {
-        "watch_id": watch_id,
-        "owner": "u",
-        "url": "https://example.com/",
-        "interval_seconds": 60,
-        "status": "active",
-        "next_check_at": 1.0,
-        "last_checked_at": None,
-        "created_at": 1.0,
-        "updated_at": 1.0,
-    }
 
 
 def _job_status(job_id: str = "j1") -> dict[str, object]:
@@ -169,7 +156,7 @@ def test_sync_search_returns_response():
 def test_sync_create_watch_returns_state():
     def handler(request: httpx.Request) -> httpx.Response:
         _assert_sent(request, "POST", "/v1/watches")
-        return httpx.Response(200, json=_watch_state("w1"))
+        return httpx.Response(200, json=watch_state("w1"))
 
     with _served_sync_client(handler) as client:
         response = client.create_watch(WatchCreateRequest(url="https://example.com/", interval_seconds=60))
@@ -181,7 +168,7 @@ def test_sync_create_watch_returns_state():
 def test_sync_list_watches_returns_response():
     def handler(request: httpx.Request) -> httpx.Response:
         _assert_sent(request, "GET", "/v1/watches")
-        return httpx.Response(200, json={"watches": [_watch_state()]})
+        return httpx.Response(200, json={"watches": [watch_state()]})
 
     with _served_sync_client(handler) as client:
         response = client.list_watches()
@@ -192,7 +179,7 @@ def test_sync_list_watches_returns_response():
 def test_sync_get_watch_returns_state():
     def handler(request: httpx.Request) -> httpx.Response:
         _assert_sent(request, "GET", "/v1/watches/w1")
-        return httpx.Response(200, json=_watch_state("w1"))
+        return httpx.Response(200, json=watch_state("w1"))
 
     with _served_sync_client(handler) as client:
         response = client.get_watch("w1")
@@ -262,10 +249,7 @@ def test_sync_policy_suggestions_gets_rollup():
 
 def test_sync_list_jobs_passes_limit_and_offset_query():
     seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json={"jobs": [], "total": 0})
+    handler = recording_handler(seen, body={"jobs": [], "total": 0})
 
     with _served_sync_client(handler) as client:
         client.list_jobs(limit=10, offset=5)

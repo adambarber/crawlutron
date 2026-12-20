@@ -13,6 +13,7 @@ import pytest
 
 from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source, trees_under
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import call_nodes, imported_module_names, string_argument
 from tests.invariants._cache_walk_probe import assert_rule_scope_reuses_warm_trees, spy_path_reads
 from tests.rules import Registry, Rule
 
@@ -46,22 +47,11 @@ def _dynamic_name(func: ast.expr) -> str | None:
 
 def _test_tree_imports(tree: ast.Module) -> set[str]:
     """Every dotted ``tests`` module named by a static import or a literal import call."""
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.split(".")[0] == "tests":
-                found.add(node.module)
-        elif isinstance(node, ast.Import):
-            found.update(alias.name for alias in node.names if alias.name.split(".")[0] == "tests")
-        elif (
-            isinstance(node, ast.Call)
-            and node.args
-            and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str)
-            and node.args[0].value.split(".")[0] == "tests"
-            and _dynamic_name(node.func)
-        ):
-            found.add(node.args[0].value)
+    found = {name for name in imported_module_names(tree) if name.split(".")[0] == "tests"}
+    for node in call_nodes(tree):
+        literal = string_argument(node)
+        if literal is not None and literal.split(".")[0] == "tests" and _dynamic_name(node.func) is not None:
+            found.add(literal)
     return found
 
 

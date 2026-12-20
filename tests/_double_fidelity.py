@@ -59,6 +59,7 @@ _DECLARED_EXTRAS: dict[str, dict[str, str]] = {
         "set_extra_http_headers_calls": "records header rewrites a render performed",
     },
     "FakeBrowser": {
+        "connected": "liveness flag a test flips to simulate a dropped browser",
         "fail_first_goto": "red lever: the first page's first navigation raises",
         "pages": "counts the tabs the double handed out",
     },
@@ -150,7 +151,7 @@ _HELPERS: dict[str, str] = {
     "_GateOwner": "the Protocol a shared arrange casts a gated renderer to",
     "_LockLike": "the Protocol DelegatingLock forwards to",
     "_PinnedClient": "an adapter handing a real client the facade's stream verb",
-    "_Queue": "the cffi queue a recording session drains",
+    "QueueDouble": "the cffi queue a recording session drains",
     "_StatusBus": "the in-process pub/sub the store doubles publish through",
     "_StoreListener": "the subscription handle the store doubles hand out",
     "ParkedResolver": "a resolver parked until a test releases it",

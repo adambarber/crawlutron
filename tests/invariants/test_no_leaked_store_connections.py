@@ -128,7 +128,7 @@ def test_the_sweep_leaves_another_openers_connection_alone() -> None:
         _forget_connection(conn)
 
 
-def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
+def _sweep_closed_factory_connection(*, expect_forgotten: bool = False) -> None:
     from tests._store_leak_ledger import _APP_FACTORY_OWNER, close_app_factory_connections
 
     conn = _REAL_CONNECT(":memory:")
@@ -136,6 +136,13 @@ def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
     with _isolated_session_ledger():
         _seed_ledger(conn, _APP_FACTORY_OWNER)
         close_app_factory_connections()
+        if expect_forgotten:
+            with _LEDGER_LOCK:
+                assert id(conn) not in _SESSION_LEDGER
+
+
+def test_the_sweep_tolerates_an_owned_connection_closed_first() -> None:
+    _sweep_closed_factory_connection()
 
 
 def test_the_sweep_forgets_a_tracked_connection_already_closed() -> None:
@@ -144,15 +151,7 @@ def test_the_sweep_forgets_a_tracked_connection_already_closed() -> None:
     Kills the mutant that only pops what it actually closes: the stale entry then
     stays tracked forever, holding a dead connection alive for the whole session.
     """
-    from tests._store_leak_ledger import _APP_FACTORY_OWNER, close_app_factory_connections
-
-    conn = _REAL_CONNECT(":memory:")
-    conn.close()
-    with _isolated_session_ledger():
-        _seed_ledger(conn, _APP_FACTORY_OWNER)
-        close_app_factory_connections()
-        with _LEDGER_LOCK:
-            assert id(conn) not in _SESSION_LEDGER
+    _sweep_closed_factory_connection(expect_forgotten=True)
 
 
 def test_the_sweep_buckets_a_cross_thread_connection_red_without_aborting() -> None:
@@ -356,12 +355,9 @@ def test_the_sweep_lets_gc_finish_a_dropped_store_instead_of_reding(tmp_path) ->
     Refcounting cannot free a cycle, so only the sweep's collect runs the
     finalizer; deleting that collect reports a false leak.
     """
-    from tests._policy_factories import job_store
+    from tests._policy_factories import cyclic_job_store
 
-    store = job_store(tmp_path / "cyclic.db")
-    conn = store._conn
-    cycle: list[object] = [store]
-    cycle.append(cycle)
+    store, conn, cycle = cyclic_job_store(tmp_path)
     del store, cycle
     with _isolated_session_ledger():
         _seed_ledger(conn, _NO_OWNER)
@@ -405,16 +401,21 @@ def test_the_ledger_catches_a_leaked_connection(tmp_path):
         _forget_connection(conn)
 
 
-def test_the_ledger_attributes_an_opener_by_frame_identity_not_a_path(tmp_path):
-    """A ``tests``-named module that is not under a ``/tests/`` path still gets attributed."""
+def _load_module(name: str, source):
     import importlib.util
 
-    source = tmp_path / "elsewhere.py"
-    source.write_text(_OPENER_SOURCE, encoding="utf-8")
-    spec = importlib.util.spec_from_file_location("tests.somewhere_else", source)
+    spec = importlib.util.spec_from_file_location(name, source)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def test_the_ledger_attributes_an_opener_by_frame_identity_not_a_path(tmp_path):
+    """A ``tests``-named module that is not under a ``/tests/`` path still gets attributed."""
+    source = tmp_path / "elsewhere.py"
+    source.write_text(_OPENER_SOURCE, encoding="utf-8")
+    module = _load_module("tests.somewhere_else", source)
     conn = module.opener(tmp_path / "owned.db")
     try:
         with _LEDGER_LOCK:
@@ -430,16 +431,10 @@ def test_a_frame_outside_the_package_is_not_attributed_by_path_text(tmp_path) ->
 
     Mutant killer: the old ``/crawlutron/`` substring split attributed it.
     """
-    import importlib.util
-
     source = tmp_path / "crawlutron" / "fake.py"
     source.parent.mkdir()
     source.write_text(_FOREIGN_OPENER_SOURCE, encoding="utf-8")
-    spec = importlib.util.spec_from_file_location("crawlutron.fake", source)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    conn = module.opener()
+    conn = _load_module("crawlutron.fake", source).opener()
     try:
         with _LEDGER_LOCK:
             site = _SITES[id(conn)]

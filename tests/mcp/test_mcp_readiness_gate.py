@@ -27,6 +27,7 @@ from crawlutron_mcp import handlers
 from crawlutron_mcp.handlers import dispatch as tool_dispatch
 from crawlutron_mcp.registry import TOOL_SPECS, TOOLS_BY_NAME, ToolSpec
 from tests._walk_primitives import read_file_text
+from tests.chokepoint_walks import bare_call_names
 
 _ADMIT_FUNNEL = "_admit_tool"
 
@@ -126,11 +127,7 @@ def _handler_bodies() -> dict[str, ast.AST]:
 
 def _called_names(node: ast.AST) -> set[str]:
     """Every bare function name one subtree calls."""
-    return {
-        call.func.id
-        for call in ast.walk(node)
-        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-    }
+    return bare_call_names(node)
 
 
 def _admitting_functions(bodies: dict[str, ast.AST]) -> set[str]:

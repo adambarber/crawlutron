@@ -18,6 +18,7 @@ from tests._workflow_documents import (
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import discovered_files
 from tests.invariants._doc_json_examples import _doc_example_offenders
+from tests.invariants._doc_source_scans import read_tracked_text
 from tests.invariants._doc_symbols import _app_symbol_definitions
 from tests.invariants._env_knobs import _KNOB_PATTERN, _consumed_knobs
 from tests.rules import Direct, Rule
@@ -59,10 +60,8 @@ def _broken_doc_reference_offenders(
         # An empty oracle would report every claim broken; say the oracle failed instead.
         return [f"git tracks nothing under {root}, so no path claim can be checked"]
     offenders: list[str] = []
-    contents = discovered_files(root, "*.md", include_content=True)
     for name in _live_documents() if documents is None else documents:
-        document = root / name
-        for span in re.findall(r"`([^`\n]+)`", contents[document]):
+        for span in re.findall(r"`([^`\n]+)`", read_tracked_text(root, name)):
             candidate = span.strip()
             if not candidate:
                 # Double backticks (``word``) leave whitespace captures.

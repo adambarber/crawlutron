@@ -72,15 +72,19 @@ def _mock_cffi_session(monkeypatch, response) -> None:
     monkeypatch.setattr(http_client_pool, "get_cffi_session", lambda: _Session())
 
 
+def _origin_answer(seen, content=b"", *, status: int = 200):
+    def answer(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(status, headers={_MARKER: _FAKE}, content=content)
+
+    return answer
+
+
 async def test_https_origin_marker_is_yielded_by_pooled_httpx(monkeypatch) -> None:
     """An HTTPS origin's marker is origin data, never a proxy ConnectError."""
     seen: list[httpx.Request] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, headers={_MARKER: _FAKE}, content=b"origin-httpx")
-
-    _mock_http_client(monkeypatch, answer)
+    _mock_http_client(monkeypatch, _origin_answer(seen, b"origin-httpx"))
     process_state.reset_all_process_state()
     try:
         facade = http_client_pool.get_async_http_client()
@@ -130,11 +134,8 @@ async def test_https_webhook_marker_is_delivered_once(monkeypatch) -> None:
 async def test_http_origin_marker_still_raises_connect_error(monkeypatch) -> None:
     """A plain-HTTP proxy refusal keeps its transport-error meaning."""
 
-    def answer(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(502, headers={_MARKER: _FAKE})
-
-    _mock_http_client(monkeypatch, answer)
     process_state.reset_all_process_state()
+    _mock_http_client(monkeypatch, _origin_answer(None, status=502))
     try:
         facade = http_client_pool.get_async_http_client()
         request = FetchRequest(headers={}, url=canonical(f"http://{_LOGICAL}/page"), timeout_seconds=5.0)
@@ -185,7 +186,7 @@ def _marker_names(tree: ast.Module) -> set[str]:
     names: set[str] = set()
     targets: list[ast.expr]
     value: ast.expr | None
-    for node in tree.body:
+    for node in list(tree.body):
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
         elif isinstance(node, ast.AnnAssign):

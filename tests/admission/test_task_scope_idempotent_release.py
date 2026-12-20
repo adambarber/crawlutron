@@ -8,12 +8,12 @@ import pytest
 
 from crawlutron_admit.task_scope import (
     Grace,
-    Handle,
     RefusalReason,
     ScopeRefused,
 )
 from tests._clocks import HANG_GUARD_SECONDS
 from tests.admission._task_scope_harness import (
+    assert_unregistered_refused,
     completes_on_cancel,
     lease_scope,
     never,
@@ -112,11 +112,4 @@ async def test_stop_idempotent_and_foreign_handle_refused() -> None:
         # Wait for task to complete so done callback fires
         await asyncio.wait_for(asyncio.gather(handle2.task, return_exceptions=True), HANG_GUARD_SECONDS)
         assert scope.registry.active.value == 0
-        # Foreign handle
-        stray = asyncio.create_task(never())
-        foreign = Handle(id="never-registered", task=stray)
-        with pytest.raises(ScopeRefused) as caught:
-            await scope.stop(foreign, Grace(0.1))
-        assert caught.value.reason is RefusalReason.TARGET_NOT_REGISTERED
-        stray.cancel()
-        await asyncio.gather(stray, return_exceptions=True)
+        await assert_unregistered_refused(scope)

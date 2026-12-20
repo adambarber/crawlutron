@@ -18,7 +18,8 @@ from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
 from tests.chokepoint_walks import canonical_tree, class_defs, parsed_source
 
-_BROWSER_DOUBLES = 8
+_BROWSER_DOUBLES = 5
+#: Four local copies collapsed behind the shared FakeBrowser in #2308; the pin follows the census.
 #: The one suite that must construct an unprobeable browser to prove the guard bites.
 _SELF = "tests/transport/test_browser_liveness_api.py"
 
@@ -78,6 +79,10 @@ async def test_a_shape_with_no_liveness_signal_never_reads_healthy() -> None:
     assert cm.enters == 2, "an unprobeable browser was assumed healthy and reused"
 
 
+def _is_new_page_double(node: ast.ClassDef) -> bool:
+    return any(isinstance(item, ast.AsyncFunctionDef) and item.name == "new_page" for item in node.body)
+
+
 def _doubles_without_liveness(tree: ast.Module) -> list[str]:
     """Browser doubles (they define ``new_page``) missing the real liveness surface."""
     return [
@@ -95,11 +100,7 @@ def test_every_browser_double_publishes_the_real_liveness_api() -> None:
         if relative_posix(path) == _SELF:
             continue
         tree = canonical_tree(path)
-        doubles += sum(
-            1
-            for node in class_defs(tree)
-            if any(isinstance(item, ast.AsyncFunctionDef) and item.name == "new_page" for item in node.body)
-        )
+        doubles += sum(1 for node in class_defs(tree) if _is_new_page_double(node))
         offenders.extend(f"{relative_posix(path)}:{name}" for name in _doubles_without_liveness(tree))
     assert not offenders, "browser doubles publish an invented liveness API:\n" + "\n  ".join(offenders)
     assert doubles >= _BROWSER_DOUBLES, f"the walk found {doubles} browser doubles; it missed the suite"

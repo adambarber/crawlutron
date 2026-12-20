@@ -7,7 +7,14 @@ import httpx
 from crawlutron.runtime import process_state
 from crawlutron.transport import http_client_pool, pooled_clients
 from crawlutron.transport.transport import FetchRequest
-from tests._egress_harness import LOGICAL, PUBLIC_IP, fetch_through_proxy, reset_pools
+from tests._egress_harness import (
+    LOGICAL,
+    PUBLIC_IP,
+    assert_loopback_proxy_url,
+    assert_proxied_fetch,
+    fetch_through_proxy,
+    reset_pools,
+)
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 
 BODY = b"through-proxy"
@@ -19,11 +26,7 @@ async def test_httpx_fetch_egresses_through_proxy_with_logical_identity(monkeypa
     result, seen, origin_capture = await fetch_through_proxy(
         monkeypatch, pooled_module=pooled_clients, response=STANDARD_RESPONSE
     )
-    assert result.status_code == 200
-    assert result.body == BODY
-    assert seen == [(PUBLIC_IP, 80)]
-    assert b"Host: " + LOGICAL.encode() in origin_capture[0]
-    assert PUBLIC_IP.encode() not in origin_capture[0]
+    assert_proxied_fetch(result, seen, origin_capture, body=BODY)
 
 
 async def test_admitted_http_origin_cannot_spoof_the_refusal_marker(monkeypatch) -> None:
@@ -80,8 +83,7 @@ async def test_pooled_httpx_stream_hands_the_logical_url_to_httpx(monkeypatch) -
             pass
     finally:
         await reset_pools()
-    proxy_url = observed["proxy"]
-    assert isinstance(proxy_url, str) and proxy_url.startswith("http://127.0.0.1:")
+    assert_loopback_proxy_url(observed)
     assert observed["trust_env"] is False
     assert requests[0].url.host == LOGICAL
     assert requests[0].url.host != PUBLIC_IP

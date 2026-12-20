@@ -68,7 +68,9 @@ def test_a_browser_fake_that_drops_a_production_member_reds() -> None:
     the workspace tree."""
     import pytest
 
-    source = _PAGE_DOUBLE_HOME.read_text(encoding="utf-8")
+    from tests._walk_primitives import read_file_text
+
+    source = read_file_text(_PAGE_DOUBLE_HOME)
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == "BrowserFakePage":

@@ -25,8 +25,10 @@ if TYPE_CHECKING:
 type _QuotaClient = tuple[AsyncClient, JobStore, CallerConcurrencyTracker, IssuedKey]
 
 __all__ = [
+    "arranged_shared_throttle",
     "assert_crawl_result_served",
     "assert_delete_purges_result",
+    "crawl_result_store",
     "isolated_client",
     "isolated_delete_job_client",
     "issue_agent_key",
@@ -57,6 +59,60 @@ def spy_on_history_reads(monkeypatch):
     return reached
 
 
+@contextlib.contextmanager
+def patched_async_crawl(execute, webhook):
+    """The two async-crawl seams swapped together for one test body."""
+    from unittest.mock import patch
+
+    with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=execute):
+        with patch("crawlutron.service.webhooks.post_webhook_guarded", new=webhook):
+            yield
+
+
+async def run_async_crawl_once(request_id, target, job_store, results, *, payload=None):
+    """One real async crawl over the passed stores, with the standard test payload."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron.models.crawl_request import CrawlRequest
+    from crawlutron.service.async_crawl_runner import run_async_crawl
+
+    return await run_async_crawl(
+        request_id,
+        CrawlRequest.model_validate(payload or {"url": "http://example.com/"}),
+        target,
+        CrawlerSettings.from_mapping(),
+        job_store,
+        results,
+        asyncio.Event(),
+    )
+
+
+def webhook_recorder():
+    """A delivery sink list paired with the guarded-webhook double that fills it."""
+    deliveries: list[dict[str, object]] = []
+
+    async def recording_webhook(target, payload):
+        deliveries.append(payload)
+
+    return deliveries, recording_webhook
+
+
+def timed_out_fetch_result():
+    """The typed EffectResult one timed-out crawl fetch returns."""
+    from crawlutron.service.effects import EffectKind, EffectOutcome, EffectResult
+
+    return EffectResult(
+        kind=EffectKind.FETCH,
+        outcome=EffectOutcome.TIMED_OUT,
+        error="effect timed out",
+        error_code="effect_timeout",
+        elapsed_seconds=0.0,
+    )
+
+
+async def never_runs_crawl(*args, **kwargs):
+    raise AssertionError("a crawl that never got a slot must never execute")
+
+
 async def run_with_webhook(request_id, execute_fn, webhook_url, job_store, result_store):
     """One async crawl with a scripted executor and a captured webhook post.
 
@@ -80,6 +136,15 @@ async def run_with_webhook(request_id, execute_fn, webhook_url, job_store, resul
                 asyncio.Event(),
             )
     return post_webhook
+
+
+def arranged_shared_throttle(db_path, *, start: float):
+    """A shared-store Throttle over an arranged clock: the two ladder tests' common arrange."""
+    from crawlutron_rest.api.throttle import Throttle
+    from tests._clocks import arrange_clock
+
+    _state, clock = arrange_clock(start=start)
+    return Throttle(clock=clock, wall_clock=clock, shared_db_path=db_path)
 
 
 def _webhook_policy():
@@ -217,3 +282,10 @@ async def isolated_client(
             store.close()
             results.close()
             keys.close()
+
+
+def crawl_result_store(tmp_path, filename: str = "results.db"):
+    """A result store rooted in one test's scratch directory."""
+    from crawlutron.storage.result_store import CrawlResultStore
+
+    return CrawlResultStore(tmp_path / filename)

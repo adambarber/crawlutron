@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from contextlib import contextmanager
 from typing import TypedDict, Unpack
 
@@ -162,6 +162,16 @@ def recording_execute(execute, captured: list[CrawlRequest]):
         return await execute(payload, settings=settings, shutdown_event=shutdown_event)
 
     return _execute
+
+
+def url_budget_request(*, url_budget: float, urls: Sequence[str] | None = None, url: str | None = None):
+    """A crawl request whose policy carries one URL budget for the batch bound."""
+    from crawlutron.models.crawl_policy import CrawlPolicy
+
+    policy = CrawlPolicy(limits={"total_url_budget_seconds": url_budget})
+    if url is not None:
+        return CrawlRequest(url=url, policy=policy)
+    return CrawlRequest(urls=list(urls or ()), policy=policy)
 
 
 def job_limits(max_depth: int = 2, max_pages: int = 0, **extra: JsonValue) -> PolicyLike:

@@ -333,13 +333,17 @@ def test_deactivate_respects_the_claim_token(watch_store, token, expected):
     assert watch_store.get(state.watch_id).status is expected
 
 
-def test_due_caps_at_one_sweep_tick(watch_store):
-    """due returns at most one sweep batch size: one sweep cannot
-    materialize the whole watches table (#1087)."""
+def _seed_sweep_overflow(watch_store) -> tuple[float, int]:
     limit = watch_store.sweep_batch_size()
     for i in range(limit + 3):
         watch_store.create(canonical(f"https://example.com/{i}"), interval_seconds=INTERVAL, now=0.0)
-    due_now = NOW + INTERVAL
+    return NOW + INTERVAL, limit
+
+
+def test_due_caps_at_one_sweep_tick(watch_store):
+    """due returns at most one sweep batch size: one sweep cannot
+    materialize the whole watches table (#1087)."""
+    due_now, limit = _seed_sweep_overflow(watch_store)
 
     first = watch_store.due(due_now)
     assert len(first) <= limit
@@ -353,10 +357,7 @@ def test_due_caps_at_one_sweep_tick(watch_store):
 def test_claim_due_caps_at_one_sweep_tick(watch_store):
     """claim_due returns at most one sweep batch size per pass; the
     remainder stays claimable on the next call (#1087)."""
-    limit = watch_store.sweep_batch_size()
-    for i in range(limit + 3):
-        watch_store.create(canonical(f"https://example.com/{i}"), interval_seconds=INTERVAL, now=0.0)
-    due_now = NOW + INTERVAL
+    due_now, limit = _seed_sweep_overflow(watch_store)
 
     first = watch_store.claim_due(due_now, "sweeper-a", claim_seconds=300.0)
     assert len(first) <= limit

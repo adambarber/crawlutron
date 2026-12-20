@@ -259,23 +259,10 @@ class TestObservedLatencyCrossesPipelines:
 
     @staticmethod
     def _crawled_result(elapsed_ms: int):
-        from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
-        from crawlutron.models.result_factory import build_engine_result
+        from tests._result_builders import _rendered_engine_result
 
-        return build_engine_result(
-            original_url="https://example.com/x",
-            normalized_url=canonical("https://example.com/x"),
-            final_url=canonical("https://example.com/x"),
-            attempt=CrawlStrategyAttempt(
-                strategy="HTTP_DECLARED_CRAWLER",
-                status="success",
-                classification=Classification.rendered,
-                http_status=200,
-                content_type="text/html",
-                elapsed_ms=elapsed_ms,
-            ),
-            http_status=200,
-            diagnostics={"runtime": {"elapsed_ms": elapsed_ms}},
+        return _rendered_engine_result(
+            elapsed_ms=elapsed_ms, diagnostics={"runtime": {"elapsed_ms": elapsed_ms}}
         )
 
     @pytest.mark.parametrize("build_result", [_rendered_result, _crawled_result], ids=["render", "crawl"])

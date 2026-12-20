@@ -149,12 +149,10 @@ def test_stalled_wal_conversion_refused_within_budget(monkeypatch) -> None:
             self.timeouts: list[int] = []
             self.progress_handler: Callable[[], int] | None = None
 
-        def set_progress_handler(self, handler, n: int) -> None:
-            self.progress_handler = handler
-
         def execute(self, statement: str):
             if statement.startswith("PRAGMA busy_timeout="):
-                self.timeouts.append(int(statement.rsplit("=", 1)[1]))
+                recorded = self.timeouts
+                recorded.append(int(statement.rsplit("=", 1)[1]))
                 return self
             # Simulate a busy wait that ignores busy_timeout; it yields only when
             # the progress handler aborts at the deadline.
@@ -165,9 +163,12 @@ def test_stalled_wal_conversion_refused_within_budget(monkeypatch) -> None:
                     timeline.advance(0.005)
             raise sqlite3.OperationalError("database is locked")
 
+        def set_progress_handler(self, handler, n: int) -> None:
+            self.progress_handler = handler
+
     stub = _StalledConnection()
-    conn = cast(sqlite3.Connection, stub)
     monkeypatch.setattr(sqlite_store, "time", SimpleNamespace(monotonic=timeline, sleep=sleeps.append))
+    conn = cast(sqlite3.Connection, stub)
 
     started = timeline()
     with pytest.raises(sqlite3.OperationalError, match="locked"):

@@ -226,6 +226,15 @@ def deployment_tier(**overrides: str) -> PolicyTier:
     return PolicyTier.from_settings(CrawlerSettings.from_mapping(overrides))
 
 
+def cyclic_job_store(tmp_path: pathlib.Path, *, name: str = "cyclic.db"):
+    """A dropped store reachable only through a cycle; returns store, conn and the cycle."""
+    store = job_store(tmp_path / name)
+    conn = store._conn
+    cycle: list[object] = [store]
+    cycle.append(cycle)
+    return store, conn, cycle
+
+
 def job_store(
     db_path: str | pathlib.Path,
     *,

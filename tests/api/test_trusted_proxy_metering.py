@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 
-import httpx
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
@@ -18,6 +17,7 @@ from crawlutron.config.env import get_env_count
 from crawlutron.runtime import process_state
 from crawlutron_rest.api.anonymous_meter_middleware import throttle_anonymous_surfaces
 from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, shared_throttle
+from tests._asgi_request import endpoint_request
 
 _HOPS = "CRAWLUTRON_TRUSTED_PROXY_HOPS"
 _PEER = "10.0.0.9"
@@ -37,20 +37,7 @@ def _fresh_meter() -> Iterator[None]:
 
 def _request(headers: dict[str, str] | None = None) -> Request:
     """A built HTTP request whose direct peer is always ``_PEER``."""
-    scope = {
-        "type": "http",
-        "http_version": "1.1",
-        "method": "GET",
-        "path": "/v1/jobs",
-        "raw_path": b"/v1/jobs",
-        "headers": httpx.Headers(headers or {}).raw,
-        "client": (_PEER, 1234),
-        "server": ("test", 80),
-        "scheme": "http",
-        "query_string": b"",
-        "root_path": "",
-    }
-    return Request(scope)
+    return endpoint_request(headers=headers, remote=_PEER)
 
 
 async def _meter(headers: dict[str, str] | None = None) -> int:
@@ -136,14 +123,11 @@ def test_the_count_door_is_silent_when_disabled_or_malformed(
 ):
     """Zero and garbage neither trust anything nor warn about an enabled hatch."""
     probe = "CRAWLUTRON_TEST_HATCH_COUNT_SILENT"
-    monkeypatch.setenv(probe, "0")
-    with caplog.at_level(logging.WARNING):
-        assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r") == 0
-    assert not [record for record in caplog.records if record.getMessage().startswith("hatch")]
-    monkeypatch.setenv(probe, "-3")
-    with caplog.at_level(logging.WARNING):
-        assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r") == 0
-    assert not [record for record in caplog.records if record.getMessage().startswith("hatch")]
+    for value in ("0", "-3"):
+        monkeypatch.setenv(probe, value)
+        with caplog.at_level(logging.WARNING):
+            assert get_env_count(probe, 0, logger_name=__name__, warning="hatch %s=%r") == 0
+        assert not [record for record in caplog.records if record.getMessage().startswith("hatch")]
 
 
 def test_a_later_callers_default_and_floor_are_honored(monkeypatch: pytest.MonkeyPatch) -> None:

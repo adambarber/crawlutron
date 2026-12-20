@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import subprocess
+from inspect import signature
+from typing import cast
+
+from scripts.release._common import _run
 
 _MISSING = object()
 
@@ -16,21 +20,17 @@ class RecordedRunner:
         self.inputs: list[str | None] = []
         self.timeouts: list[object] = []
 
-    def __call__(
-        self,
-        command: list[str],
-        *,
-        capture: bool = True,
-        check: bool = False,
-        env: dict[str, str] | None = None,
-        input: str | None = None,
-        timeout: object = _MISSING,
-    ) -> subprocess.CompletedProcess[str]:
+    def __call__(self, *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        bound = signature(_run).bind(*args, **kwargs)
+        command = cast(list[str], bound.arguments["cmd"])
         self.commands.append(list(command))
-        self.environments.append(env)
-        self.inputs.append(input)
-        self.timeouts.append(timeout)
+        self.environments.append(cast(dict[str, str] | None, bound.arguments.get("env")))
+        self.inputs.append(cast(str | None, bound.arguments.get("input")))
+        self.timeouts.append(bound.arguments.get("timeout", _MISSING))
         return self.answer(command)
 
     def answer(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         raise NotImplementedError
+
+
+RecordedRunner.__call__.__dict__["__signature__"] = signature(_run)

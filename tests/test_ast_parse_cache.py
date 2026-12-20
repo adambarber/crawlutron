@@ -10,6 +10,7 @@ import sys
 import types
 from collections.abc import Callable
 
+from tests._ast_copy_probe import assert_copies_mutation_isolated
 from tests._walk_primitives import _parsed_copy, canonical_tree
 from tests.invariants._clock_family import single_target_assigns
 
@@ -160,13 +161,4 @@ def test_parsed_copies_are_mutation_isolated(tmp_path) -> None:
     """Mutating one caller's copy must not affect another caller's copy."""
     path = tmp_path / "mutate.py"
     path.write_text("X = 1\nY = 2\n", encoding="utf-8")
-    tree1 = _parsed_copy(path)
-    tree2 = _parsed_copy(path)
-    initial_dump2 = ast.dump(tree2)
-    # Mutate tree1
-    bogus_node = ast.Expr(value=ast.Constant(value="MUTATED", lineno=99999))
-    tree1.body.append(bogus_node)
-    # tree2 must be unchanged
-    assert ast.dump(tree2) == initial_dump2, "tree2 was corrupted by tree1's mutation"
-    # tree1 must show the mutation
-    assert ast.dump(tree1) != initial_dump2, "tree1 mutation not reflected"
+    assert_copies_mutation_isolated(lambda: _parsed_copy(path))

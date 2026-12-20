@@ -17,6 +17,8 @@ import pytest
 import scripts.walk_primitives as door
 import utils.paths as paths
 from tests import _walk_primitives as shim
+from tests._walk_surface import _DECLARED_BY_ORIGIN, DECLARED_SURFACE
+from tests.chokepoint_walks import imported_module_names
 
 _MOVED = (
     "canonical_tree",
@@ -30,45 +32,6 @@ _MOVED = (
 )
 
 _CALLABLES = tuple(name for name in _MOVED if callable(getattr(door, name)))
-
-_DECLARED_SURFACE = (
-    "ADMISSION_ROOT",
-    "APP_ROOT",
-    "APP_ROOTS",
-    "COMMAND_TOKENS",
-    "MCP_ROOT",
-    "PACKAGE_ROOTS",
-    "REPO_ROOT",
-    "REST_ROOT",
-    "SAFE_URL_ROOT",
-    "SCAN_ROOTS",
-    "TESTS_DIR",
-    "TRANSPORT_DIR",
-    "canonical_tree",
-    "canonical_tree_from_source",
-    "discovered_files",
-    "get_test_roots",
-    "import_roots",
-    "is_exempt",
-    "member_import_names",
-    "member_src_roots",
-    "package_roots",
-    "path_components",
-    "prepend_member_roots",
-    "python_bearing_roots",
-    "python_files_under",
-    "reachable_command_texts",
-    "read_file_text",
-    "relative_posix",
-    "root_module_files",
-    "scan_findings",
-    "scan_roots",
-    "scanned_files",
-    "tree_paths_under",
-    "uv_workspace_members",
-    "workspace_package_dirs",
-    "workspace_project",
-)
 
 _PATH_DOOR_NAMES = (
     "REPO_ROOT",
@@ -104,7 +67,13 @@ def test_the_shim_keeps_the_declared_surface_unchanged() -> None:
     """The same 36 names moved, so one door still answers every test-side call; the
     roster's order belongs to the tree-wide sorted-roster gate.
     """
-    assert sorted(shim.__all__) == sorted(_DECLARED_SURFACE)
+    assert sorted(shim.__all__) == sorted(DECLARED_SURFACE)
+    for name in _DECLARED_BY_ORIGIN["paths"]:
+        assert getattr(shim, name) is getattr(paths, name)
+    for name in _DECLARED_BY_ORIGIN["scripts"]:
+        assert getattr(shim, name) is getattr(door, name)
+    for name in _DECLARED_BY_ORIGIN["shim"]:
+        assert name in vars(shim)
 
 
 @pytest.mark.parametrize("name", _PATH_DOOR_NAMES)
@@ -162,12 +131,7 @@ def test_the_door_imports_no_test_module() -> None:
     """The no-cycle guarantee: a ``tests`` import here would close the edge the move removes."""
     source = door.read_file_text(paths.REPO_ROOT / "scripts" / "walk_primitives.py")
     tree = ast.parse(source)
-    imported: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            imported.add(node.module)
-        elif isinstance(node, ast.Import):
-            imported.update(alias.name for alias in node.names)
+    imported = set(imported_module_names(tree))
     roots = {name.split(".")[0] for name in imported}
     assert "tests" not in roots, f"the door imports the test tree: {sorted(imported)}"
     project = {name for name in imported if name.split(".")[0] not in sys.stdlib_module_names}

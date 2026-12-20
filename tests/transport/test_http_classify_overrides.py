@@ -20,6 +20,7 @@ from crawlutron.transport.http_response import (
 )
 from safe_url.normalized_url import NormalizedUrl
 from tests._fetch_doubles import FetcherDouble
+from tests._fetcher_factories import strategy_context
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
 
@@ -54,22 +55,12 @@ class _RawResponse:
 
 def _ctx() -> HttpStrategyContext:
     """The classify path reads only ``extraction``; every field is honestly typed."""
-    return HttpStrategyContext(
+    return strategy_context(
         original_url="http://example.com/",
         normalized_url=NormalizedUrl("http://example.com/", policy=UNRESTRICTED_HOST_POLICY),
-        strategy="HTTP_DECLARED_CRAWLER",
         policy=CrawlPolicy(),
         host_policy=UNRESTRICTED_HOST_POLICY,
-        # The classify path never dispatches the fetcher; the double satisfies
-        # the HttpFetcher contract so the context is honestly typed.
         http_fetcher=FetcherDouble(lambda *_: (200, b"", "text/html")),
-        cache=None,
-        content_cache=None,
-        caller_validators=None,
-        robots_sitemaps=None,
-        global_concurrency=None,
-        started=0.0,
-        ckey=None,
     )
 
 

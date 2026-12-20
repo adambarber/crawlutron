@@ -214,13 +214,20 @@ def test_quickstart_contract_bites_an_unknown_request_field():
     )
 
 
+def _probe_index(lines: list[str], health_path: str) -> int | None:
+    return next((i for i, raw in enumerate(lines) if "curl" in raw and health_path in raw), None)
+
+
+def _probe_lines_and_index(text: str) -> tuple[list[str], int | None]:
+    lines = text.splitlines()
+    return lines, _probe_index(lines, _live_health_route()[0])
+
+
 def _with_probe_removed(text: str) -> str:
     """Remove the probe curl line from the quickstart section."""
-    health_path = _live_health_route()[0]
-    lines = text.splitlines()
-    for index, raw in enumerate(lines):
-        if "curl" in raw and health_path in raw:
-            return "\n".join(lines[:index] + lines[index + 1 :])
+    lines, index = _probe_lines_and_index(text)
+    if index is not None:
+        return "\n".join(lines[:index] + lines[index + 1 :])
     return text
 
 
@@ -228,7 +235,8 @@ def _with_probe_misordered(text: str) -> str:
     """Move the probe curl after the complete crawl POST command."""
     health_path = _live_health_route()[0]
     lines = text.splitlines()
-    probe_index = next(i for i, raw in enumerate(lines) if "curl" in raw and health_path in raw)
+    probe_index = _probe_index(lines, health_path)
+    assert probe_index is not None
     post_start = next(i for i, raw in enumerate(lines) if "curl" in raw and "-X POST" in raw)
     post_end = post_start
     while post_end + 1 < len(lines) and lines[post_end].rstrip().endswith("\\"):
@@ -242,12 +250,10 @@ def _with_probe_misordered(text: str) -> str:
 
 def _with_probe_body(text: str) -> str:
     """Add a JSON body to the probe curl line."""
-    health_path = _live_health_route()[0]
-    lines = text.splitlines()
-    for index, raw in enumerate(lines):
-        if "curl" in raw and health_path in raw:
-            lines[index] = raw.replace(" > /dev/null", " -d '{}' > /dev/null")
-            return "\n".join(lines)
+    lines, index = _probe_lines_and_index(text)
+    if index is not None:
+        lines[index] = lines[index].replace(" > /dev/null", " -d '{}' > /dev/null")
+        return "\n".join(lines)
     return text
 
 

@@ -36,6 +36,24 @@ def _run_script(
     )
 
 
+def assert_missing_env_is_exit_2(run_script, env: dict[str, str], message: str) -> None:
+    """A release script missing a required environment variable exits 2 naming it."""
+    result = run_script(env)
+    assert result.returncode == 2
+    assert message in result.stderr
+
+
+def capture_uploads(monkeypatch, module) -> list[tuple[str, str, list[str]]]:
+    """Replace a release script's upload door and record every call's tag, token and files."""
+    uploads: list[tuple[str, str, list[str]]] = []
+
+    def capture_upload(tag: str, token: str, files: list[str], error: str) -> None:
+        uploads.append((tag, token, files))
+
+    monkeypatch.setattr(module, "_gh_release_upload", capture_upload)
+    return uploads
+
+
 def _make_script_runner(script_name: str, subdir: str = "release"):
     """Create a _run_script function for a specific release script."""
     script_path = REPO_ROOT / "scripts" / subdir / script_name

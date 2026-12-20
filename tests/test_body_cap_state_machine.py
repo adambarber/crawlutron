@@ -13,11 +13,14 @@ from starlette.types import Message
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import MAX_REQUEST_BODY_BYTES, limit_request_body
 from tests._asgi_request import (
+    arm_total_deadline,
     body_reader_call_next,
+    dribble_then_stall_receive,
     make_request,
     pass_through,
     refuse_appends_to,
     refuse_never,
+    timeline_with_messages,
     two_chunk_request,
 )
 
@@ -257,15 +260,8 @@ async def test_the_aggregate_stops_a_drain_that_outlives_the_total(monkeypatch):
 
     Kills mutant: catch only the stall in the drain -- the aggregate then escapes.
     """
-    from tests._clocks import Timeline
-
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
-    timeline = Timeline()
-    messages = [{"type": "http.request", "body": b"X", "more_body": True} for _ in range(100)]
-
-    async def receive():
-        timeline.advance(300.0)
-        return messages.pop(0)
+    arm_total_deadline(monkeypatch)
+    timeline, messages, receive = timeline_with_messages()
 
     request = make_request([], headers=[(b"content-length", b"4096")], receive=receive)
     response = await limit_request_body(
@@ -359,17 +355,11 @@ async def test_slow_collect_client_is_refused_within_the_window(monkeypatch):
     fast_sleeps would deliver the bytes instantly and flip the assertion (#769 flake class).
     """
     _mw, stalled = _stalled_body_under_test(monkeypatch, 0.05)
-    delivered = 0
-
-    async def dribble_then_stall() -> Message:
-        nonlocal delivered
-        if delivered < 3:
-            delivered += 1
-            return {"type": "http.request", "body": b"X", "more_body": True}
-        await stalled.wait()
-        raise AssertionError("unreachable: the window must fire first")
-
-    request = make_request([], headers=[(b"content-length", b"100")], receive=dribble_then_stall)
+    request = make_request(
+        [],
+        headers=[(b"content-length", b"100")],
+        receive=dribble_then_stall_receive(stalled),
+    )
     response = await _refused_within_deadline(request, max_bytes=1024)
     assert response.status_code == 408
     assert json.loads(bytes(response.body))["code"] == "request_timeout"

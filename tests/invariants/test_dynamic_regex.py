@@ -8,7 +8,7 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_walks import app_trees, call_nodes, nodes_of, offender, offender_at
+from tests.chokepoint_walks import app_trees, attribute_calls, nodes_of, offender, offender_at
 from tests.invariants._shared import assert_trees_clean
 
 # Any re.* call builds or matches a regex; the input may be hostile, so every
@@ -23,12 +23,9 @@ def _re_any_offenders(methods: frozenset[str]):
 
     def detector(tree: ast.AST, path: pathlib.Path) -> list[str]:
         return [
-            offender_at(path, node, f"re.{node.func.attr}(<any pattern>)")
-            for node in call_nodes(tree)
-            if isinstance(node.func, ast.Attribute)
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "re"
-            and node.func.attr in methods
+            offender_at(path, node, f"re.{callee.attr}(<any pattern>)")
+            for node, callee in attribute_calls(tree)
+            if isinstance(callee.value, ast.Name) and callee.value.id == "re" and callee.attr in methods
         ]
 
     return detector

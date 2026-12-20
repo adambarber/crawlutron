@@ -40,3 +40,15 @@ def _trace_handler(crawl_body: bytes, trace_body: bytes, requested: list[str] | 
         return httpx.Response(200, content=body, headers={"content-type": "application/json"})
 
     return handle
+
+
+def _accept_then_complete(first_body: bytes, completed: bytes):
+    state = {"first": True}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if state["first"]:
+            state["first"] = False
+            return httpx.Response(202, content=first_body, headers={"content-type": "application/json"})
+        return httpx.Response(200, content=completed, headers={"content-type": "application/json"})
+
+    return handle

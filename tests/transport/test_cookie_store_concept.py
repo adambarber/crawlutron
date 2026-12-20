@@ -117,11 +117,16 @@ def test_both_media_answer_the_namespace_scoped_read(tmp_path):
     assert store.slots_for_namespace("tenant-a") == {"a.example": {"k": "1"}}
 
 
-def test_inmemory_clear_spares_other_namespaces():
-    """The in-memory medium reads ``""`` as the anonymous key too (#1026)."""
+def _seeded_inmemory() -> InMemoryCookieStore:
     store = InMemoryCookieStore(max_hosts_per_namespace=8)
     store.merge("", "anon.example", {"sid": "anon"})
     store.merge("tenant-a", "shared.example", {"sid": "a"})
+    return store
+
+
+def test_inmemory_clear_spares_other_namespaces():
+    """The in-memory medium reads ``""`` as the anonymous key too (#1026)."""
+    store = _seeded_inmemory()
 
     store.clear("")
 
@@ -131,9 +136,7 @@ def test_inmemory_clear_spares_other_namespaces():
 
 def test_inmemory_clear_all_removes_every_namespace():
     """The delete-everything verb is distinct in both media."""
-    store = InMemoryCookieStore(max_hosts_per_namespace=8)
-    store.merge("", "anon.example", {"sid": "anon"})
-    store.merge("tenant-a", "shared.example", {"sid": "a"})
+    store = _seeded_inmemory()
 
     store.clear_all()
 
@@ -145,7 +148,6 @@ def test_inmemory_merge_bounds_one_slot_to_the_byte_cap():
     """The in-memory medium bounds a slot exactly as the shared store does (#1026)."""
     store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=400)
     store.merge("", "example.com", {"old": "x" * 200})
-
     store.merge("", "example.com", {"new": "y" * 200})
 
     slot = store.load("", "example.com")

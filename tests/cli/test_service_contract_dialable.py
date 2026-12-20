@@ -30,6 +30,13 @@ def _invalid_url(_request: httpx.Request) -> httpx.Response:
     raise httpx.InvalidURL("invalid URL")
 
 
+def _refusal_stderr(capsys, *, reason: str, **link_overrides: str) -> str:
+    well_known = dict(WELL_KNOWN, links=dict(LINKS, **link_overrides))
+    stderr = _refused(_outcome(capsys, well_known=well_known))
+    assert "service contract mismatch" in stderr and reason in stderr, stderr
+    return stderr
+
+
 @pytest.mark.parametrize(
     ("template", "reason"),
     [
@@ -40,9 +47,7 @@ def _invalid_url(_request: httpx.Request) -> httpx.Response:
 )
 def test_a_template_that_formats_to_an_undialable_path_refuses_typed(capsys, template, reason):
     """Mutant killed: validating the template text instead of its formatted result."""
-    well_known = dict(WELL_KNOWN, links=dict(LINKS, result_retrieval=template))
-    stderr = _refused(_outcome(capsys, well_known=well_known))
-    assert "service contract mismatch" in stderr and reason in stderr, stderr
+    _refusal_stderr(capsys, reason=reason, result_retrieval=template)
 
 
 @pytest.mark.parametrize(
@@ -55,9 +60,7 @@ def test_a_template_that_formats_to_an_undialable_path_refuses_typed(capsys, tem
 )
 def test_a_link_that_is_not_dialable_refuses_typed(capsys, key, value, reason):
     """Mutant killed: checking only startswith('/') on the advertised links."""
-    well_known = dict(WELL_KNOWN, links=dict(LINKS, **{key: value}))
-    stderr = _refused(_outcome(capsys, well_known=well_known))
-    assert "service contract mismatch" in stderr and reason in stderr, stderr
+    _refusal_stderr(capsys, reason=reason, **{key: value})
 
 
 @pytest.mark.parametrize(

@@ -9,16 +9,16 @@ from __future__ import annotations
 import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_runner
 from crawlutron.service.job_frontier import BATCH_SIZE
 from crawlutron.storage.job_store import CrawlJobState, JobStore
+from tests._frontier_job_policy import job_policy
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute, make_job_store
 from tests._result_builders import engine_result
 
 ROOT = "http://example.test/root"
-POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}
+POLICY = job_policy(max_pages=0)
 QUEUED = 20
 
 

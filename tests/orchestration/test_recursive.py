@@ -16,6 +16,21 @@ from tests._fetcher_factories import (
 from tests._host_assert import host_in
 
 
+async def _recursive_pages_crawl(max_depth: int, policy: dict[str, JsonValue]):
+    return await crawled_results(
+        _recursive_pages(),
+        limits={"max_depth": max_depth, "max_pages": 10},
+        policy=policy,
+    )
+
+
+def _recursive_pages() -> dict[str, tuple[int, str, str]]:
+    return {
+        "/": (200, '<html><body><p>root page</p><a href="/a">/a</a></body></html>', "text/html"),
+        "/a": (200, "<html><body><p>hello</p></body></html>", "text/html"),
+    }
+
+
 def _assert_memory_stripped(out) -> None:
     """Every result must have dropped html/text but kept its markdown.
 
@@ -127,10 +142,7 @@ class TestRecursiveCrawl:
 
     async def test_text_strip_when_include_text_false(self):
         """The text knob owns text at every depth: html survives, only text clears."""
-        pages = {
-            "/": (200, '<html><body><p>root page</p><a href="/a">/a</a></body></html>', "text/html"),
-            "/a": (200, "<html><body><p>hello</p></body></html>", "text/html"),
-        }
+        pages = _recursive_pages()
 
         async def run(max_depth):
             return await crawled_results(
@@ -167,16 +179,10 @@ class TestRecursiveCrawlServer:
     async def test_memory_strip_both_modes_include_html_false(self):
         # html/text must be stripped inside the loop for both the recursive and non-recursive branches, not
         # retained for the whole crawl.
-        pages = {
-            "/": (200, '<html><body><p>root page</p><a href="/a">/a</a></body></html>', "text/html"),
-            "/a": (200, "<html><body><p>hello</p></body></html>", "text/html"),
-        }
-
         async def run(max_depth):
-            return await crawled_results(
-                pages,
-                limits={"max_depth": max_depth, "max_pages": 10},
-                policy={"browser_profile": {"include_html": False, "include_markdown": True}},
+            return await _recursive_pages_crawl(
+                max_depth,
+                {"browser_profile": {"include_html": False, "include_markdown": True}},
             )
 
         for max_depth in (0, 1):

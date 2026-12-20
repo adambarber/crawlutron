@@ -10,30 +10,14 @@ import pytest
 
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_result import EngineCrawlResult
-from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
-from crawlutron.models.result_factory import build_engine_result
-from crawlutron.models.taxonomy import Classification
-from tests._policy_factories import canonical
 
 _ATTEMPT_ELAPSED_MS = 7
 
 
 def _result(diagnostics: CrawlDiagnostics) -> EngineCrawlResult:
-    return build_engine_result(
-        original_url="https://example.com/x",
-        normalized_url=canonical("https://example.com/x"),
-        final_url=canonical("https://example.com/x"),
-        attempt=CrawlStrategyAttempt(
-            strategy="HTTP_DECLARED_CRAWLER",
-            status="success",
-            classification=Classification.rendered,
-            http_status=200,
-            content_type="text/html",
-            elapsed_ms=_ATTEMPT_ELAPSED_MS,
-        ),
-        http_status=200,
-        diagnostics=diagnostics,
-    )
+    from tests._result_builders import _rendered_engine_result
+
+    return _rendered_engine_result(elapsed_ms=_ATTEMPT_ELAPSED_MS, diagnostics=diagnostics)
 
 
 class TestTheObservationIsRefusedByFieldName:

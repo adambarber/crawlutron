@@ -47,14 +47,18 @@ def _live_health_route() -> str:
     raise AssertionError("health endpoint not found on the live router")
 
 
+def _latest_image_ref() -> str:
+    tags = load_script("image")._image_tags(_live_version(), "adambarber")
+    return tags[1] if len(tags) > 1 else tags[0]
+
+
 def _quickstart_offenders(readme: str) -> list[str]:
     """Offenders found in the quickstart section of the given readme text."""
     section = _quickstart_section(readme)
     offenders: list[str] = []
     if not section:
         return ["README.md: quickstart section is missing"]
-    tags = load_script("image")._image_tags(_live_version(), "adambarber")
-    latest = tags[1] if len(tags) > 1 else tags[0]
+    latest = _latest_image_ref()
     if latest not in section:
         offenders.append(f"README.md: quickstart does not use the published {latest} ref from _image_tags()")
 
@@ -132,8 +136,7 @@ def test_readme_documents_amd64_only_and_browser_posture() -> None:
 def test_readme_quickstart_rejects_duplicate_probe_curl() -> None:
     """Two GET probe curls to the health path produce the duplicate-probe offender."""
     health_path = _live_health_route()
-    tags = load_script("image")._image_tags(_live_version(), "adambarber")
-    latest = tags[1] if len(tags) > 1 else tags[0]
+    latest = _latest_image_ref()
     section = "\n".join(
         [
             "## Quickstart — first crawl in 30 seconds",

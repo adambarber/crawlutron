@@ -12,14 +12,15 @@ from tests.workflows._ci_rules import (
 )
 from tests.workflows._codeql_rules import codeql_triggers
 from tests.workflows._model import Workflow
-from tests.workflows._nightly_rules import (
+from tests.workflows._policy import Finding, RuleId
+from tests.workflows._scheduled_rules import (
     nightly_artifacts,
     nightly_concurrency,
     nightly_name,
     nightly_triggers,
+    weekly_artifacts,
+    weekly_triggers,
 )
-from tests.workflows._policy import Finding, RuleId
-from tests.workflows._weekly_rules import weekly_artifacts, weekly_triggers
 
 
 @dataclass(frozen=True)

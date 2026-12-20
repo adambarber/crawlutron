@@ -13,7 +13,7 @@ from curl_cffi.requests.models import STREAM_END
 from tests._clocks import HANG_GUARD_SECONDS
 
 
-class _Queue:
+class QueueDouble:
     """Yields scripted items then wedges on a never-set Event (fast-sleep safe)."""
 
     def __init__(self, items):
@@ -52,7 +52,7 @@ class CffiResponseDouble:
     def __init__(self, items, close_gate: asyncio.Event | None = None):
         self.status_code = 200
         self.headers: dict[str, str] = {}
-        self.queue = _Queue(items)
+        self.queue = QueueDouble(items)
         self._close_gate = close_gate
         self.closed = False
 
@@ -68,4 +68,4 @@ def terminal_response() -> CffiResponseDouble:
     return CffiResponseDouble([STREAM_END])
 
 
-__all__ = ["CffiResponseDouble", "RecordingSession", "terminal_response"]
+__all__ = ["CffiResponseDouble", "QueueDouble", "RecordingSession", "terminal_response"]

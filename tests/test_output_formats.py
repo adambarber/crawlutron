@@ -237,20 +237,19 @@ def test_csv_serialization_neutralizes_every_emitted_cell():
 
 def test_csv_neutralize_quotes_the_url_cell_as_it_quotes_the_error_cell():
     """Kills M4 (a restored column allowlist): the URL cell reds while the error cell stays green."""
-    results: list[dict[str, JsonValue]] = [{"original_url": "=1+1", "error": "=cmd"}]
-    lines = list(csv.reader(serialize_results(results, "csv")[0].splitlines()))
-    cells = dict(zip(lines[0], lines[1], strict=True))
+    cells = _csv_cells([{"original_url": "=1+1", "error": "=cmd"}])
     assert cells["original_url"] == "'=1+1"
     assert cells["error"] == "'=cmd"
 
 
+def _csv_cells(results: list[dict[str, JsonValue]]) -> dict[str, str]:
+    lines = list(csv.reader(serialize_results(results, "csv")[0].splitlines()))
+    return dict(zip(lines[0], lines[1], strict=True))
+
+
 def test_csv_serialization_leaves_safe_cells_byte_identical():
     """Kills M6 (quote every non-empty cell): a URL, a number and an empty stay untouched."""
-    results: list[dict[str, JsonValue]] = [
-        {"original_url": "https://x/?q=foo&p=bar", "http_status": 404, "error": ""}
-    ]
-    lines = list(csv.reader(serialize_results(results, "csv")[0].splitlines()))
-    cells = dict(zip(lines[0], lines[1], strict=True))
+    cells = _csv_cells([{"original_url": "https://x/?q=foo&p=bar", "http_status": 404, "error": ""}])
     assert cells["original_url"] == "https://x/?q=foo&p=bar"
     assert cells["http_status"] == "404"
     assert cells["error"] == ""

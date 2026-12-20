@@ -35,6 +35,21 @@ def _shared_seeded(tmp_path, name: str = "shared.db") -> sqlite3.Connection:
     return conn
 
 
+def _door_roundtrip(
+    conn: sqlite3.Connection, seen: list[tuple[int, bool]], *, extra_ident: int | None = None
+) -> None:
+    """Enter and leave one read door, optionally with a second holder, then close."""
+    flip = _flip_watching_the_lock(seen)
+    try:
+        read_door_registry.enter(conn, threading.get_ident(), flip)
+        if extra_ident is not None:
+            read_door_registry.enter(conn, extra_ident, flip)
+        read_door_registry.leave(conn, threading.get_ident(), flip)
+    finally:
+        conn.close()
+    assert seen == [(1, True), (0, True)], seen
+
+
 @contextmanager
 def _read_door_held_on_another_thread(conn: sqlite3.Connection) -> Generator[int, None, None]:
     """Open a read door on a worker thread, yielding its ident until the block ends."""
@@ -167,13 +182,7 @@ def test_both_flag_flips_run_inside_the_registry_lock(tmp_path) -> None:
     """
     conn = _shared_seeded(tmp_path)
     seen: list[tuple[int, bool]] = []
-    flip = _flip_watching_the_lock(seen)
-    try:
-        read_door_registry.enter(conn, threading.get_ident(), flip)
-        read_door_registry.leave(conn, threading.get_ident(), flip)
-    finally:
-        conn.close()
-    assert seen == [(1, True), (0, True)], seen
+    _door_roundtrip(conn, seen)
 
 
 def test_the_lock_probe_answers_for_a_thread_that_does_not_own_the_lock(tmp_path) -> None:
@@ -218,15 +227,8 @@ def test_a_vanished_holder_does_not_keep_the_flag_on(tmp_path) -> None:
     """
     conn = _shared_seeded(tmp_path)
     seen: list[tuple[int, bool]] = []
-    flip = _flip_watching_the_lock(seen)
     vanished = -1  # never a live thread's ident, so the row holds a holder that is gone
-    try:
-        read_door_registry.enter(conn, threading.get_ident(), flip)
-        read_door_registry.enter(conn, vanished, flip)
-        read_door_registry.leave(conn, threading.get_ident(), flip)
-    finally:
-        conn.close()
-    assert seen == [(1, True), (0, True)], seen
+    _door_roundtrip(conn, seen, extra_ident=vanished)
     assert not read_door_registry.live_holders(conn)
 
 

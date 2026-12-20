@@ -24,14 +24,14 @@ from crawlutron.vocabulary.taxonomy import (
 from tests._policy_factories import canonical
 from tests._result_builders import engine_result
 
-#: The status -> domain-health verdict, pinned here so the production table cannot move it.
+#: The status -> domain-health verdict, grouped by health so the production table cannot move it.
+_EXPECTED_STATUSES_BY_HEALTH: dict[DomainHealth, tuple[ResultStatus, ...]] = {
+    "success": ("success", "blocked"),
+    "failure": ("failed", "retry_exhausted"),
+    "none": ("skipped", "disallowed"),
+}
 _EXPECTED_DOMAIN_HEALTH: dict[ResultStatus, DomainHealth] = {
-    "success": "success",
-    "blocked": "success",
-    "failed": "failure",
-    "retry_exhausted": "failure",
-    "skipped": "none",
-    "disallowed": "none",
+    status: health for health, statuses in _EXPECTED_STATUSES_BY_HEALTH.items() for status in statuses
 }
 
 

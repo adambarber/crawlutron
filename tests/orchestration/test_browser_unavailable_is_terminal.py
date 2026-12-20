@@ -68,15 +68,24 @@ async def test_a_disabled_browser_config_never_requeues():
     )
 
 
+def _pinned_browser_scheduler() -> DomainScheduler:
+    scheduler = DomainScheduler(global_limit=8, per_domain_limit=8, delay_seconds=0.0)
+    scheduler.set_pinned_strategy("example.com", BROWSER_HEADLESS)
+    return scheduler
+
+
 async def test_a_browser_pin_without_a_worker_falls_back_to_the_http_rung():
     """A pin naming a renderer this config lacks must re-climb, not strand the page.
 
     Killer mutant: dropping the refusal arm from the pin gate -- the walk advances
     past the truncated rung and ends on a terminal failure with the pin still set.
     """
-    fetcher = FetcherDouble(lambda _url, _sent, *_: (200, b"<html>ok</html>", "text/html"))
-    scheduler = DomainScheduler(global_limit=8, per_domain_limit=8, delay_seconds=0.0)
-    scheduler.set_pinned_strategy("example.com", BROWSER_HEADLESS)
+
+    def _ok_http(*_args: object) -> tuple[int, bytes, str]:
+        return (200, b"<html>ok</html>", "text/html")
+
+    fetcher = FetcherDouble(_ok_http)
+    scheduler = _pinned_browser_scheduler()
 
     result = await run_chain(
         fetcher=fetcher,

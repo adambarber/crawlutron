@@ -9,6 +9,7 @@ import pytest
 
 from tests._ci_contract import WORKFLOW_PATH
 from tests._workflow_documents import workflow_document
+from tests.chokepoint_walks import string_constant
 
 ZERO_SHA = "0" * 40
 DEPENDENCY_REVIEW_JOB = "dependency-review"
@@ -109,8 +110,9 @@ def _evaluate(expression: str, payload: Mapping[str, object]) -> str:
                 else:
                     raise AssertionError(f"unsupported compare op: {ast.dump(op)!r}")
             return False
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
+        text = string_constant(node)
+        if text is not None:
+            return text
         if isinstance(node, ast.Attribute):
             return _lookup(_path(node), payload)
         raise AssertionError(f"unsupported expression node: {ast.dump(node)!r}")

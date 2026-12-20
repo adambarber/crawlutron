@@ -3,27 +3,21 @@ the waiter a renderer the sweep closed -- the wake is re-validated under the
 pool's lock.
 """
 
-import asyncio
 from typing import cast
 
 import pytest
 
 from crawlutron.transport.browser_pool import BrowserPool, BrowserPoolExhaustedError
-from tests._browser_doubles import GatedCloseRenderer, SpyRenderer, close_mid_sweep
+from tests._browser_doubles import GatedCloseRenderer, close_mid_sweep
 
 
 async def test_close_never_hands_a_suspended_acquire_a_swept_renderer():
     """A release requeues its renderer and wakes a suspended waiter; close()'s
     sweep must not close that renderer into the waiter's hands. The waiter's
     wake is re-checked under the pool lock, so it gets a clean refusal."""
-    spy = SpyRenderer()
-    pool = BrowserPool.for_testing([spy])
+    from tests._browser_pool_helpers import raced_close_acquire
 
-    holder = await pool.acquire(timeout=1.0)
-    waiter = asyncio.ensure_future(pool.acquire(timeout=1.0))
-    await asyncio.sleep(0)  # the waiter is suspended on the now-empty queue
-    pool.release(holder)  # requeues the renderer; the waiter's get() resolves
-    await pool.close()  # the sweep must not close the requeued renderer into the waiter
+    spy, pool, waiter = await raced_close_acquire()
 
     with pytest.raises(BrowserPoolExhaustedError):
         await waiter

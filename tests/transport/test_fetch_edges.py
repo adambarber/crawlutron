@@ -25,7 +25,7 @@ from crawlutron.vocabulary.taxonomy import status_for_classification
 from crawlutron_extract.limits import ExtractLimits
 from tests._extraction_helpers import extract_discovered_links
 from tests._fetch_doubles import FetcherDouble, make_fetch
-from tests._fetcher_factories import FEED_ADVERTISING_PAGE
+from tests._fetcher_factories import FEED_ADVERTISING_PAGE, strategy_context
 from tests._fetcher_factories import diagnostics_for_failed_probes as _diagnostics_for_failed_probes
 from tests._http_test_helpers import (
     HTTP_CFFI_IMPERSONATE,
@@ -312,19 +312,15 @@ class TestFingerprintInjectionRotation:
         """The context one frame below the caller carries its settings into the header
         build; the cache must not stomp them."""
         from crawlutron.transport.http_cache import resolve_http_limits
-        from crawlutron.transport.http_response import HttpStrategyContext
 
         monkeypatch.setenv("CRAWLUTRON_USER_AGENT", "global-agent")
         held = CrawlerSettings.from_mapping({"CRAWLUTRON_USER_AGENT": "caller-agent"})
-        ctx = HttpStrategyContext(
+        ctx = strategy_context(
             original_url="http://x/",
             normalized_url=canonical("http://x/"),
-            strategy=HTTP_DECLARED_CRAWLER,
             policy=read_policy({"request_profile": {}, "headers": {}}),
             host_policy=UNRESTRICTED_HOST_POLICY,
             http_fetcher=FetcherDouble(lambda *_: (200, b"", "text/html")),
-            cache=None,
-            content_cache=None,
             caller_validators={},
             robots_sitemaps=[],
             global_concurrency=2,

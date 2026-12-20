@@ -22,14 +22,18 @@ from tests.storage._numeric_corruption import (
 )
 
 
+def _claim_and_corrupt(job_store, raw):
+    job = job_store.create(_ROOT, CrawlPolicy())
+    assert job_store.set_status(
+        job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING, claimed_by="token-1", claim_now=1000.0
+    )
+    _update_row(job_store, job.job_id, "claimed_at", raw)
+    return job
+
+
 class TestNonFiniteClaim:
     def _claimed_job(self, job_store):
-        job = job_store.create(_ROOT, CrawlPolicy())
-        assert job_store.set_status(
-            job.job_id, JobStatus.RUNNING, expected=JobStatus.PENDING, claimed_by="token-1", claim_now=1000.0
-        )
-        _update_row(job_store, job.job_id, "claimed_at", float("inf"))
-        return job
+        return _claim_and_corrupt(job_store, float("inf"))
 
     def test_an_undatable_claim_reads_as_undated(self, job_store, caplog):
         job = self._claimed_job(job_store)
@@ -87,16 +91,7 @@ class TestUndatableClaimIsStale:
     """
 
     def _claimed(self, job_store, raw):
-        job = job_store.create(_ROOT, CrawlPolicy())
-        assert job_store.set_status(
-            job.job_id,
-            JobStatus.RUNNING,
-            expected=JobStatus.PENDING,
-            claimed_by="token-1",
-            claim_now=1000.0,
-        )
-        _update_row(job_store, job.job_id, "claimed_at", raw)
-        return job
+        return _claim_and_corrupt(job_store, raw)
 
     @pytest.mark.parametrize(
         ("raw", "expected"),

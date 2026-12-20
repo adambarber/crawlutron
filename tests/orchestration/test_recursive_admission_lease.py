@@ -50,15 +50,20 @@ async def _deny(url: NormalizedUrl) -> bool:
     return False
 
 
+def _admission_lease_run(*, scale: Scale | None = None):
+    tasks = [make_crawl_task(0, "a")]
+    run, state, _ = minimum_admission_run(tasks, http_quota=10, browser_quota=10)
+    tracking = _LeaseTrackingAdmission() if scale is None else _LeaseTrackingAdmission(scale=scale)
+    return run, state, tracking
+
+
 async def _explode(task: object) -> object:
     raise RuntimeError("robots stage exploded")
 
 
 async def test_robots_stage_failure_releases_the_admission_lease() -> None:
     """A throw at the robots stage closes the lease before propagating."""
-    tasks = [make_crawl_task(0, "a")]
-    run, state, _ = minimum_admission_run(tasks, http_quota=10, browser_quota=10)
-    tracking = _LeaseTrackingAdmission()
+    run, state, tracking = _admission_lease_run()
     run = replace(
         run,
         admission=tracking,
@@ -75,9 +80,7 @@ async def test_robots_stage_failure_releases_the_admission_lease() -> None:
 
 async def test_throttle_metric_failure_releases_the_admission_lease(monkeypatch: pytest.MonkeyPatch) -> None:
     """A raise after admission succeeds must still close the lease exactly once."""
-    tasks = [make_crawl_task(0, "a")]
-    run, state, _ = minimum_admission_run(tasks, http_quota=10, browser_quota=10)
-    tracking = _LeaseTrackingAdmission(scale=Scale(0.5))
+    run, state, tracking = _admission_lease_run(scale=Scale(0.5))
     metrics = get_metrics()
 
     async def explode() -> None:

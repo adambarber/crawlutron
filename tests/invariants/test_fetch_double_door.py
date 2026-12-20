@@ -8,8 +8,14 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import from_imports, tree_paths_under, trees_under
+from tests._door_imports import (
+    TESTS_DIR_PATHS,
+    TESTS_PROOF_PATH,
+    door_tree_scope,
+    governed_import_offenders,
+    home_import_offenders,
+    surface_import_offenders,
+)
 from tests.rules import Registry, Rule
 
 #: The one door every fetch double imports through.
@@ -42,27 +48,15 @@ FETCH_DOUBLE_NAMES = frozenset(
     }
 )
 
-_TESTS_DIR = REPO_ROOT / "tests"
-_TESTS_DIR_PATHS = tree_paths_under(_TESTS_DIR)
-
 
 def _fetch_double_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A fetch-double name imported from anywhere but the door, file and line named.
 
     ``tests._fetch_doubles`` is the single import door; a from-import of a
     governed name off that module is a second home for one declaration."""
-    out: list[str] = []
-    for node in from_imports(tree):
-        if not node.module or node.module == _FETCH_DOUBLES_DOOR:
-            continue
-        for alias in node.names:
-            if alias.name not in FETCH_DOUBLE_NAMES:
-                continue
-            out.append(
-                f"{relative_posix(path)}:{node.lineno}: {alias.name} must import from "
-                f"{_FETCH_DOUBLES_DOOR}, not {node.module}"
-            )
-    return out
+    return governed_import_offenders(
+        tree, path, door=_FETCH_DOUBLES_DOOR, governed=FETCH_DOUBLE_NAMES, mention_module=True
+    )
 
 
 def _surface_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -70,18 +64,9 @@ def _surface_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     two constructions and the route grammar, and a public name beyond that set is a new fetch constructor
     -- the proliferation the chokepoint forbids.
     """
-    out: list[str] = []
-    for node in from_imports(tree):
-        if node.module != _FETCH_DOUBLES_DOOR:
-            continue
-        for alias in node.names:
-            if alias.name.startswith("_") or alias.name in DOOR_SURFACE:
-                continue
-            out.append(
-                f"{relative_posix(path)}:{node.lineno}: {alias.name} is outside the "
-                f"sanctioned {_FETCH_DOUBLES_DOOR} surface {sorted(DOOR_SURFACE)}"
-            )
-    return out
+    return surface_import_offenders(
+        tree, path, door=_FETCH_DOUBLES_DOOR, surface=DOOR_SURFACE, list_surface=True
+    )
 
 
 FETCH_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
@@ -92,8 +77,8 @@ FETCH_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "door owns the behavior, so a new file importing from elsewhere is the "
         "harness-sprawl defect the chokepoint exists to make obvious"
     ),
-    scope=lambda *, exclude: trees_under(_TESTS_DIR),
-    surface=_TESTS_DIR_PATHS,
+    scope=door_tree_scope,
+    surface=TESTS_DIR_PATHS,
     bite=lambda: (
         # A moved-away sibling module is still a second home.
         "from tests._fetch_scripted import routed_fetcher\n",
@@ -110,7 +95,7 @@ FETCH_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "from tests._fetcher_factories import run_http_strategy\n",
         "from tests._crawl_runners import crawled_results\n",
     ),
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=TESTS_PROOF_PATH,
 )
 
 DOOR_SURFACE_IS_EXACTLY_THE_TWO_CONSTRUCTIONS = Rule(
@@ -121,8 +106,8 @@ DOOR_SURFACE_IS_EXACTLY_THE_TWO_CONSTRUCTIONS = Rule(
         "surface; a new public constructor on the door is forbidden, so the small "
         "answer closure belongs at the site"
     ),
-    scope=lambda *, exclude: trees_under(_TESTS_DIR),
-    surface=_TESTS_DIR_PATHS,
+    scope=door_tree_scope,
+    surface=TESTS_DIR_PATHS,
     bite=lambda: (
         "from tests._fetch_doubles import scripted_fetcher\n",
         "from tests._fetch_doubles import run_scoped_crawl\n",
@@ -134,24 +119,18 @@ DOOR_SURFACE_IS_EXACTLY_THE_TWO_CONSTRUCTIONS = Rule(
         "from tests._fetch_doubles import _answer\n",
         "import tests._fetch_doubles as door\nru = door.make_fetch\n",
     ),
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=TESTS_PROOF_PATH,
 )
 
 
 def _staged_transport_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    """A staged-HTTP-answer double imported off its own module, file and line named:
-    ``tests._transport_doubles`` and ``tests._http_fetch_doubles`` hold real doubles the fetch door
-    re-exports; importing either directly is a second altitude of the same wire answer.
-    """
-    out: list[str] = []
-    for node in from_imports(tree):
-        if node.module in {"tests._transport_doubles", "tests._http_fetch_doubles"}:
-            names = ", ".join(alias.name for alias in node.names)
-            out.append(
-                f"{relative_posix(path)}:{node.lineno}: {names} must import from "
-                f"tests._fetcher_factories, not {node.module}"
-            )
-    return out
+    """A staged-HTTP-answer double imported off its own module, file and line named."""
+    return home_import_offenders(
+        tree,
+        path,
+        homes=frozenset({"tests._transport_doubles", "tests._http_fetch_doubles"}),
+        door="tests._fetcher_factories",
+    )
 
 
 STAGED_TRANSPORT_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
@@ -162,8 +141,8 @@ STAGED_TRANSPORT_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "tests._http_fetch_doubles) directly; the fetch door re-exports those "
         "doubles, so the import names tests._fetcher_factories instead"
     ),
-    scope=lambda *, exclude: trees_under(_TESTS_DIR),
-    surface=_TESTS_DIR_PATHS,
+    scope=door_tree_scope,
+    surface=TESTS_DIR_PATHS,
     # The door itself re-exports the staged doubles; its own body is not a caller.
     skip=frozenset({"tests/_fetcher_factories.py"}),
     bite=lambda: (
@@ -176,7 +155,7 @@ STAGED_TRANSPORT_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         # A module importing itself is the door's own body, not a caller.
         "from tests._fetch_doubles import FetcherDouble\n",
     ),
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=TESTS_PROOF_PATH,
 )
 
 

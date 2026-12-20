@@ -5,6 +5,7 @@ Every ``from tests.chokepoint_walks import ...`` in the tree resolves here.
 
 import ast
 import pathlib
+from collections.abc import Iterable
 
 from tests._walk_assertions import (
     assert_detector,
@@ -40,6 +41,7 @@ from tests._walk_readers import (
     async_function_defs,
     attribute_calls,
     attribute_reads,
+    bare_call_names,
     call_nodes,
     callable_defs,
     class_defs,
@@ -47,6 +49,7 @@ from tests._walk_readers import (
     dict_displays,
     f_strings,
     from_imports,
+    imported_module_names,
     local_nodes,
     local_subtree,
     name_reads,
@@ -55,6 +58,7 @@ from tests._walk_readers import (
     returns,
     string_literals,
     subscript_reads,
+    target_names,
     try_blocks,
     unannotated_writes,
     unary_ops,
@@ -65,17 +69,23 @@ from tests._walk_resolution import (
     bare_callee,
     call_keyword_arguments,
     call_keyword_values,
+    call_leaf_name,
     calls_named,
     calls_named_leaf,
     calls_to_any,
     has_method_call,
+    literal_text,
     local_call_leaf_names,
     module_name,
     named_calls_to_any,
+    numbered_lines,
     resolved_call_name,
+    resolved_calls_named,
     resolved_expr_name,
     single_target_name_assignments,
     string_argument,
+    string_argument_node,
+    string_constant,
 )
 from tests._walk_trees import (
     SANCTIONED,
@@ -101,9 +111,11 @@ __all__ = [
     "attribute_call_on",
     "attribute_calls",
     "attribute_reads",
+    "bare_call_names",
     "bare_callee",
     "call_keyword_arguments",
     "call_keyword_values",
+    "call_leaf_name",
     "call_nodes",
     "call_offenders",
     "callable_defs",
@@ -123,8 +135,10 @@ __all__ = [
     "from_imports",
     "functions",
     "has_method_call",
+    "imported_module_names",
     "lineno",
     "literal_keyword_membership_offenders",
+    "literal_text",
     "local_call_leaf_names",
     "local_nodes",
     "local_subtree",
@@ -133,8 +147,10 @@ __all__ = [
     "named_calls_to_any",
     "nodes_of",
     "non_member_literals",
+    "numbered_lines",
     "offender",
     "offender_at",
+    "offender_list",
     "offenders_over_functions",
     "or_nodes",
     "parent_map",
@@ -143,13 +159,17 @@ __all__ = [
     "read_file_text",
     "real_members",
     "resolved_call_name",
+    "resolved_calls_named",
     "resolved_expr_name",
     "returns",
     "single_target_name_assignments",
     "stmt_offenders",
     "string_argument",
+    "string_argument_node",
+    "string_constant",
     "string_literals",
     "subscript_reads",
+    "target_names",
     "tree_paths_under",
     "trees_excluding",
     "trees_under",
@@ -168,6 +188,11 @@ def call_offenders(tree: ast.Module, path: pathlib.Path, predicate, message: str
         for node in nodes_of(tree)
         if isinstance(node, ast.Call) and predicate(node)
     ]
+
+
+def offender_list(path: pathlib.Path, found: Iterable[tuple[ast.AST, str]]) -> list[str]:
+    """Render every ``(node, detail)`` pair as one offender line, in order."""
+    return [offender_at(path, node, detail) for node, detail in found]
 
 
 def stmt_offenders(

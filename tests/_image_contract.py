@@ -53,8 +53,7 @@ def workflow_document(name: str) -> dict[str, object]:
     return document
 
 
-def image_build_steps(name: str) -> list[dict[str, object]]:
-    """Every image-build step of one workflow."""
+def _workflow_steps(name: str) -> list[dict[str, object]]:
     jobs = workflow_document(name).get("jobs")
     assert isinstance(jobs, dict)
     return [
@@ -62,8 +61,13 @@ def image_build_steps(name: str) -> list[dict[str, object]]:
         for job in jobs.values()
         if isinstance(job, dict) and isinstance(job.get("steps"), list)
         for step in job["steps"]
-        if isinstance(step, dict) and "docker/build-push-action" in str(step.get("uses", ""))
+        if isinstance(step, dict)
     ]
+
+
+def image_build_steps(name: str) -> list[dict[str, object]]:
+    """Every image-build step of one workflow."""
+    return [step for step in _workflow_steps(name) if "docker/build-push-action" in str(step.get("uses", ""))]
 
 
 def render(script: str, values: dict[str, str]) -> str:
@@ -77,8 +81,8 @@ def render(script: str, values: dict[str, str]) -> str:
 def run_script(
     script: str,
     *,
-    values: dict[str, str],
     step_env: dict[str, str],
+    values: dict[str, str],
     cwd: Path,
     env: dict[str, str] | None = None,
 ) -> dict[str, str]:
@@ -107,19 +111,11 @@ def run_workflow_step(
     step_name: str,
     *,
     values: dict[str, str],
-    cwd: Path,
     env: dict[str, str] | None = None,
+    cwd: Path,
 ) -> dict[str, str]:
     """Find one workflow step by name and run its shell like GitHub."""
-    jobs = workflow_document(workflow_name).get("jobs")
-    assert isinstance(jobs, dict)
-    steps = [
-        step
-        for job in jobs.values()
-        if isinstance(job, dict) and isinstance(job.get("steps"), list)
-        for step in job["steps"]
-        if isinstance(step, dict)
-    ]
-    step = next(step for step in steps if step.get("name") == step_name)
-    step_env = {str(key): str(value) for key, value in (step.get("env") or {}).items()}
+    step = next(step for step in _workflow_steps(workflow_name) if step.get("name") == step_name)
+    raw_env = step.get("env")
+    step_env = {str(key): str(value) for key, value in raw_env.items()} if isinstance(raw_env, dict) else {}
     return run_script(str(step["run"]), values=values, step_env=step_env, cwd=cwd, env=env)

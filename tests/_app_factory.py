@@ -10,7 +10,7 @@ import tempfile
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from fastapi import FastAPI
 from httpx import AsyncClient
@@ -19,6 +19,8 @@ from scripts.walk_primitives import files_on_disk
 from tests.chokepoint_paths import REPO_ROOT
 
 if TYPE_CHECKING:
+    import sqlite3
+
     from crawlutron.config.settings import CrawlerSettings
 
 
@@ -92,6 +94,10 @@ def checked_create_app(settings: CrawlerSettings | None = None) -> FastAPI:
     return create_app(_checked_settings(settings, "create_app"))
 
 
+class _StoreWithConn(Protocol):
+    _conn: sqlite3.Connection
+
+
 def service_app() -> FastAPI:
     """The module-level ASGI app, proven present; without FastAPI the module builds
     no app, and reaching through ``None`` would surface a confusing AttributeError
@@ -110,6 +116,28 @@ def fresh_app() -> FastAPI:
     from crawlutron_rest.main import create_app
 
     return create_app(_checked_settings(None, "fresh_app"))
+
+
+def assert_store_in_scratch(app: FastAPI, *, attr: str) -> None:
+    """The app's store named ``attr`` must live under the suite scratch cache dir."""
+    import os
+    from pathlib import Path
+
+    db_path = getattr(app.state, attr).db_path.resolve()
+    scratch = Path(os.environ["CRAWLUTRON_CACHE_DIR"]).resolve()
+    assert db_path.is_relative_to(scratch), f"{db_path} must live under {scratch}"
+
+
+def app_state_stores(app: FastAPI) -> tuple[_StoreWithConn, ...]:
+    """Every sqlite-backed store the app exposes on its state."""
+    return (
+        app.state.job_store,
+        app.state.result_store,
+        app.state.spill_store,
+        app.state.watch_store,
+        app.state.caller_key_store,
+        app.state.audit_store,
+    )
 
 
 def close_fresh_app(app: FastAPI) -> None:

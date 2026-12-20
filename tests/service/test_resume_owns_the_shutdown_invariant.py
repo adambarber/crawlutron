@@ -5,16 +5,14 @@ from __future__ import annotations
 import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_runner
 from crawlutron.service.job_liveness import revert_to_paused
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import arm_claim_then_shutdown, make_job_store
-
-ROOT = "http://example.test/root"
-POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}
+from tests._log_sink import SERVICE_POLICY as POLICY
+from tests._log_sink import SERVICE_ROOT_URL as ROOT
 
 
 def _pending_row(store):
@@ -129,8 +127,9 @@ class TestResumeOwnsTheShutdownInvariant:
 
         async def _losing_status(*args, **kwargs):
             nonlocal calls
+            first_call = calls == 0
             calls += 1
-            if calls == 1:
+            if first_call:
                 claimed = await real_status(*args, **kwargs)
                 shutdown.set()
                 return claimed

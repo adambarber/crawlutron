@@ -16,6 +16,7 @@ import yaml
 from scripts.labels import GhError
 from scripts.labels_classify import Plan, derive_labels, plan_issue
 from scripts.labels_manifest import load_config
+from tests._gh_cli_calls import record_argv
 from tests.chokepoint_paths import REPO_ROOT
 
 ALIASES = {"severity-minor": "severity:low"}
@@ -186,7 +187,7 @@ class Stub:
         return json.dumps([[*self.issues, {"number": 99, "pull_request": {"url": "x"}}]])
 
     def __call__(self, argv: Sequence[str]) -> str:
-        self.calls.append(list(argv))
+        record_argv(self.calls, argv)
         if self.failures:
             raise GhError(self.failures.pop(0))
         if argv[0] == "api":

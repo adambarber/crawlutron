@@ -6,15 +6,16 @@ from __future__ import annotations
 
 import asyncio
 
-from starlette.responses import Response
-
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
 from tests._asgi_request import (
+    arm_total_deadline,
     assert_body_deadline,
     assert_stalled_refusal,
     drain,
     draining_app,
+    dribble_receive,
+    empty_response,
     make_request,
     stalled_receive,
 )
@@ -85,7 +86,7 @@ async def test_undeclared_dribbler_meets_the_aggregate_budget(monkeypatch):
     Kills mutant: capped-arm ``clock=clock`` -> ``clock=None`` (the timeline
     stops bounding it and the dribbler drains to 200).
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    arm_total_deadline(monkeypatch)
     timeline = Timeline()
     delivered = 0
 
@@ -107,14 +108,9 @@ async def test_undeclared_read_past_the_total_is_reclassified_from_the_wait(monk
     Kills mutant: classify every timeout as a stall -- the negative window then
     answers 408 instead of the aggregate 413.
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    arm_total_deadline(monkeypatch)
     timeline = Timeline()
-    delivered = 0
-
-    async def receive():
-        nonlocal delivered
-        delivered += 1
-        return {"type": "http.request", "body": b"x", "more_body": delivered < 3}
+    receive, delivered = dribble_receive()
 
     async def call_next(request):
         timeline.advance(300.0)  # the clock jumps past the total before any read
@@ -123,7 +119,7 @@ async def test_undeclared_read_past_the_total_is_reclassified_from_the_wait(monk
     response = await _run_undeclared(receive, call_next, clock=timeline)
 
     assert_body_deadline(response)
-    assert delivered == 0, "the expired budget must refuse before the read"
+    assert delivered() == 0, "the expired budget must refuse before the read"
 
 
 async def test_app_time_counts_toward_the_aggregate_contract(monkeypatch):
@@ -132,24 +128,19 @@ async def test_app_time_counts_toward_the_aggregate_contract(monkeypatch):
     Kills mutant: re-arm the total on every read -- the app's own time then stops
     consuming the budget and the continuing body drains to 200.
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    arm_total_deadline(monkeypatch)
     timeline = Timeline()
-    delivered = 0
-
-    async def receive():
-        nonlocal delivered
-        delivered += 1
-        return {"type": "http.request", "body": b"x", "more_body": delivered < 3}
+    receive, delivered = dribble_receive()
 
     async def slow_app(request):
         timeline.advance(400.0)  # the app's own work outlives the whole aggregate
         await drain(request)
-        return Response("")
+        return empty_response()
 
     response = await _run_undeclared(receive, slow_app, clock=timeline)
 
     assert_body_deadline(response)
-    assert delivered == 0, "the aggregate must fire before the continuing body is read"
+    assert delivered() == 0, "the aggregate must fire before the continuing body is read"
 
 
 async def test_declared_stalled_receive_is_a_named_refusal(monkeypatch):

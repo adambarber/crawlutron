@@ -6,7 +6,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import APP_ROOT
-from tests.chokepoint_walks import call_nodes, local_nodes, offender_at, resolved_call_name
+from tests.chokepoint_walks import local_nodes, offender_at, resolved_call_name, resolved_calls_named
 from tests.rules import Bites, Registry, Rule
 
 #: The seam: its key parameter must be the scheduler domain key (a ``site``),
@@ -27,9 +27,7 @@ def _site_keyed(node: ast.AST, tree: ast.Module) -> bool:
 def _off_seam_key_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """Every commit_crawl_delay call whose key is not a derived site key."""
     offenders: list[str] = []
-    for call in call_nodes(tree):
-        if resolved_call_name(tree, call).rsplit(".", 1)[-1] != _SEAM_NAME:
-            continue
+    for call in resolved_calls_named(tree, _SEAM_NAME):
         if not call.args or call.keywords:
             offenders.append(offender_at(path, call, f"{_SEAM_NAME} called without a positional site key"))
             continue

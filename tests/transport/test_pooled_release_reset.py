@@ -59,13 +59,12 @@ class _Aborted:
         return len(dead_loops)
 
 
-class _PendingTask:
-    """Stand-in for a real asyncio.Task on an open loop (avoids the spawn gate)."""
+class _LoopBoundTask:
+    """A task stand-in bound to a loop, with a cancellable record."""
 
     def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self.cancelled = False
-        self._done = False
 
     def get_loop(self) -> asyncio.AbstractEventLoop:
         return self._loop
@@ -73,6 +72,14 @@ class _PendingTask:
     def cancel(self) -> bool:
         self.cancelled = True
         return True
+
+
+class _PendingTask(_LoopBoundTask):
+    """Stand-in for a real asyncio.Task on an open loop (avoids the spawn gate)."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        super().__init__(loop)
+        self._done = False
 
     def done(self) -> bool:
         return self._done
@@ -97,23 +104,12 @@ def _drain_task(loop: asyncio.AbstractEventLoop, t: asyncio.Task[None]) -> None:
     loop.close()
 
 
-class _ClosedLoopTask:
+class _ClosedLoopTask(_LoopBoundTask):
     """A stand-in for a task bound to an already-closed loop (no GC warning).
 
     The task is not done yet (stranded), but its loop is closed so it can
     never complete. The reset must abort its sockets and cancel the task.
     """
-
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
-        self.cancelled = False
-
-    def get_loop(self) -> asyncio.AbstractEventLoop:
-        return self._loop
-
-    def cancel(self) -> bool:
-        self.cancelled = True
-        return True
 
     def done(self) -> bool:
         return False

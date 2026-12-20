@@ -29,16 +29,17 @@ def _raise_generic(**kwargs: object):
     raise RuntimeError("boom")
 
 
+def _renderer_for(browser_factory) -> BrowserRenderer:
+    return BrowserRenderer(driver=BrowserDriver(browser_factory=browser_factory), sleep=lambda _s: None)
+
+
 async def _retry_exhausted(browser_factory, *, max_retries: int = 1):
     """Render through a browser factory that always raises, retries off the clock.
 
     Asserts the budget was actually spent -- ``attempts == max_retries + 1`` --
     so "exhausted" cannot pass because the first attempt already failed.
     """
-    renderer = BrowserRenderer(
-        driver=BrowserDriver(browser_factory=browser_factory),
-        sleep=lambda _s: None,
-    )
+    renderer = _renderer_for(browser_factory)
     result = await renderer.render(
         NormalizedUrl("http://example.com/", policy=UNRESTRICTED_HOST_POLICY),
         RenderOptions(max_retries=max_retries),
@@ -56,10 +57,7 @@ class TestBrowserRenderRetry:
         Killer mutant: deleting the renderer-death arm from ``_render_classification`` --
         the verdict falls to ``unknown_error`` and this row reds.
         """
-        renderer = BrowserRenderer(
-            driver=BrowserDriver(browser_factory=_raise_renderer_death),
-            sleep=lambda _s: None,
-        )
+        renderer = _renderer_for(_raise_renderer_death)
         result = await renderer.render(
             NormalizedUrl("http://example.com/", policy=UNRESTRICTED_HOST_POLICY),
             RenderOptions(max_retries=1),

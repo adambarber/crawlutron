@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.release._script_loader import load_script
+from tests.release._test_base import capture_uploads
 from utils.paths import file_bytes
 
 
@@ -59,12 +60,7 @@ def test_main_stages_then_uploads_the_named_asset(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("GH_TOKEN", "dummy")
     monkeypatch.setenv("BUNDLE", str(source))
     monkeypatch.setattr(module, "REPO_ROOT", tmp_path)
-    uploads: list[tuple[str, str, list[str]]] = []
-
-    def capture_upload(tag: str, token: str, files: list[str], error: str) -> None:
-        uploads.append((tag, token, files))
-
-    monkeypatch.setattr(module, "_gh_release_upload", capture_upload)
+    uploads = capture_uploads(monkeypatch, module)
 
     assert module.main() == 0
     assert uploads == [

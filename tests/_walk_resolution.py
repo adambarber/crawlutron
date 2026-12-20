@@ -10,11 +10,8 @@ from tests._walk_readers import assignment_targets, call_nodes, local_calls
 from tests.chokepoint_paths import relative_posix
 
 
-def _call_leaf_name(call: ast.Call) -> str:
-    """The bare name a call is made through: ``uuid4()`` -> ``uuid4``.
-
-    How a detector asks "is this a call to uuid4" without caring whether the
-    name was imported directly or reached through a module."""
+def call_leaf_name(call: ast.Call) -> str:
+    """The bare name a call is made through: ``uuid4()`` -> ``uuid4``."""
     return getattr(call.func, "id", None) or getattr(call.func, "attr", None) or ""
 
 
@@ -34,8 +31,25 @@ def calls_named_leaf(tree: ast.AST, names: frozenset[str] | set[str]) -> Iterato
     :func:`calls_to_any` keys on the callee expression, which is the wrong
     shape for a chokepoint reached as ``module.name()``; this is that."""
     for call in call_nodes(tree):
-        if _call_leaf_name(call) in names:
+        if call_leaf_name(call) in names:
             yield call
+
+
+def string_constant(node: ast.AST) -> str | None:
+    """A string constant's text, or None when the node is not a string constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def string_argument_node(call: ast.Call, index: int = 0) -> ast.Constant | None:
+    """The ``index``-th positional argument of ``call`` when it is a string constant."""
+    if len(call.args) <= index:
+        return None
+    argument = call.args[index]
+    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+        return argument
+    return None
 
 
 def string_argument(call: ast.Call, index: int = 0) -> str | None:
@@ -43,11 +57,34 @@ def string_argument(call: ast.Call, index: int = 0) -> str | None:
 
     Half the detectors are "find the call and look at what it was handed";
     ``None`` for a non-literal, so ``""`` stays a legitimate argument."""
-    if len(call.args) <= index:
+    node = string_argument_node(call, index)
+    if node is None:
         return None
-    argument = call.args[index]
-    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
-        return argument.value
+    value = node.value
+    return value if isinstance(value, str) else None
+
+
+def numbered_lines(text: str) -> Iterator[tuple[int, str]]:
+    """One-based line numbers paired with each line of ``text``."""
+    return enumerate(text.splitlines(), start=1)
+
+
+def literal_text(node: ast.AST) -> str | None:
+    """A string constant's text, a no-placeholder f-string, or a ``+`` join of both."""
+    constant = string_constant(node)
+    if constant is not None:
+        return constant
+    if isinstance(node, ast.JoinedStr):
+        parts = [
+            part for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
+        ]
+        if len(parts) == len(node.values):
+            return "".join(str(part.value) for part in parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = literal_text(node.left)
+        right = literal_text(node.right)
+        if left is not None and right is not None:
+            return left + right
     return None
 
 
@@ -132,6 +169,13 @@ def named_calls_to_any(tree: ast.AST, function_names) -> Iterator[tuple[ast.Call
 def calls_named(tree: ast.AST, function_name: str) -> Iterator[ast.Call]:
     """Yield direct calls to one named function in an AST tree."""
     return calls_to_any(tree, {function_name})
+
+
+def resolved_calls_named(tree: ast.AST, leaf: str) -> Iterator[ast.Call]:
+    """Yield calls whose import-resolved callee leaf name is ``leaf``."""
+    for call in call_nodes(tree):
+        if resolved_call_name(tree, call).rsplit(".", 1)[-1] == leaf:
+            yield call
 
 
 def call_keyword_arguments(

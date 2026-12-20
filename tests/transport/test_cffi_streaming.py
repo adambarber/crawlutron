@@ -15,11 +15,12 @@ from crawlutron.models.http_fetcher import HttpFetcher
 from crawlutron.runtime import process_state
 from crawlutron.transport.fetchers import default_http_fetcher, impersonating_fetcher
 from crawlutron.vocabulary.strategies import HTTP_CFFI_IMPERSONATE
+from tests._cffi_doubles import QueueDouble
 from tests._fetch_doubles import FetcherDouble
 from tests._fetch_outcome import FetchFailed
 from tests._fetcher_factories import real_cffi_fetch_outcome, strategy_request
 from tests._policy_factories import canonical, make_base_policy
-from tests._timing_harnesses import HANG_GUARD_SECONDS, await_until
+from tests._timing_harnesses import await_until
 from tests.helpers.server import SilentHandler, spawn_threaded_server
 
 # The impersonating transport, bound once for this module.
@@ -68,32 +69,11 @@ class TestCffiFetcherLiveFetch:
 URL = "http://example.test/page"
 
 
-class _Queue:
-    """Yields scripted items then wedges, like a producer that never finishes.
-
-    The wedge is a bounded wait on a never-set ``Event``: a drained read raises
-    quickly instead of hanging the suite.
-    """
-
-    def __init__(self, items):
-        self._items = list(items)
-        self._wedge = asyncio.Event()
-        self.drained = False
-
-    async def get(self):
-        if self._items:
-            await asyncio.sleep(0)
-            return self._items.pop(0)
-        self.drained = True
-        assert not self._wedge.is_set(), f"{self!r}: drained stream read past STREAM_END without a producer"
-        await asyncio.wait_for(self._wedge.wait(), timeout=HANG_GUARD_SECONDS)
-
-
 class _Response:
     def __init__(self, items, *, headers=None):
         self.status_code = 200
         self.headers = headers if headers is not None else {}
-        self.queue = _Queue(items)
+        self.queue = QueueDouble(items)
         self.awaited = False
 
     async def aclose(self):

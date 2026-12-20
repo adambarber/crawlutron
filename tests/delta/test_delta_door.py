@@ -23,6 +23,7 @@ from crawlutron_rest.api.crawl_endpoint import crawl
 from tests._job_harnesses import ScriptedExecute, make_job_store, scripted_engine
 from tests._result_builders import engine_result
 from tests._walk_primitives import discovered_files
+from tests.chokepoint_walks import bare_call_names
 from tests.delta._door_harness import (
     assert_removed_summary,
     baseline_row,
@@ -65,11 +66,15 @@ def _string_keys(node: ast.Dict) -> set[str]:
     return keys
 
 
+def _top_functions(tree: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    return [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
 def _store_pair_forwarders(tree: ast.Module) -> list[str]:
     """Functions whose whole body returns ``delta_stores(...)``: an alias, not a store."""
     names: list[str] = []
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or len(node.body) != 1:
+    for node in _top_functions(tree):
+        if len(node.body) != 1:
             continue
         statement = node.body[0]
         if not isinstance(statement, ast.Return) or not isinstance(statement.value, ast.Call):
@@ -86,14 +91,8 @@ _STORE_CLASSES = frozenset({"CrawlResultStore", "CrawlSpillStore"})
 def _store_builders(tree: ast.Module) -> list[str]:
     """Functions that construct a store object themselves."""
     names: list[str] = []
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        constructed = {
-            call.func.id
-            for call in ast.walk(node)
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-        }
+    for node in _top_functions(tree):
+        constructed = bare_call_names(node)
         if constructed & _STORE_CLASSES:
             names.append(node.name)
     return names

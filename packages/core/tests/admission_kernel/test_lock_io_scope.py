@@ -96,20 +96,24 @@ def _assert_off_lock(probe: _LockProbe, expected: set[str]) -> None:
     assert probe.under_lock() == [], f"external calls ran under the state lock: {probe.under_lock()}"
 
 
-async def test_admit_path_reads_sensors_and_lag_off_the_lock(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Deciding a grant must not hold the lock across a gauge read or the lag callback."""
-    probe = _LockProbe()
+async def _hold_instrumented(monkeypatch: pytest.MonkeyPatch, probe: _LockProbe, *, mem_usage: float):
     gate, handles = build_gate(
         GateSpec(
-            mem_gauge=_ProbeGauge(probe, 0.2),
+            mem_gauge=_ProbeGauge(probe, mem_usage),
             cpu_gauge=_ProbeGauge(probe, 0.2),
             loop_lag_fn=lambda: _record(probe, "loop_lag", Ratio(1.0)),
         )
     )
     _instrument(monkeypatch, gate, handles, probe)
-    cm, granted = await _hold_one(gate)
+    return await _hold_one(gate)
+
+
+async def test_admit_path_reads_sensors_and_lag_off_the_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deciding a grant must not hold the lock across a gauge read or the lag callback."""
+    probe = _LockProbe()
+    cm, granted = await _hold_instrumented(monkeypatch, probe, mem_usage=0.2)
     assert granted.allocation.total.value >= 1
     await _finish(cm)
     _assert_off_lock(
@@ -123,15 +127,7 @@ async def test_release_decay_reads_sensors_and_signals_off_the_lock(
 ) -> None:
     """A decayed release re-reads gauges and wakes parkers outside the lock."""
     probe = _LockProbe()
-    gate, handles = build_gate(
-        GateSpec(
-            mem_gauge=_ProbeGauge(probe, 0.75),
-            cpu_gauge=_ProbeGauge(probe, 0.2),
-            loop_lag_fn=lambda: _record(probe, "loop_lag", Ratio(1.0)),
-        )
-    )
-    _instrument(monkeypatch, gate, handles, probe)
-    cm, granted = await _hold_one(gate)
+    cm, granted = await _hold_instrumented(monkeypatch, probe, mem_usage=0.75)
     assert granted.scale.value < 1.0
     await _finish(cm)
     _assert_off_lock(

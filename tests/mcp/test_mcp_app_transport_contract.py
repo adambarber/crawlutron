@@ -136,10 +136,9 @@ async def test_the_local_methods_answer_from_the_library(served) -> None:
     }
     listing = await dispatch(listing_body, transport)
     assert _result(discover)["resultType"] == "complete"
-    tools = _result(listing)["tools"]
-    assert isinstance(tools, list)
-    advertised = {tool.get("name") for tool in tools if isinstance(tool, dict)}
-    assert advertised == {spec.name for spec in TOOL_SPECS}
+    from tests._mcp_wire_helpers import assert_advertised_tools
+
+    assert_advertised_tools(_result(listing), {spec.name for spec in TOOL_SPECS})
 
 
 async def test_an_error_result_and_a_success_differ_only_in_structured_content(served) -> None:
@@ -237,7 +236,9 @@ async def _refuse_and_relay(
     """Call and dispatch once against a fixed non-200 answer; return refusal and reply."""
     body = raw_body if raw_body is not None else json.dumps(payload or {}).encode()
     app = _FixedApp(status, body, headers or {})
-    wire = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
+    from tests.mcp._tool_calls import service_transport
+
+    wire = service_transport(app)
     try:
         with pytest.raises(ServiceRefusal) as refusal:
             await wire.call_tool("admit", {"url": "https://example.com/"})

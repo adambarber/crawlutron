@@ -10,11 +10,9 @@ import dataclasses
 
 import pytest
 
-from crawlutron_admit import Count, Want
-from tests._support._doors import _finish, _live
+from crawlutron_admit import Count
+from tests._support._doors import _GENERAL_ONE, _finish, _live
 from tests._support._gate_factory import GateSpec, build_gate
-
-_GENERAL = Want.of(general=Count(1), heavy=Count(0))
 
 
 def _ramp_spec(
@@ -49,7 +47,7 @@ async def test_ramp_growth_fires_after_full_scale_window_and_is_capped() -> None
     """Growth fires after ramp_growth_window full-scale grants, capped at ramp_max."""
     gate, _ = build_gate(_ramp_spec(ramp_floor=1, ramp_max=1000, initial_ramp=10))
     for _ in range(3):
-        cm, granted = await _live(gate, _GENERAL)
+        cm, granted = await _live(gate, _GENERAL_ONE)
         await _finish(cm)
     # Mutant: growth that ignores the window or the cap would redden either bound.
     assert gate.ramp().value == 20
@@ -59,7 +57,7 @@ async def test_ramp_growth_fires_after_full_scale_window_and_is_capped() -> None
 async def test_reset_ramp_for_quiescence_guards_in_flight() -> None:
     """reset-for-quiescence refuses to run mid-flight, then restores the initial ramp."""
     gate, _ = build_gate(_ramp_spec())
-    cm, granted = await _live(gate, _GENERAL)
+    cm, granted = await _live(gate, _GENERAL_ONE)
     try:
         with pytest.raises(RuntimeError):
             gate.reset_ramp_for_quiescence()
@@ -74,7 +72,7 @@ async def test_ramp_never_exceeds_ramp_max() -> None:
     """Many full-scale grants grow the ramp but never past ramp_max."""
     gate, _ = build_gate(_ramp_spec(ramp_floor=1, ramp_max=12, initial_ramp=10))
     for _ in range(20):
-        cm, granted = await _live(gate, _GENERAL)
+        cm, granted = await _live(gate, _GENERAL_ONE)
         await _finish(cm)
     # Mutant: an uncapped multiply would blow past ramp_max here.
     assert gate.ramp().value <= 12

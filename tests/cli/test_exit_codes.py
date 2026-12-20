@@ -20,7 +20,7 @@ from crawlutron_cli.__main__ import (
     run_crawl,
 )
 from crawlutron_cli.client import CrawlClient
-from tests.cli._cli_harness import _json_handler, _trace_handler, _transport
+from tests.cli._cli_harness import _accept_then_complete, _json_handler, _trace_handler, _transport
 from tests.cli._contract_fixture import CONTRACT
 
 DEFAULT_URL = "http://127.0.0.1/page"
@@ -297,16 +297,8 @@ def test_exit_on_any_bom_body_exits_defined_code():
 
 def _accepted_then_polled(raw_body: bytes):
     """A 202 carrying ``raw_body`` at submit, then a completed 200 for any poll."""
-    state = {"first": True}
     completed = json.dumps({"request_id": "r1", "success": True, "results": []}).encode()
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        if state["first"]:
-            state["first"] = False
-            return httpx.Response(202, content=raw_body, headers={"content-type": "application/json"})
-        return httpx.Response(200, content=completed, headers={"content-type": "application/json"})
-
-    return _transport(handle)
+    return _transport(_accept_then_complete(raw_body, completed))
 
 
 UNUSABLE_ACCEPTED_BODIES = (

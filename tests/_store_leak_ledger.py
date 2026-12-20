@@ -18,6 +18,8 @@ from contextlib import contextmanager
 from types import FrameType
 from typing import NamedTuple
 
+from tests._test_frames import innermost_test_frame
+
 _LEDGER_LOCK = threading.Lock()
 _GENERATION = itertools.count(1)
 _LEDGER: dict[int, sqlite3.Connection] = {}  # per-test: strong refs, anti-finalize
@@ -107,13 +109,8 @@ def _names_the_opener(caller_module: str) -> bool:
 
 def _open_owner() -> _Owner:
     """The innermost ``tests`` frame outside this module, walking frame identity, never a path."""
-    frame: FrameType | None = sys._getframe()
-    while frame is not None:
-        module = str(frame.f_globals.get("__name__", ""))
-        if module != __name__ and module.split(".")[0] == "tests":
-            return _Owner(caller_module=module, caller_function=frame.f_code.co_name)
-        frame = frame.f_back
-    return _NO_OWNER
+    frame = innermost_test_frame(__name__)
+    return _Owner(*frame) if frame is not None else _NO_OWNER
 
 
 def _owning_store() -> weakref.ref[object] | None:

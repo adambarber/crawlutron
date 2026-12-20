@@ -15,6 +15,21 @@ _META: dict[str, JsonValue] = {
 }
 
 
+def _initialize_request(client_info: dict[str, JsonValue] | None = None) -> dict[str, JsonValue]:
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": _PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": client_info
+            if client_info is not None
+            else {"name": "real-client", "version": "1.0"},
+        },
+    }
+
+
 def _body(
     method: str, *, params: dict[str, JsonValue] | None = None, request_id: int = 1
 ) -> dict[str, JsonValue]:
@@ -47,6 +62,22 @@ def _headers(body: dict[str, JsonValue], **overrides: str | None) -> dict[str, s
 
 async def _mcp(client, body: dict[str, JsonValue], headers: dict[str, str | None] | None = None):
     return await client.post("/mcp", json=body, headers=_headers(body, **(headers or {})))
+
+
+async def post_malformed_json(async_client):
+    """POST an unparseable JSON body with the discovery method header."""
+    return await async_client.post(
+        "/mcp",
+        content="{not json",
+        headers={"MCP-Protocol-Version": _PROTOCOL_VERSION, "Mcp-Method": "server/discover"},
+    )
+
+
+def assert_advertised_tools(listing: dict[str, JsonValue], expected) -> None:
+    tools = listing["tools"]
+    assert isinstance(tools, list)
+    advertised = {tool.get("name") for tool in tools if isinstance(tool, dict)}
+    assert advertised == set(expected)
 
 
 async def _assert_complete(

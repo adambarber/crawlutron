@@ -9,7 +9,8 @@ from crawlutron.transport import pooled_cffi
 from crawlutron.vocabulary.strategies import CFFI_IMPERSONATE_TARGET
 from tests._egress_harness import (
     LOGICAL,
-    PUBLIC_IP,
+    assert_loopback_proxy_url,
+    assert_proxied_fetch,
     fetch_through_proxy,
     proxy_refusing_dials,
     reset_pools,
@@ -29,11 +30,7 @@ async def test_cffi_fetch_egresses_through_proxy_with_logical_identity(monkeypat
         impersonate=True,
         max_content_length=1024,
     )
-    assert result.status_code == 200
-    assert result.body == BODY
-    assert seen == [(PUBLIC_IP, 80)]
-    assert b"Host: " + LOGICAL.encode() in origin_capture[0]
-    assert PUBLIC_IP.encode() not in origin_capture[0]
+    assert_proxied_fetch(result, seen, origin_capture, body=BODY)
 
 
 class _ConstructionProbe:
@@ -64,8 +61,7 @@ async def test_pooled_cffi_session_carries_proxy_and_refuses_ambient_env(monkeyp
     finally:
         await reset_pools()
 
-    proxy_url = observed["proxy"]
-    assert isinstance(proxy_url, str) and proxy_url.startswith("http://127.0.0.1:")
+    assert_loopback_proxy_url(observed)
     assert observed["trust_env"] is False
     assert observed["impersonate"] == CFFI_IMPERSONATE_TARGET
     assert observed["discard_cookies"] is True

@@ -25,6 +25,7 @@ from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES
 from safe_url.normalized_url import NormalizedUrl
 from tests._clocks import HANG_GUARD_SECONDS
 from tests._fetch_outcome import FetchFailed, FetchOutcome
+from tests._test_frames import innermost_test_frame
 
 _ISOLATED = multiprocessing.get_context("spawn")
 
@@ -171,13 +172,8 @@ _RESOLUTIONS: dict[object, str] = {}
 
 def _submitting_test_site() -> str:
     """The innermost ``tests`` frame that submitted a resolve, for attribution."""
-    frame: FrameType | None = sys._getframe()
-    while frame is not None:
-        module = str(frame.f_globals.get("__name__", ""))
-        if module != __name__ and module.split(".")[0] == "tests":
-            return f"{module}:{frame.f_code.co_name}"
-        frame = frame.f_back
-    return "?"
+    frame = innermost_test_frame(__name__)
+    return f"{frame[0]}:{frame[1]}" if frame is not None else "?"
 
 
 def _inside_pinned_dns() -> bool:

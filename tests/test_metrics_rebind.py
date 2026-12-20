@@ -16,15 +16,15 @@ from typing import NamedTuple
 
 import pytest
 
-from crawlutron.runtime import metrics as runtime_metrics
-from crawlutron.runtime.metrics import MetricsStore
-from crawlutron.storage.coordination_counters import CoordinationCounters
-from tests._clocks import await_until
 from tests._metrics_rebind_harness import (
     ArmedCounterStore,
+    CoordinationCounters,
+    MetricsStore,
     ParkedCounterStore,
+    await_until,
     bind_in_thread,
     join_thread,
+    runtime_metrics,
 )
 
 

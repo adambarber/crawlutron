@@ -24,6 +24,7 @@ from scripts.gen_ssrf_symbol_index import (
     render_index,
     render_into,
 )
+from tests._walk_assertions import assert_citation_form_flagged
 from tests._walk_primitives import discovered_files, read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -203,7 +204,7 @@ def test_an_unbackticked_retired_symbol_is_a_defect() -> None:
 )
 def test_a_backticked_escape_shape_is_a_defect(document: str) -> None:
     """Any backticked symbol/path pair outside the exact accepted form reds."""
-    assert any("citation form" in offender for offender in defects(document)), defects(document)
+    assert_citation_form_flagged(defects(document))
 
 
 @pytest.mark.parametrize(
@@ -215,7 +216,7 @@ def test_a_backticked_escape_shape_is_a_defect(document: str) -> None:
 )
 def test_a_line_bearing_path_with_a_bare_token_is_a_defect(document: str) -> None:
     """A bare path beside a symbol is an attribution in either order, not a loophole."""
-    assert any("citation form" in offender for offender in defects(document)), defects(document)
+    assert_citation_form_flagged(defects(document))
 
 
 @pytest.mark.parametrize(

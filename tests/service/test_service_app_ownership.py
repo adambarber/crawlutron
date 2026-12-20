@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import pathlib
 import tomllib
 from collections.abc import Mapping
@@ -14,6 +13,7 @@ from collections.abc import Mapping
 import pytest
 import yaml
 
+from tests._manifest_contract import console_scripts
 from tests._walk_primitives import discovered_files, import_roots, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -48,15 +48,6 @@ def _service_app_dir() -> pathlib.Path:
 def _dockerfile() -> pathlib.Path:
     """The service image definition the deployable unit owns."""
     return _service_app_dir() / "Dockerfile"
-
-
-def _console_scripts(distribution: str) -> dict[str, str]:
-    """Every console script one installed wheel declares, as ``{name: target}``."""
-    return {
-        entry.name: entry.value
-        for entry in importlib.metadata.distribution(distribution).entry_points
-        if entry.group == "console_scripts"
-    }
 
 
 def _runtime_without_image_config(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path):
@@ -103,7 +94,8 @@ def _wheel_table() -> Mapping[str, object]:
     manifest = directory / "pyproject.toml"
     texts = discovered_files(directory, "pyproject.toml", include_content=True)
     assert manifest in texts, f"{manifest} is not a tracked member manifest"
-    table = tomllib.loads(texts[manifest])
+    loaded = tomllib.loads(texts[manifest])
+    table = loaded
     wheel = table.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
     assert isinstance(wheel, Mapping), f"{manifest} declares no wheel build target"
     return wheel
@@ -111,7 +103,7 @@ def _wheel_table() -> Mapping[str, object]:
 
 def test_the_service_app_wheel_owns_the_service_script() -> None:
     """`crawlutron-service` is the app's entry point, installed and declared."""
-    assert _console_scripts(SERVICE_APP).get(SCRIPT) == EXPECTED_TARGET
+    assert console_scripts(SERVICE_APP).get(SCRIPT) == EXPECTED_TARGET
 
 
 def test_the_manifest_declares_exactly_one_service_script_owner() -> None:

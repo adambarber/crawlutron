@@ -93,6 +93,12 @@ async def test_the_join_door_names_a_target_that_outlives_its_release() -> None:
             await bounded_join(asyncio.Event(), forever.task, guard=0.2)
 
 
+async def _spawn_exploding(scope):
+    crash = asyncio.Event()
+    exploded = await scope.spawn(lambda: _explodes_when_released(crash))
+    return crash, exploded
+
+
 async def test_the_join_door_chains_a_target_that_errored_inside_the_cancel_window() -> None:
     """Mutant: `cause = None` on the give-up path -> the target's own error never reaches the verdict."""
     async with _process(1) as scope:
@@ -105,8 +111,7 @@ async def test_the_join_door_chains_a_target_that_errored_inside_the_cancel_wind
 async def test_the_join_door_reraises_a_target_that_died_of_its_own_error() -> None:
     """Mutant: drop the `task.result()` after the wait -> the crash reads as a clean join."""
     async with _process(1) as scope:
-        crash = asyncio.Event()
-        exploded = await scope.spawn(lambda: _explodes_when_released(crash))
+        crash, exploded = await _spawn_exploding(scope)
         with pytest.raises(RuntimeError, match="the target failed"):
             await bounded_join(crash, exploded.task)
         assert exploded.task.done(), "the door still joins a target that failed"
@@ -115,8 +120,7 @@ async def test_the_join_door_reraises_a_target_that_died_of_its_own_error() -> N
 async def test_the_join_door_reraises_a_target_that_failed_before_the_join() -> None:
     """Mutant: drop the done-branch `_target_failure(task)` -> a crash reads as a clean join."""
     async with _process(1) as scope:
-        crash = asyncio.Event()
-        exploded = await scope.spawn(lambda: _explodes_when_released(crash))
+        crash, exploded = await _spawn_exploding(scope)
         crash.set()
         await await_until(exploded.task.done, "the target to fail before the join")
         with pytest.raises(RuntimeError, match="the target failed"):

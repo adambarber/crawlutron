@@ -91,14 +91,19 @@ class TestRenderRequestNumericKnobs:
         assert options.max_retries == 2
 
 
+def _policy_boolean_error(section: str, key: str, bad: bool):
+    with pytest.raises(ValidationError) as caught:
+        CrawlPolicy.model_validate({section: {key: bad}})
+    return caught
+
+
 class TestCrawlPolicyLimitsNumericKnobs:
     """The crawl-policy limits model carries the sibling numeric knobs."""
 
     @pytest.mark.parametrize("key", _LIMIT_KNOBS)
     @pytest.mark.parametrize("bad", [True, False])
     def test_a_boolean_limit_is_a_validation_error(self, key: str, bad: bool) -> None:
-        with pytest.raises(ValidationError) as caught:
-            CrawlPolicy.model_validate({"limits": {key: bad}})
+        caught = _policy_boolean_error("limits", key, bad)
         _assert_boolean_refusal(caught, key)
 
     def test_real_numbers_still_validate(self) -> None:
@@ -127,8 +132,7 @@ class TestBrowserProfileNumericKnobs:
     @pytest.mark.parametrize("key", _PROFILE_KNOBS)
     @pytest.mark.parametrize("bad", [True, False])
     def test_a_boolean_profile_knob_is_a_validation_error(self, key: str, bad: bool) -> None:
-        with pytest.raises(ValidationError) as caught:
-            CrawlPolicy.model_validate({"browser_profile": {key: bad}})
+        caught = _policy_boolean_error("browser_profile", key, bad)
         assert "must be a number, not a boolean" in str(caught.value)
 
     @pytest.mark.parametrize("key", _PROFILE_KNOBS)

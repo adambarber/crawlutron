@@ -16,12 +16,17 @@ from crawlutron.admission.admission import JobAdmissionContext, admit_job_links
 from crawlutron.admission.admission_scope import LinkCandidate
 from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
-from crawlutron.service.job_frontier import BATCH_SIZE, pop_frontier
-from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStore
 from crawlutron.storage.safe_db import allow_on_loop
 from crawlutron.vocabulary.limits import MAX_FRONTIER_ENTRIES
+from tests._frontier_window_harness import (
+    BATCH_SIZE,
+    CrawlJobState,
+    CrawlPolicy,
+    CrawlPolicyLimits,
+    FrontierEntry,
+    JobStore,
+    pop_frontier,
+)
 from tests._job_store_doubles import make_job_store
 from tests._policy_factories import canonical
 

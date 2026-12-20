@@ -7,7 +7,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import offender_at
+from tests.chokepoint_walks import offender_at, single_target_name_assignments
 from tests.invariants._clock_family import dotted_name, from_imports, module_roots, suite_paths, suite_trees
 from tests.rules import Bites, Registry, Rule, Silent
 
@@ -22,16 +22,12 @@ _WAIT_MEMBER = frozenset({"wait"})
 
 def _wait_names(tree: ast.Module, roots: set[str]) -> set[str]:
     """Local names that ARE ``asyncio.wait``: ``from asyncio import wait [as w]``, ``w = <alias>.wait``."""
-    rebound = {
-        node.targets[0].id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        and len(node.targets) == 1
-        and isinstance(node.targets[0], ast.Name)
-        and (dotted := dotted_name(node.value)) is not None
-        and dotted.rsplit(".", 1)[-1] == "wait"
-        and dotted.split(".", 1)[0] in roots
-    }
+
+    def _is_wait_alias(value: ast.expr) -> bool:
+        dotted = dotted_name(value)
+        return dotted is not None and dotted.rsplit(".", 1)[-1] == "wait" and dotted.split(".", 1)[0] in roots
+
+    rebound = {name for _node, name in single_target_name_assignments(ast.walk(tree), _is_wait_alias)}
     return from_imports(tree, _ASYNCIO_MODULES, _WAIT_MEMBER) | rebound
 
 

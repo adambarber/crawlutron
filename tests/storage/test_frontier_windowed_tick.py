@@ -10,10 +10,14 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
 
-from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
-from crawlutron.service.job_frontier import BATCH_SIZE, pop_frontier
-from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, JobStore
+from tests._frontier_window_harness import (
+    BATCH_SIZE,
+    CrawlJobState,
+    FrontierEntry,
+    JobStore,
+    pop_frontier,
+    window_policy,
+)
 from tests._job_store_doubles import stored_frontier
 from tests._policy_factories import canonical
 from tests._policy_factories import job_store as store_on
@@ -50,10 +54,7 @@ def _traced_store(db_path, statements: list[str]) -> Generator[JobStore, None, N
 
 def _queued_job(store: JobStore, size: int, *, max_pages: int | None = None) -> CrawlJobState:
     """A whole-site job holding one seeded row plus ``size`` queued urls."""
-    policy = (
-        CrawlPolicy() if max_pages is None else CrawlPolicy(limits=CrawlPolicyLimits(max_pages=max_pages))
-    )
-    job = store.create("https://example.com/", policy)
+    job = store.create("https://example.com/", window_policy(max_pages))
     job.frontier.extend(
         FrontierEntry(url=canonical(f"https://example.com/p{i}"), depth=1) for i in range(size)
     )

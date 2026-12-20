@@ -8,8 +8,6 @@ from __future__ import annotations
 import ast
 import pathlib
 
-import pytest
-
 import tests._double_fidelity as fidelity
 from tests._double_fidelity import fidelity_findings
 from tests._double_surface import class_members
@@ -21,7 +19,12 @@ _PLANTED_HOME = pathlib.Path("tests/_planted_doubles.py")
 
 def _planted_class(source: str, name: str) -> ast.ClassDef:
     """The named top-level class of a planted source, or a loud miss."""
-    for node in ast.parse(source).body:
+    return _class_in_tree(ast.parse(source), name)
+
+
+def _class_in_tree(tree: ast.Module, name: str) -> ast.ClassDef:
+    """The named top-level class of ``tree``, or a loud miss."""
+    for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == name:
             return node
     raise AssertionError(f"{name} not found in planted source")
@@ -106,12 +109,9 @@ def test_an_ancestor_double_still_reports_its_own_invention() -> None:
     still invent a member (FakeBrowserPool.closed), so inheriting must not exempt."""
     source = read_file_text(TESTS_DIR / "_browser_pool_doubles.py")
     tree = ast.parse(source)
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == "FakeBrowserPool":
-            node.body.append(ast.parse("def mark(self):\n    self.closed = True\n").body[0])
-            break
-    else:
-        pytest.fail("FakeBrowserPool not found; re-derive the mutant")
+    _class_in_tree(tree, "FakeBrowserPool").body.append(
+        ast.parse("def mark(self):\n    self.closed = True\n").body[0]
+    )
     invented = fidelity.invented_members(
         ast.unparse(tree), "FakeBrowserPool", "crawlutron.transport.browser_pool.BrowserPool"
     )
@@ -401,10 +401,14 @@ def test_a_forwarding_row_resolves_through_the_real_class(monkeypatch) -> None:
     """Kills the mutant that reads a forwarding double's own AST only: the
     adapter's stream is a real AsyncClient member, so with the row it is quiet."""
     source = _forwarding_source("stream", "return self._client.stream(*args)")
+    _governed_forwarding(monkeypatch, source)
+    assert fidelity_findings() == []
+
+
+def _governed_forwarding(monkeypatch, source: str) -> None:
     _governed_gate(
         monkeypatch, source, real={"Planted": "pathlib.Path"}, forwarding={"Planted": "httpx.AsyncClient"}
     )
-    assert fidelity_findings() == []
 
 
 def test_a_forwarding_row_whose_own_members_are_not_on_the_target_is_named(monkeypatch) -> None:
@@ -412,9 +416,7 @@ def test_a_forwarding_row_whose_own_members_are_not_on_the_target_is_named(monke
     member its forwarding target lacks is still an invention, named against the
     row's target rather than the census base."""
     source = _forwarding_source("frobnicate", "return None")
-    _governed_gate(
-        monkeypatch, source, real={"Planted": "pathlib.Path"}, forwarding={"Planted": "httpx.AsyncClient"}
-    )
+    _governed_forwarding(monkeypatch, source)
     assert fidelity_findings() == ["Planted publishes 'frobnicate', which httpx.AsyncClient does not declare"]
 
 

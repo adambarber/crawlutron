@@ -28,6 +28,7 @@ from tests._office_cost import (
     assert_work_doubles_once,
     count_spans,
 )
+from tests.chokepoint_walks import calls_to_any
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
@@ -253,13 +254,7 @@ def test_the_counted_work_instrument_reds_when_the_scan_yields_nothing():
 def test_every_element_scan_tag_has_a_measured_row():
     """A tag added to one side only would leave its cost unmeasured."""
     tree = ast.parse(inspect.getsource(office))
-    calls = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "_complete_spans"
-    ]
+    calls = list(calls_to_any(tree, {"_complete_spans"}))
     tags: set[str] = set()
     for node in calls:
         if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):

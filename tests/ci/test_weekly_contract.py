@@ -8,7 +8,8 @@ from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 
-from tests._manifest_contract import mutmut_dev_pin
+from tests._manifest_contract import coverage_source_pkgs, mutmut_dev_pin
+from tests._workflow_documents import job_steps
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -73,13 +74,7 @@ def test_weekly_import_check_matches_source_pkgs() -> None:
 
 def _get_source_pkgs_from_pyproject() -> list[str]:
     """Derive the expected source_pkgs from pyproject.toml."""
-    import tomllib
-
-    with PYPROJECT_PATH.open("rb") as f:
-        data = tomllib.load(f)
-    source_pkgs = data.get("tool", {}).get("coverage", {}).get("run", {}).get("source_pkgs", [])
-    assert isinstance(source_pkgs, list), "source_pkgs must be a list"
-    return [str(pkg) for pkg in source_pkgs]
+    return coverage_source_pkgs(PYPROJECT_PATH)
 
 
 def test_mutmut_in_dev_dependencies() -> None:
@@ -182,30 +177,17 @@ def _click_flags(help_text: str) -> list[str]:
 
 def _mutmut_argument_lists(document: object) -> Iterator[list[str]]:
     """Yield argument vectors for every mutmut call in a workflow document."""
-    if not isinstance(document, dict):
-        return
-    jobs = document.get("jobs")
-    if not isinstance(jobs, dict):
-        return
-    for job in jobs.values():
-        if not isinstance(job, dict):
+    for _name, step in job_steps(document):
+        run = step.get("run", "")
+        if not isinstance(run, str):
             continue
-        steps = job.get("steps")
-        if not isinstance(steps, list):
-            continue
-        for step in steps:
-            if not isinstance(step, dict):
+        for line in run.replace("\\\n", " ").splitlines():
+            if "mutmut" not in line:
                 continue
-            run = step.get("run", "")
-            if not isinstance(run, str):
-                continue
-            for line in run.replace("\\\n", " ").splitlines():
-                if "mutmut" not in line:
-                    continue
-                tokens = shlex.split(line, comments=True)
-                for position, token in enumerate(tokens):
-                    if Path(token).name == "mutmut":
-                        yield tokens[position + 1 :]
+            tokens = shlex.split(line, comments=True)
+            for position, token in enumerate(tokens):
+                if Path(token).name == "mutmut":
+                    yield tokens[position + 1 :]
 
 
 def _flag_offenders(args: list[str], commands: frozenset[str], flags: dict[str, frozenset[str]]) -> list[str]:

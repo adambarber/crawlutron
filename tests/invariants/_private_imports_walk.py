@@ -9,6 +9,8 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 
+ReachInstances = dict[tuple[int | None, str], str]
+
 from tests._walk_primitives import enclosing_function, parent_map
 from tests.chokepoint_walks import (
     assignment_targets,
@@ -109,9 +111,7 @@ def _instance_home_for(
     return _instance_home(instances, parents, base, base.id)
 
 
-def _attribute_reach_keys(
-    tree: ast.Module, instances: dict[tuple[int | None, str], str]
-) -> Iterator[tuple[str, int]]:
+def _attribute_reach_keys(tree: ast.Module, instances: ReachInstances) -> Iterator[tuple[str, int]]:
     """Resolved reach key and line for every private crawlutron attribute read.
 
     An instance base resolves to its class home via ``_instance_private_key``;
@@ -138,9 +138,7 @@ def _literal_attribute(call: ast.Call) -> str:
     return ""
 
 
-def _getattr_reach_keys(
-    tree: ast.Module, instances: dict[tuple[int | None, str], str]
-) -> Iterator[tuple[str, int]]:
+def _getattr_reach_keys(tree: ast.Module, instances: ReachInstances) -> Iterator[tuple[str, int]]:
     """Resolved reach key and line for every literal-named attribute-substitution call.
 
     ``getattr(engine, "_x")`` spells what ``engine._x`` does; attrgetter and

@@ -66,9 +66,9 @@ def test_the_bold_label_sentence_form_passes(tmp_path: Path) -> None:
 
 def test_the_subsection_template_form_passes(tmp_path: Path) -> None:
     """A level-3 subsection per label is that same review, written the other way."""
-    completed = verdict(tmp_path, HEADED_REVIEW)
-    assert completed.returncode == 0, completed.stdout
-    assert "PASS: #2009" in completed.stdout, completed.stdout
+    from tests._ticket_review_helpers import assert_certified
+
+    assert_certified(verdict, tmp_path, HEADED_REVIEW)
 
 
 def test_a_bold_label_inside_a_deeper_heading_counts(tmp_path: Path) -> None:

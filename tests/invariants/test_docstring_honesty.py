@@ -7,6 +7,7 @@ import re
 
 from tests._walk_primitives import SCAN_ROOTS
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
+from tests.chokepoint_walks import call_nodes
 
 #: The scan-surface root that the derived app-root door (``APP_ROOT``) stands for:
 #: walking APP_ROOT IS walking this member, so a docstring claiming it is honest.
@@ -74,9 +75,7 @@ def _has_app_walk(tree: ast.Module) -> bool:
 
     Recognizes the sanctioned doors (app_trees, trees_under(APP_ROOT),
     assert_trees_clean) and APP_ROOT.rglob; a bare path reaches one file, no scope."""
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in call_nodes(tree):
         func = node.func
         if isinstance(func, ast.Name) and func.id in {"app_trees", "assert_trees_clean"}:
             return True

@@ -48,17 +48,23 @@ def test_the_status_resolver_is_the_taxonomy_resolver():
     assert http_mod.status_for_classification is status_for_classification
 
 
+def _assignment_pair(node: ast.stmt) -> tuple[list[ast.expr], ast.expr] | None:
+    if isinstance(node, ast.Assign):
+        return node.targets, node.value
+    if isinstance(node, ast.AnnAssign) and node.value is not None:
+        return [node.target], node.value
+    return None
+
+
 def _grouping_declarations() -> dict[str, ast.AST]:
     """Every classification-grouping assignment in app/, as ``name -> value``."""
     out: dict[str, ast.AST] = {}
     for _path, tree in app_trees():
         for node in tree.body:
-            if isinstance(node, ast.Assign):
-                targets, value = node.targets, node.value
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                targets, value = [node.target], node.value
-            else:
+            pair = _assignment_pair(node)
+            if pair is None:
                 continue
+            targets, value = pair
             for target in targets:
                 if isinstance(target, ast.Name) and target.id in _GROUPING_ASSIGNMENTS:
                     out[target.id] = value

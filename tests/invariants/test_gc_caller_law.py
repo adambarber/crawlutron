@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
+from tests.chokepoint_walks import call_nodes
 
 _SEAMS = ("prune", "purge_robots_cache")
 _MAINTENANCE_MODULE = "packages/core/src/crawlutron/service/cache_sweep.py"
@@ -16,13 +17,12 @@ _MAINTENANCE_MODULE = "packages/core/src/crawlutron/service/cache_sweep.py"
 def _call_names(tree: ast.AST) -> set[str]:
     """Every name a call in ``tree`` invokes: bare names and attribute tails."""
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name):
-                names.add(func.id)
-            elif isinstance(func, ast.Attribute):
-                names.add(func.attr)
+    for node in call_nodes(tree):
+        func = node.func
+        if isinstance(func, ast.Name):
+            names.add(func.id)
+        elif isinstance(func, ast.Attribute):
+            names.add(func.attr)
     return names
 
 

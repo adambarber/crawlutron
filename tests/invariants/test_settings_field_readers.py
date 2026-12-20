@@ -212,8 +212,7 @@ def _unread_verdicts(unread: Iterable[str]) -> list[str]:
 
 def test_a_touch_from_a_test_frame_is_not_a_production_read() -> None:
     """A field touched by a test helper itself must not green the gate."""
-    touched: set[tuple[str, str, str]] = set()
-    recorder = _RecordingSettings(CrawlerSettings.from_mapping({}), touched)
+    touched, recorder = _recording_settings()
     assert recorder.cache_dir
     assert touched, "the recorder did not record the touch"
     assert _production_reads(touched) == {}, f"a test frame was credited as production: {touched}"
@@ -223,8 +222,7 @@ def test_a_copied_or_printed_value_is_not_a_read() -> None:
     """repr/eq/asdict touch every field; counting them would green the whole gate."""
     import dataclasses
 
-    touched: set[tuple[str, str, str]] = set()
-    recorder = _RecordingSettings(CrawlerSettings.from_mapping({}), touched)
+    touched, recorder = _recording_settings()
     twin = _RecordingSettings(CrawlerSettings.from_mapping({}), set())
     repr(recorder)
     assert recorder == twin
@@ -242,8 +240,7 @@ def test_the_copy_exemption_is_keyed_on_the_file_not_only_the_frame_name() -> No
     """
     import dataclasses
 
-    touched: set[tuple[str, str, str]] = set()
-    recorder = _RecordingSettings(CrawlerSettings.from_mapping({}), touched)
+    touched, recorder = _recording_settings()
 
     def replace(source: CrawlerSettings) -> str:
         return source.cache_dir
@@ -278,3 +275,8 @@ def test_a_field_rendering_frame_is_not_credited_as_a_reader() -> None:
     assert _production_reads({("cache_dir", renderer, "to_dict")}) == {"cache_dir": {renderer}}, (
         "a non-walking frame in the same file must stay a reader"
     )
+
+
+def _recording_settings() -> tuple[set[tuple[str, str, str]], _RecordingSettings]:
+    touched: set[tuple[str, str, str]] = set()
+    return touched, _RecordingSettings(CrawlerSettings.from_mapping({}), touched)

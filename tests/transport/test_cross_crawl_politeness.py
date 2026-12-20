@@ -191,7 +191,11 @@ def test_a_refused_robots_value_never_restamps_a_learned_floor():
     caller re-committing ``inf`` restamps and the floor never ages out.
     """
     now = [100.0]
-    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=lambda: now[0])
+
+    def clock():
+        return now[0]
+
+    scheduler = DomainScheduler(global_limit=4, per_domain_limit=4, delay_seconds=0.0, clock=clock)
     scheduler.set_domain_min_delay(HOST, 5.0)
     now[0] = 900.0
 

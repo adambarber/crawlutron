@@ -5,16 +5,19 @@ writes the terminal FAILED with a real error, and announces it on the webhook.
 """
 
 import asyncio
-from unittest.mock import patch
 
 import pytest
 
-from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.crawl_request import CrawlRequest
-from crawlutron.service.async_crawl_runner import async_crawl_semaphore, run_async_crawl
+from crawlutron.service.async_crawl_runner import async_crawl_semaphore
 from crawlutron.storage.job_store import JobStatus
-from crawlutron.storage.result_store import CrawlResultStore
-from tests._api_harnesses import admitted_webhook
+from tests._api_harnesses import (
+    admitted_webhook,
+    crawl_result_store,
+    never_runs_crawl,
+    patched_async_crawl,
+    run_async_crawl_once,
+    webhook_recorder,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -32,37 +35,27 @@ async def test_a_crawl_cancelled_while_queued_records_its_error_and_fires_the_we
     """The never-claimed row was the defect: no terminal write, no webhook, error None."""
     request_id = "crawl_cancelled_queued"
     job_store.create_single_shot(request_id, "http://example.com/", {"url": "http://example.com/"})
-    deliveries: list[dict[str, object]] = []
-
-    async def recording_webhook(target, payload):
-        deliveries.append(payload)
-
-    async def never_runs(*args, **kwargs):
-        raise AssertionError("a queued-and-cancelled crawl must never execute")
+    deliveries, recording_webhook = webhook_recorder()
 
     slot = async_crawl_semaphore()
     await slot.acquire()
     try:
-        with patch("crawlutron.service.async_crawl_runner.execute_crawl", new=never_runs):
-            with patch("crawlutron.service.webhooks.post_webhook_guarded", new=recording_webhook):
-                runner = asyncio.create_task(
-                    run_async_crawl(
-                        request_id,
-                        CrawlRequest.model_validate({"url": "http://example.com/"}),
-                        admitted_webhook("https://webhook.example.com/cb"),
-                        CrawlerSettings.from_mapping(),
-                        job_store,
-                        CrawlResultStore(tmp_path / "results.db"),
-                        asyncio.Event(),
-                    )
+        with patched_async_crawl(never_runs_crawl, recording_webhook):
+            runner = asyncio.create_task(
+                run_async_crawl_once(
+                    request_id,
+                    admitted_webhook("https://webhook.example.com/cb"),
+                    job_store,
+                    crawl_result_store(tmp_path),
                 )
-                for _ in range(50):
-                    await asyncio.sleep(0.01)
-                    if (await job_store.aload(request_id)).status is JobStatus.RUNNING:
-                        break
-                runner.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(runner, timeout=10)
+            )
+            for _ in range(50):
+                await asyncio.sleep(0.01)
+                if (await job_store.aload(request_id)).status is JobStatus.RUNNING:
+                    break
+            runner.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(runner, timeout=10)
     finally:
         slot.release()
 

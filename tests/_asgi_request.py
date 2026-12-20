@@ -2,9 +2,11 @@
 same scope and receive-closure, and the copies drifted (jscpd clone-pairs).
 """
 
+import asyncio
 import json
 from typing import cast
 
+import httpx
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import Message
@@ -64,6 +66,37 @@ def body_reader_call_next(seen: dict[str, bytes], *, probe: bool = True):
         return Response("")
 
     return call_next
+
+
+def endpoint_request(
+    *,
+    method: str = "GET",
+    path: str = "/v1/jobs",
+    headers: dict[str, str] | None = None,
+    remote: str = "10.0.0.9",
+) -> Request:
+    """A built ASGI HTTP request with a fixed peer, for the anonymous-meter suites."""
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": method,
+        "path": path,
+        "raw_path": path.encode(),
+        "headers": httpx.Headers(headers or {}).raw,
+        "client": (remote, 1234),
+        "server": ("test", 80),
+        "scheme": "http",
+        "query_string": b"",
+        "root_path": "",
+    }
+    return Request(scope)
+
+
+def arm_total_deadline(monkeypatch, seconds: float = 250.0) -> None:
+    """Pin the middleware's aggregate body deadline through the injected clock."""
+    import crawlutron_rest.api.middleware as mw
+
+    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", seconds)
 
 
 def make_request(
@@ -154,3 +187,66 @@ def stalled_receive(event, chunk: bytes = b"x"):
         return {"type": "http.request", "body": chunk, "more_body": True}
 
     return receive
+
+
+def popping_receive(messages):
+    """A receive that pops the scripted messages, asserting none was read past."""
+
+    async def receive():
+        assert messages, "the app read past the client's terminating message"
+        return messages.pop(0)
+
+    return receive
+
+
+def timeline_with_messages(*, body: bytes = b"X", count: int = 100, advance: float = 300.0):
+    """One timeline, its scripted messages, and a clock-advancing receive."""
+    from tests._clocks import Timeline
+
+    timeline = Timeline()
+    messages = [{"type": "http.request", "body": body, "more_body": True} for _ in range(count)]
+
+    async def receive():
+        timeline.advance(advance)
+        if messages:
+            return messages.pop(0)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return timeline, messages, receive
+
+
+def dribble_receive(timeline=None, *, limit: int | None = 3):
+    """A chunked receive advancing ``timeline`` each read, with a callable delivery count."""
+    delivered = 0
+
+    async def receive():
+        nonlocal delivered
+        if timeline is not None:
+            timeline.advance(300.0)
+        delivered += 1
+        more = True if limit is None else delivered < limit
+        return {"type": "http.request", "body": b"x", "more_body": more}
+
+    return receive, lambda: delivered
+
+
+def dribble_then_stall_receive(stalled, *, delay: float | None = None):
+    """A receive delivering three chunks then stalling; optional delay per chunk."""
+    delivered = 0
+
+    async def receive():
+        nonlocal delivered
+        if delivered < 3:
+            delivered += 1
+            if delay is not None:
+                await asyncio.sleep(delay)
+            return {"type": "http.request", "body": b"X", "more_body": True}
+        await stalled.wait()
+        raise AssertionError("unreachable: the window must fire first")
+
+    return receive
+
+
+def empty_response() -> Response:
+    """An empty 200 response for middleware call_next doubles."""
+    return Response("")

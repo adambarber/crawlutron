@@ -11,6 +11,7 @@ import pathlib
 
 from tests._walk_primitives import read_file_text, scan_findings
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import assignment_targets, call_leaf_name, call_nodes, target_names
 from utils.paths import TESTS_DIR
 
 #: The caller-visible door: masking only, controls intact, so a log line must never use it.
@@ -40,12 +41,7 @@ def _shipped(path: pathlib.Path) -> bool:
 
 def _is_get_logger(node: ast.AST) -> bool:
     """True for ``getLogger(...)`` and ``logging.getLogger(...)``."""
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id == "getLogger"
-    return isinstance(func, ast.Attribute) and func.attr == "getLogger"
+    return isinstance(node, ast.Call) and call_leaf_name(node) == "getLogger"
 
 
 def _logger_bound_names(tree: ast.Module) -> frozenset[str]:
@@ -57,12 +53,7 @@ def _logger_bound_names(tree: ast.Module) -> frozenset[str]:
         value = node.value
         if value is None or not _is_get_logger(value):
             continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
-            if isinstance(target, ast.Name):
-                names.add(target.id)
-            elif isinstance(target, ast.Attribute):
-                names.add(target.attr)
+        names.update(target_names(assignment_targets(node)))
     return frozenset(names)
 
 
@@ -100,8 +91,8 @@ def _raises_exc_info(path: pathlib.Path) -> list[tuple[int, str]]:
     tree = ast.parse(read_file_text(path))
     names = _logger_bound_names(tree)
     found: list[tuple[int, str]] = []
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+    for node in call_nodes(tree):
+        if not isinstance(node.func, ast.Attribute):
             continue
         func = node.func
         if not _logger_receiver(func.value, names):

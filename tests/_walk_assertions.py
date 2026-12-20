@@ -50,6 +50,11 @@ def assert_stays_clean(detector, clean: tuple[str, ...], path: pathlib.Path) -> 
     assert_detector(detector, path=path, fires={}, clean=clean)
 
 
+def assert_citation_form_flagged(offenders: list[str]) -> None:
+    """A citation-form escaping shape must red with the citation-form wording."""
+    assert any("citation form" in offender for offender in offenders), offenders
+
+
 def assert_detectors_clean(
     tree: ast.Module, *, path: pathlib.Path, detectors: tuple[Callable[[ast.Module], list[str]], ...]
 ) -> None:

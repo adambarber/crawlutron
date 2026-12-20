@@ -215,8 +215,8 @@ def _registry_home_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     if relative_posix(path) == REGISTRY_HOME:
         return []
     found: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.FunctionDef) or node.name not in _REGISTRY_CONTRACT:
+    for node in function_defs(tree):
+        if node.name not in _REGISTRY_CONTRACT:
             continue
         # A registrar with no arguments binds someone else's pair; the contract's
         # own functions all take an owner, or none at all, by name (#621).

@@ -43,12 +43,12 @@ class _RenewalLedger(JobStore):
         self.in_flight_attempts = 0
         self.in_flight_renewals = 0
 
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
     def close(self) -> None:
         """Own nothing: the real store's life belongs to the test that built it."""
         self._real.close()
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._real, name)
 
     async def arenew_job_claim(self, job_id: str, token: str, *, now: float) -> bool:
         if self.entered.is_set():

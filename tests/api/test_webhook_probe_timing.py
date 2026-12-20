@@ -12,6 +12,19 @@ from tests._clocks import await_signalled
 from tests.factories.client import quota_client
 
 
+async def _post_webhook_crawl(client, secret: str):
+    return await client.post(
+        "/v1/crawl",
+        json={
+            "url": "http://example.com/",
+            "async_mode": True,
+            "policy": {"limits": {"max_pages": 10}},
+            "webhook_url": "https://webhook.example.com/cb",
+        },
+        headers={"X-API-Key": secret},
+    )
+
+
 async def test_webhook_probe_completes_before_the_admit_insert(tmp_path, monkeypatch):
     """The probe runs before the admit transaction, so it cannot hold the admit lock."""
     events: list[str] = []
@@ -45,16 +58,7 @@ async def test_webhook_probe_completes_before_the_admit_insert(tmp_path, monkeyp
         issued = await keys.aissue_key("agent-a", max_concurrency=2)
         _released, response = await asyncio.gather(
             release_when_parked(),
-            client.post(
-                "/v1/crawl",
-                json={
-                    "url": "http://example.com/",
-                    "async_mode": True,
-                    "policy": {"limits": {"max_pages": 10}},
-                    "webhook_url": "https://webhook.example.com/cb",
-                },
-                headers={"X-API-Key": issued.secret},
-            ),
+            _post_webhook_crawl(client, issued.secret),
         )
 
     assert inserted_after == [("probe_entered", "probe_done")], (
@@ -81,16 +85,7 @@ async def test_a_refused_webhook_never_reaches_admission(tmp_path, monkeypatch):
 
     async with quota_client(tmp_path) as (client, store, _results, keys):
         issued = await keys.aissue_key("agent-a", max_concurrency=2)
-        response = await client.post(
-            "/v1/crawl",
-            json={
-                "url": "http://example.com/",
-                "async_mode": True,
-                "policy": {"limits": {"max_pages": 10}},
-                "webhook_url": "https://webhook.example.com/cb",
-            },
-            headers={"X-API-Key": issued.secret},
-        )
+        response = await _post_webhook_crawl(client, issued.secret)
         await await_signalled(probe_entered, "the webhook probe to be entered")
         active = await store.aactive_count_for_caller("agent-a")
 

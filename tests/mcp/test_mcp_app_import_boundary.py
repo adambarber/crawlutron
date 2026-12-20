@@ -13,6 +13,7 @@ import pytest
 
 from tests._walk_primitives import canonical_tree
 from tests.chokepoint_paths import APP_ROOTS, MCP_ROOT, relative_posix
+from tests.chokepoint_walks import imported_module_names
 
 #: The service's own implementation layers: a library protocol module importing one is a
 #: second implementation, and an app module importing one is the boundary defect.
@@ -95,7 +96,7 @@ def _refused(dotted: str) -> bool:
 
 def _forbidden_imports(tree: ast.AST) -> frozenset[str]:
     """Every refused import a parsed module carries, at any nesting depth."""
-    refused: set[str] = set()
+    refused = set[str]()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module is not None and not node.level:
             if _refused(node.module):
@@ -113,13 +114,7 @@ def _forbidden_imports(tree: ast.AST) -> frozenset[str]:
 
 def _import_names(tree: ast.AST) -> frozenset[str]:
     """Every absolute dotted module a parsed module imports, refused or not."""
-    names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module is not None and not node.level:
-            names.add(node.module)
-        elif isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-    return frozenset(names)
+    return imported_module_names(tree)
 
 
 def _imported_modules(path: pathlib.Path) -> frozenset[str]:

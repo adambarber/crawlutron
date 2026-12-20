@@ -13,9 +13,6 @@ from unittest.mock import patch
 
 import pytest
 
-from crawlutron.runtime.resource_budget import document_extraction_concurrency
-from crawlutron.transport import document as doc_mod
-from crawlutron.transport import extraction_offload as offload_mod
 from crawlutron.transport.extraction_offload import (
     extract_off_loop,
 )
@@ -29,9 +26,12 @@ from tests._extract_admission_harness import (
     URL,
     await_extraction_quiescence,
     batch,
+    doc_mod,
+    document_extraction_concurrency,
     extraction_is_quiescent,
     finish,
     gated_client,
+    offload_mod,
     pdf_client,
     pdf_patch,
     probe_vacancy_after_a_withheld_refund,

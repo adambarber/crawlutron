@@ -128,14 +128,18 @@ def test_main_writes_both_artifacts_the_attest_step_reads(
     assert [asset["name"] for asset in document["assets"]] == ["SHA256SUMS", "sbom.cdx.json"]
 
 
+def _base_predicate_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TAG", "crawlutron-v0.6.2")
+    monkeypatch.setenv("ASSETS", "assets")
+    monkeypatch.setenv("OUT", "out")
+
+
 def test_a_missing_run_url_refuses(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Without the run URL the predicate cannot name its attester, so it refuses."""
     module = load_script("publication_predicate")
-    monkeypatch.setenv("TAG", "crawlutron-v0.6.2")
-    monkeypatch.setenv("ASSETS", "assets")
-    monkeypatch.setenv("OUT", "out")
+    _base_predicate_env(monkeypatch)
     monkeypatch.delenv("RUN_URL", raising=False)
 
     assert module.main() == 2
@@ -148,9 +152,7 @@ def test_an_unnamed_attester_refuses(
 ) -> None:
     """Kills the empty-string mutant: a blank commit or workflow attests nothing."""
     module = load_script("publication_predicate")
-    monkeypatch.setenv("TAG", "crawlutron-v0.6.2")
-    monkeypatch.setenv("ASSETS", "assets")
-    monkeypatch.setenv("OUT", "out")
+    _base_predicate_env(monkeypatch)
     monkeypatch.setenv("RUN_URL", "https://github.com/adambarber/crawlutron/actions/runs/7")
     monkeypatch.setenv("GITHUB_SHA", "b0c809d3")
     monkeypatch.setenv("GITHUB_WORKFLOW", "Release backfill")

@@ -9,23 +9,22 @@ from __future__ import annotations
 import pytest
 
 from crawlutron_extract.json_door import JsonRefused, parse_json
+from tests._json_nonfinite_cases import nonfinite_tokens
 
-_NONFINITE_TOKENS = ("Infinity", "-Infinity", "NaN")
 
-
-@pytest.mark.parametrize("token", _NONFINITE_TOKENS)
+@nonfinite_tokens
 def test_a_nonfinite_root_is_refused(token: str) -> None:
     with pytest.raises(JsonRefused, match="non-finite"):
         parse_json(token)
 
 
-@pytest.mark.parametrize("token", _NONFINITE_TOKENS)
+@nonfinite_tokens
 def test_a_nonfinite_object_value_is_refused(token: str) -> None:
     with pytest.raises(JsonRefused, match="non-finite"):
         parse_json(f'{{"a": {token}}}')
 
 
-@pytest.mark.parametrize("token", _NONFINITE_TOKENS)
+@nonfinite_tokens
 def test_a_nonfinite_list_element_is_refused(token: str) -> None:
     with pytest.raises(JsonRefused, match="non-finite"):
         parse_json(f"[1, {token}]")

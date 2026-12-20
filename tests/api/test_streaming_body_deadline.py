@@ -6,18 +6,21 @@ import asyncio
 import json
 
 import pytest
-from starlette.responses import Response
 
 import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
 from tests._asgi_request import (
+    arm_total_deadline,
     assert_body_deadline,
     assert_deadline_envelope,
     assert_no_max_bytes_detail,
     assert_stalled_refusal,
     drain,
     draining_app,
+    dribble_receive,
+    empty_response,
     make_request,
+    popping_receive,
     stalled_receive,
 )
 from tests._clocks import HANG_GUARD_SECONDS, Timeline
@@ -87,7 +90,7 @@ def _slow_draining_app(timeline: Timeline, seen: bytearray):
         probe = await request.receive()
         assert probe.get("type") == "http.disconnect", probe
         seen.extend(probe.get("body", b""))
-        return Response("")
+        return empty_response()
 
     return call_next
 
@@ -164,22 +167,16 @@ async def test_a_dribbling_buffered_client_is_refused_by_the_total_budget(monkey
 
     Kills mutant: check the total only in the streaming wrapper -- this row answers 200.
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    arm_total_deadline(monkeypatch)
     timeline = Timeline()
-    delivered = 0
-
-    async def receive():
-        nonlocal delivered
-        timeline.advance(300.0)
-        delivered += 1
-        return {"type": "http.request", "body": b"x", "more_body": True}
+    receive, delivered = dribble_receive(timeline=timeline, limit=None)
 
     request = make_request([], headers=[(b"content-length", b"100")], receive=receive)
 
     response = await limit_request_body(request, draining_app(), max_bytes=MAX_BYTES, clock=timeline)
 
     assert_body_deadline(response)
-    assert delivered < 100, "the aggregate fired before the body completed"
+    assert delivered() < 100, "the aggregate fired before the body completed"
 
 
 async def test_a_pending_read_that_outlives_the_total_is_the_aggregate_refusal(monkeypatch):
@@ -211,7 +208,7 @@ async def _captured_refusal(request, *, clock, reads: int = 1) -> Exception:
             except Exception as error:
                 captured.append(error)
                 break
-        return Response("")
+        return empty_response()
 
     await limit_request_body(request, call_next, max_bytes=MAX_BYTES, clock=clock)
     assert captured, f"no read raised within {reads}"
@@ -308,9 +305,7 @@ async def test_the_streaming_receive_hands_the_terminating_message_to_the_app():
     """The exact #2118 mechanism: a message read by the wrapper is never dropped."""
     declared, messages = _declared_stream()
 
-    async def receive():
-        assert messages, "the app read past the client's terminating message"
-        return messages.pop(0)
+    receive = popping_receive(messages)
 
     request = make_request([], headers=[(b"content-length", str(declared).encode())], receive=receive)
     seen: list[dict[str, object]] = []
@@ -321,7 +316,7 @@ async def test_the_streaming_receive_hands_the_terminating_message_to_the_app():
             seen.append(message)
             if not message.get("more_body", False):
                 break
-        return Response("")
+        return empty_response()
 
     response = await limit_request_body(request, call_next, max_bytes=MAX_BYTES)
     assert response.status_code == 200

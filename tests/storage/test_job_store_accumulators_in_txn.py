@@ -143,14 +143,15 @@ def test_a_rolled_back_save_restores_the_marks_it_advanced() -> None:
         assert [entry.raw for entry in job.frontier_removed] == ["http://a.test/old"]
         job.visited.add(canonical("http://a.test/seen"))
 
-        with pytest.raises(sqlite3.OperationalError):
+        failure = sqlite3.OperationalError("mid-save failure")
+        with pytest.raises(sqlite3.OperationalError, match="mid-save failure"):
             with txn_write(conn, owner="test"):
                 with acc.transaction(job):
                     acc.append(job)
                     assert job.visited_mark == 1 and not job.frontier_removed, (
                         "the attempt must advance the marks it persists"
                     )
-                    raise sqlite3.OperationalError("mid-save failure")
+                    raise failure
 
         assert job.visited_mark == 0, "a rolled-back attempt's mark claims rows it never wrote"
         assert [entry.raw for entry in job.frontier_removed] == ["http://a.test/old"], (

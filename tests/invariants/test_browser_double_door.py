@@ -8,8 +8,12 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import from_imports, tree_paths_under, trees_under
+from tests._door_imports import (
+    TESTS_DIR_PATHS,
+    TESTS_PROOF_PATH,
+    door_tree_scope,
+    home_import_offenders,
+)
 from tests.rules import Registry, Rule
 
 _BROWSER_DOOR = "tests._browser_doubles"
@@ -24,22 +28,10 @@ _IMPLEMENTATION_HOMES = frozenset(
     }
 )
 
-_TEST_DIR = REPO_ROOT / "tests"
-_TEST_DIR_PATHS = tree_paths_under(_TEST_DIR)
-
 
 def _browser_double_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     """A browser double imported off the door, file and line named."""
-    out: list[str] = []
-    for node in from_imports(tree):
-        if node.module not in _IMPLEMENTATION_HOMES:
-            continue
-        names = ", ".join(alias.name for alias in node.names)
-        out.append(
-            f"{relative_posix(path)}:{node.lineno}: {names} must import from "
-            f"{_BROWSER_DOOR}, not {node.module}"
-        )
-    return out
+    return home_import_offenders(tree, path, homes=_IMPLEMENTATION_HOMES, door=_BROWSER_DOOR)
 
 
 BROWSER_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
@@ -51,8 +43,8 @@ BROWSER_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "behind the door, so a direct implementation import is the sprawl #844 "
         "consolidated"
     ),
-    scope=lambda *, exclude: trees_under(_TEST_DIR),
-    surface=_TEST_DIR_PATHS,
+    scope=door_tree_scope,
+    surface=TESTS_DIR_PATHS,
     # The door itself re-exports the implementations; its own body is not a caller.
     skip=frozenset({"tests/_browser_doubles.py"}),
     bite=lambda: (
@@ -66,7 +58,7 @@ BROWSER_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         # Unrelated helper imports are not this rule's business.
         "from tests._policy_factories import canonical\n",
     ),
-    proof_path=REPO_ROOT / "tests" / "_synthetic.py",
+    proof_path=TESTS_PROOF_PATH,
 )
 
 

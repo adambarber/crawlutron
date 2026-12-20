@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
-from typing import Self
 
 import yaml
 from pydantic import (
@@ -20,7 +19,7 @@ from pydantic import (
 
 from tests._ci_contract import workflow_files
 from tests.chokepoint_paths import REPO_ROOT
-from tests.workflows._admission import admit_or_none as _admit_or_none
+from tests.workflows._admission import AdmittedModel
 from tests.workflows._facts import CommandFacts, ExpressionFacts
 from tests.workflows._names import (
     ActionRef,
@@ -70,19 +69,7 @@ def _reject_construction(cls, *args: object, **kwargs: object) -> Step:
     raise TypeError("Step is admitted by validation, not construction")
 
 
-class _AdmittedModel(BaseModel):
-    """Shared raw-to-model admission for the workflow projection classes."""
-
-    @classmethod
-    def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Self:
-        return cls.model_validate(raw, context=context)
-
-    @classmethod
-    def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Self | None:
-        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
-
-
-class Step(_AdmittedModel):
+class Step(AdmittedModel):
     model_config = STRICT
     name: StepName | None = None
     id: StepId | None = None
@@ -146,7 +133,7 @@ class Strategy(BaseModel):
     matrix: Mapping[str, InputValue] = Field(default_factory=dict)
 
 
-class Job(_AdmittedModel):
+class Job(AdmittedModel):
     model_config = STRICT
     key: JobId
     workflow: WorkflowStem
@@ -194,7 +181,7 @@ KNOWN_TRIGGERS = frozenset(
 )
 
 
-class Workflow(_AdmittedModel):
+class Workflow(AdmittedModel):
     model_config = STRICT
     stem: WorkflowStem
     path: Path

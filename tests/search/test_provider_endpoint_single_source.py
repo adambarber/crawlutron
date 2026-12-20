@@ -6,14 +6,13 @@ admission table, so a new provider module reds until a human admits it deliberat
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import pytest
 
 from crawlutron.search.providers import PROVIDER_ENDPOINTS
 from tests._walk_primitives import workspace_package_dirs
-from tests.chokepoint_walks import canonical_tree, lineno, nodes_of
+from tests.chokepoint_walks import canonical_tree, lineno, literal_text, nodes_of
 
 #: Every ``providers*.py`` module, and whether it MAY restate a registry endpoint.
 #: The derived module set must EQUAL these keys (#1818): a roster is allowed only beside its derivation.
@@ -37,17 +36,6 @@ def _provider_modules() -> tuple[Path, ...]:
     return tuple(sorted(_search_package().glob("providers*.py")))
 
 
-def _literal_text(node: ast.AST) -> str | None:
-    """A string constant's text, or an adjacent/``+``-joined run folded as Python sews it."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _literal_text(node.left), _literal_text(node.right)
-        if left is not None and right is not None:
-            return left + right
-    return None
-
-
 def _module_literals(path: Path) -> dict[str, int]:
     """Every string literal in the module as ``text -> line``, read from the AST.
 
@@ -56,7 +44,7 @@ def _module_literals(path: Path) -> dict[str, int]:
     """
     found: dict[str, int] = {}
     for node in nodes_of(canonical_tree(path)):
-        text = _literal_text(node)
+        text = literal_text(node)
         if text is not None:
             found.setdefault(text, lineno(node))
     return found

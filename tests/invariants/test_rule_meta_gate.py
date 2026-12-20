@@ -146,6 +146,21 @@ def _dead_skip_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
     return dead
 
 
+def _dead_excludes_for(rule: Rule | _RuleLike) -> list[str]:
+    dead: list[str] = []
+    if not rule.excludes:
+        return dead
+    scope = getattr(rule, "scope", None) or app_trees
+    pre_trees = dict(scope(exclude=frozenset()))
+    for exclude in rule.excludes:
+        matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]
+        total = [off for path, tree in matches for off in rule.offenders(tree, path)]
+        if not matches or not total:
+            where = ", ".join(str(p.relative_to(REPO_ROOT)) for p, _ in matches) or "(no walked file)"
+            dead.append(f"{rule.name}: excludes row {exclude} suppresses nothing ({where})")
+    return dead
+
+
 def _dead_excludes_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
     """Excludes rows whose basename yields zero offenders across the walked trees.
 
@@ -154,25 +169,9 @@ def _dead_excludes_rows(extra: Sequence[_RuleLike] = ()) -> list[str]:
     """
     dead: list[str] = []
     for rule in _all_rules():
-        if not rule.excludes:
-            continue
-        pre_trees = dict((rule.scope or app_trees)(exclude=frozenset()))
-        for exclude in rule.excludes:
-            matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]
-            total = [off for path, tree in matches for off in rule.offenders(tree, path)]
-            if not matches or not total:
-                where = ", ".join(str(p.relative_to(REPO_ROOT)) for p, _ in matches) or "(no walked file)"
-                dead.append(f"{rule.name}: excludes row {exclude} suppresses nothing ({where})")
+        dead.extend(_dead_excludes_for(rule))
     for probe in extra:
-        if not probe.excludes:
-            continue
-        pre_trees = dict((getattr(probe, "scope", None) or app_trees)(exclude=frozenset()))
-        for exclude in probe.excludes:
-            matches = [(path, tree) for path, tree in pre_trees.items() if path.name == exclude]
-            total = [off for path, tree in matches for off in probe.offenders(tree, path)]
-            if not matches or not total:
-                where = ", ".join(str(p.relative_to(REPO_ROOT)) for p, _ in matches) or "(no walked file)"
-                dead.append(f"{probe.name}: excludes row {exclude} suppresses nothing ({where})")
+        dead.extend(_dead_excludes_for(probe))
     return dead
 
 

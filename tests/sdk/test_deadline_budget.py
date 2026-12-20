@@ -71,6 +71,56 @@ def _assert_retry_timeout_recomputed(harness: DeadlineHarness, response) -> None
     assert harness.requested_timeouts == [pytest.approx(1.0), pytest.approx(0.7)]
 
 
+def _expected_timeouts() -> list[object]:
+    return [pytest.approx(1.0), pytest.approx(0.99), pytest.approx(0.98)]
+
+
+def _remaining_time_sequence(harness: DeadlineHarness):
+    """The three-poll sequence whose timeouts expose the remaining budget."""
+    return harness.sequence_handler([202, 202, 200], cost=0.01)
+
+
+def _assert_remaining_time_granted(harness: DeadlineHarness, response) -> None:
+    assert response.request_id == "abc"
+    assert harness.requested_timeouts == _expected_timeouts()
+
+
+def _sync_wait_error(harness: DeadlineHarness, **kwargs) -> CrawlutronTransportError:
+    client = _sync_client(harness, harness.poll_handler())
+    try:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            client.wait_for("abc", **kwargs)
+    finally:
+        client.close()
+    return excinfo.value
+
+
+def _sync_response(harness: DeadlineHarness, handler, **kwargs):
+    client = _sync_client(harness, handler)
+    try:
+        return client.wait_for("abc", **kwargs)
+    finally:
+        client.close()
+
+
+async def _async_wait_error(harness: DeadlineHarness, **kwargs) -> CrawlutronTransportError:
+    client = _async_client(harness, harness.poll_handler())
+    try:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            await client.wait_for("abc", **kwargs)
+    finally:
+        await client.aclose()
+    return excinfo.value
+
+
+async def _async_response(harness: DeadlineHarness, handler, **kwargs):
+    client = _async_client(harness, handler)
+    try:
+        return await client.wait_for("abc", **kwargs)
+    finally:
+        await client.aclose()
+
+
 class TestSyncDeadlineBinding:
     """The sync client's budget is a deadline, not a loop guard."""
 
@@ -103,14 +153,9 @@ class TestSyncDeadlineBinding:
     def test_expired_budget_refuses_without_polling(self):
         """A non-positive budget refuses before the first fetch."""
         harness = DeadlineHarness()
-        client = _sync_client(harness, harness.poll_handler())
-        try:
-            with pytest.raises(CrawlutronTransportError) as excinfo:
-                client.wait_for("abc", max_wait=0.0)
-        finally:
-            client.close()
+        error = _sync_wait_error(harness, max_wait=0.0)
 
-        assert _REFUSAL in str(excinfo.value)
+        assert _REFUSAL in str(error)
         assert harness.requested_timeouts == []
         assert harness.elapsed == 0
 
@@ -129,27 +174,15 @@ class TestSyncDeadlineBinding:
     def test_every_fetch_is_granted_the_remaining_time(self):
         """Each poll hands the transport the budget still unspent."""
         harness = DeadlineHarness()
-        client = _sync_client(harness, harness.sequence_handler([202, 202, 200], cost=0.01))
-        try:
-            response = client.wait_for("abc", max_wait=1.0, poll_interval=0.0)
-        finally:
-            client.close()
-
-        assert response.request_id == "abc"
-        assert harness.requested_timeouts == [
-            pytest.approx(1.0),
-            pytest.approx(0.99),
-            pytest.approx(0.98),
-        ]
+        response = _sync_response(harness, _remaining_time_sequence(harness), max_wait=1.0, poll_interval=0.0)
+        _assert_remaining_time_granted(harness, response)
 
     def test_no_budget_polls_until_success(self):
         """``max_wait=None`` still reaches a terminal response."""
         harness = DeadlineHarness()
-        client = _sync_client(harness, harness.sequence_handler([202, 202, 200]))
-        try:
-            response = client.wait_for("abc", max_wait=None, poll_interval=0.0)
-        finally:
-            client.close()
+        response = _sync_response(
+            harness, harness.sequence_handler([202, 202, 200]), max_wait=None, poll_interval=0.0
+        )
 
         assert response.request_id == "abc"
         assert harness.requested_timeouts == [300.0, 300.0, 300.0]
@@ -170,15 +203,10 @@ class TestSyncDeadlineBinding:
     def test_expiry_refusal_is_not_a_raw_timeout(self):
         """The expiry surfaces as the documented refusal, never ``TimeoutError``."""
         harness = DeadlineHarness()
-        client = _sync_client(harness, harness.poll_handler())
-        try:
-            with pytest.raises(CrawlutronTransportError) as excinfo:
-                client.wait_for("abc", max_wait=0.01, poll_interval=0.004)
-        finally:
-            client.close()
+        error = _sync_wait_error(harness, max_wait=0.01, poll_interval=0.004)
 
-        assert not isinstance(excinfo.value, TimeoutError)
-        assert "within 0.01s" in str(excinfo.value)
+        assert not isinstance(error, TimeoutError)
+        assert "within 0.01s" in str(error)
 
     def test_sync_retry_after_beyond_budget_is_clamped_and_not_resent(self):
         """Mutant: unclamped retry sleep overshoots; a missing guard resends after expiry."""
@@ -216,12 +244,7 @@ class TestAsyncDeadlineBinding:
     async def test_sleep_longer_than_budget_is_capped(self):
         """A poll interval longer than the budget is clamped, not slept in full."""
         harness = DeadlineHarness()
-        client = _async_client(harness, harness.poll_handler())
-        try:
-            with pytest.raises(CrawlutronTransportError):
-                await client.wait_for("abc", max_wait=0.05, poll_interval=10.0)
-        finally:
-            await client.aclose()
+        await _async_wait_error(harness, max_wait=0.05, poll_interval=10.0)
 
         assert harness.requested_sleeps == [pytest.approx(0.05)]
         assert harness.elapsed <= 0.05 + DeadlineHarness.EPSILON
@@ -230,12 +253,7 @@ class TestAsyncDeadlineBinding:
     async def test_expired_budget_refuses_without_polling(self):
         """A non-positive budget refuses before the first fetch."""
         harness = DeadlineHarness()
-        client = _async_client(harness, harness.poll_handler())
-        try:
-            with pytest.raises(CrawlutronTransportError):
-                await client.wait_for("abc", max_wait=0.0)
-        finally:
-            await client.aclose()
+        await _async_wait_error(harness, max_wait=0.0)
 
         assert harness.requested_timeouts == []
 
@@ -256,18 +274,10 @@ class TestAsyncDeadlineBinding:
     async def test_every_fetch_is_granted_the_remaining_time(self):
         """Each poll hands the transport the budget still unspent."""
         harness = DeadlineHarness()
-        client = _async_client(harness, harness.sequence_handler([202, 202, 200], cost=0.01))
-        try:
-            response = await client.wait_for("abc", max_wait=1.0, poll_interval=0.0)
-        finally:
-            await client.aclose()
-
-        assert response.request_id == "abc"
-        assert harness.requested_timeouts == [
-            pytest.approx(1.0),
-            pytest.approx(0.99),
-            pytest.approx(0.98),
-        ]
+        response = await _async_response(
+            harness, _remaining_time_sequence(harness), max_wait=1.0, poll_interval=0.0
+        )
+        _assert_remaining_time_granted(harness, response)
 
     @pytest.mark.asyncio
     async def test_no_budget_polls_until_success(self):
@@ -286,15 +296,10 @@ class TestAsyncDeadlineBinding:
     async def test_expiry_refusal_is_not_a_raw_timeout(self):
         """The expiry surfaces as the documented refusal, never ``TimeoutError``."""
         harness = DeadlineHarness()
-        client = _async_client(harness, harness.poll_handler())
-        try:
-            with pytest.raises(CrawlutronTransportError) as excinfo:
-                await client.wait_for("abc", max_wait=0.01, poll_interval=0.004)
-        finally:
-            await client.aclose()
+        error = await _async_wait_error(harness, max_wait=0.01, poll_interval=0.004)
 
-        assert not isinstance(excinfo.value, TimeoutError)
-        assert "within 0.01s" in str(excinfo.value)
+        assert not isinstance(error, TimeoutError)
+        assert "within 0.01s" in str(error)
 
     @pytest.mark.asyncio
     async def test_async_retry_after_beyond_budget_is_clamped_and_not_resent(self):

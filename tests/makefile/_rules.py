@@ -16,6 +16,7 @@ from tests._ci_contract import (
     _result_assertion,
     _run_script,
 )
+from tests._workflow_documents import failing_result_boards
 from tests.makefile._model import Makefile, Target
 from tests.makefile._policy import RuleId
 from tests.workflows._model import Job, Workflow
@@ -222,18 +223,15 @@ def _script_passes_on_all_success(script, needs, step, job, workflow) -> Iterato
 
 
 def _script_fails_on_any_failure(script, needs, step, job, workflow) -> Iterator[Finding]:
-    results = {name: "success" for name in needs}
-    for job_name in sorted(needs):
-        for outcome in ("failure", "cancelled", "skipped"):
-            broken = dict(results, **{job_name: outcome})
-            if _run_script(_render_results(script, broken)).returncode == 0:
-                yield _finding(
-                    RuleId.CI_REQUIRED_AGGREGATE,
-                    job.key,
-                    step.line,
-                    f"{workflow.path}:{step.line}: needs.{job_name}.result = {outcome} still "
-                    "passed the required aggregate",
-                )
+    for job_name, outcome, broken in failing_result_boards(needs):
+        if _run_script(_render_results(script, broken)).returncode == 0:
+            yield _finding(
+                RuleId.CI_REQUIRED_AGGREGATE,
+                job.key,
+                step.line,
+                f"{workflow.path}:{step.line}: needs.{job_name}.result = {outcome} still "
+                "passed the required aggregate",
+            )
 
 
 def _gate_step(job: Job):

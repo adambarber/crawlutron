@@ -7,11 +7,14 @@ Ground truth: the page below is hand-written, so "the selector ran" means the
 from __future__ import annotations
 
 import urllib.error
+from collections.abc import Callable
+from functools import wraps
+from inspect import signature
 
 import pytest
 
 import crawlutron_extract
-from crawlutron_extract import DEFAULT_LIMITS, Extraction, ExtractLimits, Selectors
+from crawlutron_extract import Extraction, Selectors
 from tests._browser_doubles import _fake_browser
 from tests._crawl_runners import browser_fallback_policy, crawled_result
 from tests._fetch_doubles import FetcherDouble
@@ -55,31 +58,28 @@ async def _browser_fallback_result(base_url: str, *, css_selector: str | None = 
     )
 
 
-class _RecordingExtract:
-    """Calls the real library door, recording the selection it was handed."""
+def _recording_extract[**P](
+    real: Callable[P, Extraction], selections: list[tuple[str | None, str | None]]
+) -> Callable[P, Extraction]:
+    """Wrap the real extractor, recording each selection; the signature derives from it."""
 
-    def __init__(self) -> None:
-        self._real = crawlutron_extract.extract
-        self.selections: list[tuple[str | None, str | None]] = []
+    @wraps(real)
+    def recorder(*args: P.args, **kwargs: P.kwargs) -> Extraction:
+        selectors = signature(real).bind(*args, **kwargs).arguments.get("selectors")
+        assert selectors is None or isinstance(selectors, Selectors)
+        selections.append((selectors.css_selector, selectors.xpath) if selectors else (None, None))
+        return real(*args, **kwargs)
 
-    def __call__(
-        self,
-        payload: bytes,
-        content_type: str,
-        *,
-        url: str | None = None,
-        limits: ExtractLimits = DEFAULT_LIMITS,
-        selectors: Selectors | None = None,
-    ) -> Extraction:
-        self.selections.append((selectors.css_selector, selectors.xpath) if selectors else (None, None))
-        return self._real(payload, content_type, url=url, limits=limits, selectors=selectors)
+    return recorder
 
 
 @pytest.fixture()
-def recorded(monkeypatch: pytest.MonkeyPatch) -> _RecordingExtract:
-    recorder = _RecordingExtract()
-    monkeypatch.setattr(crawlutron_extract, "extract", recorder)
-    return recorder
+def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str | None, str | None]]:
+    selections: list[tuple[str | None, str | None]] = []
+    monkeypatch.setattr(
+        crawlutron_extract, "extract", _recording_extract(crawlutron_extract.extract, selections)
+    )
+    return selections
 
 
 async def test_a_css_selector_request_reaches_the_extractor(recorded):
@@ -95,7 +95,7 @@ async def test_a_css_selector_request_reaches_the_extractor(recorded):
         http_fetcher=_fetcher(),
     )
     assert result.status == "success"
-    assert recorded.selections == [(None, None), ("main", None)]
+    assert recorded == [(None, None), ("main", None)]
     assert "Selected body" in (result.text or "")
     assert "Selected body" in (result.markdown or ""), "the narrowed markdown is empty"
     assert "Unselected block" not in (result.text or "")
@@ -114,7 +114,7 @@ async def test_both_vocabularies_on_the_wire_are_a_named_conflict(recorded):
         http_fetcher=_fetcher(),
     )
     assert result.status == "success"
-    assert recorded.selections == [("main", "//main")]
+    assert recorded == [("main", "//main")]
     # A conflict is a refusal, so the page it claimed to narrow cannot come back whole.
     assert (result.text or "") == ""
     assert result.error is None
@@ -128,7 +128,7 @@ async def test_an_xpath_request_reaches_the_extractor(recorded):
         http_fetcher=_fetcher(),
     )
     assert result.status == "success"
-    assert recorded.selections == [(None, "//main")]
+    assert recorded == [(None, "//main")]
     assert "Selected body" in (result.text or "")
     assert "Unselected block" not in (result.text or "")
 
@@ -147,7 +147,7 @@ async def test_a_selection_that_matches_nothing_does_not_widen_into_the_page(rec
     assert result.status == "success"
     assert result.error is None
     assert result.quality_score > 0, "a no-match page still scores on its markup, so the wire hides it"
-    assert recorded.selections == [("#no-such-node", None)]
+    assert recorded == [("#no-such-node", None)]
 
 
 async def test_a_sniffed_html_body_is_still_scoped_by_the_selection(recorded):
@@ -193,7 +193,7 @@ async def test_the_browser_path_threads_the_selection_too(recorded, base_url):
     """Kills: wiring only the http job (the browser job keeps a whole-page extraction)."""
     result = await _browser_fallback_result(base_url, css_selector="main")
     assert result.status == "success"
-    assert recorded.selections == [("main", None)]
+    assert recorded == [("main", None)]
     assert "Selected body" in (result.text or "")
     assert "Unselected block" not in (result.text or "")
 
@@ -230,5 +230,5 @@ async def test_a_selection_over_a_non_markup_body_returns_the_document_whole(rec
         http_fetcher=fetcher,
     )
     assert result.status == "success"
-    assert recorded.selections == [("name", None)]
+    assert recorded == [("name", None)]
     assert "bravo" in (result.text or ""), "an unscopable body was not returned whole"

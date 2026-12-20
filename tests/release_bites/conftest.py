@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,27 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 REPO_ROOT = _SCRIPTS_DIR.parent
+
+
+def run_release_cli(
+    module: str, *, env: dict[str, str] | None = None, drop: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
+    """Run one scripts.release module from the live tree with a filtered environment."""
+    environment = {key: value for key, value in os.environ.items() if key not in drop}
+    environment.update(env or {})
+    return subprocess.run(
+        [str(REPO_ROOT / ".venv" / "bin" / "python"), "-m", module],
+        capture_output=True,
+        text=True,
+        env=environment,
+        cwd=str(REPO_ROOT),
+    )
+
+
+def assert_refusal(result: subprocess.CompletedProcess[str], message: str) -> None:
+    combined = result.stdout + result.stderr
+    assert result.returncode != 0, f"Expected refusal, got: {combined!r}"
+    assert message in combined, f"Expected specific refusal, got: {combined!r}"
 
 
 def _pin_modules() -> tuple[str, ...]:
@@ -72,6 +94,11 @@ class PinTree:
             check=False,
         )
 
+    def assert_single_error(self, expected: str) -> None:
+        result = self.check()
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert result.stdout.splitlines() == [expected]
+
 
 @pytest.fixture
 def pin_tree(tmp_path: Path) -> PinTree:
@@ -80,8 +107,7 @@ def pin_tree(tmp_path: Path) -> PinTree:
     (root / "scripts").mkdir(parents=True)
     for module in _PIN_MODULES:
         shutil.copy2(REPO_ROOT / "scripts" / module, root / "scripts" / module)
-    shutil.copytree(REPO_ROOT / "utils", root / "utils", ignore=shutil.ignore_patterns("__pycache__"))
-    shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
+    _copy_support_tree(root)
     (root / ".github").mkdir()
     shutil.copy2(REPO_ROOT / ".github" / "versions.toml", root / ".github" / "versions.toml")
     for surface in ("workflows", "actions", "action-snapshots"):
@@ -97,6 +123,10 @@ def scripts_tree(tmp_path: Path) -> Path:
     root = tmp_path / "scripts_tree"
     root.mkdir()
     shutil.copytree(_SCRIPTS_DIR, root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    _copy_support_tree(root)
+    return root
+
+
+def _copy_support_tree(root: Path) -> None:
     shutil.copytree(REPO_ROOT / "utils", root / "utils", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
-    return root

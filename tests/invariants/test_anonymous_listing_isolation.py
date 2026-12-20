@@ -49,6 +49,19 @@ def test_listing_doors_refuse_anonymous_callers():
     assert not offenders, "listing core missing the anonymous refusal: " + "; ".join(offenders)
 
 
+async def _assert_listing_refused(clients, path: str) -> None:
+    for client in clients:
+        listed = await client.get(path)
+        assert listed.status_code == 401, listed.text
+
+
+async def _close_clients(clients, stores) -> None:
+    for client in clients:
+        await client.aclose()
+    for store in stores:
+        await asyncio.to_thread(store.close)
+
+
 @pytest.mark.asyncio
 async def test_anonymous_listing_is_refused_at_the_production_door(tmp_path):
     """Two anonymous callers each create a job; each listing is refused (401)."""
@@ -70,14 +83,9 @@ async def test_anonymous_listing_is_refused_at_the_production_door(tmp_path):
             )
             assert created.status_code == 200, created.text
 
-        for client in clients:
-            listed = await client.get("/v1/jobs")
-            assert listed.status_code == 401, listed.text
+        await _assert_listing_refused(clients, "/v1/jobs")
     finally:
-        for client in clients:
-            await client.aclose()
-        for store in stores:
-            await asyncio.to_thread(store.close)
+        await _close_clients(clients, stores)
 
 
 @pytest.mark.asyncio
@@ -94,14 +102,9 @@ async def test_anonymous_watch_listing_is_refused_at_the_production_door(tmp_pat
             )
             assert created.status_code == 201, created.text
 
-        for client in clients:
-            listed = await client.get("/v1/watches")
-            assert listed.status_code == 401, listed.text
+        await _assert_listing_refused(clients, "/v1/watches")
     finally:
-        for client in clients:
-            await client.aclose()
-        for store in stores:
-            await asyncio.to_thread(store.close)
+        await _close_clients(clients, stores)
 
 
 __all__ = ["test_listing_doors_refuse_anonymous_callers"]

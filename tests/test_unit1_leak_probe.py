@@ -7,7 +7,6 @@ import json
 import time
 
 import pytest
-from starlette.types import Message
 
 import tests.conftest as cf
 from crawlutron_rest.api.middleware import limit_request_body
@@ -71,19 +70,14 @@ async def test_stall_refusal_survives_a_sibling_sleep_monkeypatch(monkeypatch):
         await genuine(delay if delay is not None else 0)
 
     monkeypatch.setattr(cf, "_ORIGINAL_ASYNCIO_SLEEP", recording)
-    delivered = 0
     stalled = asyncio.Event()
+    from tests._asgi_request import dribble_then_stall_receive
 
-    async def dribble_then_stall() -> Message:
-        nonlocal delivered
-        if delivered < 3:
-            delivered += 1
-            await asyncio.sleep(0.01)
-            return {"type": "http.request", "body": b"X", "more_body": True}
-        await stalled.wait()
-        raise AssertionError("unreachable: the window must fire first")
-
-    request = make_request([], headers=[(b"content-length", b"100")], receive=dribble_then_stall)
+    request = make_request(
+        [],
+        headers=[(b"content-length", b"100")],
+        receive=dribble_then_stall_receive(stalled, delay=0.01),
+    )
 
     async def probe():
         return await limit_request_body(

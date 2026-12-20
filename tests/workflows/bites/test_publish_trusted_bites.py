@@ -7,6 +7,7 @@ import pytest
 from tests.workflows._model import Job, PermissionLevel, PermissionScope, Step, Workflow, workflow
 from tests.workflows._policy import Finding
 from tests.workflows._publish_rules import publish_trusted_only
+from tests.workflows.bites._workflow_fixture import release_workflow
 
 _PIN = "a" * 40
 _TOKEN = "${{ secrets.TOKEN }}"
@@ -39,16 +40,7 @@ def _job(*steps: Step, **fields: object) -> Job:
 
 
 def _workflow(job: Job, env: dict[str, object] | None = None) -> Workflow:
-    raw: dict[str, object] = {
-        "stem": "release",
-        "path": ".github/workflows/release.yml",
-        "name": "release",
-        "on": {"push": {}},
-        "jobs": {job.key: job},
-    }
-    if env is not None:
-        raw["env"] = env
-    return Workflow.create(raw)
+    return release_workflow((job,), env=env)
 
 
 def _findings(**fields: object) -> list[Finding]:

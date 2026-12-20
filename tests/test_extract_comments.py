@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.extract_comments import _records, _touched_files, main
+from scripts.extract_comments import LANGUAGE_TAGS, _records, _touched_files, main
 from tests.chokepoint_walks import discovered_files
 
 
@@ -78,33 +78,30 @@ def test_touched_renders_each_file_as_a_language_tagged_fence(tmp_path: Path, mo
     )
 
 
-def test_touched_derives_files_from_the_rev_range(tmp_path: Path, monkeypatch) -> None:
+def _touched_with_fake_git(tmp_path: Path, monkeypatch, rev: str, stdout: bytes):
     monkeypatch.setattr("scripts.extract_comments.REPO_ROOT", tmp_path)
     monkeypatch.setattr("utils.git.shutil.which", lambda name: "/usr/bin/git")
     seen = []
 
     def fake_run(argv, **kwargs):
         seen.append((argv, kwargs))
-        return SimpleNamespace(stdout=b"first.py\nsecond.py\n")
+        return SimpleNamespace(stdout=stdout)
 
     monkeypatch.setattr("utils.git.subprocess.run", fake_run)
-    assert _touched_files("BASE") == [tmp_path / "first.py", tmp_path / "second.py"]
+    return _touched_files(rev), seen
+
+
+def test_touched_derives_files_from_the_rev_range(tmp_path: Path, monkeypatch) -> None:
+    touched, seen = _touched_with_fake_git(tmp_path, monkeypatch, "BASE", b"first.py\nsecond.py\n")
+    assert touched == [tmp_path / "first.py", tmp_path / "second.py"]
     assert seen[0][0] == ["/usr/bin/git", "diff", "--name-only", "BASE..HEAD"]
     assert seen[0][1]["cwd"] == tmp_path, "the door must run git where the caller says"
 
 
 def test_touched_accepts_an_explicit_rev_range(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr("scripts.extract_comments.REPO_ROOT", tmp_path)
-    monkeypatch.setattr("utils.git.shutil.which", lambda name: "/usr/bin/git")
-    seen = []
-
-    def fake_run(argv, **kwargs):
-        seen.append(argv)
-        return SimpleNamespace(stdout=b"first.py\n")
-
-    monkeypatch.setattr("utils.git.subprocess.run", fake_run)
-    assert _touched_files("BASE..OTHER") == [tmp_path / "first.py"]
-    assert seen == [["/usr/bin/git", "diff", "--name-only", "BASE..OTHER"]]
+    touched, seen = _touched_with_fake_git(tmp_path, monkeypatch, "BASE..OTHER", b"first.py\n")
+    assert touched == [tmp_path / "first.py"]
+    assert seen[0][0] == ["/usr/bin/git", "diff", "--name-only", "BASE..OTHER"]
 
 
 def test_touched_passes_the_revision_to_the_derivation(tmp_path: Path, monkeypatch) -> None:
@@ -134,19 +131,8 @@ def test_touched_tags_every_supported_extension_and_leaves_unknown_untagged(
     tmp_path: Path, monkeypatch
 ) -> None:
     """Fence languages follow the extension table; an unknown suffix stays bare."""
-    expected = {
-        ".py": "python",
-        ".sh": "bash",
-        ".bash": "bash",
-        ".yml": "yaml",
-        ".yaml": "yaml",
-        ".toml": "toml",
-        ".json": "json",
-        ".md": "markdown",
-        ".xyz": "",
-    }
     files = []
-    for suffix in expected:
+    for suffix in (*LANGUAGE_TAGS, ".xyz"):
         path = tmp_path / f"sample{suffix}"
         path.write_text("body\n", encoding="utf-8")
         files.append(path)
@@ -155,8 +141,9 @@ def test_touched_tags_every_supported_extension_and_leaves_unknown_untagged(
     out = tmp_path / "out.txt"
     assert main(["--touched", "BASE", "-o", str(out)]) == 0
     text = _text_of(out)
-    for suffix, tag in expected.items():
+    for suffix, tag in LANGUAGE_TAGS.items():
         assert f"sample{suffix}\n```{tag}\nbody\n```\n" in text
+    assert "sample.xyz\n```\nbody\n```\n" in text
 
 
 def test_untouched_extract_keeps_its_original_shape(tmp_path: Path, monkeypatch) -> None:

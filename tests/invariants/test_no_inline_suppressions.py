@@ -31,6 +31,24 @@ _DIRECTIVES: tuple[str, ...] = (
 
 _DIRECTIVE = re.compile(r"\A#\s*(?:" + "|".join(_DIRECTIVES) + r")")
 
+#: Independent exact-order pin: each dialect with the tool family that owns it.
+_PINNED_DIRECTIVE_TOOLS: dict[str, str] = {
+    r"noqa": "flake8/ruff",
+    r"ruff:\s*noqa": "ruff",
+    r"flake8:\s*noqa": "flake8",
+    r"type:\s*ignore": "mypy",
+    r"pyright:\s*ignore": "pyright",
+    r"basedpyright:\s*ignore": "basedpyright",
+    r"mypy:\s*ignore-errors": "mypy",
+    r"pragma:\s*no\s*cover": "coverage",
+    r"fmt:\s*off": "clang-format",
+    r"fmt:\s*on": "clang-format",
+    r"isort:\s*skip": "isort",
+    r"vulture:\s*ignore": "vulture",
+    r"pylint:\s*disable=": "pylint",
+    r"nosec": "bandit",
+}
+
 _PARSE_FAILURE = (tokenize.TokenError, SyntaxError, IndentationError)
 
 
@@ -81,22 +99,7 @@ _PLANTED: tuple[str, ...] = (
 def test_the_directive_table_carries_every_known_dialect() -> None:
     """The pinned table: a tool added without a row is the escape this ticket closed."""
     assert len(_DIRECTIVES) == 14
-    assert _DIRECTIVES == (
-        r"noqa",
-        r"ruff:\s*noqa",
-        r"flake8:\s*noqa",
-        r"type:\s*ignore",
-        r"pyright:\s*ignore",
-        r"basedpyright:\s*ignore",
-        r"mypy:\s*ignore-errors",
-        r"pragma:\s*no\s*cover",
-        r"fmt:\s*off",
-        r"fmt:\s*on",
-        r"isort:\s*skip",
-        r"vulture:\s*ignore",
-        r"pylint:\s*disable=",
-        r"nosec",
-    )
+    assert _DIRECTIVES == tuple(_PINNED_DIRECTIVE_TOOLS)
 
 
 @pytest.mark.parametrize("comment", _PLANTED)

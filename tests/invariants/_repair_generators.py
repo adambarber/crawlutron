@@ -202,20 +202,22 @@ def _signature(path: pathlib.Path) -> tuple[int, int, int] | None:
     return (stats.st_mtime_ns, stats.st_size, stats.st_ino)
 
 
-def run_generator(module: str, document: pathlib.Path, argv: list[str]) -> tuple[int, str]:
-    """Run one generator's ``main`` against ``document``, returning its status and output."""
+def _run_captured(module: str, argv: list[str], *, document: pathlib.Path | None = None) -> tuple[int, str]:
     captured = io.StringIO()
     with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-        status = importlib.import_module(module).main(argv, document=document)
+        entry = importlib.import_module(module).main
+        status = entry(argv, document=document) if document is not None else entry(argv)
     return status, captured.getvalue()
+
+
+def run_generator(module: str, document: pathlib.Path, argv: list[str]) -> tuple[int, str]:
+    """Run one generator's ``main`` against ``document``, returning its status and output."""
+    return _run_captured(module, argv, document=document)
 
 
 def run_default(module: str, argv: list[str]) -> tuple[int, str]:
     """Run a generator's CLI with no document argument, the way the shell entry point does."""
-    captured = io.StringIO()
-    with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
-        status = importlib.import_module(module).main(argv)
-    return status, captured.getvalue()
+    return _run_captured(module, argv)
 
 
 def generator_offenders(

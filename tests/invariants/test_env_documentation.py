@@ -7,7 +7,7 @@ import re
 from functools import cache, lru_cache
 
 from scripts.env_knob_walk import READER_CALL_NAMES as _ENV_READER_ATTRS
-from tests._walk_primitives import SCAN_ROOTS, python_files_under
+from tests._walk_primitives import SCAN_ROOTS, python_files_under, string_constants
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree
 from tests.invariants._env_knobs import _consumed_knobs
@@ -126,9 +126,7 @@ def _dead_documented_knobs() -> list[str]:
     documented = set(_documented_env())
     mentioned: set[str] = set()
     for _relative, tree in _app_and_scripts_sources():
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in documented:
-                mentioned.add(node.value)
+        mentioned.update(value for _line, value in string_constants(tree) if value in documented)
     return sorted(documented - mentioned)
 
 

@@ -12,6 +12,7 @@ import logging
 from collections.abc import Generator
 from pathlib import Path
 
+from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.logging_config import configure_service_logging
 
 
@@ -54,3 +55,7 @@ def last_record(log_file: Path) -> dict[str, object]:
 #: A hostile log-field value and its door-escaped form: CR/LF, ANSI, NUL.
 HOSTILE_FIELD = "job\r\nINJECTED ERROR\x1b[31m\x00tail"
 ESCAPED_FIELD = "job\\r\\nINJECTED ERROR\\x1b[31m\\x00tail"
+
+#: The service suites' common crawl root and declared policy.
+SERVICE_ROOT_URL = "http://example.test/root"
+SERVICE_POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 0, "respect_robots": False}}

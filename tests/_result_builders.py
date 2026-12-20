@@ -11,7 +11,7 @@ from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.page_metadata import PageMetadata
 from crawlutron.models.render_options import RenderOptions
-from crawlutron.models.result_factory import terminal_attempt
+from crawlutron.models.result_factory import build_engine_result, terminal_attempt
 from crawlutron.models.taxonomy import Classification, CrawlError, CrawlStrategyName
 from crawlutron.vocabulary.taxonomy import ResultStatus
 from safe_url.host_policy import HostPolicy
@@ -57,6 +57,25 @@ class _EngineResultOverrides(TypedDict, total=False):
     diagnostics: CrawlDiagnostics
     llm_metadata: PageMetadata | None
     validators: dict[str, str]
+
+
+def _rendered_engine_result(*, elapsed_ms: int, diagnostics: CrawlDiagnostics) -> EngineCrawlResult:
+    """One successful HTTP-declared attempt observation for scheduler and result tests."""
+    return build_engine_result(
+        original_url="https://example.com/x",
+        normalized_url=canonical("https://example.com/x"),
+        final_url=canonical("https://example.com/x"),
+        attempt=CrawlStrategyAttempt(
+            strategy="HTTP_DECLARED_CRAWLER",
+            status="success",
+            classification=Classification.rendered,
+            http_status=200,
+            content_type="text/html",
+            elapsed_ms=elapsed_ms,
+        ),
+        http_status=200,
+        diagnostics=diagnostics,
+    )
 
 
 def make_job(index: int, url: str, *, options: RenderOptions | None = None) -> CrawlJob:

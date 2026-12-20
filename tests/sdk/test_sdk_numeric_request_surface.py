@@ -19,7 +19,7 @@ from tests._numeric_surface import (
     assert_real_number_crosses,
     assert_refuses_boolean,
     base_type,
-    door_kinds,
+    kinds_for,
     models_in,
     refusals,
     walk,
@@ -49,7 +49,7 @@ _IDS = [f"{model}.{field}" for model, field in _NUMERIC_ROWS]
 
 
 def _kinds(model_name: str, field_name: str) -> frozenset[str]:
-    return door_kinds(_MODELS[model_name].model_fields[field_name])
+    return kinds_for(_MODELS, model_name, field_name)
 
 
 def _core_mirror(model_name: str) -> type[BaseModel] | None:

@@ -24,6 +24,24 @@ from tests._store_leak_session import (
 )
 
 
+def _planted_leak_output(tmp_path) -> str:
+    module = planted_leak_module(tmp_path)
+    code, output = run_nested_session(module, write_ini(tmp_path))
+    assert code == 1, output
+    assert LEAK_VERDICT in output, output
+    return output
+
+
+def _no_verdict_output(tmp_path, plant) -> str:
+    module = tmp_path / "test_clean.py"
+    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
+    plant(tmp_path)
+    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
+    assert code == 1, output
+    assert "WORKER_NO_VERDICT" in output, output
+    return output
+
+
 def test_a_fixture_that_leaks_reds_the_per_test_check_naming_it(tmp_path):
     """Setup-order pin: a fixture's open must be inside the snapshot's window.
 
@@ -40,10 +58,7 @@ def test_a_leak_reds_the_session_sweep_fixture_at_teardown(tmp_path):
 
     Kills the mutant that deletes the sweep from ``pytest_sessionfinish``: no verdict, no error.
     """
-    module = planted_leak_module(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 1, output
-    assert LEAK_VERDICT in output, output
+    output = _planted_leak_output(tmp_path)
     assert "test_planted_leak.py::test_planted_leak" in output, output
 
 
@@ -53,11 +68,8 @@ def test_a_leak_reds_the_per_test_check_naming_its_own_test(tmp_path):
     Kills the mutant that deletes the per-test check: the plant then passes its own
     test and reds only at session teardown (``test_a_leak_reds_the_session_sweep...``).
     """
-    module = planted_leak_module(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path))
-    assert code == 1, output
+    output = _planted_leak_output(tmp_path)
     assert re.search(r"opened by \S+::test_planted_leak were never closed", output), output
-    assert LEAK_VERDICT in output, output
 
 
 def test_a_sibling_workers_leak_is_attributed_to_its_own_nodeid(tmp_path):
@@ -125,12 +137,7 @@ def test_a_held_store_leak_reds_serial_and_parallel_naming_the_owner(tmp_path):
 
 def test_a_worker_that_ran_tests_without_a_sweep_reds_the_master_aggregate(tmp_path):
     """The master reads records: a worker with tests but no sweep is WORKER_NO_VERDICT."""
-    module = tmp_path / "test_clean.py"
-    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
-    planted_sweepless_session(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
-    assert code == 1, output
-    assert "WORKER_NO_VERDICT" in output, output
+    _no_verdict_output(tmp_path, planted_sweepless_session)
 
 
 def test_an_early_exit_still_reports_its_red_verdict(tmp_path):
@@ -148,12 +155,7 @@ def test_an_early_exit_still_reports_its_red_verdict(tmp_path):
 
 def test_a_dropped_worker_record_reds_the_master_as_no_verdict(tmp_path):
     """The missing-record branch is wired end to end, not only unit-callable."""
-    module = tmp_path / "test_clean.py"
-    module.write_text("def test_clean():\n    assert True\n", encoding="utf-8")
-    planted_dropped_record(tmp_path)
-    code, output = run_nested_session(module, write_ini(tmp_path), "-n", "2")
-    assert code == 1, output
-    assert "WORKER_NO_VERDICT" in output, output
+    _no_verdict_output(tmp_path, planted_dropped_record)
 
 
 def test_a_session_fixture_torn_down_after_the_sweep_is_not_a_leak(tmp_path):

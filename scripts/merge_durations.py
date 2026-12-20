@@ -18,7 +18,7 @@ from scripts.walk_primitives import discovered_files, read_file_text
 SHARD_GLOB = "*/.test_durations"
 
 
-def _is_duration(value: object) -> bool:
+def is_duration(value: object) -> bool:
     """A measured duration: real, finite and non-negative.
 
     json accepts NaN, Infinity and 1e999, and true is an int subclass that
@@ -34,7 +34,7 @@ def _mapping(path: Path, parsed: object) -> dict[str, float]:
         raise ValueError(f"{path}: not a mapping of node id to seconds")
     store: dict[str, float] = {}
     for nodeid, seconds in parsed.items():
-        if not isinstance(nodeid, str) or not _is_duration(seconds):
+        if not isinstance(nodeid, str) or not is_duration(seconds):
             raise ValueError(f"{path}: {nodeid!r} has a non-duration value {seconds!r}")
         store[nodeid] = float(seconds)
     return store

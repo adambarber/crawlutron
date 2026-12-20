@@ -29,15 +29,17 @@ def _assert_not_forged(logged: str) -> None:
     assert logged == ESCAPED_JOB_ID
 
 
-async def test_a_cancelled_hand_back_escapes_a_forged_job_id(caplog):
-    """Kills the mutant that logs job_id raw on the absorbed second cancel."""
-
+async def _return_claim_await_cancelled(job_id: str, caplog) -> None:
     async def hand_back() -> bool:
         raise asyncio.CancelledError
 
     with caplog.at_level("WARNING", logger=_LIVENESS_LOGGER):
-        await return_claim(hand_back, HOSTILE_JOB_ID)
+        await return_claim(hand_back, job_id)
 
+
+async def test_a_cancelled_hand_back_escapes_a_forged_job_id(caplog):
+    """Kills the mutant that logs job_id raw on the absorbed second cancel."""
+    await _return_claim_await_cancelled(HOSTILE_JOB_ID, caplog)
     _assert_not_forged(_job_id_of(caplog, "claim_hand_back_await_cancelled"))
 
 
@@ -79,11 +81,5 @@ async def test_an_incomplete_hand_back_escapes_a_forged_job_id(tmp_path, caplog)
 
 async def test_a_minted_job_id_reaches_the_log_unchanged(caplog):
     """Kills the mutant that mangles a legitimate id on its way to the log."""
-
-    async def hand_back() -> bool:
-        raise asyncio.CancelledError
-
-    with caplog.at_level("WARNING", logger=_LIVENESS_LOGGER):
-        await return_claim(hand_back, LEGITIMATE_JOB_ID)
-
+    await _return_claim_await_cancelled(LEGITIMATE_JOB_ID, caplog)
     assert _job_id_of(caplog, "claim_hand_back_await_cancelled") == LEGITIMATE_JOB_ID

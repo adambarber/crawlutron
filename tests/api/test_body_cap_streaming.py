@@ -77,13 +77,17 @@ async def test_large_declared_body_is_not_buffered() -> None:
     assert first_seen == [CHUNK], f"{first_seen[0]} bytes were read before the app saw any: buffered"
 
 
-@pytest.mark.parametrize("declared", [WINDOW - 1, WINDOW, WINDOW + 1])
-async def test_both_buffer_window_sides_are_admitted(declared: int) -> None:
-    """Kills mutant: an off-by-one window that refuses the admitted side."""
-    parts = [b"z" * declared]
+async def _admitted_stream(parts: list[bytes], declared: int) -> list[int]:
     seen: list[int] = []
     response = await limit_request_body(_stream(parts, declared), _counting_app(seen), max_bytes=BIG)
     assert response.status_code == 200
+    return seen
+
+
+@pytest.mark.parametrize("declared", [WINDOW - 1, WINDOW, WINDOW + 1])
+async def test_both_buffer_window_sides_are_admitted(declared: int) -> None:
+    """Kills mutant: an off-by-one window that refuses the admitted side."""
+    await _admitted_stream([b"z" * declared], declared)
 
 
 async def test_large_over_declared_chunk_is_split_and_closes() -> None:
@@ -142,7 +146,4 @@ async def test_large_conflicting_content_length_refuses_before_the_app() -> None
 async def test_hostile_bytes_inside_a_large_body_do_not_break_framing() -> None:
     """Kills mutant: a streaming decoder that treats NUL/CRLF as control frames."""
     declared = 64 * 1024
-    parts = [b"\x00\r\n\x00" + b"q" * (declared - 4)]
-    seen: list[int] = []
-    response = await limit_request_body(_stream(parts, declared), _counting_app(seen), max_bytes=BIG)
-    assert response.status_code == 200
+    await _admitted_stream([b"\x00\r\n\x00" + b"q" * (declared - 4)], declared)

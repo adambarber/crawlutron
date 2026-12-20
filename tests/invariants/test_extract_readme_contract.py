@@ -14,6 +14,7 @@ from pathlib import Path
 import crawlutron_extract
 from crawlutron_extract.limits import ExtractLimits
 from tests._walk_primitives import discovered_files, lineno
+from tests.chokepoint_walks import single_target_name_assignments
 
 _PACKAGE = Path(crawlutron_extract.__file__).resolve().parent
 _README = _PACKAGE.parents[1] / "README.md"
@@ -185,11 +186,8 @@ def _module_flags(tree: ast.Module, name: str) -> dict[str, str]:
     refusal_vars = _refusal_classes(tree)
     flag_classes = {refusal_vars[var] for var in _stringified_flag_vars(tree) if var in refusal_vars}
     declared: dict[str, str] = {}
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        target = node.targets[0]
-        if not isinstance(target, ast.Name) or not target.id.endswith(_FLAG_CONSTANT_SUFFIX):
+    for node, target in single_target_name_assignments(tree.body, lambda _value: True):
+        if not target.endswith(_FLAG_CONSTANT_SUFFIX):
             continue
         for value in _string_constants(node.value):
             declared.setdefault(value, f"{name}:{node.lineno}")

@@ -222,3 +222,25 @@ async def proxy_exchange(port: int, first: bytes, then: bytes | None = None) -> 
         return await asyncio.wait_for(reader.read(), 5.0)
     finally:
         writer.close()
+
+
+def assert_proxied_fetch(
+    result: HttpFetchResult,
+    seen: list[tuple[str, int]],
+    origin_capture: list[bytes],
+    *,
+    body: bytes,
+) -> None:
+    """Every proxied fetch carries the logical identity and never exposes the IP."""
+    assert result.status_code == 200
+    assert result.body == body
+    assert seen == [(PUBLIC_IP, 80)]
+    assert b"Host: " + LOGICAL.encode() in origin_capture[0]
+    assert PUBLIC_IP.encode() not in origin_capture[0]
+
+
+def assert_loopback_proxy_url(observed: dict[str, object]) -> str:
+    """The observed client construction names the loopback egress proxy."""
+    proxy_url = observed["proxy"]
+    assert isinstance(proxy_url, str) and proxy_url.startswith("http://127.0.0.1:")
+    return proxy_url

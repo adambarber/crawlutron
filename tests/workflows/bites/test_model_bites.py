@@ -25,8 +25,9 @@ from tests.workflows._names import ActionRef, DisplayName, EnvName, Expression, 
     ],
 )
 def test_a_typed_primitive_names_its_violation(adapter, value, token) -> None:
-    with pytest.raises(ValidationError, match=token):
-        adapter.validate_python(value)
+    from tests._model_validation_support import assert_typed_value_refused
+
+    assert_typed_value_refused(adapter, value, token)
 
 
 def test_a_truthy_continue_on_error_is_rejected_without_a_waiver() -> None:
@@ -180,19 +181,6 @@ def test_facts_are_computed_once_per_step(monkeypatch) -> None:
     step = Step.create({"name": "Once", "run": "echo hi", "line": 1})
     assert step.command_facts == step.command_facts
     assert len(seen) == 1
-
-
-def test_a_call_job_with_steps_is_rejected() -> None:
-    with pytest.raises(ValidationError, match="either calls"):
-        Job.create(
-            {
-                "key": "broken",
-                "workflow": "ci",
-                "line": 1,
-                "uses": "$/.github/workflows/ci.yml",
-                "steps": [{"run": "true", "line": 2}],
-            }
-        )
 
 
 def test_a_hyphenated_codecov_input_is_refused() -> None:

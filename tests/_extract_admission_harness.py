@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 from crawlutron.runtime.resource_budget import document_extraction_concurrency
@@ -13,6 +14,7 @@ from crawlutron.transport import extraction_offload as offload_mod
 from crawlutron_extract import Extraction
 from safe_url.process_state import owner_has_state
 from tests._clocks import HANG_GUARD_SECONDS, await_until
+from tests._extract_stubs import fast_parse
 from tests._fetcher_factories import MockResponse, dispatching_transport_client
 from tests._job_harnesses import STORE_HANG_GUARD_SECONDS
 from tests._policy_factories import canonical
@@ -24,9 +26,13 @@ __all__ = [
     "URL",
     "await_extraction_quiescence",
     "batch",
+    "doc_mod",
+    "document_extraction_concurrency",
     "extraction_is_quiescent",
     "finish",
     "gated_client",
+    "held_saturated_gate",
+    "offload_mod",
     "pdf_client",
     "pdf_patch",
     "probe_vacancy_after_a_withheld_refund",
@@ -119,6 +125,17 @@ def saturate(entered: list[int], release: asyncio.Event, capacity: int):
     """Admit ``capacity`` documents and hold every slot at the stalled fetch."""
     assert capacity > 0, "a saturated gate needs at least one held slot"
     return pdf_patch(gated_client(entered, release))
+
+
+@asynccontextmanager
+async def held_saturated_gate(capacity: int) -> AsyncGenerator[tuple[asyncio.Event, Awaitable[object]]]:
+    """Hold every admission slot at a stalled fetch with a fast parse for the held rows."""
+    entered: list[int] = []
+    release = asyncio.Event()
+    with saturate(entered, release, capacity), patch("crawlutron_extract.extract", fast_parse("held")):
+        holders = batch(capacity)
+        await await_until(lambda: len(entered) == capacity, "the admitted holders never fetched")
+        yield release, holders
 
 
 def batch(count: int):

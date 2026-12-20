@@ -7,13 +7,23 @@ import time
 import pytest
 from starlette.responses import Response
 
-import crawlutron_rest.api.middleware as mw
 from crawlutron_rest.api.middleware import limit_request_body
-from tests._asgi_request import assert_body_deadline, make_request, pass_through
+from tests._asgi_request import (
+    arm_total_deadline,
+    assert_body_deadline,
+    make_request,
+    pass_through,
+    popping_receive,
+    timeline_with_messages,
+)
 from tests._clocks import Timeline
 
 MAX_BYTES = 16 * 1024 * 1024
 WINDOW = 8192
+
+
+def _body_request(headers: list[tuple[bytes, bytes]], receive):
+    return make_request([], headers=headers, receive=receive)
 
 
 def _terminating() -> dict[str, object]:
@@ -26,7 +36,7 @@ async def test_one_total_bounds_the_collect_and_capped_arms_together(monkeypatch
     Kills mutant: the post-replay capped arm re-derives its own total
     (``deadline=deadline`` replaced by a fresh ``clock() + TOTAL``).
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    arm_total_deadline(monkeypatch)
     timeline = Timeline()
     messages = iter(
         [
@@ -63,19 +73,15 @@ async def test_a_post_declaration_read_shares_the_request_total(monkeypatch, dec
     Kills mutant: ``clock=clock`` -> ``clock=None`` at that arm: the timeline then
     no longer bounds it and the read drains to 200.
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
+    arm_total_deadline(monkeypatch)
     timeline = Timeline(start=time.monotonic())  # the deadline and the arm share one scale
-    messages = iter(
-        [
-            {"type": "http.request", "body": b"x" * declared, "more_body": True},
-            _terminating(),
-        ]
+    messages = [
+        {"type": "http.request", "body": b"x" * declared, "more_body": True},
+        _terminating(),
+    ]
+    request = make_request(
+        [], headers=[(b"content-length", str(declared).encode())], receive=popping_receive(messages)
     )
-
-    async def receive():
-        return next(messages)
-
-    request = make_request([], headers=[(b"content-length", str(declared).encode())], receive=receive)
 
     async def call_next(req):
         timeline.advance(200.0)  # app time before the declaration read ...
@@ -96,19 +102,10 @@ async def test_the_conflicting_length_drain_shares_the_request_total(monkeypatch
     Kills mutant: ``clock=clock`` -> ``clock=None`` at that drain (it then drains
     the whole client body on a fresh budget).
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
-    timeline = Timeline()
-    messages = [{"type": "http.request", "body": b"X", "more_body": True} for _ in range(100)]
+    arm_total_deadline(monkeypatch)
+    timeline, messages, receive = timeline_with_messages()
 
-    async def receive():
-        timeline.advance(300.0)
-        if messages:
-            return messages.pop(0)
-        return _terminating()
-
-    request = make_request(
-        [], headers=[(b"content-length", b"10"), (b"content-length", b"20")], receive=receive
-    )
+    request = _body_request([(b"content-length", b"10"), (b"content-length", b"20")], receive)
     response = await limit_request_body(request, pass_through, max_bytes=MAX_BYTES, clock=timeline)
 
     assert response.status_code == 413, response.status_code
@@ -120,8 +117,8 @@ async def test_the_post_overflow_drain_shares_the_request_total(monkeypatch):
 
     Kills mutant: ``clock=clock`` (or a re-derived ``deadline``) at that drain.
     """
-    monkeypatch.setattr(mw, "BODY_TOTAL_DEADLINE_SECONDS", 250.0)
     timeline = Timeline(start=time.monotonic())  # the deadline and the arm share one scale
+    arm_total_deadline(monkeypatch)
     messages = [{"type": "http.request", "body": b"AAAA", "more_body": True}] + [
         {"type": "http.request", "body": b"X", "more_body": True} for _ in range(100)
     ]
@@ -133,7 +130,7 @@ async def test_the_post_overflow_drain_shares_the_request_total(monkeypatch):
         timeline.advance(300.0)
         return message
 
-    request = make_request([], headers=[(b"content-length", b"2")], receive=receive)
+    request = _body_request([(b"content-length", b"2")], receive)
     response = await limit_request_body(request, pass_through, max_bytes=MAX_BYTES, clock=timeline)
 
     assert response.status_code == 200, response.status_code

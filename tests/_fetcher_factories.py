@@ -39,6 +39,7 @@ from tests._crawl_runners import (
     strategy_request,
     xml_page,
 )
+from tests._deadline_budget import DeadlineSpy as DeadlineSpy
 from tests._fetch_doubles import FetcherDouble
 from tests._http_fetch_doubles import (
     FEED_ADVERTISING_PAGE,
@@ -74,6 +75,45 @@ from tests._transport_doubles import (
 from tests._transport_doubles import (
     _void_store_cookies as _void_store_cookies,
 )
+
+
+def strategy_context(
+    *,
+    original_url: str,
+    normalized_url,
+    policy,
+    host_policy,
+    http_fetcher,
+    cache=None,
+    content_cache=None,
+    caller_validators=None,
+    robots_sitemaps=None,
+    global_concurrency=None,
+    started: float = 0.0,
+    ckey: str | None = None,
+    max_content_length: int = 0,
+    settings=None,
+):
+    """One honestly typed HTTP strategy context with every optional field defaulted."""
+    from crawlutron.transport.http_response import HttpStrategyContext
+
+    return HttpStrategyContext(
+        original_url=original_url,
+        normalized_url=normalized_url,
+        strategy="HTTP_DECLARED_CRAWLER",
+        policy=policy,
+        host_policy=host_policy,
+        http_fetcher=http_fetcher,
+        cache=cache,
+        content_cache=content_cache,
+        caller_validators=caller_validators,
+        robots_sitemaps=robots_sitemaps,
+        global_concurrency=global_concurrency,
+        started=started,
+        ckey=ckey,
+        max_content_length=max_content_length,
+        settings=settings,
+    )
 
 
 def reserved_loopback_socket() -> socket.socket:

@@ -10,10 +10,9 @@ import pathlib
 from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     app_trees,
-    call_nodes,
     offender_at,
     parsed_source,
-    resolved_call_name,
+    resolved_calls_named,
     resolved_expr_name,
 )
 
@@ -38,9 +37,7 @@ def _fallback_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     if relative_posix(path) in _frozen_paths():
         return []
     offenders: list[str] = []
-    for call in call_nodes(tree):
-        if resolved_call_name(tree, call).rsplit(".", 1)[-1] != "dumps":
-            continue
+    for call in resolved_calls_named(tree, "dumps"):
         for keyword in call.keywords:
             if keyword.arg == "default" and not _is_door(tree, keyword.value):
                 offenders.append(offender_at(path, keyword.value, _MESSAGE))

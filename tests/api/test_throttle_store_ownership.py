@@ -69,11 +69,7 @@ def test_one_failing_close_cannot_orphan_the_rest(tmp_path: Path) -> None:
         _leave_none_bound(*throttles)
 
 
-def test_a_failed_store_close_leaves_it_attached_and_owned(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Kills the close-after-drop mutant: the store is owned until its close returns."""
-    throttle = Throttle(shared_db_path=tmp_path / "bound.db")
+def _install_flaky_store_close(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     real_close = CoordinationThrottleStore.close
     closes: list[int] = []
 
@@ -84,6 +80,15 @@ def test_a_failed_store_close_leaves_it_attached_and_owned(
         real_close(store)
 
     monkeypatch.setattr(CoordinationThrottleStore, "close", _flaky_close)
+    return closes
+
+
+def test_a_failed_store_close_leaves_it_attached_and_owned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the close-after-drop mutant: the store is owned until its close returns."""
+    throttle = Throttle(shared_db_path=tmp_path / "bound.db")
+    closes = _install_flaky_store_close(monkeypatch)
     try:
         with pytest.raises(RuntimeError):
             throttle.unbind_shared_db()
@@ -155,16 +160,7 @@ def test_a_failed_rebind_keeps_the_original_store_and_closes_the_replacement(
     original = tmp_path / "original.db"
     other = tmp_path / "other.db"
     throttle = Throttle(shared_db_path=original)
-    real_close = CoordinationThrottleStore.close
-    closes: list[int] = []
-
-    def _flaky_close(store: CoordinationThrottleStore) -> None:
-        closes.append(1)
-        if len(closes) == 1:
-            raise RuntimeError("planted store-close failure")
-        real_close(store)
-
-    monkeypatch.setattr(CoordinationThrottleStore, "close", _flaky_close)
+    closes = _install_flaky_store_close(monkeypatch)
     try:
         with pytest.raises(RuntimeError):
             throttle.bind_shared_db(other)

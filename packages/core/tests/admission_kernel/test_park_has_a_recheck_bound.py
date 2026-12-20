@@ -12,28 +12,18 @@ import time
 import pytest
 
 from crawlutron_admit import (
+    AdmissionGate,
     AdmissionRefused,
-    Bytes,
-    Cost,
-    Count,
-    Duration,
-    FloorDivisor,
     IdleReason,
-    LaneId,
-    LaneSpec,
     Limits,
-    MinAll,
-    Multiplier,
-    PacingPolicy,
     Ratio,
     ResourceId,
     Sensing,
     SensorBinding,
 )
-from crawlutron_admit.gate import AdmissionGate
 from crawlutron_admit.values import Instant
 from tests._support._doors import _GENERAL_ONE, _ceiling_one_gate, _live
-from tests._support._gate_factory import FakeGauge, FakeSignal
+from tests._support._gate_factory import FakeGauge, FakeSignal, GateSpec
 
 
 class _TransitioningGauge:
@@ -62,7 +52,6 @@ class _TransitioningGauge:
 
 def _build_parked_gate(stale_bound: float = 0.5) -> tuple:
     """Gate with GENERAL ceiling 1, warm gauges that transition stale."""
-    mib = 1024 * 1024
     fake_signal = FakeSignal()
 
     class _RealClock:
@@ -81,28 +70,22 @@ def _build_parked_gate(stale_bound: float = 0.5) -> tuple:
             ),
         }
     )
-    lanes = {
-        LaneId.GENERAL: LaneSpec(
-            ceiling=Count(1),
-            cost=Cost(Bytes(1 * mib)),
-            scale_source=MinAll(),
-        ),
-        LaneId.HEAVY: LaneSpec(
-            ceiling=Count(0),
-            cost=Cost(Bytes(700 * mib)),
-            scale_source=MinAll(),
-        ),
-    }
-    pacing = PacingPolicy(
-        ramp_floor=Count(1),
-        ramp_max=Count(64),
-        ramp_multiplier=Multiplier(1.10),
-        floor_fraction=FloorDivisor(4),
-        stale_bound=Duration(stale_bound),
-        cold_probe=Count(1),
+    spec = GateSpec(
+        ramp_floor=1,
+        ramp_max=64,
+        ramp_multiplier=1.10,
+        floor_fraction=4,
+        stale_bound=stale_bound,
+        cold_probe=1,
         initial_ramp=None,
-        ramp_growth_window=Count(3),
+        ramp_growth_window=3,
+        general_cost_mib=1,
+        heavy_cost_mib=700,
+        general_ceiling=1,
+        heavy_ceiling=0,
     )
+    lanes = spec.lanes()
+    pacing = spec.pacing()
 
     gate = AdmissionGate(
         pacing=pacing,

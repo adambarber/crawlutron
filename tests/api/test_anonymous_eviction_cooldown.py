@@ -6,6 +6,7 @@ import pytest
 
 from crawlutron.service.errors import KeyVerifyThrottled
 from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, Throttled
+from tests._api_harnesses import arranged_shared_throttle
 from tests._clocks import arrange_clock
 
 VICTIM = "ck_0123456789abcdef.victim"
@@ -74,8 +75,7 @@ def test_anonymous_budget_holds_after_the_cooldown_flood() -> None:
 
 def test_shared_store_cooldown_survives_anonymous_flood(tmp_path) -> None:
     """Kills mutant: a shared-store namespace collision between the two ladders."""
-    _state, clock = arrange_clock(start=_WALL)
-    throttle = Throttle(clock=clock, wall_clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
+    throttle = arranged_shared_throttle(tmp_path / "throttle.sqlite3", start=_WALL)
     try:
         _arm_cooldown(throttle)
         _flood(throttle, 2100)

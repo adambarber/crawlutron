@@ -121,6 +121,18 @@ def _stub_transient_failure(monkeypatch) -> None:
     return stub_transient_failure(monkeypatch)
 
 
+def _sweeper_for(watch_store, *, spill_store, keys=None, tracker=None):
+    return WatchSweeper(
+        watch_store,
+        host_policy=UNRESTRICTED_HOST_POLICY,
+        settings=CrawlerSettings.from_mapping(),
+        spill_store=spill_store,
+        key_store=keys,
+        concurrency_tracker=tracker,
+        job_store=None,
+    )
+
+
 async def test_a_first_check_records_what_the_origin_returned_and_announces_it(
     sweeper, watch_store, etag_server, announced
 ):
@@ -374,13 +386,7 @@ async def test_a_revoked_owner_watch_is_deactivated_by_the_sweep(watch_store, tm
     anonymous = register(watch_store, canonical(DEAD_ORIGIN), target=None, owner="")
     await keys.arevoke_key(record.key_id)
     _stub_transient_failure(monkeypatch)
-    sweeper = WatchSweeper(
-        watch_store,
-        host_policy=UNRESTRICTED_HOST_POLICY,
-        settings=CrawlerSettings.from_mapping(),
-        spill_store=CrawlSpillStore(":memory:"),
-        key_store=keys,
-    )
+    sweeper = _sweeper_for(watch_store, spill_store=CrawlSpillStore(":memory:"), keys=keys)
 
     outcomes = await sweeper.sweep_once(now=NOW)
 
@@ -409,14 +415,11 @@ async def _keyed_sweeper(watch_store, tmp_path, monkeypatch, *, capture: list[st
         return {"request_id": "x", "submitted_count": 1, "policy_schema_version": "", "results": []}
 
     monkeypatch.setattr(watch_sweep, "execute_crawl", _exec)
-    sweeper = WatchSweeper(
+    sweeper = _sweeper_for(
         watch_store,
-        host_policy=UNRESTRICTED_HOST_POLICY,
-        settings=CrawlerSettings.from_mapping(),
         spill_store=CrawlSpillStore(":memory:"),
-        key_store=keys,
-        concurrency_tracker=tracker,
-        job_store=None,
+        keys=keys,
+        tracker=tracker,
     )
     return tracker, record, sweeper
 

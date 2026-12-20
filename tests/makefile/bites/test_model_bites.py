@@ -18,8 +18,9 @@ from tests.makefile._model import RecipeLine, Target, Variable, parse_makefile
     ],
 )
 def test_a_typed_field_names_its_violation(adapter, value, token) -> None:
-    with pytest.raises(ValidationError, match=token):
-        adapter.validate_python(value)
+    from tests._model_validation_support import assert_typed_value_refused
+
+    assert_typed_value_refused(adapter, value, token)
 
 
 def test_an_unknown_field_is_refused_on_every_model() -> None:

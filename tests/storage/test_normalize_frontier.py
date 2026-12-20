@@ -53,9 +53,13 @@ def test_normalize_frontier_same_policy_normalizedurl_works():
     )
 
     # Root is admitted, so page1 at depth 1 should have depth > 0 (since page1 != root)
-    assert len(frontier_entries) == 1
-    assert frontier_entries[0].depth == 1
-    assert frontier_entries[0].url.raw == "https://example.com/page1"
+    _assert_single_page(frontier_entries)
+
+
+def _assert_single_page(entries) -> None:
+    assert len(entries) == 1
+    assert entries[0].depth == 1
+    assert entries[0].url.raw == "https://example.com/page1"
 
 
 def test_normalize_frontier_string_root_unchanged():
@@ -70,6 +74,4 @@ def test_normalize_frontier_string_root_unchanged():
         host_policy=policy,
     )
 
-    assert len(frontier_entries) == 1
-    assert frontier_entries[0].depth == 1
-    assert frontier_entries[0].url.raw == "https://example.com/page1"
+    _assert_single_page(frontier_entries)

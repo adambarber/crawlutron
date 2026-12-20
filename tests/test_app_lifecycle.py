@@ -217,14 +217,9 @@ class TestAppLifecycleEdges:
 
         app = fresh_app()
         track_booted_app(app)
-        stores = [
-            app.state.job_store,
-            app.state.result_store,
-            app.state.spill_store,
-            app.state.watch_store,
-            app.state.caller_key_store,
-            app.state.audit_store,
-        ]
+        from tests._app_factory import app_state_stores
+
+        stores = app_state_stores(app)
         for store in stores:
             store._conn.execute("SELECT 1")
 

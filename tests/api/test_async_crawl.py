@@ -14,6 +14,7 @@ from tests._assertions import (
     wire_results,
 )
 from tests._async_harnesses import crawl_api as _crawl_api
+from tests._crawl_response_fixtures import completed_single_shot_payload
 from tests._fetcher_factories import make_crawl_payload
 from tests._host_assert import host_of
 from tests._job_harnesses import single_shot_job
@@ -337,34 +338,11 @@ class TestAsyncCrawlJobStoreIntegration:
 
     async def test_job_store_single_shot_persists_results(self):
         """Results are stored in job.results for SINGLE_SHOT jobs."""
-        from crawlutron.models.crawl_status import CrawlStatus
-        from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
-        from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
         from crawlutron.storage.job_store import JobKind, JobStatus
         from crawlutron.storage.safe_db import allow_on_loop
-        from crawlutron.vocabulary.taxonomy import CrawlClassification
 
         with single_shot_job() as (store, job):
-            # Simulate completion
-            from tests._policy_factories import canonical
-
-            result = UnifiedCrawlResult(
-                original_url="http://example.com/",
-                normalized_url=canonical("http://example.com/"),
-                final_url=canonical("http://example.com/"),
-                status=CrawlStatus.success,
-                classification=CrawlClassification.rendered,
-                selected_strategy="HTTP_DECLARED_CRAWLER",
-            )
-            response_payload = UnifiedCrawlResponse(
-                request_id="test-id",
-                submitted_count=1,
-                policy_schema_version="2026-06-23",
-                success=True,
-                results=[result],
-            ).model_dump()
-
-            job.results = [response_payload]
+            job.results = [completed_single_shot_payload()]
             with allow_on_loop():
                 store.save(job)
                 store.set_status("test-id", JobStatus.COMPLETED, expected=JobStatus.PENDING)

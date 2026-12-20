@@ -12,7 +12,7 @@ import re
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.storage.migrations.manifest import LEGACY_COLUMNS, StoreSchema
 from tests._walk_assertions import assert_detector, assert_stays_clean
-from tests._walk_resolution import resolved_call_name
+from tests._walk_resolution import resolved_call_name, resolved_calls_named
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, relative_posix
 from tests.chokepoint_walks import (
     call_nodes,
@@ -190,9 +190,7 @@ def _hand_rolled_envelope_fields_offenders(tree, path):
     callee names are import-resolved (alias-aware)."""
     relative = relative_posix(path)
     offenders: list[str] = []
-    for call in call_nodes(tree):
-        if resolved_call_name(tree, call).rsplit(".", 1)[-1] != "UnifiedCrawlResponse":
-            continue
+    for call in resolved_calls_named(tree, "UnifiedCrawlResponse"):
         if not any(keyword.arg in _ENVELOPE_SCALAR_FIELDS for keyword in call.keywords):
             continue
         enclosing = next(

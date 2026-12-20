@@ -398,3 +398,26 @@ async def submit_async_crawl(
         on_pending=on_pending,
     )
     return request_id, completed
+
+
+def search_record_text(record) -> str:
+    """Every field of one search log record, flattened for secret-leak assertions."""
+    import logging
+
+    return (
+        " ".join(str(value) for value in vars(record).values())
+        + " "
+        + record.getMessage()
+        + " "
+        + logging.Formatter().format(record)
+    )
+
+
+async def search_completion_record(async_client, caplog, query: str):
+    """POST one search under the completion capture and return its completion record."""
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="crawlutron.search.endpoint"):
+        response = await async_client.post("/v1/search", json={"query": query})
+    assert response.status_code == 200
+    return next(r for r in caplog.records if r.getMessage() == "search_request_completed")

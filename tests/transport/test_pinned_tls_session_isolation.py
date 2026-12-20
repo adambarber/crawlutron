@@ -14,19 +14,21 @@ from tests._http_recording_backend import RecordingBackend, install_public_resol
 from tests._policy_factories import canonical
 
 
-def _install_client(monkeypatch, backend):
+def _ready_tls_backend(monkeypatch) -> RecordingBackend:
+    """Reset process state and install a recording client over a public resolver."""
+    process_state.reset_all_process_state()
+    backend = RecordingBackend()
     client = recording_httpx_client(backend)
     monkeypatch.setattr(pool_mod, "get_async_http_client", lambda: client)
+    install_public_resolver(monkeypatch, "1.2.3.4", 443)
+    return backend
 
 
 class TestLogicalHttpsHopsNeverShareATlsIdentity:
     """Two logical hosts are carried to the proxy with distinct SNI names."""
 
     async def test_two_logical_hosts_get_distinct_handshakes(self, monkeypatch):
-        process_state.reset_all_process_state()
-        backend = RecordingBackend()
-        _install_client(monkeypatch, backend)
-        install_public_resolver(monkeypatch, "1.2.3.4", 443)
+        backend = _ready_tls_backend(monkeypatch)
 
         await default_http_fetcher(canonical("https://cdn-alpha.example/a"), {}, 10)
         await default_http_fetcher(canonical("https://cdn-beta.example/b"), {}, 10)
@@ -43,10 +45,7 @@ class TestSingleLogicalHostRepeats:
     """A logical host fetched repeatedly reuses the pooled connection."""
 
     async def test_repeated_fetch_of_one_host_succeeds(self, monkeypatch):
-        process_state.reset_all_process_state()
-        backend = RecordingBackend()
-        _install_client(monkeypatch, backend)
-        install_public_resolver(monkeypatch, "1.2.3.4", 443)
+        backend = _ready_tls_backend(monkeypatch)
 
         for _ in range(2):
             await default_http_fetcher(canonical("https://cdn-alpha.example/a"), {}, 10)

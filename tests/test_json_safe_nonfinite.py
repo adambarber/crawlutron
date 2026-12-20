@@ -9,24 +9,23 @@ from __future__ import annotations
 import pytest
 
 from crawlutron.safety.json_safe import ParseRefused, parse_json
+from tests._json_nonfinite_cases import nonfinite_tokens
 
-_NONFINITE_TOKENS = ("Infinity", "-Infinity", "NaN")
 
-
-@pytest.mark.parametrize("token", _NONFINITE_TOKENS)
+@nonfinite_tokens
 def test_a_nonfinite_root_is_refused(token: str) -> None:
     with pytest.raises(ParseRefused, match="non-finite"):
         parse_json(token, expected=object, max_depth=5)
 
 
-@pytest.mark.parametrize("token", _NONFINITE_TOKENS)
+@nonfinite_tokens
 def test_a_nonfinite_object_value_is_refused(token: str) -> None:
     # Nested inside a dict: the constant is reached only by descending.
     with pytest.raises(ParseRefused, match="non-finite"):
         parse_json(f'{{"a": {token}}}', expected=dict, max_depth=5)
 
 
-@pytest.mark.parametrize("token", _NONFINITE_TOKENS)
+@nonfinite_tokens
 def test_a_nonfinite_list_element_is_refused(token: str) -> None:
     with pytest.raises(ParseRefused, match="non-finite"):
         parse_json(f"[1, {token}]", expected=list, max_depth=5)

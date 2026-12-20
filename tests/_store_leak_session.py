@@ -193,21 +193,25 @@ def run_nested_session(
     return proc.returncode, proc.stdout + proc.stderr
 
 
+def _planted_package(directory: pathlib.Path, filename: str, body: str) -> pathlib.Path:
+    package = directory / "tests"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    module = package / filename
+    module.write_text(body, encoding="utf-8")
+    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
+    return module
+
+
 def planted_leak_module(directory: pathlib.Path) -> pathlib.Path:
     """A leaking test attributed under the real ``tests`` package, then a clean one.
 
     The trailing clean test matters: the session sweep tears down during the last
     item, and a teardown that already raised keeps its own failure.
     """
-    package = directory / "tests"
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    module = package / "test_planted_leak.py"
     body = "import sqlite3\n\n\ndef test_planted_leak():\n    conn = sqlite3.connect(':memory:')\n"
     tail = "\n\ndef test_after_the_leak():\n    assert True\n"
-    module.write_text(body + "    assert conn\n" + tail, encoding="utf-8")
-    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
-    return module
+    return _planted_package(directory, "test_planted_leak.py", body + "    assert conn\n" + tail)
 
 
 def planted_fixture_leak_module(directory: pathlib.Path) -> pathlib.Path:
@@ -215,13 +219,7 @@ def planted_fixture_leak_module(directory: pathlib.Path) -> pathlib.Path:
 
     The open happens during setup, so a snapshot taken after setup cannot see it.
     """
-    package = directory / "tests"
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    module = package / "test_fixture_leak.py"
-    module.write_text(_FIXTURE_LEAK, encoding="utf-8")
-    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
-    return module
+    return _planted_package(directory, "test_fixture_leak.py", _FIXTURE_LEAK)
 
 
 def planted_app_owned_leftover(directory: pathlib.Path) -> pathlib.Path:
@@ -234,13 +232,7 @@ def planted_app_owned_leftover(directory: pathlib.Path) -> pathlib.Path:
 
 def planted_held_store_module(directory: pathlib.Path) -> pathlib.Path:
     """A module holding one real store open for the whole session through a global."""
-    package = directory / "tests"
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    module = package / "test_held_store.py"
-    module.write_text(_HELD_STORE_LEAK, encoding="utf-8")
-    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
-    return module
+    return _planted_package(directory, "test_held_store.py", _HELD_STORE_LEAK)
 
 
 def planted_sweepless_session(directory: pathlib.Path) -> None:
@@ -255,13 +247,7 @@ def planted_dropped_record(directory: pathlib.Path) -> None:
 
 def planted_early_exit_module(directory: pathlib.Path) -> pathlib.Path:
     """A module holding a store open, then exiting the session mid-run."""
-    package = directory / "tests"
-    package.mkdir()
-    (package / "__init__.py").write_text("", encoding="utf-8")
-    module = package / "test_held_then_exit.py"
-    module.write_text(_EXIT_WITH_HELD_STORE, encoding="utf-8")
-    (directory / "conftest.py").write_text(_PLANT_CONFTEST, encoding="utf-8")
-    return module
+    return _planted_package(directory, "test_held_then_exit.py", _EXIT_WITH_HELD_STORE)
 
 
 __all__ = [

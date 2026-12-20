@@ -133,6 +133,15 @@ def test_a_missing_ambient_index_does_not_replace_the_real_one(
     _assert_quiet(tmp_path, capsys, _BREAKING)
 
 
+def _judge_missing_answer(tmp_path: Path, capsys: Capture) -> str:
+    """Run the gate on the breaking message and assert the unanswered refusal envelope."""
+    assert main([_message(tmp_path, _BREAKING)]) == 1
+    err = capsys.readouterr().err
+    assert _UNANSWERED in err
+    assert _SCHEMA_REFUSAL not in err
+    return err
+
+
 def test_a_failed_policy_patch_read_is_refused_as_unanswered(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Capture
 ) -> None:
@@ -143,10 +152,7 @@ def test_a_failed_policy_patch_read_is_refused_as_unanswered(
         return None if args[:2] == ("diff", "--cached") else real(*args, keep_index=keep_index)
 
     monkeypatch.setattr(gate, "run_git", _patch_read_fails)
-    assert main([_message(tmp_path, _BREAKING)]) == 1
-    err = capsys.readouterr().err
-    assert _UNANSWERED in err
-    assert _SCHEMA_REFUSAL not in err
+    _judge_missing_answer(tmp_path, capsys)
 
 
 def test_a_missing_git_refuses_naming_the_command(
@@ -154,11 +160,8 @@ def test_a_missing_git_refuses_naming_the_command(
 ) -> None:
     _rewrite_policy(repo, "other = 1\n")
     monkeypatch.setattr(shutil, "which", lambda _name: None)
-    assert main([_message(tmp_path, _BREAKING)]) == 1
-    err = capsys.readouterr().err
-    assert _UNANSWERED in err
+    err = _judge_missing_answer(tmp_path, capsys)
     assert "git diff" in err
-    assert _SCHEMA_REFUSAL not in err
 
 
 def test_a_non_breaking_commit_is_quiet(repo: Path, tmp_path: Path, capsys: Capture) -> None:

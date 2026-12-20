@@ -121,22 +121,28 @@ def module_roots(tree: ast.Module, module: str) -> set[str]:
     }
 
 
-def clock_read(node: ast.expr, members: frozenset[str], roots: set[str], names: set[str]) -> bool:
-    """Whether ``node`` reads a clock member through a local module name or a bound alias.
-
-    ``roots`` is ``module_roots(tree, "time")``, so ``import time as _t`` reads
-    ``_t.perf_counter()`` and an aliased module is governed like the literal one."""
+def _reads_member(node: ast.expr, roots: set[str], members: frozenset[str], names: set[str]) -> bool:
     if isinstance(node, ast.Call):
         func = node.func
-        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            return func.value.id in roots and func.attr in members
-        return isinstance(func, ast.Name) and (func.id in names or func.id in DURATION_INSTRUMENTS)
+        if isinstance(func, ast.Name):
+            return func.id in names
+        if not (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)):
+            return False
+        return func.value.id in roots and func.attr in members
     return (
         isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
         and node.value.id in roots
         and node.attr in members
     )
+
+
+def clock_read(node: ast.expr, members: frozenset[str], roots: set[str], names: set[str]) -> bool:
+    """Whether ``node`` reads a clock member through a local module name or a bound alias.
+
+    ``roots`` is ``module_roots(tree, "time")``, so ``import time as _t`` reads
+    ``_t.perf_counter()`` and an aliased module is governed like the literal one."""
+    return _reads_member(node, roots, members, names | DURATION_INSTRUMENTS)
 
 
 def marker_spelled(node: ast.AST, marker: str, parent_class: ast.AST | None = None) -> bool:
@@ -160,16 +166,7 @@ def _decorator_names(decorator: ast.expr, marker: str) -> bool:
 
 def wall_read(node: ast.expr, wall: set[str]) -> bool:
     """Whether ``node`` reads a wall clock: ``time.<member>()`` or a bare alias."""
-    if isinstance(node, ast.Call):
-        func = node.func
-        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            return func.value.id == "time" and func.attr in WALL_MEMBERS
-        return isinstance(func, ast.Name) and func.id in wall
-    return (
-        isinstance(node, ast.Attribute)
-        and isinstance(node.value, ast.Name)
-        and (node.value.id == "time" and node.attr in WALL_MEMBERS)
-    )
+    return _reads_member(node, {"time"}, WALL_MEMBERS, wall)
 
 
 def suite_paths() -> tuple[pathlib.Path, ...]:
@@ -190,6 +187,7 @@ def suite_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
 
 def single_target_assigns(tree: ast.Module) -> Iterator[tuple[str, ast.Assign]]:
     """Every module-level ``X = <value>`` with one Name target."""
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            yield node.targets[0].id, node
+    from tests._walk_resolution import single_target_name_assignments
+
+    for node, name in single_target_name_assignments(tree.body, lambda _value: True):
+        yield name, node

@@ -37,10 +37,10 @@ def _jobs(path) -> dict[str, object]:
     return {str(key): value for key, value in jobs.items()}
 
 
-def _jobs_of(document: dict[object, object]) -> dict[str, object]:
-    jobs = document.get("jobs")
-    assert isinstance(jobs, dict)
-    return {str(key): value for key, value in jobs.items()}
+def _jobs_of(document: dict[object, object]) -> dict[str, dict[str, object]]:
+    from tests._workflow_documents import jobs as typed_jobs
+
+    return typed_jobs(document)
 
 
 def _tag_patterns() -> list[str]:

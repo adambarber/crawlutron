@@ -6,7 +6,10 @@ exception binds the exception, so no name holding the line is carried.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
+
+from crawlutron.console import masked_text
 
 #: The emitting loop's skeleton: bind at line 4, recopy the line below it.
 _HEAD = "def emit(text, ops):\n    out = text\n    for start, at in ops:\n"
@@ -173,18 +176,9 @@ def shape_rows() -> tuple[ShapeRow, ...]:
     )
 
 
-#: The sanctioned one-pass shape: slices into a list, one join at the end.
-ONE_PASS_EMIT = """\
-def one_pass(text, ops):
-    result: list[str] = []
-    cursor = 0
-    for start, at in ops:
-        result.append(text[cursor:start])
-        result.append(MARK + "@")
-        cursor = at + 1
-    result.append(text[cursor:])
-    return "".join(result)
-"""
+#: The sanctioned one-pass shape: the production masking emitter itself, so the
+#: fixture cannot drift away from what the app actually runs.
+ONE_PASS_EMIT = inspect.getsource(masked_text)
 
 #: An augmented counter is not an alias: ``count += step`` mutates, so a later rebind is no copy.
 QUIET_COUNTERS = """\

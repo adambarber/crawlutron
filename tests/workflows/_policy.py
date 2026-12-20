@@ -8,10 +8,8 @@ from enum import Enum, StrEnum, auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from pydantic import BaseModel
-
 from tests._admission_policy import STRICT, AdmissionPolicy, Reason, TargetLike
-from tests.workflows._admission import admit_or_none as _admit_or_none
+from tests.workflows._admission import AdmittedModel, admit_or_none
 from tests.workflows._names import JobId, StepName, WorkflowStem
 
 
@@ -125,21 +123,13 @@ class RuleId(StrEnum):
     PUBLISH_TRUSTED_ONLY = "publish-trusted-only"
 
 
-class Waiver(BaseModel):
+class Waiver(AdmittedModel):
     model_config = STRICT
     rule: RuleId
     workflow: WorkflowStem
     job: JobId
     step: StepName | None
     reason: Reason
-
-    @classmethod
-    def create(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Waiver:
-        return cls.model_validate(raw)
-
-    @classmethod
-    def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Waiver | None:
-        return _admit_or_none(lambda value: cls.create(value), raw)
 
 
 WAIVERS: tuple[Waiver, ...] = (
@@ -265,7 +255,7 @@ class Policy(AdmissionPolicy[Waiver]):
 
     @classmethod
     def admit_or_none(cls, raw: object, *, context: Mapping[str, object] | None = None) -> Policy | None:
-        return _admit_or_none(lambda value: cls.create(value, context=context), raw)
+        return admit_or_none(lambda value: cls.create(value, context=context), raw)
 
     def is_waived(self, workflow: str, job: str, step: str | None, rule: RuleId) -> bool:
         """Whether an admitted waiver names this workflow job step for ``rule``."""

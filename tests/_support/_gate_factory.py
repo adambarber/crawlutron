@@ -263,6 +263,29 @@ class GateSpec:
     ramp_growth_window: int = 3
     thread_safe_signal: bool = False
 
+    def pacing(self) -> PacingPolicy:
+        """The pacing policy this spec describes."""
+        return PacingPolicy(
+            ramp_floor=Count(self.ramp_floor),
+            ramp_max=Count(self.ramp_max),
+            ramp_multiplier=Multiplier(self.ramp_multiplier),
+            floor_fraction=FloorDivisor(self.floor_fraction),
+            stale_bound=Duration(self.stale_bound),
+            cold_probe=Count(self.cold_probe),
+            initial_ramp=None if self.initial_ramp is None else Count(self.initial_ramp),
+            ramp_growth_window=Count(self.ramp_growth_window),
+        )
+
+    def lanes(self) -> dict[LaneId, LaneSpec]:
+        """The lane map this spec describes."""
+        return _make_lanes(
+            self.general_cost_mib,
+            self.heavy_cost_mib,
+            self.general_ceiling,
+            self.heavy_ceiling,
+            self.scale_source,
+        )
+
 
 __all__ = ["FakeGauge", "GateHandles", "GateSpec", "ThreadSafeSignal", "build_gate"]
 
@@ -293,19 +316,8 @@ def build_gate(spec: GateSpec | None = None) -> tuple[AdmissionGate, GateHandles
         s.mem_gauge,
         s.cpu_gauge,
     )
-    lanes = _make_lanes(
-        s.general_cost_mib, s.heavy_cost_mib, s.general_ceiling, s.heavy_ceiling, s.scale_source
-    )
-    pacing = PacingPolicy(
-        ramp_floor=Count(s.ramp_floor),
-        ramp_max=Count(s.ramp_max),
-        ramp_multiplier=Multiplier(s.ramp_multiplier),
-        floor_fraction=FloorDivisor(s.floor_fraction),
-        stale_bound=Duration(s.stale_bound),
-        cold_probe=Count(s.cold_probe),
-        initial_ramp=None if s.initial_ramp is None else Count(s.initial_ramp),
-        ramp_growth_window=Count(s.ramp_growth_window),
-    )
+    lanes = s.lanes()
+    pacing = s.pacing()
     gate = AdmissionGate(
         pacing=pacing,
         lanes=lanes,

@@ -33,11 +33,15 @@ def service_sink(tmp_path):
         yield log_file
 
 
-def test_module_logger_extras_serialize_to_json(service_sink):
-    """Module loggers (app.*) must emit extras as JSON fields, not bare text."""
+def _warn_http_error() -> None:
     logging.getLogger("crawlutron.transport.http").warning(
         "http_strategy_result_error", extra={"error_code": "boom", "error_detail": "bad"}
     )
+
+
+def test_module_logger_extras_serialize_to_json(service_sink):
+    """Module loggers (app.*) must emit extras as JSON fields, not bare text."""
+    _warn_http_error()
     record = last_record(service_sink)
     assert record["message"] == "http_strategy_result_error"
     assert record["error_code"] == "boom"
@@ -286,9 +290,7 @@ def test_a_non_finite_extra_is_marked_and_its_record_still_lands(service_sink):
 
 def test_plain_record_is_unchanged(service_sink):
     """A record with no URL keeps today's exact fields, values and order."""
-    logging.getLogger("crawlutron.transport.http").warning(
-        "http_strategy_result_error", extra={"error_code": "boom", "error_detail": "bad"}
-    )
+    _warn_http_error()
     record = last_record(service_sink)
     record.pop("timestamp")
 

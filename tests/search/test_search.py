@@ -122,6 +122,16 @@ class TestProviderSelection:
 # --- Endpoint behavior --------------------------------------------------------
 
 
+async def _assert_completion_redacts(async_client, override_settings, fake_provider_http, caplog, query):
+    from tests._assertions import search_completion_record, search_record_text
+    from tests._host_assert import host_in_text
+
+    one_search_result(override_settings, fake_provider_http)
+    rec = await search_completion_record(async_client, caplog, query)
+    assert "s3cret" not in search_record_text(rec)
+    assert host_in_text(rec.query, "example.com")
+
+
 class TestSearchEndpoint:
     async def test_search_returns_shaped_results(self, async_client, override_settings, fake_provider_http):
         one_search_result(override_settings, fake_provider_http)
@@ -140,39 +150,17 @@ class TestSearchEndpoint:
         self, async_client, override_settings, fake_provider_http, caplog
     ):
         """The completion log routes the caller query through the redaction chokepoint (#1392)."""
-        import logging
-
-        from tests._host_assert import host_in_text
-
-        one_search_result(override_settings, fake_provider_http)
-        query = "https://example.com/x?token=s3cret"
-        with caplog.at_level(logging.INFO, logger="crawlutron.search.endpoint"):
-            resp = await async_client.post("/v1/search", json={"query": query})
-        assert resp.status_code == 200
-        rec = next(r for r in caplog.records if r.getMessage() == "search_request_completed")
-        seen = " ".join(str(v) for v in vars(rec).values())
-        seen += " " + rec.getMessage() + " " + logging.Formatter().format(rec)
-        assert "s3cret" not in seen
-        assert host_in_text(rec.query, "example.com")
+        await _assert_completion_redacts(
+            async_client, override_settings, fake_provider_http, caplog, "https://example.com/x?token=s3cret"
+        )
 
     async def test_search_completion_log_never_leaks_path_credentials(
         self, async_client, override_settings, fake_provider_http, caplog
     ):
         """A credential carried in the PATH is masked too, not only the query (#1815)."""
-        import logging
-
-        from tests._host_assert import host_in_text
-
-        one_search_result(override_settings, fake_provider_http)
-        query = "https://example.com/token/s3cret/x"
-        with caplog.at_level(logging.INFO, logger="crawlutron.search.endpoint"):
-            resp = await async_client.post("/v1/search", json={"query": query})
-        assert resp.status_code == 200
-        rec = next(r for r in caplog.records if r.getMessage() == "search_request_completed")
-        seen = " ".join(str(v) for v in vars(rec).values())
-        seen += " " + rec.getMessage() + " " + logging.Formatter().format(rec)
-        assert "s3cret" not in seen
-        assert host_in_text(rec.query, "example.com")
+        await _assert_completion_redacts(
+            async_client, override_settings, fake_provider_http, caplog, "https://example.com/token/s3cret/x"
+        )
 
     async def test_search_clamps_limit_to_server_max(self, async_client, override_settings, monkeypatch):
         """The cap is engine sizing: the strongest clamp is the constant's value."""

@@ -6,6 +6,7 @@ import pathlib
 from tests.chokepoint_paths import APP_ROOT, relative_posix
 from tests.chokepoint_walks import (
     assignment_targets,
+    call_leaf_name,
     call_nodes,
     calls_to_any,
     nodes_of,
@@ -117,11 +118,7 @@ def _runner_call_name(node: ast.Call) -> str:
     spellings keeps the invariant attached to the CODE, so the method refactor that
     would otherwise silently unenforce it cannot pass with a clean tree.
     """
-    if isinstance(node.func, ast.Name):
-        return node.func.id
-    if isinstance(node.func, ast.Attribute):
-        return node.func.attr
-    return ""
+    return call_leaf_name(node)
 
 
 def _unguarded_strategy_runner_offenders(tree: ast.AST, path: pathlib.Path) -> list[str]:

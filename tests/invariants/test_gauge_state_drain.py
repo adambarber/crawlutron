@@ -9,7 +9,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import ADMISSION_ROOT
-from tests.chokepoint_walks import offender_at, tree_paths_under, trees_under
+from tests.chokepoint_walks import assignment_targets, offender_at, tree_paths_under, trees_under
 from tests.rules import Bites, Registry, Rule
 
 _GAUGE_STATE_SURFACE_PATHS = tree_paths_under(ADMISSION_ROOT)
@@ -35,7 +35,7 @@ def _gauge_state_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
         elif isinstance(node, ast.ImportFrom) and any(a.name == _DEAD_NAME for a in node.names):
             offenders.append(offender_at(path, node, _RETIRED))
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            targets = assignment_targets(node)
             if not any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
                 continue
             names = node.value

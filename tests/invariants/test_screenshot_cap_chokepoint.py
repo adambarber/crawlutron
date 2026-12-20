@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests.chokepoint_walks import call_nodes, offender_at
+from tests.chokepoint_walks import assignment_targets, call_nodes, nodes_of, offender_at
 from tests.rules import Bites, Registry, Rule
 
 
@@ -26,20 +26,16 @@ def _screenshot_flow_names(tree: ast.AST) -> frozenset[str]:
     binds the same bytes a bare assignment does.
     """
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
-            value: ast.expr | None = node.value
-        elif isinstance(node, ast.AnnAssign):
-            targets = [node.target.id] if isinstance(node.target, ast.Name) else []
-            value = node.value
-        elif isinstance(node, ast.NamedExpr):
-            targets = [node.target.id] if isinstance(node.target, ast.Name) else []
-            value = node.value
+    for node in nodes_of(tree):
+        targets: list[ast.expr]
+        if isinstance(node, ast.NamedExpr):
+            targets = [node.target]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = assignment_targets(node)
         else:
             continue
-        if value is not None and _contains_screenshot_call(value):
-            names.update(targets)
+        if node.value is not None and _contains_screenshot_call(node.value):
+            names.update(target.id for target in targets if isinstance(target, ast.Name))
     return frozenset(names)
 
 

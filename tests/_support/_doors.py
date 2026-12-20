@@ -41,6 +41,9 @@ __all__ = [
     "_followup_grants",
     "_hold_one",
     "_live",
+    "granted_scale",
+    "seam_admission",
+    "seam_policy",
 ]
 
 
@@ -75,6 +78,29 @@ async def _followup_grants(gate, want: Want) -> int:
     g.lease.release(work_completed=True)
     await cm.__aexit__(None, None, None)
     return got
+
+
+def seam_policy():
+    """The seam's conservative policy for a 3 GiB box."""
+    from crawlutron.runtime.pressure_sizing import TaskRamBudget, build_admission_policy
+
+    return build_admission_policy(
+        3 * 1024 * 1024 * 1024, pool_size=2, max_concurrent_pages=3, budget=TaskRamBudget()
+    )
+
+
+def seam_admission(gate):
+    """The seam's admission gate over ``gate`` with its conservative policy."""
+    from crawlutron.runtime.pressure_sizing import TaskRamBudget, build_admission_gate
+
+    return build_admission_gate(gate, seam_policy(), TaskRamBudget())
+
+
+async def granted_scale(gate) -> float:
+    """Admit one general unit through the seam and report the scale it granted at."""
+    admission = seam_admission(gate)
+    async with admission.admit(_GENERAL_ONE) as granted:
+        return granted.scale.value
 
 
 def _ceiling_one_gate():

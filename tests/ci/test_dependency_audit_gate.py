@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import pathlib
 import re
 import tomllib
@@ -26,6 +25,7 @@ from scripts.dependency_audit import (
     unhashed,
     verdict,
 )
+from tests._dependency_audit_reports import pip_audit_report
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -46,18 +46,6 @@ _REPORT_FLAG = re.compile(r"-o\s+\"?(\S+?audit\.json)\"?")
 _REPORT_ARGUMENT = re.compile(r"--report\s+\"?(\S+?audit\.json)\"?")
 
 
-def _report(entries: dict[str, list[dict[str, object]]]) -> str:
-    """pip-audit's report shape for ``{name: advisories}``."""
-    return json.dumps(
-        {
-            "dependencies": [
-                {"name": name, "version": "1.0.0", "vulns": advisories}
-                for name, advisories in entries.items()
-            ]
-        }
-    )
-
-
 def test_the_truncated_export_names_each_missing_distribution() -> None:
     """A lock entry the export never emitted is reported by name and counted.
 
@@ -66,7 +54,7 @@ def test_the_truncated_export_names_each_missing_distribution() -> None:
     marker, lines = verdict(
         {"runtime-dep": "1.0.0", "dev-only-dep": "2.0.0"},
         [("runtime-dep", "1.0.0", "")],
-        _report({"runtime-dep": []}),
+        pip_audit_report({"runtime-dep": []}),
     )
     assert marker == CLOSURE_TRUNCATED
     assert lines[0].startswith("1 of 2 locked distributions are absent from the export")
@@ -76,7 +64,7 @@ def test_the_truncated_export_names_each_missing_distribution() -> None:
 
 def test_an_empty_lock_is_never_clean() -> None:
     """Nothing locked means nothing audited: a clean verdict would cover no distribution."""
-    marker, lines = verdict({}, [], _report({}))
+    marker, lines = verdict({}, [], pip_audit_report({}))
     assert marker == CLOSURE_EMPTY
     assert "covers anything" in lines[0]
 
@@ -87,7 +75,7 @@ def test_an_export_at_another_version_is_drift_not_clean() -> None:
     Mutant: comparing name sets alone (the pre-fix ``truncation``) reports CLEAN here.
     """
     marker, lines = verdict(
-        {"runtime-dep": "2.0.0"}, [("runtime-dep", "1.0.0", "")], _report({"runtime-dep": []})
+        {"runtime-dep": "2.0.0"}, [("runtime-dep", "1.0.0", "")], pip_audit_report({"runtime-dep": []})
     )
     assert marker == CLOSURE_DRIFT
     assert lines[1] == "runtime-dep: lock 2.0.0 != export 1.0.0"
@@ -98,7 +86,7 @@ def test_one_name_pinned_twice_in_the_export_is_drift() -> None:
     marker, lines = verdict(
         {"runtime-dep": "1.0.0"},
         [("runtime-dep", "1.0.0", ""), ("runtime-dep", "2.0.0", "")],
-        _report({"runtime-dep": []}),
+        pip_audit_report({"runtime-dep": []}),
     )
     assert marker == CLOSURE_DRIFT
     assert lines[1] == "runtime-dep: the export pins both 1.0.0 and 2.0.0"
@@ -113,7 +101,7 @@ def test_a_name_the_export_carries_but_the_lock_never_pins_is_drift() -> None:
     marker, lines = verdict(
         {"runtime-dep": "1.0.0"},
         [("runtime-dep", "1.0.0", ""), ("unlocked-dep", "9.0.0", "")],
-        _report({"runtime-dep": [], "unlocked-dep": []}),
+        pip_audit_report({"runtime-dep": [], "unlocked-dep": []}),
     )
     assert marker == CLOSURE_DRIFT
     assert "unlocked-dep: exported, but the lock pins no such distribution" in lines
@@ -124,7 +112,7 @@ def test_matching_versions_stay_clean() -> None:
     marker, lines = verdict(
         {"runtime-dep": "1.0.0", "dev-only-dep": "2.0.0"},
         [("runtime-dep", "1.0.0", ""), ("dev-only-dep", "2.0.0", "")],
-        _report({"runtime-dep": [], "dev-only-dep": []}),
+        pip_audit_report({"runtime-dep": [], "dev-only-dep": []}),
     )
     assert marker == CLEAN
     assert lines == ["0 advisories across 2 exported packages"]
@@ -150,7 +138,7 @@ def test_a_report_that_skips_a_plain_package_is_incomplete() -> None:
     marker, lines = verdict(
         {"runtime-dep": "1.0.0", "other-dep": "1.0.0"},
         [("runtime-dep", "1.0.0", ""), ("other-dep", "1.0.0", "")],
-        _report({"runtime-dep": []}),
+        pip_audit_report({"runtime-dep": []}),
     )
     assert marker == REPORT_INCOMPLETE
     assert "other-dep" in lines[0]
@@ -167,7 +155,7 @@ def test_a_platform_marked_package_may_be_absent_from_the_report() -> None:
             ("ansicon", "1.89.0", "sys_platform == 'win32'"),
             ("colorama", "0.4.6", "sys_platform == 'win32'"),
         ],
-        _report({}),
+        pip_audit_report({}),
     )
     assert marker == CLEAN
     assert lines == ["0 advisories across 2 exported packages"]
@@ -181,7 +169,7 @@ def test_a_marker_never_excuses_a_package_the_report_did_see() -> None:
     marker, lines = verdict(
         {"colorama": "0.4.6"},
         [("colorama", "0.4.6", "sys_platform == 'win32'")],
-        _report({"colorama": [{"id": "CVE-0000-3", "fix_versions": ["0.4.7"]}]}),
+        pip_audit_report({"colorama": [{"id": "CVE-0000-3", "fix_versions": ["0.4.7"]}]}),
     )
     assert marker == ADVISORIES
     assert lines[1] == "colorama==0.4.6: CVE-0000-3 (fixed in 0.4.7)"
@@ -200,7 +188,7 @@ def _filelock_verdict(cve_id: str, fix_versions: list[str]):
     return verdict(
         {"filelock": "1.0.0"},
         [("filelock", "1.0.0", "")],
-        _report({"filelock": [{"id": cve_id, "fix_versions": fix_versions}]}),
+        pip_audit_report({"filelock": [{"id": cve_id, "fix_versions": fix_versions}]}),
     )
 
 
@@ -222,7 +210,7 @@ def _audit_inputs(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, p
     lock.write_text(LOCK_TEXT, encoding="utf-8")
     export = _write_export(tmp_path / "export.txt", "runtime-dep==1.0.0", "dev-only-dep==2.0.0")
     report = tmp_path / "audit.json"
-    report.write_text(_report({"runtime-dep": [], "dev-only-dep": []}), encoding="utf-8")
+    report.write_text(pip_audit_report({"runtime-dep": [], "dev-only-dep": []}), encoding="utf-8")
     return lock, export, report
 
 
@@ -260,7 +248,7 @@ def test_an_unpinned_line_is_refused_as_input_not_a_crash(
     export = tmp_path / "export.txt"
     export.write_text("runtime-dep==1.0.0 --hash=sha256:0\ndev-only-dep\n", encoding="utf-8")
     report = tmp_path / "audit.json"
-    report.write_text(_report({"runtime-dep": []}), encoding="utf-8")
+    report.write_text(pip_audit_report({"runtime-dep": []}), encoding="utf-8")
     assert main(["audit", "--lock", str(lock), "--export", str(export), "--report", str(report)]) == 1
     assert "unpinned requirement" in capsys.readouterr().out
 

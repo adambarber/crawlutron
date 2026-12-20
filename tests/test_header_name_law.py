@@ -6,13 +6,17 @@ from pydantic import ValidationError
 from crawlutron.models.crawl_policy import CrawlPolicy
 
 
+def _assert_header_name_refused(name: str) -> None:
+    with pytest.raises(ValidationError, match="smuggle"):
+        CrawlPolicy(headers={name: "value"})
+
+
 @pytest.mark.parametrize(
     "name",
     ["X-Evil\r\nX-Injected: yes", "X-Bad\n", "X-Nul\x00", "X-Bel\x07", "X-Del\x7f"],
 )
 def test_header_name_with_wire_bytes_is_refused(name: str) -> None:
-    with pytest.raises(ValidationError, match="smuggle"):
-        CrawlPolicy(headers={name: "value"})
+    _assert_header_name_refused(name)
 
 
 @pytest.mark.parametrize(
@@ -33,8 +37,7 @@ def test_header_name_with_wire_bytes_is_refused(name: str) -> None:
     ],
 )
 def test_header_name_outside_the_rfc7230_token_grammar_is_refused(name: str) -> None:
-    with pytest.raises(ValidationError, match="smuggle"):
-        CrawlPolicy(headers={name: "value"})
+    _assert_header_name_refused(name)
 
 
 _TCHAR_ALPHABET = "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

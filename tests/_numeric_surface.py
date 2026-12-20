@@ -67,6 +67,13 @@ def door_kinds(field: FieldInfo, predicate: Predicate | None = None) -> frozense
     return frozenset(doors)
 
 
+def kinds_for(
+    models: dict[str, type[BaseModel]], model_name: str, field_name: str, predicate: Predicate | None = None
+) -> frozenset[str]:
+    """Door kinds declared by one named model field through one lookup."""
+    return door_kinds(models[model_name].model_fields[field_name], predicate)
+
+
 def errors(model: type[BaseModel], body: dict[str, object]) -> list[ErrorDetails]:
     """Every validation error for ``body``; an accepting body returns an empty list."""
     try:

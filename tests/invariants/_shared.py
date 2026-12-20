@@ -14,7 +14,7 @@ from pathlib import Path
 
 from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOT, APP_ROOTS, REPO_ROOT, relative_posix
-from tests.chokepoint_walks import app_trees, canonical_tree, nodes_of, resolved_call_name
+from tests.chokepoint_walks import app_trees, assignment_targets, canonical_tree, nodes_of, resolved_call_name
 from tests.property_registry import Property
 
 __all__ = [
@@ -22,10 +22,12 @@ __all__ = [
     "FunctionNode",
     "_module_definition_index",
     "_module_name",
+    "all_value",
     "app_names",
     "assert_trees_clean",
     "function_defs",
     "module_level_bindings",
+    "top_level_bindings",
 ]
 
 
@@ -92,17 +94,47 @@ def assert_trees_clean(
     assert not offenders, f"{message}: {'; '.join(offenders)}"
 
 
-def module_level_bindings(module: ast.Module) -> set[str]:
-    """Names bound at the top level of ``module``: defs, classes, assigns, ``__all__``."""
+def top_level_bindings(tree: ast.Module, *, include_imports: bool = True) -> set[str]:
+    """Every name a module binds at top level; imports included unless excluded."""
     bound: set[str] = set()
-    for node in module.body:
+    for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             bound.add(node.name)
+        elif isinstance(node, ast.TypeAlias):
+            bound.add(node.name.id)
         elif isinstance(node, ast.Assign):
-            bound.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            bound.update(target.id for target in assignment_targets(node) if isinstance(target, ast.Name))
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             bound.add(node.target.id)
+        elif include_imports and isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bound.add(alias.asname or alias.name.rsplit(".", 1)[-1])
     return bound
+
+
+def all_value(tree: ast.Module) -> ast.expr | None:
+    """The single ``__all__`` assignment's value, or None when the module has no one home for it."""
+    values = [
+        node.value
+        for node in tree.body
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
+        )
+        or (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__all__"
+        )
+    ]
+    return values[0] if len(values) == 1 else None
+
+
+def module_level_bindings(module: ast.Module) -> set[str]:
+    """Names bound at the top level of ``module``: defs, classes, assigns, ``__all__``."""
+    return top_level_bindings(module, include_imports=False)
 
 
 def _enclosing_nodes(tree: ast.AST, matches: Callable[[ast.AST], bool]) -> list[tuple[ast.AST, str]]:
@@ -160,22 +192,10 @@ def all_entries(value: ast.expr | None) -> list[str] | None:
 
 
 def _declared_public_symbols(tree: ast.Module) -> set[str] | None:
-    declarations = [
-        node
-        for node in tree.body
-        if (
-            isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets)
-        )
-        or (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "__all__"
-        )
-    ]
-    if len(declarations) != 1:
+    value = all_value(tree)
+    if value is None:
         return None
-    entries = all_entries(declarations[0].value)
+    entries = all_entries(value)
     return None if entries is None else set(entries)
 
 

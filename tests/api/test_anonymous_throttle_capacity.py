@@ -7,6 +7,7 @@ and a caller arriving at a full ledger with no expired window is refused outrigh
 from __future__ import annotations
 
 from crawlutron_rest.api.throttle import ANON_MAX_REQUESTS, Throttle, Throttled
+from tests._api_harnesses import arranged_shared_throttle
 from tests._clocks import ClockState, advance_clock, arrange_clock
 
 _ANON_CAP = 1024
@@ -68,8 +69,7 @@ def test_expired_windows_are_reclaimed_at_capacity():
 
 def test_shared_store_capacity_never_evicts_an_active_bucket(tmp_path):
     """The cross-worker store applies the same law: expired-only reclaim, otherwise refuse."""
-    _state, clock = arrange_clock(start=_WALL)
-    throttle = Throttle(clock=clock, wall_clock=clock, shared_db_path=tmp_path / "throttle.sqlite3")
+    throttle = arranged_shared_throttle(tmp_path / "throttle.sqlite3", start=_WALL)
     try:
         for _ in range(ANON_MAX_REQUESTS):
             throttle.check_anon("203.0.113.7")

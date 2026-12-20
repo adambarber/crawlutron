@@ -113,14 +113,9 @@ async def test_served_fresh_app_closes_every_store_it_opened():
     from tests._app_factory import serve_fresh_app
 
     async with serve_fresh_app() as (app, _):
-        stores = (
-            app.state.job_store,
-            app.state.result_store,
-            app.state.spill_store,
-            app.state.watch_store,
-            app.state.caller_key_store,
-            app.state.audit_store,
-        )
+        from tests._app_factory import app_state_stores
+
+        stores = app_state_stores(app)
         connections = [store._conn for store in stores]
 
     for connection in connections:

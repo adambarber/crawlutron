@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
+
 import httpx
 import pytest
 
 from crawlutron_sdk import CrawlutronClient, CrawlutronClientSync
+from crawlutron_sdk._deadline import Timing
+from crawlutron_sdk.errors import CrawlutronTransportError
+from tests._clocks import advance_clock, arrange_clock
 
 _ERROR_BODY = {"code": "busy", "message": "busy", "details": {}}
 
@@ -28,17 +34,22 @@ _JOB_STATUS = {
     "results_count": 1,
 }
 
-_WATCH_STATE = {
-    "watch_id": "w1",
-    "owner": "u",
-    "url": "https://example.com/",
-    "interval_seconds": 60,
-    "status": "active",
-    "next_check_at": 1.0,
-    "last_checked_at": None,
-    "created_at": 1.0,
-    "updated_at": 1.0,
-}
+
+def watch_state(watch_id: str = "w1") -> dict[str, object]:
+    return {
+        "watch_id": watch_id,
+        "owner": "u",
+        "url": "https://example.com/",
+        "interval_seconds": 60,
+        "status": "active",
+        "next_check_at": 1.0,
+        "last_checked_at": None,
+        "created_at": 1.0,
+        "updated_at": 1.0,
+    }
+
+
+_WATCH_STATE = watch_state()
 
 _SEARCH_BODY = {
     "success": True,
@@ -153,5 +164,94 @@ def _crawl_and_wait_handler(harness, states):
     def handler(request: httpx.Request) -> httpx.Response:
         assert next(expected) == (request.method, request.url.path)
         return sequence(request)
+
+    return handler
+
+
+def capturing_handler(
+    payload: dict[str, object],
+) -> tuple[list[httpx.Request], Callable[[httpx.Request], httpx.Response]]:
+    """A handler recording every request and answering ``payload`` as JSON."""
+    captured: list[httpx.Request] = []
+
+    def capture_handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json=payload)
+
+    return captured, capture_handler
+
+
+class AsyncOnlyTransport(httpx.AsyncBaseTransport):
+    """A transport the blocking client must refuse as async-only."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={})
+
+
+def _deadline_crossing_handler():
+    state, clock = arrange_clock(0.0)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        advance_clock(state, 10.0)
+        raise httpx.ConnectError("boom", request=request)
+
+    return clock, handler
+
+
+async def assert_async_transport_error_crosses_deadline_is_timeout() -> None:
+    """Async: a slow fetch crosses the budget and surfaces as the timeout."""
+    clock, handler = _deadline_crossing_handler()
+    client = CrawlutronClient(
+        transport=httpx.MockTransport(handler),
+        base_url="http://x",
+        timing=Timing(clock=clock, async_sleep=lambda d: asyncio.sleep(0)),
+    )
+    try:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            await client.wait_for("j1", poll_interval=0.0, max_wait=1.0)
+    finally:
+        await client.aclose()
+    assert "did not reach a terminal state within 1.0s" in str(excinfo.value)
+    assert "boom" not in str(excinfo.value)
+
+
+def assert_sync_transport_error_crosses_deadline_is_timeout() -> None:
+    """Sync: a slow fetch crosses the budget and surfaces as the timeout."""
+    clock, handler = _deadline_crossing_handler()
+    client = CrawlutronClientSync(
+        transport=httpx.MockTransport(handler),
+        base_url="http://x",
+        timing=Timing(clock=clock, sleep=lambda d: None),
+    )
+    try:
+        with pytest.raises(CrawlutronTransportError) as excinfo:
+            client.wait_for("j1", poll_interval=0, max_wait=1.0)
+    finally:
+        client.close()
+    assert "did not reach a terminal state within 1.0s" in str(excinfo.value)
+    assert "boom" not in str(excinfo.value)
+
+
+def assert_sync_refuses_async_only(operation) -> None:
+    """Run ``operation`` on a sync client over an async-only transport; it must refuse."""
+    client = CrawlutronClientSync(transport=AsyncOnlyTransport(), base_url="http://test")
+    try:
+        with pytest.raises(CrawlutronTransportError, match="async-only transport"):
+            operation(client)
+    finally:
+        client.close()
+
+
+def recording_handler(
+    seen: list[httpx.Request],
+    *,
+    body: dict[str, object] | None = None,
+    status_code: int = 200,
+):
+    """An httpx transport handler recording every request and answering JSON."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status_code, json={} if body is None else body)
 
     return handler

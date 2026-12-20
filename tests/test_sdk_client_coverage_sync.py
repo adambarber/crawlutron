@@ -5,8 +5,6 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from crawlutron_sdk import CrawlutronClientSync
-from crawlutron_sdk._deadline import Timing
 from crawlutron_sdk.errors import CrawlutronTransportError
 from crawlutron_sdk.models import (
     AdmitRequest,
@@ -23,23 +21,15 @@ from tests._sdk_coverage_bodies import (
     _health_handler,
     _path_recording_handler,
     _sync_client,
+    assert_sync_refuses_async_only,
+    assert_sync_transport_error_crosses_deadline_is_timeout,
 )
 from tests.sdk.deadline_harness import DeadlineHarness
 
 
 def test_sync_async_only_transport_refused():
     """A sync client refuses an async-only transport with a named error."""
-
-    class _AsyncOnly(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json={})
-
-    client = CrawlutronClientSync(transport=_AsyncOnly(), base_url="http://test")
-    try:
-        with pytest.raises(CrawlutronTransportError, match="async-only transport"):
-            client.ready()
-    finally:
-        client.close()
+    assert_sync_refuses_async_only(lambda client: client.ready())
 
 
 def test_sync_transport_failure_raises():
@@ -137,28 +127,7 @@ def test_sync_wait_for_quotes_request_id_path():
 
 def test_sync_wait_for_transport_error_crosses_deadline_is_timeout():
     """A slow fetch that advances the clock past the deadline surfaces as the timeout, not 'boom'."""
-
-    now = [0.0]
-
-    def clock():
-        return now[0]
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        now[0] += 10.0  # the fetch crosses the deadline
-        raise httpx.ConnectError("boom", request=request)
-
-    client = CrawlutronClientSync(
-        transport=httpx.MockTransport(handler),
-        base_url="http://x",
-        timing=Timing(clock=clock, sleep=lambda d: None),
-    )
-    try:
-        with pytest.raises(CrawlutronTransportError) as excinfo:
-            client.wait_for("j1", poll_interval=0, max_wait=1.0)
-    finally:
-        client.close()
-    assert "did not reach a terminal state within 1.0s" in str(excinfo.value)
-    assert "boom" not in str(excinfo.value)
+    assert_sync_transport_error_crosses_deadline_is_timeout()
 
 
 def test_sync_admit_returns_response():

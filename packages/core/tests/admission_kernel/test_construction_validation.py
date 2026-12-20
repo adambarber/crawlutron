@@ -9,7 +9,6 @@ import pytest
 from crawlutron_admit import (
     AdmissionGate,
     Bytes,
-    Cost,
     Count,
     Duration,
     FloorDivisor,
@@ -17,7 +16,6 @@ from crawlutron_admit import (
     LaneId,
     LaneSpec,
     Limits,
-    MinAll,
     Multiplier,
     PacingPolicy,
     Ratio,
@@ -25,6 +23,7 @@ from crawlutron_admit import (
     Sensing,
     SensorBinding,
 )
+from tests._support._gate_factory import GateSpec
 
 
 class _Clock:
@@ -55,19 +54,9 @@ def _base_policy() -> PacingPolicy:
 
 
 def _lanes(memory_budget_mib: int) -> dict[LaneId, LaneSpec]:
-    mib = 1024 * 1024
-    return {
-        LaneId.GENERAL: LaneSpec(
-            ceiling=Count(4),
-            cost=Cost(Bytes(int(memory_budget_mib * mib))),
-            scale_source=MinAll(),
-        ),
-        LaneId.HEAVY: LaneSpec(
-            ceiling=Count(0),
-            cost=Cost(Bytes(0)),
-            scale_source=MinAll(),
-        ),
-    }
+    return GateSpec(
+        general_cost_mib=memory_budget_mib, heavy_cost_mib=0, general_ceiling=4, heavy_ceiling=0
+    ).lanes()
 
 
 def _sensing() -> Sensing:
@@ -93,26 +82,21 @@ def test_stale_bound_positive_is_legal() -> None:
     dataclasses.replace(_base_policy(), stale_bound=Duration(1.0))
 
 
-def test_reserved_exceeds_memory_budget_is_refused_at_construction() -> None:
-    lanes = _lanes(memory_budget_mib=48)
-    with pytest.raises(ValueError, match="reserved"):
-        AdmissionGate(
-            pacing=_base_policy(),
-            lanes=lanes,
-            sensing=_sensing(),
-            clock=_Clock(),
-            signal=_Signal(),
-            reserved=Bytes(64 * 1024 * 1024),
-        )
-
-
-def test_reserved_equal_to_budget_is_legal() -> None:
-    lanes = _lanes(memory_budget_mib=48)
-    AdmissionGate(
+def _gate(lanes: dict[LaneId, LaneSpec], *, reserved_mib: int) -> AdmissionGate:
+    return AdmissionGate(
         pacing=_base_policy(),
         lanes=lanes,
         sensing=_sensing(),
         clock=_Clock(),
         signal=_Signal(),
-        reserved=Bytes(48 * 1024 * 1024),
+        reserved=Bytes(reserved_mib * 1024 * 1024),
     )
+
+
+def test_reserved_exceeds_memory_budget_is_refused_at_construction() -> None:
+    with pytest.raises(ValueError, match="reserved"):
+        _gate(_lanes(memory_budget_mib=48), reserved_mib=64)
+
+
+def test_reserved_equal_to_budget_is_legal() -> None:
+    _gate(_lanes(memory_budget_mib=48), reserved_mib=48)

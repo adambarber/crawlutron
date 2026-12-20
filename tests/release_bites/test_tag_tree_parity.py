@@ -21,13 +21,17 @@ def _git(root: Path, *argv: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def _commit_seed(root: Path, message: str) -> None:
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", message)
+
+
 def test_tag_pointing_at_another_commit_refuses_the_roster(scripts_tree: Path, tmp_path: Path) -> None:
     """A tag on an older commit than HEAD refuses instead of emitting a roster."""
     root = scripts_tree
     (root / "pyproject.toml").write_text(MANIFEST, encoding="utf-8")
-    _git(root, "init", "-q")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "tagged release")
+    _commit_seed(root, "tagged release")
     _git(root, "tag", OLD_TAG)
     (root / "later").write_text("unrelated tree\n", encoding="utf-8")
     _git(root, "add", "-A")

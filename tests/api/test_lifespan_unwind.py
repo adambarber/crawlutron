@@ -9,6 +9,34 @@ import pytest
 from tests._app_factory import fresh_app
 
 
+def _install_startup_failure(monkeypatch: pytest.MonkeyPatch, initialized: list[str] | None = None) -> None:
+    """Fail metrics binding after browser pool init, recording the pool init when asked."""
+    from crawlutron.runtime import metrics as metrics_mod
+    from crawlutron.transport import browser_pool as browser_mod
+    from crawlutron_rest import main as main_mod
+
+    async def _tracking_init_browser(settings):
+        await browser_mod.initialize_browser_pool(settings)
+        if initialized is not None:
+            initialized.append("browser_pool")
+
+    monkeypatch.setattr(main_mod, "initialize_browser_pool", _tracking_init_browser)
+
+    class _FailingMetrics:
+        async def bind_counters(self, _counters) -> None:
+            raise RuntimeError("injected failure after pool init")
+
+    monkeypatch.setattr(metrics_mod, "get_metrics", lambda: _FailingMetrics())
+
+
+async def _run_startup_failure(monkeypatch: pytest.MonkeyPatch, initialized: list[str] | None = None) -> None:
+    _install_startup_failure(monkeypatch, initialized)
+    app = fresh_app()
+    with pytest.raises(RuntimeError, match="injected failure after pool init"):
+        async with app.router.lifespan_context(app):
+            pass
+
+
 def _install_teardown_tracking(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Track each teardown close, routing the stub through the sanctioned chokepoint.
 
@@ -65,34 +93,9 @@ class TestLifespanUnwindOnStartupFailure:
 
     async def test_failure_after_pool_init_unwinds_and_propagates(self, monkeypatch):
         """Inject a failure after browser pool init: every initialized resource is closed."""
-        from crawlutron.runtime import metrics as metrics_mod
-        from crawlutron.transport import browser_pool as browser_mod
-        from crawlutron_rest import main as main_mod
-
         closed = _install_teardown_tracking(monkeypatch)
-
         initialized: list[str] = []
-
-        async def _tracking_init_browser(settings):
-            await browser_mod.initialize_browser_pool(settings)
-            initialized.append("browser_pool")
-
-        monkeypatch.setattr(main_mod, "initialize_browser_pool", _tracking_init_browser)
-
-        class _FailingMetrics:
-            async def bind_counters(self, _counters) -> None:
-                raise RuntimeError("injected failure after pool init")
-
-        def _raise_get_metrics():
-            return _FailingMetrics()
-
-        monkeypatch.setattr(metrics_mod, "get_metrics", _raise_get_metrics)
-
-        app = fresh_app()
-
-        with pytest.raises(RuntimeError, match="injected failure after pool init"):
-            async with app.router.lifespan_context(app):
-                pass
+        await _run_startup_failure(monkeypatch, initialized)
 
         assert "browser_pool" in initialized
         assert "browser_pool" in closed
@@ -180,31 +183,8 @@ class TestLifespanTeardownOnce:
 
     async def test_each_resource_closed_exactly_once_failure(self, monkeypatch):
         """Failure after pool init: every initialized resource closed exactly once."""
-        from crawlutron.runtime import metrics as metrics_mod
-        from crawlutron.transport import browser_pool as browser_mod
-        from crawlutron_rest import main as main_mod
-
         closed = _install_teardown_tracking(monkeypatch)
-
-        async def _tracking_init_browser(settings):
-            await browser_mod.initialize_browser_pool(settings)
-
-        monkeypatch.setattr(main_mod, "initialize_browser_pool", _tracking_init_browser)
-
-        class _FailingMetrics:
-            async def bind_counters(self, _counters) -> None:
-                raise RuntimeError("injected failure after pool init")
-
-        def _raise_get_metrics():
-            return _FailingMetrics()
-
-        monkeypatch.setattr(metrics_mod, "get_metrics", _raise_get_metrics)
-
-        app = fresh_app()
-
-        with pytest.raises(RuntimeError, match="injected failure after pool init"):
-            async with app.router.lifespan_context(app):
-                pass
+        await _run_startup_failure(monkeypatch)
 
         # browser_pool started before failure: closed once. job_runner never started: not closed.
         # Non-tracked resources (cffi/http_client/gate/stores) always closed once.

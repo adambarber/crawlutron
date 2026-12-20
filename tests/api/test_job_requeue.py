@@ -77,10 +77,16 @@ async def _start_and_pause_job(job_store, execute_crawl):
 
     wedged = tracked_task(job.job_id)
     assert wedged is not None, "runner must be wedged before pausing"
-    await job_runner.pause_job(job.job_id, job_store)
-    await _wait_status(job_store, job.job_id, {"paused"})
-    wedged = tracked_task(job.job_id)
+    wedged = await _pause_and_track(job_store, job.job_id)
     return job, settings, wedged
+
+
+async def _pause_and_track(job_store, job_id):
+    from crawlutron.service.job_lifecycle import tracked_task
+
+    await job_runner.pause_job(job_id, job_store)
+    await _wait_status(job_store, job_id, {"paused"})
+    return tracked_task(job_id)
 
 
 async def _cleanup_ignored_cancellation(job, execute_crawl):
@@ -352,10 +358,7 @@ class TestRunnerLifecycle:
         await await_until(lambda: tracked_task(job.job_id) is not None, "the runner registered its task")
         wedged = tracked_task(job.job_id)
         assert wedged is not None, "runner must be wedged on the hang before pausing"
-        await job_runner.pause_job(job.job_id, job_store)
-        await _wait_status(job_store, job.job_id, {"paused"})
-
-        wedged = tracked_task(job.job_id)
+        wedged = await _pause_and_track(job_store, job.job_id)
 
         await job_runner.resume_job(
             job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
@@ -396,11 +399,9 @@ class TestRunnerLifecycle:
         """#523 COR-09: a 10-job crash backlog must not spawn 10 concurrent
         runners at startup; starts are bounded by the global concurrency."""
         from crawlutron.service import job_lifecycle
+        from tests._job_harnesses import install_hung_scripted
 
-        hang = asyncio.Event()
-        job_runner.install_execute_crawl(
-            ScriptedExecute(results=[engine_result(GRAPH_ROOT, "rendered")], hang=hang)
-        )
+        install_hung_scripted()
         settings = CrawlerSettings.from_mapping({"CRAWLUTRON_GLOBAL_CONCURRENCY": "2"})
         job_ids = [job_store.create(GRAPH_ROOT, CrawlPolicy()).job_id for _ in range(10)]
 

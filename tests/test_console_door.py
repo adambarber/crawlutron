@@ -23,6 +23,7 @@ from crawlutron.console import (
 from crawlutron.deployment import DEFAULT_BASE_URL
 from tests._walk_primitives import discovered_files, workspace_package_dirs, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
+from tests.chokepoint_walks import call_nodes
 
 #: The connection knobs, and the one module that may read their env values.
 _CONNECTION_ENV = ("CRAWLUTRON_BASE_URL", "CRAWLUTRON_API_KEY")
@@ -109,10 +110,9 @@ def test_every_single_command_app_builds_its_parser_through_the_door() -> None:
         if "__pycache__" in path.parts or path.parent.name == "crawlutron_cli":
             continue
         tree = ast.parse(content)
-        for node in ast.walk(tree):
+        for node in call_nodes(tree):
             if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
+                isinstance(node.func, ast.Attribute)
                 and node.func.attr == "ArgumentParser"
                 and any(kw.arg == "prog" for kw in node.keywords)
             ):

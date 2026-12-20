@@ -7,25 +7,7 @@ import os
 import tempfile
 
 from crawlutron.transport.browser_driver import BrowserDriver
-from tests._browser_doubles import BrowserFakeContextManager
-
-
-class _ProfileBrowser:
-    """A browser double whose ``new_page`` returns a stub page."""
-
-    def __init__(self):
-        self.connected = True
-
-    def is_connected(self) -> bool:
-        return self.connected
-
-    async def new_page(self, **_kwargs):
-        return _StubPage()
-
-
-class _StubPage:
-    async def close(self):
-        return None
+from tests._browser_doubles import BrowserFakeContextManager, FakeBrowser
 
 
 class _ProfileScenario:
@@ -33,7 +15,7 @@ class _ProfileScenario:
 
     def __init__(self, *, max_browser_renders: int = 100):
         self.cache_dir = tempfile.mkdtemp(prefix="profile-cache-")
-        self.browser = _ProfileBrowser()
+        self.browser = FakeBrowser()
         self.cm = BrowserFakeContextManager(self.browser)
         self.driver = BrowserDriver(
             browser_factory=lambda **_kwargs: self.cm,

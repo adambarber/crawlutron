@@ -23,7 +23,7 @@ class TestContentCacheStoreSerializationOffTheEventLoop:
     async def test_large_body_store_does_not_block_the_event_loop(self, tmp_path, monkeypatch) -> None:
         import crawlutron.transport.http_cache as hc
         from crawlutron.transport.http_cache import store_http_caches
-        from crawlutron.transport.http_response import FetchedResponse, HttpStrategyContext
+        from crawlutron.transport.http_response import FetchedResponse
         from safe_url.host_policy import HostPolicy
         from safe_url.normalized_url import NormalizedUrl
         from tests._fetch_doubles import make_fetch
@@ -41,21 +41,15 @@ class TestContentCacheStoreSerializationOffTheEventLoop:
         host_policy = HostPolicy.from_settings(CrawlerSettings.from_mapping())
         normalized = NormalizedUrl("http://example.com/", policy=host_policy)
         cache = ContentCache(str(tmp_path), default_ttl=60)
-        ctx = HttpStrategyContext(
+        from tests._fetcher_factories import strategy_context
+
+        ctx = strategy_context(
             original_url="http://example.com/",
             normalized_url=normalized,
-            strategy="HTTP_DECLARED_CRAWLER",
             policy=CrawlPolicy(),
             host_policy=host_policy,
-            # The probe never calls the fetcher; the double satisfies the HttpFetcher
-            # contract so the context is honestly typed.
             http_fetcher=FetcherDouble(lambda *_: (200, b"", "text/html")),
-            cache=None,
             content_cache=cache,
-            caller_validators=None,
-            robots_sitemaps=None,
-            global_concurrency=None,
-            started=0.0,
             ckey="k",
         )
         body = b"x" * (2 * 1024 * 1024)  # > 1 MiB: the base64 sweep is real work

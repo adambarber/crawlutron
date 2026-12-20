@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 
 import yaml
@@ -55,6 +55,32 @@ def typed_jobs(
 def runner_steps(job: object) -> list[dict[str, object]]:
     """A job's steps, or none when the job is a reusable-workflow call."""
     return steps(job) if mapping(job, "a job").get("steps") is not None else []
+
+
+def job_steps(document: object) -> Iterator[tuple[str, dict[str, object]]]:
+    """Every step mapping of every job in a raw workflow document."""
+    if not isinstance(document, dict):
+        return
+    jobs = document.get("jobs")
+    if not isinstance(jobs, dict):
+        return
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        job_steps = job.get("steps")
+        if not isinstance(job_steps, list):
+            continue
+        for step in job_steps:
+            if isinstance(step, dict):
+                yield str(name), step
+
+
+def failing_result_boards(needs: Collection[str]) -> Iterator[tuple[str, str, dict[str, str]]]:
+    """Every single-need failure board, across the outcomes the aggregate must refuse."""
+    results = {job: "success" for job in needs}
+    for job_name in sorted(needs):
+        for outcome in ("failure", "cancelled", "skipped"):
+            yield job_name, outcome, dict(results, **{job_name: outcome})
 
 
 def triggers(document: dict[object, object]) -> dict[str, object]:

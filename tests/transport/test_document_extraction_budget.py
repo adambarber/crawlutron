@@ -10,9 +10,6 @@ import asyncio
 import threading
 from unittest.mock import patch
 
-from crawlutron.runtime.resource_budget import document_extraction_concurrency
-from crawlutron.transport import document as doc_mod
-from crawlutron.transport import extraction_offload as offload_mod
 from crawlutron.transport.extraction_offload import (
     EXTRACTION_ADMISSION_FLAG,
     EXTRACTION_DEADLINE_FLAG,
@@ -28,14 +25,16 @@ from tests._extract_admission_harness import (
     BREACHED_DEADLINE,
     URL,
     await_extraction_quiescence,
-    batch,
+    doc_mod,
+    document_extraction_concurrency,
     finish,
+    held_saturated_gate,
+    offload_mod,
     pdf_client,
     pdf_patch,
     refuse_app_dns,
-    saturate,
 )
-from tests._extract_stubs import fast_parse, stalled_parse
+from tests._extract_stubs import stalled_parse
 from tests._policy_factories import canonical
 
 
@@ -64,11 +63,7 @@ async def _refused_at_the_callers_budget(monkeypatch, deadline_seconds: float | 
     """Saturate the gate, then submit one document under ``deadline_seconds``."""
     refuse_app_dns(monkeypatch)
     capacity = document_extraction_concurrency()
-    entered: list[int] = []
-    fetch_release = asyncio.Event()
-    with saturate(entered, fetch_release, capacity), patch("crawlutron_extract.extract", fast_parse("held")):
-        holders = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted holders never fetched")
+    async with held_saturated_gate(capacity) as (fetch_release, holders):
         refused = await finish(
             extract_off_loop(b"%PDF-1.4 bomb", "application/pdf", deadline_seconds=deadline_seconds),
             "the parked submission",
@@ -128,11 +123,7 @@ async def test_a_parked_submission_never_blocks_ambient_thread_work(monkeypatch)
     monkeypatch.setattr(offload_mod, "document_admission_ceiling", lambda d, _f=0.4: d * _f)
     capacity = document_extraction_concurrency()
     order: list[str] = []
-    entered: list[int] = []
-    fetch_release = asyncio.Event()
-    with saturate(entered, fetch_release, capacity), patch("crawlutron_extract.extract", fast_parse("held")):
-        holders = batch(capacity)
-        await await_until(lambda: len(entered) == capacity, "the admitted holders never fetched")
+    async with held_saturated_gate(capacity) as (fetch_release, holders):
         parked = asyncio.gather(extract_off_loop(b"%PDF-1.4 bomb", "application/pdf", deadline_seconds=30.0))
         ambient = asyncio.gather(asyncio.to_thread(lambda: order.append("ambient")))
         await finish(ambient, "the ambient thread hop")

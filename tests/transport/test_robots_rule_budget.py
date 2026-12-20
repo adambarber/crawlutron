@@ -204,10 +204,15 @@ class TestTheMatcherFailsClosedAtAndPastTheCap:
         assert robots_allows(canonical("http://cap-match.test/public"), rules) is True
 
 
+def _arm_loader_caplog(caplog: pytest.LogCaptureFixture) -> None:
+    """Start one loader case from an empty cache with warning capture armed."""
+    robots_cache.clear()
+    caplog.set_level(logging.WARNING, logger=_LOGGER)
+
+
 class TestTheLoaderCapsAndFlagsWhatItRetains:
     async def test_an_oversized_policy_is_capped_and_flagged(self, caplog: pytest.LogCaptureFixture) -> None:
-        robots_cache.clear()
-        caplog.set_level(logging.WARNING, logger=_LOGGER)
+        _arm_loader_caplog(caplog)
         target = canonical("http://cap-load.test/page")
         body = _policy(*[f"Disallow: /private-{index}" for index in range(ROBOTS_MAX_RULES + 5)])
 
@@ -221,8 +226,7 @@ class TestTheLoaderCapsAndFlagsWhatItRetains:
     ) -> None:
         """Kills the mutant that drops an overlong Disallow instead of denying the
         whole governing set; every path is refused."""
-        robots_cache.clear()
-        caplog.set_level(logging.WARNING, logger=_LOGGER)
+        _arm_loader_caplog(caplog)
         long_path = "/" + "a" * 2100
         target = canonical(f"http://cap-long.test{long_path}")
         body = _policy(f"Disallow: {long_path}", "Allow: /")
@@ -236,8 +240,7 @@ class TestTheLoaderCapsAndFlagsWhatItRetains:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Kills the mutant that fails closed when only an overlong Allow is dropped."""
-        robots_cache.clear()
-        caplog.set_level(logging.WARNING, logger=_LOGGER)
+        _arm_loader_caplog(caplog)
         target = canonical("http://cap-allow.test/public")
         body = _policy("Disallow: /private", "Allow: /" + "a" * 2100)
 
@@ -253,8 +256,7 @@ class TestTheLoaderCapsAndFlagsWhatItRetains:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         """Kills mutants that deny for beyond-cap Allow rules or an empty Disallow."""
-        robots_cache.clear()
-        caplog.set_level(logging.WARNING, logger=_LOGGER)
+        _arm_loader_caplog(caplog)
         target = canonical("http://cap-tail.test/public")
         expected = [(True, "/")] + [(True, f"/public-{index}") for index in range(ROBOTS_MAX_RULES - 1)]
         body = _policy(*[f"Allow: {pattern}" for _, pattern in expected], "Allow: /extra", "Disallow:")
@@ -289,8 +291,7 @@ class TestTheLoaderCapsAndFlagsWhatItRetains:
     async def test_a_normal_policy_is_unchanged_and_not_flagged(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        robots_cache.clear()
-        caplog.set_level(logging.WARNING, logger=_LOGGER)
+        _arm_loader_caplog(caplog)
         target = canonical("http://cap-normal.test/page")
         body = _policy("Disallow: /private", "Allow: /private/ok")
 

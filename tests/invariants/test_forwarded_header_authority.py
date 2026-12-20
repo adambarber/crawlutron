@@ -11,6 +11,7 @@ import pathlib
 
 from tests._walk_primitives import parent_map
 from tests._walk_trees import app_trees
+from tests.chokepoint_walks import literal_text
 from tests.invariants._shared import _relative_app_path
 
 _DOOR_FILE = "packages/rest/src/crawlutron_rest/api/client_identity.py"
@@ -23,30 +24,12 @@ Literals = dict[str, str]
 Index = dict[str, Literals]
 
 
-def _constant_text(node: ast.AST) -> str | None:
-    """The text of a literal key: a string, a no-placeholder f-string, or a ``+`` join of both."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.JoinedStr):
-        parts = [
-            part for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        ]
-        if len(parts) == len(node.values):
-            return "".join(str(part.value) for part in parts)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = _constant_text(node.left)
-        right = _constant_text(node.right)
-        if left is not None and right is not None:
-            return left + right
-    return None
-
-
 def _module_literals(tree: ast.Module) -> Literals:
     """Every ``name = "literal"`` binding in the module, so a computed key still resolves."""
     bound: Literals = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
-            value = _constant_text(node.value)
+            value = literal_text(node.value)
             if value is not None:
                 for target in node.targets:
                     if isinstance(target, ast.Name):
@@ -76,7 +59,7 @@ def _name_value(node: ast.AST, literals: Literals) -> str | None:
         and not node.args
     ):
         return _name_value(node.func.value, literals)
-    text = _constant_text(node)
+    text = literal_text(node)
     if text is not None:
         return text.lower()
     if isinstance(node, ast.Name):

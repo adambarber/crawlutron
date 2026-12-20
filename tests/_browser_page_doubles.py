@@ -168,3 +168,24 @@ class BrowserFakeContextManager:
     async def __aexit__(self, *exc):
         self.exits += 1
         return False
+
+
+class FakeBrowser:
+    """Hands out a fresh page per tab, counts tabs, and exposes liveness."""
+
+    def __init__(self, page_factory=None):
+        self.pages = 0
+        self.fail_first_goto: BaseException | None = None
+        self.connected = True
+        self._page_factory = BrowserFakePage if page_factory is None else page_factory
+
+    async def new_page(self, **kwargs):
+        self.pages += 1
+        page = self._page_factory()
+        if hasattr(page, "fail_first_goto"):
+            page.fail_first_goto = self.fail_first_goto
+        self.fail_first_goto = None
+        return page
+
+    def is_connected(self) -> bool:
+        return self.connected

@@ -12,7 +12,7 @@ import logging
 import pytest
 
 from safe_url.url_redaction import redact_urls_in_text
-from tests._assertions import one_search_result
+from tests._assertions import one_search_result, search_completion_record
 
 
 async def test_search_log_query_cannot_forge_a_log_entry(
@@ -21,10 +21,7 @@ async def test_search_log_query_cannot_forge_a_log_entry(
     """A newline in the caller query must not split the completion log entry."""
     one_search_result(override_settings, fake_provider_http)
     query = "https://example.com/x?token=s3cret\nFORGED\r\nhttps://example.com/y?token=leak"
-    with caplog.at_level(logging.INFO, logger="crawlutron.search.endpoint"):
-        resp = await async_client.post("/v1/search", json={"query": query})
-    assert resp.status_code == 200
-    rec = next(r for r in caplog.records if r.getMessage() == "search_request_completed")
+    rec = await search_completion_record(async_client, caplog, query)
     assert "\n" not in rec.query and "\r" not in rec.query
     assert "\\n" in rec.query and "\\r" in rec.query
     assert "s3cret" not in rec.query

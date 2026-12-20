@@ -14,13 +14,16 @@ def _app_root_rel_names() -> tuple[str, ...]:
     return tuple(sorted(relative_posix(path) for path in _app_roots()))
 
 
-def test_app_roots_equal_derived_import_roots() -> None:
-    """APP_ROOTS equals the derived import roots minus OUTSIDE_APP_ROOTS."""
+def _missing_and_foreign() -> tuple[list[str], list[str]]:
     app_names = set(_app_root_rel_names())
     derived = set(import_roots())
     outside = {r for r in derived if r.rsplit("/", 1)[-1] in OUTSIDE_APP_ROOTS}
-    missing = sorted((derived - outside) - app_names)
-    foreign = sorted(app_names - (derived - outside))
+    return sorted((derived - outside) - app_names), sorted(app_names - (derived - outside))
+
+
+def test_app_roots_equal_derived_import_roots() -> None:
+    """APP_ROOTS equals the derived import roots minus OUTSIDE_APP_ROOTS."""
+    missing, foreign = _missing_and_foreign()
     assert not missing and not foreign, (
         f"APP_ROOTS must equal derived roots minus OUTSIDE_APP_ROOTS: missing {missing}; foreign {foreign}"
     )
@@ -28,10 +31,7 @@ def test_app_roots_equal_derived_import_roots() -> None:
 
 def test_every_derived_import_root_is_governed() -> None:
     """Removing a governed member must red here, naming it."""
-    app_names = set(_app_root_rel_names())
-    derived = set(import_roots())
-    outside = {r for r in derived if r.rsplit("/", 1)[-1] in OUTSIDE_APP_ROOTS}
-    missing = sorted((derived - outside) - app_names)
+    missing, _foreign = _missing_and_foreign()
     assert not missing, f"import roots absent from APP_ROOTS: {missing}"
 
 

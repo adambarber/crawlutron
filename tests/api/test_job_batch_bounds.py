@@ -8,13 +8,11 @@ from typing import cast
 import pytest
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service import job_runner
 from crawlutron.service.effects import EffectContainer, EffectOutcome, run_crawl_with_claim
 from crawlutron.storage.job_store import JobStatus, JobStore
 from crawlutron.vocabulary.limits import MAX_TOTAL_URL_BUDGET_SECONDS
-from tests._job_drivers import _seed_job, job_limits
+from tests._job_drivers import _seed_job, job_limits, url_budget_request
 from tests._job_harnesses import _execution_urls, drive_job, run_to_terminal
 from tests._result_builders import engine_result
 
@@ -32,19 +30,13 @@ class _ClaimStore:
     [(1, 0.1), (2, 15.0), (8, MAX_TOTAL_URL_BUDGET_SECONDS)],
 )
 def test_batch_bound_scales_the_policy_url_budget(url_count: int, url_budget: float) -> None:
-    payload = CrawlRequest(
-        urls=list(_URLS[:url_count]),
-        policy=CrawlPolicy(limits={"total_url_budget_seconds": url_budget}),
-    )
+    payload = url_budget_request(urls=_URLS[:url_count], url_budget=url_budget)
 
     assert job_runner.job_batch_timeout_seconds(payload) == url_budget * url_count
 
 
 def test_batch_bound_handles_a_single_url_payload() -> None:
-    payload = CrawlRequest(
-        url=_URLS[0],
-        policy=CrawlPolicy(limits={"total_url_budget_seconds": 2.5}),
-    )
+    payload = url_budget_request(url=_URLS[0], url_budget=2.5)
 
     assert job_runner.job_batch_timeout_seconds(payload) == 2.5
 

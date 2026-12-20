@@ -419,12 +419,7 @@ def test_schema_a_page_that_literally_says_redacted_is_not_a_withhold():
     assert "secret_value_withheld" not in result.flags
 
 
-def test_schema_value_attribute_over_a_secret_input_is_omitted():
-    """An ATTR sink over a withheld value reads no value, and the flag says why (#1951)."""
-    html = (
-        b'<div class="record"><input class="t" type="hidden" name="redirect" value="/step2">'
-        b'<span class="n">note</span></div>'
-    )
+def _assert_secret_value_attribute_omitted(html: bytes) -> None:
     result = _extract_schema(
         html,
         ".record",
@@ -433,6 +428,15 @@ def test_schema_value_attribute_over_a_secret_input_is_omitted():
     )
     assert result.records == ({"n": "note"},)
     assert "secret_value_withheld" in result.flags
+
+
+def test_schema_value_attribute_over_a_secret_input_is_omitted():
+    """An ATTR sink over a withheld value reads no value, and the flag says why (#1951)."""
+    html = (
+        b'<div class="record"><input class="t" type="hidden" name="redirect" value="/step2">'
+        b'<span class="n">note</span></div>'
+    )
+    _assert_secret_value_attribute_omitted(html)
 
 
 def test_schema_value_attribute_over_a_secret_select_is_omitted():
@@ -445,14 +449,7 @@ def test_schema_value_attribute_over_a_secret_select_is_omitted():
         b'<div class="record"><select class="t" name="password" value="S3CRET">'
         b'<option>amber</option></select><span class="n">note</span></div>'
     )
-    result = _extract_schema(
-        html,
-        ".record",
-        _f("t", ".t", kind=FieldKind.ATTR, attribute="value"),
-        _f("n", ".n"),
-    )
-    assert result.records == ({"n": "note"},)
-    assert "secret_value_withheld" in result.flags
+    _assert_secret_value_attribute_omitted(html)
 
 
 def test_schema_markdown_field_over_a_secret_textarea_renders_no_body():

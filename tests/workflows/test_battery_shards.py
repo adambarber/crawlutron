@@ -47,9 +47,12 @@ def test_the_first_shard_collects_the_selection_before_running(tmp_path: Path, b
     assert collect[:2] == ["-m", "pytest"]
     assert collect[collect.index("--collect-only") - 1] == "not (browser or slow or real_pbkdf2)"
     assert collect[collect.index("--collect-only") + 1] == "-q"
-    run = calls[1]
+    _assert_shard_options(calls[1], group="1")
+
+
+def _assert_shard_options(run: list[str], *, group: str) -> None:
     assert run[run.index("--splits") + 1] == "4"
-    assert run[run.index("--group") + 1] == "1"
+    assert run[run.index("--group") + 1] == group
     assert run[run.index("--splitting-algorithm") + 1] == "least_duration"
 
 
@@ -244,9 +247,7 @@ def test_the_door_keeps_the_dist_mode_when_a_shard_is_also_requested(tmp_path: P
 def test_the_door_passes_the_shard_it_was_given(tmp_path: Path) -> None:
     """Shard 3 is the decoy: a hardcoded --group 1 survives the shard-1 row above."""
     run = door_calls(tmp_path, shard="3", splits="4", collect_out="collected-ids.txt")[-1]
-    assert run[run.index("--splits") + 1] == "4"
-    assert run[run.index("--group") + 1] == "3"
-    assert run[run.index("--splitting-algorithm") + 1] == "least_duration"
+    _assert_shard_options(run, group="3")
 
 
 def test_the_door_runs_the_whole_selection_when_unsharded(tmp_path: Path) -> None:

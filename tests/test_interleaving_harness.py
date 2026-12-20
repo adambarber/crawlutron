@@ -12,6 +12,15 @@ from tests._support._interleaving import Action, InterleavingOracle, drive
 ALL_ACTIONS = frozenset(action.value for action in Action)
 
 
+def _pending_task_violations():
+    return [
+        violation
+        for seed in range(6)
+        for violation in drive(seed, steps=18).violations
+        if violation.channel == "pending_task"
+    ]
+
+
 def test_driver_is_bounded_and_replays_by_seed():
     first = drive(11, steps=1000)
     again = drive(11, steps=1000)
@@ -64,12 +73,7 @@ def test_the_driver_reports_a_task_its_drain_left_running(monkeypatch):
 
     monkeypatch.setattr(harness, "_start_step", leaks)
     monkeypatch.setattr(harness, "_drain_step", abandoned)
-    found = [
-        violation
-        for seed in range(6)
-        for violation in drive(seed, steps=18).violations
-        if violation.channel == "pending_task"
-    ]
+    found = _pending_task_violations()
     assert started, "no seed reached the start action; the planted leak never ran"
     assert found, "a task the drain abandoned must be reported as pending"
 
@@ -92,12 +96,7 @@ def test_the_driver_reports_a_task_its_drain_created_and_never_handed_back(monke
         return ()
 
     monkeypatch.setattr(harness, "_drain_step", hides)
-    found = [
-        violation
-        for seed in range(6)
-        for violation in drive(seed, steps=18).violations
-        if violation.channel == "pending_task"
-    ]
+    found = _pending_task_violations()
     assert drained, "no seed reached a drain; the planted leak never ran"
     assert found, "a task the drain created and hid must be reported as pending"
 

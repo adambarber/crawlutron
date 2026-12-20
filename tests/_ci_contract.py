@@ -11,8 +11,9 @@ from pathlib import Path
 
 import yaml
 
+from tests import _workflow_documents
 from tests._walk_primitives import package_roots, workspace_package_dirs, workspace_project
-from tests._workflow_documents import typed_jobs
+from tests._workflow_documents import failing_result_boards, typed_jobs
 from tests.chokepoint_paths import REPO_ROOT
 
 SERVICE_ROOT = REPO_ROOT
@@ -339,38 +340,30 @@ def _assert_failure_propagation(workflow: str) -> None:
 
     results = {job: "success" for job in needs}
     assert _run_script(_render_results(script, results)).returncode == 0, "all-green must pass"
-    for job_name in sorted(needs):
-        for outcome in ("failure", "cancelled", "skipped"):
-            broken = dict(results, **{job_name: outcome})
-            completed = _run_script(_render_results(script, broken))
-            output = completed.stdout + completed.stderr
-            assert completed.returncode != 0, (
-                f"needs.{job_name}.result = {outcome} still passed the required aggregate:\n{output}"
+    for job_name, outcome, broken in failing_result_boards(needs):
+        completed = _run_script(_render_results(script, broken))
+        output = completed.stdout + completed.stderr
+        assert completed.returncode != 0, (
+            f"needs.{job_name}.result = {outcome} still passed the required aggregate:\n{output}"
+        )
+        assert job_name in output, f"the aggregate must name job {job_name}:\n{output}"
+        if outcome in ("cancelled", "skipped"):
+            assert "did not complete" in output, (
+                f"needs.{job_name}.result = {outcome} must name that the job never ran:\n{output}"
             )
-            assert job_name in output, f"the aggregate must name job {job_name}:\n{output}"
-            if outcome in ("cancelled", "skipped"):
-                assert "did not complete" in output, (
-                    f"needs.{job_name}.result = {outcome} must name that the job never ran:\n{output}"
-                )
-            else:
-                assert "failed" in output, (
-                    f"needs.{job_name}.result = {outcome} must name that the job ran and failed:\n{output}"
-                )
+        else:
+            assert "failed" in output, (
+                f"needs.{job_name}.result = {outcome} must name that the job ran and failed:\n{output}"
+            )
 
 
 def _job_run_steps(workflow: str) -> list[tuple[str, str]]:
     """Every `run:` step as `(job, script)` pairs; `uses:` jobs carry no steps."""
     found: list[tuple[str, str]] = []
-    for name, job in _jobs(workflow).items():
-        steps = job.get("steps")
-        if not isinstance(steps, list):
-            continue
-        for step in steps:
-            if not isinstance(step, dict):
-                continue
-            run = step.get("run")
-            if isinstance(run, str):
-                found.append((name, run))
+    for name, step in _workflow_documents.job_steps(yaml.safe_load(workflow)):
+        run = step.get("run")
+        if isinstance(run, str):
+            found.append((name, run))
     return found
 
 

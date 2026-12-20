@@ -241,6 +241,11 @@ async def test_abandoned_parses_are_capped_while_their_threads_are_alive(monkeyp
     await await_extraction_quiescence("the abandoned parse threads never ended")
 
 
+def _record_extraction(seen: dict[str, object], kwargs: dict[str, object]) -> Extraction:
+    seen.update(kwargs)
+    return Extraction(text="ok", quality=Quality.MEDIUM)
+
+
 async def test_the_held_ceiling_reaches_the_async_admission_door(monkeypatch):
     """Kills the mutant dropping the kwarg: the offload would then use its own
     ceiling, so the pipeline's bound would be silently ignored."""
@@ -249,8 +254,7 @@ async def test_the_held_ceiling_reaches_the_async_admission_door(monkeypatch):
     seen: dict[str, object] = {}
 
     async def _spy(payload: bytes, content_type: str, **kwargs: object) -> Extraction:
-        seen.update(kwargs)
-        return Extraction(text="ok", quality=Quality.MEDIUM)
+        return _record_extraction(seen, dict(kwargs))
 
     monkeypatch.setattr(content_pipeline, "extract_off_loop", _spy)
     monkeypatch.setattr(content_pipeline, "document_admission_ceiling", lambda d, _f=0.5: d * _f)
@@ -272,8 +276,7 @@ def test_the_held_ceiling_reaches_the_sync_admission_door(monkeypatch):
     seen: dict[str, object] = {}
 
     def _spy(payload: bytes, content_type: str, **kwargs: object) -> Extraction:
-        seen.update(kwargs)
-        return Extraction(text="ok", quality=Quality.MEDIUM)
+        return _record_extraction(seen, kwargs)
 
     monkeypatch.setattr(content_pipeline, "extract_off_loop_sync", _spy)
     monkeypatch.setattr(content_pipeline, "document_admission_ceiling", lambda d, _f=0.5: d * _f)

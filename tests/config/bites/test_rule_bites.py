@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.config._bundle import _workflow
 from tests.config._ci_model import Hook
 from tests.config._model import StatusDefault
 from tests.config._policy import RuleId
@@ -26,10 +27,6 @@ def _duplicate_jscpd(bundle: Bundle) -> Bundle:
 def _with_hook(bundle: Bundle, hook: Hook) -> Bundle:
     hooks = (*bundle.precommit.hooks, hook)
     return bundle.model_copy(update={"precommit": bundle.precommit.model_copy(update={"hooks": hooks})})
-
-
-def _workflow(bundle: Bundle, stem: str) -> Workflow:
-    return next(item for item in bundle.workflows if item.stem == stem)
 
 
 def _replace_workflow(bundle: Bundle, stem: str, changed: Workflow) -> Bundle:

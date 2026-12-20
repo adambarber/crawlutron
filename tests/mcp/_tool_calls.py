@@ -80,11 +80,16 @@ def _mcp_headers(*, key: str, tool: str) -> dict[str, str]:
     }
 
 
+def service_transport(app):
+    """The wire client over one in-process ASGI app."""
+    return HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
+
+
 async def service_refusal_text(
     app, action: str, arguments: tuple[str, dict[str, JsonValue]] | None = None
 ) -> str:
     """Drive one transport action against a refusing app; return its refusal text."""
-    transport = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
+    transport = service_transport(app)
     try:
         with pytest.raises(ServiceRefusal) as refusal:
             if arguments is not None:

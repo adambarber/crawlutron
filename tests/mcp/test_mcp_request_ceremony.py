@@ -90,12 +90,9 @@ async def test_the_stdio_app_answers_initialize_without_the_meta_ceremony(monkey
     Mutant: checking ``_meta`` before the initialize branch refuses the handshake every
     real client opens with, and this row reds on the refusal.
     """
-    first_request: dict[str, JsonValue] = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {"protocolVersion": _PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {}},
-    }
+    from tests._mcp_wire_helpers import _initialize_request
+
+    first_request = _initialize_request({})
     responses, _ = await _stdio_exchange(monkeypatch, [first_request])
     assert len(responses) == 1
     result = _result_of(responses[0])

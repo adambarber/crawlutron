@@ -3,25 +3,7 @@
 import asyncio
 
 from crawlutron.transport.browser_driver import BrowserDriver
-
-
-class _BrowserDouble:
-    """A browser double whose liveness the test flips to simulate an
-    external close; ``new_page`` hands out a stub page."""
-
-    def __init__(self):
-        self.connected = True
-
-    def is_connected(self) -> bool:
-        return self.connected
-
-    async def new_page(self, **_kwargs):
-        return _StubPage()
-
-
-class _StubPage:
-    async def close(self):
-        return None
+from tests._browser_doubles import FakeBrowser
 
 
 class _YieldingContextManager:
@@ -43,11 +25,11 @@ def _counting_driver():
     """Launch-counting driver; its factory yields on entry so a concurrent
     acquire deterministically interleaves at the check point."""
     launches: list[None] = []
-    latest: list[_BrowserDouble] = []
+    latest: list[FakeBrowser] = []
 
     def factory(**_kwargs):
         launches.append(None)
-        browser = _BrowserDouble()
+        browser = FakeBrowser()
         latest.append(browser)
         return _YieldingContextManager(browser)
 

@@ -67,6 +67,6 @@ def test_a_word_that_only_starts_with_a_label_delivers_no_label(tmp_path: Path) 
 
 def test_the_real_review_still_passes_with_the_vocabulary_guard(tmp_path: Path) -> None:
     """The guard must not over-reach: a real label-per-heading review still certifies."""
-    completed = verdict(tmp_path, HEADED_REVIEW)
-    assert completed.returncode == 0, completed.stdout
-    assert "PASS: #2009" in completed.stdout, completed.stdout
+    from tests._ticket_review_helpers import assert_certified
+
+    assert_certified(verdict, tmp_path, HEADED_REVIEW)

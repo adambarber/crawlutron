@@ -132,10 +132,9 @@ async def test_the_wire_advertises_the_whole_tool_roster(relay) -> None:
         listing = await wire.list_tools()
     finally:
         await wire.aclose()
-    tools = listing["tools"]
-    assert isinstance(tools, list)
-    advertised = {tool.get("name") for tool in tools if isinstance(tool, dict)}
-    assert advertised == set(TOOLS_BY_NAME)
+    from tests._mcp_wire_helpers import assert_advertised_tools
+
+    assert_advertised_tools(listing, TOOLS_BY_NAME)
 
 
 @pytest.mark.parametrize(

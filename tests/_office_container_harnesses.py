@@ -104,10 +104,7 @@ def _corrupt_member(payload: bytes, name: str, how: str) -> bytes:
     """Damage one member's bytes: its ``deflate`` block, its data ``blank``, truncated
     ``truncate_half``, header wiped ``zero_header``, the ``crc``, or the ``encrypted`` flag.
     """
-    raw = bytearray(payload)
-    with zipfile.ZipFile(io.BytesIO(payload)) as zf:
-        info = zf.getinfo(name)
-        central = _central_offset(zf, name)
+    raw, info, central = _member_view(payload, name)
     data = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
     size = info.compress_size
     if how == "deflate":

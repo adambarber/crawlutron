@@ -170,20 +170,23 @@ def _page(chars: list) -> object:
     return page
 
 
+def _tier2_page_text(monkeypatch, count: int) -> tuple[str, bool]:
+    monkeypatch.setattr(pdf_pass, "LTChar", _Char)
+    chars = [_Char(float(index), 100.0, "x") for index in range(count)]
+    text, _tables, _degraded, capped = pdf_pass._tier2_page(_page(chars), 5)
+    return text, capped
+
+
 def test_tier2_page_char_cap_trims_the_sentinel_char(monkeypatch):
     """A page over max_pdf_page_chars emits exactly the cap: the sentinel is dropped."""
-    monkeypatch.setattr(pdf_pass, "LTChar", _Char)
-    chars = [_Char(float(index), 100.0, "x") for index in range(9)]
-    text, _tables, _degraded, capped = pdf_pass._tier2_page(_page(chars), 5)
+    text, capped = _tier2_page_text(monkeypatch, 9)
     assert capped is True
     assert text == "xxxxx"
 
 
 def test_tier2_page_at_the_char_cap_keeps_every_char(monkeypatch):
     """A page exactly at max_pdf_page_chars is not flagged and loses nothing."""
-    monkeypatch.setattr(pdf_pass, "LTChar", _Char)
-    chars = [_Char(float(index), 100.0, "x") for index in range(5)]
-    text, _tables, _degraded, capped = pdf_pass._tier2_page(_page(chars), 5)
+    text, capped = _tier2_page_text(monkeypatch, 5)
     assert capped is False
     assert text == "xxxxx"
 

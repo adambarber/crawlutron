@@ -98,6 +98,27 @@ def writes(root: ast.AST) -> tuple[ast.Assign | ast.AnnAssign | ast.AugAssign, .
     )
 
 
+def bare_call_names(root: ast.AST) -> set[str]:
+    """Every bare-name call id under ``root``, as a set."""
+    return {call.func.id for call in call_nodes(root) if isinstance(call.func, ast.Name)}
+
+
+def imported_module_names(root: ast.AST) -> frozenset[str]:
+    """Every absolute dotted module a tree imports, both import forms, relative excluded."""
+    names = {node.module for node in from_imports(root) if node.module and not node.level}
+    names.update(alias.name for node in plain_imports(root) for alias in node.names)
+    return frozenset(names)
+
+
+def target_names(targets: Iterable[ast.expr]) -> set[str]:
+    """Every name or attribute spelling a set of assignment targets binds."""
+    return {
+        target.id if isinstance(target, ast.Name) else target.attr
+        for target in targets
+        if isinstance(target, (ast.Name, ast.Attribute))
+    }
+
+
 def assignment_targets(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> list[ast.expr]:
     """The target expressions of a write, whatever form the write took.
 

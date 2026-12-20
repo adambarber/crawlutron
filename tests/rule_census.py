@@ -9,7 +9,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import call_nodes, trees_under
 
 _INVARIANTS_DIR = REPO_ROOT / "tests" / "invariants"
 
@@ -160,9 +160,7 @@ def _bindings(tree: ast.Module) -> tuple[dict[str, set[str]], set[str]]:
 def constructs(name: str, tree: ast.Module) -> bool:
     """True only when a CALL to a freshly imported ``name`` executes; imports don't."""
     classes, modules = _bindings(tree)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
+    for node in call_nodes(tree):
         func = node.func
         if isinstance(func, ast.Name) and func.id in classes[name]:
             return True

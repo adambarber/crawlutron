@@ -72,14 +72,13 @@ async def test_a_bare_app_answers_the_pure_arm_without_a_quota_port():
     """
     from httpx import ASGITransport, AsyncClient
 
-    from crawlutron.config.settings import CrawlerSettings
     from crawlutron_rest.api.admit_router import router as admit_router
-    from crawlutron_rest.api.dependencies import get_settings
     from tests._app_harnesses import harness_app
+    from tests._dependency_overrides import override_settings
 
     app = harness_app(admit_router)
     del app.state.caller_quota_admission
-    app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping({})
+    override_settings(app)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post("/v1/admit", json={"url": "https://example.com/"})
     assert response.status_code == 200, response.text

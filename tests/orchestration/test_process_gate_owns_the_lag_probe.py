@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 
 from crawlutron_admit import Count, Want
-from tests._clocks import lagged_gate
+from tests._clocks import assert_lag_probe_lifecycle, lagged_gate
 
 _LAGGING_OVERSHOOT = 0.40
 _TICKS_TO_SATURATE = 8
@@ -63,10 +63,4 @@ async def test_the_process_gate_is_built_with_the_probe_enabled():
 
     # The suite's per-test process-state reset builds this gate fresh, so closing
     # it here cannot leak into the next test.
-    gate = resource_gate()
-    assert gate.lag_probe_active() is False
-    gate.start_lag_probe()
-    try:
-        assert gate.lag_probe_active() is True
-    finally:
-        gate.close()
+    assert_lag_probe_lifecycle(resource_gate())

@@ -139,7 +139,7 @@ def _step(**changes) -> Step:
             _codeql_analyze().model_copy(
                 update={
                     "steps": tuple(
-                        list(_codeql_analyze().steps)
+                        [*_codeql_analyze().steps]
                         + [
                             Step.create(
                                 {
@@ -226,13 +226,9 @@ def _step(**changes) -> Step:
     ],
 )
 def test_a_rule_names_the_injected_violation(rule, broken) -> None:
-    parent = parent_workflow(broken)
-    findings = list(rule(parent, broken))
-    assert findings
-    assert findings[0].workflow == broken.workflow
-    assert findings[0].job == broken.key
-    assert findings[0].rule == rule.__name__.replace("_", "-")
-    assert parent.path.name in findings[0].message
+    from tests.workflows.bites._assertions import assert_rule_names_the_injected_violation
+
+    assert_rule_names_the_injected_violation(rule, broken)
 
 
 _WORKFLOW_BY_RULE = {

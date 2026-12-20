@@ -13,6 +13,9 @@ from fastapi.routing import APIRoute
 from crawlutron_rest.api.route_layer import ExemptRow
 from crawlutron_rest.api.router_registry import ROUTER_MODULES
 from tests.invariants._route_layer_helpers import (
+    _keys_where as _keys_where_in_routes,
+)
+from tests.invariants._route_layer_helpers import (
     _route_carries_refusing_guard,
     _route_is_governed,
     _route_meter_only,
@@ -25,12 +28,8 @@ _BEHIND_REFUSING_GUARD = "a credential-refusing guard protects this route"
 
 def _keys_where(holds: Callable[[APIRoute], bool]) -> set[tuple[str, str]]:
     """The (method, path) pairs among the app's routers whose route satisfies ``holds``."""
-    keys: set[tuple[str, str]] = set()
-    for router in ROUTER_MODULES:
-        for route in router.routes:
-            if isinstance(route, APIRoute) and holds(route):
-                keys.update((method.lower(), route.path) for method in route.methods or ())
-    return keys
+    routes = [route for router in ROUTER_MODULES for route in router.routes if isinstance(route, APIRoute)]
+    return _keys_where_in_routes(routes, holds)
 
 
 def _guarded_keys() -> set[tuple[str, str]]:

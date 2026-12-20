@@ -10,6 +10,7 @@ import threading
 import types
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from unittest.mock import patch
 
 import pytest
@@ -97,24 +98,31 @@ async def _release_and_drain(release: threading.Event, held) -> None:
     await await_extraction_quiescence("the held parses never refunded their admission slots")
 
 
-async def test_a_queued_document_resolves_as_an_admission_refusal(caplog):
-    """A submission the pool never starts resolves, naming the saturated gate."""
+@asynccontextmanager
+async def _admitted_parse_slots(*, hold_all: bool):
+    """Reserve every slot with held parses, releasing them and draining on exit."""
     release = threading.Event()
     with patch("crawlutron_extract.extract", _hold_held_bodies(release)):
         slots = await _reserve_every_slot()
-        held = _held_parses(slots)
+        held = _held_parses(slots if hold_all else slots[:-1])
         try:
-            await _await_every_worker_busy(len(slots))
-            # The pre-fix caller shape: its slot comes back while its parse still runs,
-            # so the gate admits more documents than the pool has workers.
-            for slot in slots:
-                slot.release()
-            queued = await finish(
-                extract_off_loop(_QUEUED, "application/pdf", deadline_seconds=BREACHED_DEADLINE),
-                "the queued document",
-            )
+            yield release, slots, held
         finally:
             await _release_and_drain(release, held)
+
+
+async def test_a_queued_document_resolves_as_an_admission_refusal(caplog):
+    """A submission the pool never starts resolves, naming the saturated gate."""
+    async with _admitted_parse_slots(hold_all=True) as (_release, slots, _held):
+        await _await_every_worker_busy(len(slots))
+        # The pre-fix caller shape: its slot comes back while its parse still runs,
+        # so the gate admits more documents than the pool has workers.
+        for slot in slots:
+            slot.release()
+        queued = await finish(
+            extract_off_loop(_QUEUED, "application/pdf", deadline_seconds=BREACHED_DEADLINE),
+            "the queued document",
+        )
     assert queued.quality is Quality.FAILED, "a document whose parse never ran read as parsed"
     assert queued.flags == [EXTRACTION_ADMISSION_FLAG], (
         f"a queued document named the wrong refusal: {queued.flags!r}"
@@ -129,20 +137,14 @@ async def test_a_queued_document_resolves_as_an_admission_refusal(caplog):
 
 async def test_one_free_worker_parses_the_same_submission_instead_of_refusing():
     """The boundary row: the same over-admission with one free worker completes."""
-    release = threading.Event()
-    with patch("crawlutron_extract.extract", _hold_held_bodies(release)):
-        slots = await _reserve_every_slot()
-        held = _held_parses(slots[:-1])
-        try:
-            await _await_every_worker_busy(len(slots) - 1)
-            for slot in slots:
-                slot.release()
-            parsed = await finish(
-                extract_off_loop(_QUEUED, "application/pdf", deadline_seconds=BREACHED_DEADLINE),
-                "the queued document of the boundary row",
-            )
-        finally:
-            await _release_and_drain(release, held)
+    async with _admitted_parse_slots(hold_all=False) as (_release, slots, _held):
+        await _await_every_worker_busy(len(slots) - 1)
+        for slot in slots:
+            slot.release()
+        parsed = await finish(
+            extract_off_loop(_QUEUED, "application/pdf", deadline_seconds=BREACHED_DEADLINE),
+            "the queued document of the boundary row",
+        )
     assert parsed.text == "parsed", "a submission with a free worker never reached its parse"
     assert not parsed.flags, f"a submission with a free worker carried a refusal: {parsed.flags!r}"
 

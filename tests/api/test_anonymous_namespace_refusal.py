@@ -128,14 +128,13 @@ async def test_anonymous_jobs_declaration_is_refused_at_the_door(tmp_path: Path)
     """#559: the /v1/jobs door refuses an anonymous declaration before any durable row."""
     from httpx import ASGITransport, AsyncClient
 
-    from crawlutron.config.settings import CrawlerSettings
-    from crawlutron_rest.api.dependencies import get_settings
+    from tests._dependency_overrides import override_settings
     from tests._job_harnesses import _make_app
 
     store: JobStore = make_store(tmp_path / "jobs.db")
     try:
         app = _make_app(store)
-        app.dependency_overrides[get_settings] = lambda: CrawlerSettings.from_mapping({})
+        override_settings(app)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             refused = await client.post(
                 "/v1/jobs",

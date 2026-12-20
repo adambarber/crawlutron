@@ -20,15 +20,20 @@ DOOR = "redact_urls_in_text"
 #: (module path, extra key, bare name, why the value may stay raw)
 EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/core/src/crawlutron/config/env.py", "env_name", "env_name", "operator environment text"),
-    ("packages/core/src/crawlutron/config/env.py", "env_name", "name", "operator environment text"),
-    ("packages/core/src/crawlutron/config/env.py", "env_name", "name", "operator environment text"),
-    ("packages/core/src/crawlutron/config/env.py", "env_name", "name", "operator environment text"),
-    ("packages/core/src/crawlutron/config/env.py", "env_name", "name", "operator environment text"),
-    ("packages/core/src/crawlutron/config/env.py", "env_name", "name", "operator environment text"),
+    *(
+        ("packages/core/src/crawlutron/config/env.py", "env_name", "name", "operator environment text")
+        for _ in range(5)
+    ),
     ("packages/core/src/crawlutron/config/env.py", "fallback", "default", "declared fallback default"),
-    ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
-    ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
-    ("packages/core/src/crawlutron/config/env.py", "fallback", "fallback", "declared fallback default"),
+    *(
+        (
+            "packages/core/src/crawlutron/config/env.py",
+            "fallback",
+            "fallback",
+            "declared fallback default",
+        )
+        for _ in range(3)
+    ),
     ("packages/core/src/crawlutron/config/env_census.py", "env_name", "name", "operator environment text"),
     ("packages/core/src/crawlutron/config/settings.py", "env_name", "name", "deepest-first chain scope"),
     ("packages/core/src/crawlutron/config/settings.py", "env_name", "key", "fixed setting key literal"),
@@ -46,8 +51,15 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/core/src/crawlutron/service/job_recovery.py", "limit", "limit", "int limit"),
     ("packages/core/src/crawlutron/service/job_recovery.py", "rewound", "rewound", "int count"),
     ("packages/core/src/crawlutron/service/job_recovery.py", "scanned", "scanned", "int count"),
-    ("packages/core/src/crawlutron/service/webhooks.py", "cap", "DELIVERIES_CAP", "int cap"),
-    ("packages/core/src/crawlutron/service/webhooks.py", "cap", "DELIVERIES_CAP", "int cap"),
+    *(
+        (
+            "packages/core/src/crawlutron/service/webhooks.py",
+            "cap",
+            "DELIVERIES_CAP",
+            "int cap",
+        )
+        for _ in range(2)
+    ),
     ("packages/core/src/crawlutron/service/webhooks.py", "size", "cap", "int cap"),
     ("packages/core/src/crawlutron/focus.py", "index", "index", "int index"),
     ("packages/core/src/crawlutron/storage/caller_key_store.py", "action", "action", "fixed admin verb"),

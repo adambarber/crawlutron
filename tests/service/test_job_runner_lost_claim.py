@@ -9,15 +9,15 @@ from __future__ import annotations
 import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.models.json_value import JsonValue
 from crawlutron.service import job_runner
 from crawlutron.storage.job_store import FrontierEntry, JobStatus, JobStore
 from crawlutron.storage.safe_db import allow_on_loop
+from tests._frontier_job_policy import job_policy
 from tests._job_store_doubles import make_job_store
 from tests._policy_factories import canonical
 
 ROOT = "http://example.test/root"
-POLICY: dict[str, JsonValue] = {"limits": {"max_depth": 0, "max_pages": 1, "respect_robots": False}}
+POLICY = job_policy(max_pages=1)
 JOB_ID = "job-lost-claim"
 
 
