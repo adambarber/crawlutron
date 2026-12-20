@@ -39,7 +39,7 @@ def _seed(store: CoordinationCounters, name: str, value: object) -> None:
 def test_get_refuses_a_corrupt_counter_value_by_column_name(
     tmp_path: Path, seed: object, expected_message: str
 ) -> None:
-    """Kills N1 (bare float in get: wrong refusal/silent nan) and N3 (guess 0.0)."""
+    """Kills N1 (bare float in get), N3 (guess 0.0), and N7 (wrong column name)."""
     store = CoordinationCounters(tmp_path / "counters.db")
     try:
         _seed(store, "c", seed)
@@ -54,7 +54,7 @@ def test_get_refuses_a_corrupt_counter_value_by_column_name(
 def test_snapshot_refuses_a_corrupt_counter_value_by_column_name(
     tmp_path: Path, seed: object, expected_message: str
 ) -> None:
-    """Kills N2 (bare float in snapshot: wrong refusal/silent nan) and N4 (guess 0.0)."""
+    """Kills N2 (bare float in snapshot), N4 (guess 0.0), and N7 (wrong column name)."""
     store = CoordinationCounters(tmp_path / "counters.db")
     try:
         _seed(store, "c", seed)
