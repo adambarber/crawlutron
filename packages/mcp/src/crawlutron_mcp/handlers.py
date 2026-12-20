@@ -182,7 +182,13 @@ async def _crawled(
     async def _crawl_op() -> ProducerEnvelope:
         return await execute_crawl(payload, settings=settings, shutdown_event=shutdown_event)
 
-    result = await container_effect(container, EffectKind.FETCH, _crawl_op, timeout_seconds=timeout_seconds)
+    result = await container_effect(
+        container,
+        EffectKind.FETCH,
+        _crawl_op,
+        timeout_seconds=timeout_seconds,
+        pass_through=(ValueError,),
+    )
     delta_context = await delta_context_for(payload, caller_id, result_store)
     return await crawl_tail(
         result,
@@ -324,7 +330,11 @@ async def _render_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
             tracking=_tracking(door),
             work=lambda: tool_result(
                 container_effect(
-                    door.container, EffectKind.RENDER, _render_op, timeout_seconds=timeout_seconds
+                    door.container,
+                    EffectKind.RENDER,
+                    _render_op,
+                    timeout_seconds=timeout_seconds,
+                    pass_through=(ValueError,),
                 )
             ),
             caller_auth=door.caller_auth,
@@ -365,7 +375,13 @@ async def _map_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
         tracking=_tracking(door),
         caller_auth=door.caller_auth,
         work=lambda: tool_result(
-            container_effect(door.container, EffectKind.FETCH, _map_op, timeout_seconds=timeout_seconds)
+            container_effect(
+                door.container,
+                EffectKind.FETCH,
+                _map_op,
+                timeout_seconds=timeout_seconds,
+                pass_through=(ValueError,),
+            )
         ),
     )
 

@@ -667,6 +667,8 @@ graph LR
     service_effects --> service_errors
     service_effects --> service_job_lease_keeper
     service_effects --> storage_coordination_store
+    service_effects --> storage_safe_db
+    service_effects --> url_redaction
     service_error_rendering --> models_error_response
     service_error_rendering --> models_json_value
     service_error_rendering --> service_errors

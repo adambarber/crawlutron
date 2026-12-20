@@ -77,7 +77,6 @@
     "tests/api/test_async_crawl_semaphore.py | tests/api/test_async_crawl_semaphore.py | 03252c7adf92c089": 1,
     "tests/api/test_body_cap_streaming.py | tests/api/test_body_cap_streaming.py | 06c02c73f6ad6cd7": 1,
     "tests/api/test_cookie_offload.py | tests/transport/test_fetch_edges.py | b9705d453689d08b": 1,
-    "tests/api/test_crawl.py | tests/mcp/test_mcp_crawl_delivery_refusal.py | 5135d9e3fc5b5f62": 1,
     "tests/api/test_domain_error_rebase.py | tests/api/test_domain_error_rebase.py | 9678e1d2accf4405": 1,
     "tests/api/test_job_batch_bounds.py | tests/api/test_jobs_execution.py | 21497539676772c7": 1,
     "tests/api/test_job_control.py | tests/service/test_resume_wedge_liveness.py | 718dcef9fd6ef134": 1,
@@ -340,5 +339,5 @@
     "tests/workflows/test_battery_shards.py | tests/workflows/test_battery_shards.py | 398deef2edda5809": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1
   },
-  "count": 341
+  "count": 340
 }

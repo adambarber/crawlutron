@@ -13,6 +13,8 @@ from crawlutron.models.policy_manifest import PolicyManifest
 from crawlutron.service.errors import DomainError
 from crawlutron.service.job_lease_keeper import renew_claim
 from crawlutron.storage.coordination_store import store_executor
+from crawlutron.storage.safe_db import StorageError
+from safe_url.url_redaction import redact_urls_in_text
 
 if TYPE_CHECKING:
     from crawlutron.storage.job_store import JobStore
@@ -33,6 +35,12 @@ class EffectOutcome(StrEnum):
     CRASHED = "crashed"
 
 
+class EffectCrashError(Exception):
+    """An effect op crashed; consumers fail closed on the typed error."""
+
+    code = "effect_crashed"
+
+
 @dataclass(frozen=True)
 class EffectResult:
     kind: EffectKind
@@ -40,13 +48,18 @@ class EffectResult:
     error: str | None = None
     error_code: str | None = None
     elapsed_seconds: float = 0.0
-    retries: int = 0
+    refusal: DomainError | None = None
+    cause: Exception | None = None
 
 
 @dataclass(frozen=True)
 class CollectedBatch:
     outcome: EffectOutcome
     items: tuple[object, ...]
+    error: str | None = None
+    error_code: str | None = None
+    refusal: DomainError | None = None
+    cause: Exception | None = None
 
 
 @dataclass(frozen=True)
@@ -55,15 +68,30 @@ class CrawlClaimResult:
     items: tuple[object, ...]
     still_owned: bool
     policy_manifest: PolicyManifest | None = None
+    error: str | None = None
+    error_code: str | None = None
+    refusal: DomainError | None = None
+    cause: Exception | None = None
+
+
+def raise_for_effect_failure(result: EffectResult | CollectedBatch | CrawlClaimResult) -> None:
+    """Re-raise FAILURE/CRASHED outcomes as typed refusal or crash; SUCCESS/TIMED_OUT are no-ops."""
+    if result.outcome in (EffectOutcome.SUCCESS, EffectOutcome.TIMED_OUT):
+        return
+    if result.outcome is EffectOutcome.FAILURE:
+        if result.refusal is not None:
+            raise result.refusal
+        raise DomainError(500, result.error_code or "effect_failure", result.error or "effect failed")
+    if isinstance(result.cause, StorageError):
+        raise result.cause
+    raise EffectCrashError(result.error or "effect crashed") from result.cause
 
 
 @dataclass(frozen=True)
 class EffectBounds:
-    timeout_seconds: float
     caller_timeout_seconds: float
     floor_seconds: float
     min_seconds: float
-    max_retries: int = 0
 
 
 _DEFAULT_CONCURRENCY: dict[EffectKind, int] = {
@@ -119,11 +147,11 @@ class EffectContainer:
         *,
         caller_timeout_seconds: float,
         bounds: EffectBounds | None = None,
+        pass_through: tuple[type[Exception], ...] = (),
     ) -> EffectResult:
         """Run ``op`` under ``kind``'s semaphore and a derived timeout bound."""
         if bounds is None:
             bounds = EffectBounds(
-                timeout_seconds=0.0,
                 caller_timeout_seconds=caller_timeout_seconds,
                 floor_seconds=0.0,
                 min_seconds=0.0,
@@ -137,23 +165,40 @@ class EffectContainer:
         start = time.monotonic()
         async with semaphore:
             try:
-                await asyncio.wait_for(op(), timeout=timeout)
-            except TimeoutError:
+                async with asyncio.timeout(timeout) as deadline:
+                    await op()
+            except DomainError as exc:
                 return EffectResult(
                     kind=kind,
-                    outcome=EffectOutcome.TIMED_OUT,
-                    error="effect timed out",
-                    error_code="effect_timeout",
+                    outcome=EffectOutcome.FAILURE,
+                    error=str(exc),
+                    error_code=exc.code,
                     elapsed_seconds=time.monotonic() - start,
-                    retries=bounds.max_retries,
+                    refusal=exc,
                 )
-            except asyncio.CancelledError:
-                raise
+            except Exception as exc:
+                if pass_through and isinstance(exc, pass_through):
+                    raise
+                if isinstance(exc, TimeoutError) and deadline.expired():
+                    return EffectResult(
+                        kind=kind,
+                        outcome=EffectOutcome.TIMED_OUT,
+                        error="effect timed out",
+                        error_code="effect_timeout",
+                        elapsed_seconds=time.monotonic() - start,
+                    )
+                return EffectResult(
+                    kind=kind,
+                    outcome=EffectOutcome.CRASHED,
+                    error=redact_urls_in_text(str(exc)),
+                    error_code="effect_crashed",
+                    elapsed_seconds=time.monotonic() - start,
+                    cause=exc,
+                )
         return EffectResult(
             kind=kind,
             outcome=EffectOutcome.SUCCESS,
             elapsed_seconds=time.monotonic() - start,
-            retries=bounds.max_retries,
         )
 
     async def fetch(
@@ -162,6 +207,7 @@ class EffectContainer:
         url: str,
         timeout_seconds: float,
         op: Callable[[], Awaitable[object]] | None = None,
+        pass_through: tuple[type[Exception], ...] = (),
         caller_timeout_seconds: float | None = None,
         bounds: EffectBounds | None = None,
     ) -> EffectResult:
@@ -170,14 +216,16 @@ class EffectContainer:
             op if op is not None else (lambda: _sleep_op(timeout_seconds)),
             caller_timeout_seconds=caller_timeout_seconds or timeout_seconds,
             bounds=bounds,
+            pass_through=pass_through,
         )
 
     async def render(
         self,
         *,
         page_op: Callable[[], Awaitable[object]],
-        bounds: EffectBounds | None = None,
         timeout_seconds: float,
+        pass_through: tuple[type[Exception], ...] = (),
+        bounds: EffectBounds | None = None,
         caller_timeout_seconds: float | None = None,
     ) -> EffectResult:
         return await self.run(
@@ -185,6 +233,7 @@ class EffectContainer:
             page_op,
             bounds=bounds,
             caller_timeout_seconds=caller_timeout_seconds or timeout_seconds,
+            pass_through=pass_through,
         )
 
     async def db_write(
@@ -267,7 +316,14 @@ async def run_collect_batch(
         timeout_seconds=timeout_seconds,
         caller_timeout_seconds=caller_timeout_seconds,
     )
-    return CollectedBatch(outcome=result.outcome, items=tuple(outputs))
+    return CollectedBatch(
+        outcome=result.outcome,
+        items=tuple(outputs),
+        error=result.error,
+        error_code=result.error_code,
+        refusal=result.refusal,
+        cause=result.cause,
+    )
 
 
 async def run_crawl_with_claim(
@@ -281,6 +337,17 @@ async def run_crawl_with_claim(
 ) -> CrawlClaimResult:
     """Run a crawl under the container bound and renew the claim."""
     collected = await run_collect_batch(container, op, url, timeout, timeout)
+    if collected.outcome in (EffectOutcome.FAILURE, EffectOutcome.CRASHED):
+        return CrawlClaimResult(
+            outcome=collected.outcome,
+            items=(),
+            still_owned=False,
+            policy_manifest=None,
+            error=collected.error,
+            error_code=collected.error_code,
+            refusal=collected.refusal,
+            cause=collected.cause,
+        )
     still_owned = await renew_claim(job_store, job_id, token) is not False
     first = cast("dict[str, object]", collected.items[0]) if collected.items else {}
     items = cast("list[object]", first.get("results", [])) if isinstance(first, dict) else []
@@ -297,6 +364,10 @@ async def run_crawl_with_claim(
         items=tuple(items),
         still_owned=still_owned,
         policy_manifest=manifest,
+        error=collected.error,
+        error_code=collected.error_code,
+        refusal=collected.refusal,
+        cause=collected.cause,
     )
 
 
@@ -306,6 +377,7 @@ async def container_effect[EffectT](
     op: Callable[[], Awaitable[EffectT]],
     *,
     timeout_seconds: float,
+    pass_through: tuple[type[Exception], ...] = (),
 ) -> EffectT:
     """Run ``op`` under ``container``'s per-kind bound and return its value.
 
@@ -323,6 +395,7 @@ async def container_effect[EffectT](
             page_op=_capture,
             timeout_seconds=timeout_seconds,
             caller_timeout_seconds=timeout_seconds,
+            pass_through=pass_through,
         )
     else:
         result = await container.fetch(
@@ -330,6 +403,7 @@ async def container_effect[EffectT](
             timeout_seconds=timeout_seconds,
             op=_capture,
             caller_timeout_seconds=timeout_seconds,
+            pass_through=pass_through,
         )
     if result.outcome is EffectOutcome.TIMED_OUT:
         raise DomainError(
@@ -337,4 +411,5 @@ async def container_effect[EffectT](
             "effect_timeout",
             f"{kind.value} effect timed out",
         )
+    raise_for_effect_failure(result)
     return result_holder[0]

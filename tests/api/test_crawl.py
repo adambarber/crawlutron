@@ -1,5 +1,6 @@
 """End-to-end /v1/crawl behavior against a real local HTTP server (no mocks)."""
 
+import asyncio
 import json
 
 import pytest
@@ -351,39 +352,30 @@ class TestJobApi(_AsgiEndpointTests):
     async def test_sync_crawl_timeout_refuses_504_instead_of_empty_200(self, monkeypatch):
         """A sync crawl exceeding the policy timeout is a typed 504 envelope, never an
         empty 200 {submitted_count: 0, results: []}; the bound is policy-derived."""
-        from crawlutron.service.effects import (
-            EffectContainer,
-            EffectKind,
-            EffectOutcome,
-            EffectResult,
-        )
+        from crawlutron_rest.api import crawl_endpoint
+        from tests._clocks import stalled_loop_clock
 
-        seen: dict[str, object] = {}
+        # Policy timeout 20 + floor 5 = 25s; settings default 30 + floor 5 = 35s and the
+        # request-body idle window (30s) would not arm the 26s clock ceiling.
+        stalled_loop_clock(monkeypatch, jump=50.0, arm_below=26.0)
 
-        async def _timed_out_fetch(
-            self_, *, url, op=None, timeout_seconds=None, caller_timeout_seconds=None, bounds=None
-        ):
-            if op is not None:
-                await op()
-            seen["timeout_seconds"] = timeout_seconds
-            return EffectResult(
-                kind=EffectKind.FETCH,
-                outcome=EffectOutcome.TIMED_OUT,
-                error="effect timed out",
-                error_code="effect_timeout",
-                elapsed_seconds=0.0,
-            )
+        async def _hanging_crawl(payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None):
+            _ = payload_dict, settings, shutdown_event, url_pairs, spill_store
+            await asyncio.Event().wait()
 
-        monkeypatch.setattr(EffectContainer, "fetch", _timed_out_fetch)
+        monkeypatch.setattr(crawl_endpoint, "execute_crawl", _hanging_crawl)
         payload = make_crawl_payload(
             f"{self.base}/",
-            policy={"strategies": [HTTP_DECLARED_CRAWLER], "limits": {"timeout_seconds": 25}},
+            policy={"strategies": [HTTP_DECLARED_CRAWLER], "limits": {"timeout_seconds": 20}},
         )
         resp = await self.client.post("/v1/crawl", json=payload)
         assert resp.status_code == 504, resp.text
         body = resp.json()
-        assert body["code"] == "effect_timeout", body
-        assert seen["timeout_seconds"] == 25.0, "bound must come from policy timeout, not settings default"
+        assert body == {
+            "code": "effect_timeout",
+            "message": "sync crawl effect timed out after 20.0s",
+            "details": {},
+        }
         assert not (
             resp.status_code == 200 and body.get("submitted_count") == 0 and body.get("results") == []
         ), "timeout must not return the old empty-200 envelope"

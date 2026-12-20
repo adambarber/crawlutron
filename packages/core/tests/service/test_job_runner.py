@@ -12,6 +12,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.models.taxonomy import Classification
 from crawlutron.service import job_runner
+from crawlutron.service.errors import DomainError
 from crawlutron.service.job_liveness import claim_for_resume, revert_to_paused
 from crawlutron.storage.job_store import DEFAULT_JOB_CLAIM_SECONDS, JobStatus, JobStore
 from crawlutron.storage.safe_db import (
@@ -21,6 +22,7 @@ from crawlutron.storage.safe_db import (
     WriteRejected,
     allow_on_loop,
 )
+from safe_url.url_redaction import redact_urls_in_text
 from tests._job_drivers import _seed_job
 from tests._job_harnesses import ScriptedExecute, make_job_store, run_job_with_engine
 from tests._policy_factories import canonical
@@ -180,6 +182,32 @@ class TestStorageFailurePausesForRecovery:
             "generation the previous pass spent, so the pause path never ran"
         )
         assert engine.calls == _RETRY_ATTEMPTS
+
+
+class TestEffectOutcomeFailures:
+    async def test_domain_error_engine_failure_ends_terminal_failed_without_transient_retry(
+        self, tmp_path
+    ) -> None:
+        """Mutant: dropping the outcome branch leaves the claimed job RUNNING."""
+        refusal = DomainError(409, "job_conflict", "job cannot proceed", {"state": "done"})
+        engine = _FailingEngine(refusal)
+        finished = await _run_and_load(tmp_path, engine)
+        assert finished.status is JobStatus.FAILED
+        assert finished.error == "job cannot proceed"
+        assert finished.transient_retries == {}
+        assert engine.calls == 1
+
+    async def test_crash_value_error_redacts_error_and_ends_terminal_failed(self, tmp_path) -> None:
+        """Mutants: drop outcome branch leaves RUNNING; drop _scrubbed leaks the token."""
+        secret = "boom https://user:secret@example.com/path?token=s3cr3t"
+        expected = "boom https://[REDACTED]@example.com/path?token=[REDACTED]"
+        engine = _FailingEngine(ValueError(secret))
+        finished = await _run_and_load(tmp_path, engine)
+        assert finished.status is JobStatus.FAILED
+        assert finished.error == expected
+        assert finished.error == redact_urls_in_text(secret)
+        assert "s3cr3t" not in (finished.error or "")
+        assert engine.calls == 1
 
 
 class TestRefusedBatchSaveAbandonsTheBatch:

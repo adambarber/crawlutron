@@ -16,8 +16,9 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.json_value import JsonValue
 from crawlutron.orchestration import request_pipeline as rp
 from crawlutron.orchestration.request_pipeline import PipelineState
-from crawlutron.service import job_runner
+from crawlutron.service import effects, job_runner
 from crawlutron.service.effects import EffectContainer
+from crawlutron.service.errors import DomainError
 from crawlutron.transport.content_cache import ContentCache
 from tests._fetch_doubles import FetcherDouble
 from tests._job_drivers import _seed_job, drive_job
@@ -32,6 +33,13 @@ _SEEDED_POLICY: dict[str, JsonValue] = {
     "limits": {"max_depth": 1, "max_pages": 10, "respect_robots": False},
     "discovery": {"sitemaps": True},
 }
+
+
+def _job_context(*, timeout_seconds: float | None = None) -> JobAdmissionContext:
+    context = JobAdmissionContext.create(
+        CrawlPolicy(), PolicyTier.model_defaults(), CrawlerSettings.from_mapping({})
+    )
+    return context if timeout_seconds is None else replace(context, timeout_seconds=timeout_seconds)
 
 
 def _state(tmp_path, urls: list[str]) -> PipelineState:
@@ -149,31 +157,60 @@ async def test_empty_sitemap_result_still_crawls_the_root_without_seeds(tmp_path
     assert "http://site.example/page0" in _crawled_urls(envelope)
 
 
-async def test_job_candidates_return_empty_when_the_sitemap_fetch_raises(monkeypatch):
-    """Mutant: removing the catch in fetch_job_sitemap_candidates propagates the error."""
-    context = JobAdmissionContext.create(
-        CrawlPolicy(), PolicyTier.model_defaults(), CrawlerSettings.from_mapping({})
-    )
+async def test_job_candidates_raise_effect_crash_error_when_the_sitemap_fetch_raises(monkeypatch):
+    """Mutant: dropping raise_for_effect_failure turns a CRASHED fetch into empty success."""
+    failure = RuntimeError("sitemap fetch failed")
 
     async def failing_fetch(*_args, **_kwargs):
-        raise RuntimeError("sitemap fetch failed")
+        raise failure
 
     monkeypatch.setattr(admission_module, "fetch_sitemap_urls", failing_fetch)
-    assert await fetch_job_sitemap_candidates("https://example.test/root", context, EffectContainer()) == []
+    with pytest.raises(effects.EffectCrashError) as excinfo:
+        await fetch_job_sitemap_candidates("https://example.test/root", _job_context(), EffectContainer())
+    assert str(excinfo.value) == "sitemap fetch failed"
+    assert excinfo.value.code == "effect_crashed"
+    assert excinfo.value.__cause__ is failure
+
+
+async def test_job_candidates_return_empty_on_timed_out_outcome(monkeypatch):
+    """The real container deadline returns TIMED_OUT and the door returns no candidates."""
+
+    async def hanging_fetch(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(admission_module, "fetch_sitemap_urls", hanging_fetch)
+    assert (
+        await fetch_job_sitemap_candidates(
+            "https://example.test/root",
+            _job_context(timeout_seconds=0.01),
+            EffectContainer(),
+        )
+        == []
+    )
+
+
+async def test_job_candidates_raise_effect_failure_refusal_identity(monkeypatch):
+    """Mutant: dropping raise_for_effect_failure turns a FAILURE fetch into empty success."""
+    refusal = DomainError(410, "sitemap_gone", "sitemap removed", {"status": 410})
+
+    async def refusing_fetch(*_args, **_kwargs):
+        raise refusal
+
+    monkeypatch.setattr(admission_module, "fetch_sitemap_urls", refusing_fetch)
+    with pytest.raises(DomainError) as excinfo:
+        await fetch_job_sitemap_candidates("https://example.test/root", _job_context(), EffectContainer())
+    assert excinfo.value is refusal
 
 
 async def test_job_candidates_propagate_cancellation(monkeypatch):
     """Mutant: catching BaseException in fetch_job_sitemap_candidates swallows cancellation."""
-    context = JobAdmissionContext.create(
-        CrawlPolicy(), PolicyTier.model_defaults(), CrawlerSettings.from_mapping({})
-    )
 
     async def cancelled_fetch(*_args, **_kwargs):
         raise asyncio.CancelledError
 
     monkeypatch.setattr(admission_module, "fetch_sitemap_urls", cancelled_fetch)
     with pytest.raises(asyncio.CancelledError):
-        await fetch_job_sitemap_candidates("https://example.test/root", context, EffectContainer())
+        await fetch_job_sitemap_candidates("https://example.test/root", _job_context(), EffectContainer())
 
 
 async def test_recursive_crawl_continues_when_sitemap_seeds_raises():

@@ -15,6 +15,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.policy_manifest import PolicyDecisionLog
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.runtime import process_state
+from crawlutron.service import effects as _effects
 from crawlutron.service.crawl_executor import execute_crawl as _real_execute_crawl
 from crawlutron.service.effects import CrawlClaimResult, EffectContainer, EffectOutcome, run_crawl_with_claim
 from crawlutron.service.job_batch import absorb_batch
@@ -199,8 +200,7 @@ async def _run_batch(
 ) -> CrawlJobState | None:
     """Run one batch under its policy-derived bound and absorb what it resolved.
 
-    None means the job stops here: the claim was lost, the job was paused or
-    cancelled, or the state could not be reloaded.
+    None means the claim was lost, the job paused or cancelled, or the state could not reload.
     """
     payload = job_engine_payload(job, batch)
     timeout = job_batch_timeout_seconds(payload)
@@ -213,6 +213,8 @@ async def _run_batch(
     claim = await run_crawl_with_claim(
         container, _crawl_op, batch[0].url.raw, timeout, job_store, job_id, token
     )
+    if claim.outcome not in (EffectOutcome.SUCCESS, EffectOutcome.TIMED_OUT):
+        _effects.raise_for_effect_failure(claim)
     reloaded = await job_store.areload_state(job_id, frontier_limit=BATCH_SIZE)
     if reloaded is None or reloaded.claimed_by != token:
         return None

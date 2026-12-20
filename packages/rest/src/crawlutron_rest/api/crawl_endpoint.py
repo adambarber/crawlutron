@@ -8,7 +8,7 @@ import time
 from collections.abc import Awaitable
 from typing import TYPE_CHECKING
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from crawlutron.admission.payload_helpers import checked_payload_urls
@@ -29,7 +29,7 @@ from crawlutron.service.crawl_endpoint_cores import (
     stored_response_payload,
 )
 from crawlutron.service.crawl_executor import execute_crawl
-from crawlutron.service.effects import EffectBounds, EffectContainer, EffectOutcome
+from crawlutron.service.effects import EffectBounds, EffectContainer, EffectOutcome, raise_for_effect_failure
 from crawlutron.service.errors import AuthRefusal, DomainError, JobStateConflict, validation_refusal
 from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.service.main_helpers import crawl_tail, request_gate
@@ -356,11 +356,11 @@ async def _fetch_sync_crawl(
         timeout_seconds=timeout_seconds,
         caller_timeout_seconds=timeout_seconds,
         bounds=EffectBounds(
-            timeout_seconds=0.0,
             caller_timeout_seconds=timeout_seconds,
             floor_seconds=SYNC_CRAWL_EFFECT_FLOOR_SECONDS,
             min_seconds=SYNC_CRAWL_EFFECT_MIN_SECONDS,
         ),
+        pass_through=(ValueError, HTTPException),
     )
     if result.outcome is EffectOutcome.TIMED_OUT:
         raise DomainError(
@@ -368,6 +368,7 @@ async def _fetch_sync_crawl(
             "effect_timeout",
             f"sync crawl effect timed out after {timeout_seconds}s",
         )
+    raise_for_effect_failure(result)
     return crawl_output[0]
 
 

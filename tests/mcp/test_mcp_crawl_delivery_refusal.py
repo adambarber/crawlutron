@@ -6,9 +6,13 @@ only a meaningful value is refused, including the REST-only silent no-op output_
 
 from __future__ import annotations
 
+import asyncio
+import logging
+
 import pytest
 
 from tests._browser_doubles import FakeBrowserPool, owned_browser_pool
+from tests._clocks import stalled_loop_clock
 
 _PROTOCOL_VERSION = "2026-07-28"
 
@@ -26,23 +30,42 @@ def browser_pool_stub():
         yield
 
 
-async def _crawl_call(client, arguments: dict[str, object]) -> dict[str, object]:
+async def _tool_post(client, name: str, arguments: dict[str, object]):
     body = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
-        "params": {"name": "crawl", "arguments": arguments, "_meta": _META},
+        "params": {"name": name, "arguments": arguments, "_meta": _META},
     }
     headers = {
         "MCP-Protocol-Version": _PROTOCOL_VERSION,
         "Mcp-Method": "tools/call",
-        "Mcp-Name": "crawl",
+        "Mcp-Name": name,
         "Accept": "application/json, text/event-stream",
     }
-    resp = await client.post("/mcp", json=body, headers=headers)
+    return await client.post("/mcp", json=body, headers=headers)
+
+
+async def _tool_call(client, name: str, arguments: dict[str, object]) -> dict[str, object]:
+    resp = await _tool_post(client, name, arguments)
     result = resp.json()["result"]
     assert isinstance(result, dict)
     return result
+
+
+async def _crawl_call(client, arguments: dict[str, object]) -> dict[str, object]:
+    return await _tool_call(client, "crawl", arguments)
+
+
+def _install_crawl_raise(monkeypatch, error: Exception) -> None:
+    """Make the MCP crawl seam raise through the real EffectContainer."""
+    from crawlutron_mcp import handlers
+
+    async def _execute(payload, *, settings, shutdown_event, url_pairs=None, spill_store=None):
+        del payload, settings, shutdown_event, url_pairs, spill_store
+        raise error
+
+    monkeypatch.setattr(handlers, "execute_crawl", _execute)
 
 
 class TestCrawlDeliveryRefusal:
@@ -55,8 +78,8 @@ class TestCrawlDeliveryRefusal:
 
     @pytest.mark.usefixtures("browser_pool_stub")
     async def test_accepted_explicit_webhook_url_null(self, async_client, base_url):
-        """An explicit webhook_url=null is the no-op default, not a webhook delivery
-        request; it must not be refused on field presence."""
+        """An explicit webhook_url=null is the no-op default, not a delivery request;
+        it must not be refused on field presence."""
         result = await _crawl_call(async_client, {"url": f"{base_url}/", "webhook_url": None})
         assert result["isError"] is False, result
 
@@ -83,33 +106,73 @@ def _assert_refused_error(result, key):
     assert key in first["text"]
 
 
+def _assert_tool_error_text(result, expected_text: str) -> None:
+    assert result["isError"] is True, result
+    assert "structuredContent" not in result
+    content = result["content"]
+    assert isinstance(content, list) and content
+    assert content[0]["text"] == expected_text
+
+
 async def test_mcp_crawl_timeout_refuses_504_not_empty(async_client, base_url, monkeypatch):
     """An MCP crawl exceeding the policy timeout is a typed tool error (504/effect_timeout),
     never an empty successful result."""
-    from crawlutron.service.effects import EffectContainer, EffectKind, EffectOutcome, EffectResult
+    stalled_loop_clock(monkeypatch, jump=50.0, arm_below=26.0)
 
-    async def _timed_out_fetch(
-        self_, *, url, op=None, timeout_seconds=None, caller_timeout_seconds=None, bounds=None
-    ):
-        seen["timeout_seconds"] = timeout_seconds
-        return EffectResult(
-            kind=EffectKind.FETCH,
-            outcome=EffectOutcome.TIMED_OUT,
-            error="effect timed out",
-            error_code="effect_timeout",
-            elapsed_seconds=0.0,
-        )
+    async def _hang(payload, *, settings, shutdown_event, url_pairs=None, spill_store=None):
+        _ = payload, settings, shutdown_event, url_pairs, spill_store
+        await asyncio.Event().wait()
 
-    seen: dict[str, object] = {}
-    monkeypatch.setattr(EffectContainer, "fetch", _timed_out_fetch)
+    monkeypatch.setattr("crawlutron_mcp.handlers.execute_crawl", _hang)
     result = await _crawl_call(
         async_client, {"url": f"{base_url}/", "policy": {"limits": {"timeout_seconds": 25}}}
     )
-    assert result["isError"] is True, result
-    content = result["content"]
-    assert isinstance(content, list) and content
-    first = content[0]
-    assert isinstance(first, dict)
-    text = str(first.get("text", ""))
-    assert "effect_timeout" in text or "timed out" in text
-    assert seen["timeout_seconds"] == 25.0, "bound must come from policy timeout, not settings default"
+    _assert_tool_error_text(result, "fetch effect timed out")
+
+
+@pytest.mark.usefixtures("browser_pool_stub")
+async def test_mcp_crawl_effect_failure_is_the_exact_tool_error(async_client, base_url, monkeypatch):
+    """Mutant: dropping container_effect's helper turns the refusal into a 500."""
+    from crawlutron.service.errors import DomainError
+
+    refusal = DomainError(409, "crawl_conflict", "crawl already finished", {"state": "done"})
+    _install_crawl_raise(monkeypatch, refusal)
+    result = await _crawl_call(async_client, {"url": f"{base_url}/"})
+    _assert_tool_error_text(result, "crawl already finished")
+
+
+@pytest.mark.usefixtures("browser_pool_stub")
+async def test_mcp_crawl_effect_crash_is_jsonrpc_internal_error_500(
+    async_client, base_url, monkeypatch, caplog
+):
+    """Mutant: dropping container_effect's helper logs IndexError instead of the crash text."""
+    with caplog.at_level(logging.ERROR, logger="crawlutron_mcp.server"):
+        _install_crawl_raise(monkeypatch, RuntimeError("boom"))
+        response = await _tool_post(async_client, "crawl", {"url": f"{base_url}/"})
+    assert response.status_code == 500, response.text
+    assert response.json() == {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {"code": -32603, "message": "Internal error"},
+    }
+    records = [r for r in caplog.records if r.getMessage() == "mcp_request_failed"]
+    assert len(records) == 1
+    assert records[0].__dict__["error_detail"] == "boom"
+
+
+@pytest.mark.usefixtures("browser_pool_stub")
+@pytest.mark.parametrize(
+    ("tool", "arguments", "expected_text"),
+    [
+        ("crawl", {"url": "ftp://example.test/"}, "unsupported_scheme"),
+        ("map", {"url": "ftp://example.test/"}, "unsupported_scheme"),
+        ("render", {"url": "ftp://example.test/"}, "invalid_url"),
+    ],
+)
+async def test_mcp_invalid_url_is_tool_error_not_internal_error(async_client, tool, arguments, expected_text):
+    """Mutant: classifying a pass-through ValueError as CRASHED turns 200 isError into 500."""
+    response = await _tool_post(async_client, tool, arguments)
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert "error" not in payload
+    _assert_tool_error_text(payload["result"], expected_text)

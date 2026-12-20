@@ -18,7 +18,7 @@ from crawlutron.admission.policy import PolicyLike, PolicyTier, discovery_flags,
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyRule
-from crawlutron.service.effects import EffectContainer
+from crawlutron.service.effects import EffectContainer, EffectOutcome, raise_for_effect_failure
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry, job_max_pages
 from crawlutron.transport.fetch_helpers import fetch_sitemap_urls
 from crawlutron.transport.fetchers import default_http_fetcher
@@ -274,9 +274,10 @@ def requeue_admitted_pages(
 async def fetch_job_sitemap_candidates(
     root_url: str, context: JobAdmissionContext, container: EffectContainer
 ) -> list[str]:
-    """Sitemap candidates for a job root, or none if not crawlable: the origin
-    comes from the admitted ``NormalizedUrl`` and the fetch runs under the
-    container's FETCH bound, so admission itself does no origin I/O.
+    """Sitemap candidates for a job root; TIMED_OUT returns none and refusals raise.
+
+    The origin comes from the admitted ``NormalizedUrl`` and the fetch runs under
+    the container's FETCH bound, so admission itself does no origin I/O.
     """
     try:
         canonical_root = NormalizedUrl(root_url, policy=context.host_policy)
@@ -297,16 +298,15 @@ async def fetch_job_sitemap_candidates(
             )
         )
 
-    try:
-        await container.fetch(
-            url=sitemap_url.raw,
-            timeout_seconds=context.timeout_seconds,
-            op=_collect,
-            caller_timeout_seconds=context.timeout_seconds,
-        )
-    except Exception:
-        _logger.warning("sitemap_seed_fetch_failed")
+    result = await container.fetch(
+        url=sitemap_url.raw,
+        timeout_seconds=context.timeout_seconds,
+        op=_collect,
+        caller_timeout_seconds=context.timeout_seconds,
+    )
+    if result.outcome is EffectOutcome.TIMED_OUT:
         return []
+    raise_for_effect_failure(result)
     return sorted({loc.raw for loc, _lastmod in found})
 
 

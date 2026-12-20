@@ -10,7 +10,7 @@ from typing import cast
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.webhook_target import WebhookTarget
-from crawlutron.service.effects import EffectBounds, EffectContainer
+from crawlutron.service.effects import EffectBounds, EffectContainer, raise_for_effect_failure
 from crawlutron.service.response_shaping import EnvelopeOptions, abuild_unified_crawl_response
 from crawlutron.service.unified_shaping import build_unified_result
 from crawlutron.service.webhooks import webhook_drain_deadline_seconds
@@ -285,7 +285,10 @@ async def publish_async_crawl_success(
 async def deliver_webhook(
     webhook_url: WebhookTarget | None, payload: dict[str, object], container: EffectContainer
 ) -> None:
-    """One bounded delivery of the admitted target; admission lived at the door."""
+    """One bounded delivery of the admitted target; admission lived at the door.
+
+    A FAILURE refusal or CRASHED guard error propagates; SUCCESS/TIMED_OUT are best-effort.
+    """
     if webhook_url is None:
         return
     from crawlutron.service.webhooks import post_webhook_guarded
@@ -295,19 +298,19 @@ async def deliver_webhook(
     async def _webhook_op() -> None:
         await post_webhook_guarded(webhook_url, payload)
 
-    await container.webhook_post(
+    result = await container.webhook_post(
         target=webhook_url,
         payload=payload,
         op=_webhook_op,
         timeout_seconds=read_timeout,
         caller_timeout_seconds=read_timeout,
         bounds=EffectBounds(
-            timeout_seconds=0.0,
             caller_timeout_seconds=read_timeout,
             floor_seconds=read_timeout,
             min_seconds=webhook_drain_deadline_seconds(),
         ),
     )
+    raise_for_effect_failure(result)
 
 
 async def deliver_failure_webhook(

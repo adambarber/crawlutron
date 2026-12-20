@@ -92,7 +92,8 @@ async def test_sync_crawl_counts_toward_concurrency(tmp_path, monkeypatch):
 
 
 async def test_sync_crawl_releases_the_slot_when_the_engine_fails(tmp_path, monkeypatch):
-    """The concurrency slot is released on engine failure, not leaked."""
+    """The concurrency slot is released on engine crash, not leaked."""
+    from crawlutron.service.effects import EffectCrashError
     from crawlutron_rest.api import crawl_endpoint
 
     async def _failing_crawl(*args, **kwargs):
@@ -101,8 +102,10 @@ async def test_sync_crawl_releases_the_slot_when_the_engine_fails(tmp_path, monk
     monkeypatch.setattr(crawl_endpoint, "execute_crawl", _failing_crawl)
     async with _keyedquota_client(tmp_path) as (client, store, tracker, issued):
         headers = _keyed_headers(issued.secret)
-        with pytest.raises(RuntimeError):
+        with pytest.raises(EffectCrashError) as excinfo:
             await client.post("/v1/crawl", headers=headers, json={"url": "http://example.com/"})
+        assert str(excinfo.value) == "engine exploded"
+        assert isinstance(excinfo.value.__cause__, RuntimeError)
         assert await tracker.sync_in_flight(issued.key_id) == 0
 
 

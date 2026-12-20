@@ -21,7 +21,6 @@ from crawlutron_admit.values import Count, Duration
 
 def _bounds(caller: float) -> EffectBounds:
     return EffectBounds(
-        timeout_seconds=0.0,
         caller_timeout_seconds=caller,
         floor_seconds=0.0,
         min_seconds=0.0,
