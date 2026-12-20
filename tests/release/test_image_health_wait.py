@@ -453,17 +453,30 @@ def test_missing_or_hostile_health_fields_time_out_cleanly_without_crashing(
     assert "Traceback" not in err
 
 
+@pytest.mark.parametrize(
+    ("curl", "expected_detail"),
+    [
+        (refused, "host probe: Connection refused"),
+        (
+            lambda: completed(7, stderr="C" * 100),
+            "host probe: CCCCCCCCCCCCCCCC...<100 chars>",
+        ),
+    ],
+    ids=["short-stderr", "long-stderr"],
+)
 def test_curl_failure_uses_the_refused_stderr_on_timeout(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    curl: Answer,
+    expected_detail: str,
 ) -> None:
-    """Kills a timeout detail that drops the host probe stderr."""
+    """Kills dropped host-probe stderr and host-probe-stderr preview mutants."""
     err, _, _, _ = wait_refusal(
         monkeypatch,
         tmp_path,
         capsys,
         inspect=lambda: state("running", "starting", 0, 0),
-        curl=refused,
+        curl=curl,
     )
-    assert "host probe: Connection refused" in err
+    assert err.splitlines()[2] == expected_detail

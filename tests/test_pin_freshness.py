@@ -10,6 +10,7 @@ import yaml
 
 import scripts.pin_verify as pv
 import scripts.vendor_action_snapshots as vendor
+from scripts.walk_primitives import read_file_text
 from tests._ci_contract import REPORTING_JOBS, WORKFLOW_PATH
 
 _SHA_A = "a" * 40
@@ -25,6 +26,11 @@ def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "[actions]\n"
         f'"owner/stale" = {{ version = "1.0.0", sha = "{_SHA_A}" }}\n'
         f'"owner/current" = {{ version = "2.0.0", sha = "{_SHA_B}" }}\n'
+        "\n[buildkit]\n"
+        'version = "v1.0.0"\n'
+        f'tag_object = "{_SHA_A}"\n'
+        f'commit = "{_SHA_A}"\n'
+        f'tree = "{_SHA_A}"\n'
         "\n[outdated_waivers]\n"
     )
     monkeypatch.setattr(pv, "REGISTRY_PATH", path)
@@ -44,7 +50,7 @@ def test_latest_stable_tag_ignores_prereleases_and_non_version_tags() -> None:
 
 
 def test_a_stale_pin_is_named_with_file_line_and_both_versions(registry: Path) -> None:
-    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     errors = pv.outdated_pins(lambda dependency: latest[dependency])
     assert len(errors) == 1
     assert "versions.toml:2" in errors[0]
@@ -53,7 +59,7 @@ def test_a_stale_pin_is_named_with_file_line_and_both_versions(registry: Path) -
 
 
 def test_current_pins_produce_no_errors(registry: Path) -> None:
-    latest = {"owner/stale": "1.0.0", "owner/current": "2.0.0"}
+    latest = {"owner/stale": "1.0.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     assert pv.outdated_pins(lambda dependency: latest[dependency]) == []
 
 
@@ -63,7 +69,7 @@ def test_a_waiver_suppresses_a_known_hold(registry: Path) -> None:
             "[outdated_waivers]\n", '[outdated_waivers]\n"owner/stale" = "intentional hold"\n'
         )
     )
-    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     assert pv.outdated_pins(lambda dependency: latest[dependency]) == []
 
 
@@ -79,7 +85,7 @@ def test_an_unregistered_waiver_is_refused(registry: Path) -> None:
 
 def test_an_unknown_latest_version_fails_closed(registry: Path) -> None:
     errors = pv.outdated_pins(lambda _dependency: None)
-    assert len(errors) == 2
+    assert len(errors) == 3
     assert all("cannot determine latest" in error for error in errors)
 
 
@@ -102,6 +108,11 @@ def bump_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "[actions]\n"
         f'"owner/stale" = {{ version = "1.0.0", sha = "{_SHA_A}" }}\n'
         f'"owner/current" = {{ version = "2.0.0", sha = "{_SHA_B}" }}\n'
+        "\n[buildkit]\n"
+        'version = "v1.0.0"\n'
+        f'tag_object = "{_SHA_A}"\n'
+        f'commit = "{_SHA_A}"\n'
+        f'tree = "{_SHA_A}"\n'
         "\n[outdated_waivers]\n",
         encoding="utf-8",
     )
@@ -127,7 +138,7 @@ def _fake_peel(**shas: str) -> Callable[[str, str], str | None]:
     return lambda name, version: shas.get(name)
 
 
-_STALE_LATEST = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+_STALE_LATEST = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
 
 
 def _bump(*, peel=None, latest=None, **kwargs):
@@ -174,7 +185,7 @@ def test_bump_self_verifies_after_writing(bump_tree: Path) -> None:
 
 def test_bump_leaves_waived_dependency_untouched(bump_tree: Path) -> None:
     _add_waiver(bump_tree, '"owner/stale" = "hold"')
-    latest = _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.1.0"})
+    latest = _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.1.0", "moby/buildkit": "1.0.0"})
     assert pv.bump(latest, _fake_peel(**{"owner/current": _NEW_SHA_C})) == []
     assert pv.load_registry()["owner/stale"] == ("1.0.0", _SHA_A)
     assert pv.load_registry()["owner/current"] == ("2.1.0", _NEW_SHA_C)
@@ -193,7 +204,7 @@ def test_failed_peel_aborts_without_any_write(bump_tree: Path) -> None:
 def test_unregistered_waiver_errors_without_writes(bump_tree: Path) -> None:
     _add_waiver(bump_tree, '"owner/ghost" = "why"')
     registry = bump_tree / ".github" / "versions.toml"
-    before = registry.read_text(encoding="utf-8")
+    before = read_file_text(registry)
     errors = _bump()
     assert any("unregistered waiver" in error for error in errors)
     assert registry.read_text(encoding="utf-8") == before
@@ -209,7 +220,29 @@ def test_dry_run_mutates_nothing(bump_tree: Path, capsys: pytest.CaptureFixture[
 
 def test_main_accepts_bump_with_dry_run(bump_tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        pv, "latest_version", _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0"})
+        pv,
+        "latest_version",
+        _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}),
     )
     monkeypatch.setattr(pv, "peel_to_commit", _fake_peel(**{"owner/stale": _NEW_SHA}))
     assert pv.main(["bump", "--dry-run"]) == 0
+
+
+def test_bump_never_rewrites_the_buildkit_pin(bump_tree: Path) -> None:
+    """Kills bump-includes-buildkit: a stale buildkit pin is never rewritten or peeled."""
+    registry = bump_tree / ".github" / "versions.toml"
+    before = read_file_text(registry)
+    block = before.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0]
+    peeled: list[tuple[str, str]] = []
+
+    def peel(name: str, version: str) -> str | None:
+        peeled.append((name, version))
+        return _NEW_SHA if name == "owner/stale" else None
+
+    latest = _fake_latest(**{"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "9.9.9"})
+    errors = pv.bump(latest, peel)
+    assert any("moby/buildkit is outdated" in error for error in errors)
+    assert all("cannot peel" not in error for error in errors)
+    assert "moby/buildkit" not in [name for name, _version in peeled]
+    after = read_file_text(registry)
+    assert after.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0] == block

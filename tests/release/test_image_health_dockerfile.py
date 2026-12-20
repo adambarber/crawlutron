@@ -278,6 +278,23 @@ def test_empty_trailing_continuation_is_refused_as_incomplete() -> None:
     assert_healthcheck_refusal("\\\n", "Dockerfile HEALTHCHECK ends with an incomplete continuation")
 
 
+def test_trailing_continuation_at_eof_is_flagged_on_the_logical_instruction() -> None:
+    """Kills flag-drop: the trailing continuation at EOF sets unterminated_continuation True."""
+    text = "HEALTHCHECK --interval=30s \\\n"
+    yielded = list(logical_instructions(text))
+    assert len(yielded) == 1
+    assert yielded[0].unterminated_continuation is True
+    assert_healthcheck_refusal(text, "Dockerfile HEALTHCHECK ends with an incomplete continuation")
+
+
+@pytest.mark.parametrize("length", [65535, 65536], ids=["at-65535", "over-65535"])
+def test_lines_over_64kib_are_scanned_before_the_healthcheck(length: int) -> None:
+    """Kills 64KiB cap: a 65535/65536-byte line before HEALTHCHECK still derives 165.0s."""
+    prefix = "RUN echo " + "x" * (length - len("RUN echo "))
+    assert len(prefix) == length
+    assert _quiet_budget(prefix) == 165.0
+
+
 def test_continuation_joins_without_inserted_space() -> None:
     """Kills continuation-joins-space: 'RUN cat\\' + '<<EOF' stays one non-heredoc word."""
     assert _quiet_budget("RUN cat\\\n<<EOF\nbody\nEOF\n") == 165.0

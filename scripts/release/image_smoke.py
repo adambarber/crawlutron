@@ -115,7 +115,11 @@ def _wait_for_health(name: str, *, fail_code: int = 3) -> int:
             capture=True,
         )
         if inspected.returncode != 0:
-            _refuse_inspect(image_health.HealthRefusalReason.INSPECT_REFUSED, inspected.stderr, fail_code)
+            _refuse_inspect(
+                image_health.HealthRefusalReason.INSPECT_REFUSED,
+                image_health.preview_raw(inspected.stderr),
+                fail_code,
+            )
         try:
             health = image_health.parse_inspect_state(inspected.stdout)
         except image_health.InspectStateRefusal as exc:
@@ -125,7 +129,7 @@ def _wait_for_health(name: str, *, fail_code: int = 3) -> int:
             _fail_container(name, immediate, health, timing, fail_code=fail_code)
         if _now() >= deadline:
             reason = image_health.timeout_refusal(health.phase)
-            detail = f"host probe: {result.stderr.strip()}"
+            detail = f"host probe: {image_health.preview_raw(result.stderr.strip())}"
             _fail_container(name, reason, health, timing, fail_code=fail_code, detail=detail)
         _pause(_HEALTH_POLL_INTERVAL_SECONDS)
 

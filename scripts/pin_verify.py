@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from scripts import action_snapshots as snapshots
+from scripts import buildkit_pin
 from scripts import pin_grammar as grammar
 from scripts import upstream_pins as upstream
 from utils.paths import REPO_ROOT
@@ -36,8 +37,18 @@ def _object(value: object, key: str) -> dict[str, object] | None:
     return grammar.object_table(value, key)
 
 
+def _registry_document() -> object:
+    """The parsed registry document, read fresh for one validation pass."""
+    return tomllib.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+
+
+def load_buildkit_pin() -> buildkit_pin.BuildKitPin:
+    """The validated BuildKit pin from this module's registry path."""
+    return buildkit_pin.load_pin(REGISTRY_PATH)
+
+
 def load_registry() -> dict[str, Pin]:
-    data: object = tomllib.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+    data = _registry_document()
     actions = _object(data, "actions")
     if actions is None:
         raise ValueError(f"{REGISTRY_PATH}: missing [actions] table")
@@ -139,7 +150,7 @@ def snapshot_path(action: str, sha: str, root: Path | None = None) -> Path:
 
 def verify_pins() -> list[str]:
     registry = load_registry()
-    errors: list[str] = []
+    errors: list[str] = buildkit_pin.registry_errors(_registry_document(), label=REGISTRY_PATH.name)
     used: set[str] = set()
     for source in discover_sources():
         for file, line, name, site_sha, version in extract_pins(source):
@@ -234,7 +245,13 @@ def waivers() -> dict[str, str]:
 
 def registry_line(dependency: str) -> int:
     """The registry line that declares a dependency, for an actionable finding."""
-    for number, line in enumerate(REGISTRY_PATH.read_text(encoding="utf-8").splitlines(), 1):
+    lines = REGISTRY_PATH.read_text(encoding="utf-8").splitlines()
+    if dependency == buildkit_pin.DEPENDENCY:
+        table = f"[{buildkit_pin.TABLE}]"
+        for number, line in enumerate(lines, 1):
+            if line.strip() == table:
+                return number
+    for number, line in enumerate(lines, 1):
         if line.lstrip().startswith(f'"{dependency}"'):
             return number
     return 0
@@ -265,8 +282,9 @@ def _resolved_pins(errors: list[str], latest_of: Callable[[str], str | None]) ->
     """Resolve every non-waived pin with its latest tag and parsed versions."""
     registry = load_registry()
     waived = waivers()
+    known = set(registry) | {buildkit_pin.DEPENDENCY}
     for dependency in sorted(waived):
-        if dependency not in registry:
+        if dependency not in known:
             errors.append(f"{REGISTRY_PATH.name}: unregistered waiver {dependency}")
     resolved: list[ResolvedPin] = []
     for name, (version, sha) in sorted(registry.items()):
@@ -282,7 +300,16 @@ def _resolved_pins(errors: list[str], latest_of: Callable[[str], str | None]) ->
 
 def outdated_pins(latest_of: Callable[[str], str | None]) -> list[str]:
     """Every current pin must be the latest stable version, unless waived."""
-    errors: list[str] = []
+    data = _registry_document()
+    if buildkit_pin.registry_errors(data, label=REGISTRY_PATH.name):
+        return buildkit_pin.registry_errors(data, label=REGISTRY_PATH.name)
+    errors = buildkit_pin.outdated_errors(
+        data,
+        latest_of,
+        waived=waivers(),
+        line=registry_line(buildkit_pin.DEPENDENCY),
+        label=REGISTRY_PATH.name,
+    )
     for name, version, _sha, latest, current, newest in _resolved_pins(errors, latest_of):
         if newest > current:
             errors.append(
@@ -300,6 +327,10 @@ def latest_version(dependency: str) -> str | None:
 def refresh_registry() -> list[str]:
     if shutil.which("gh") is None:
         return ["pin-verify refresh requires gh on PATH"]
+    data = _registry_document()
+    schema_errors = buildkit_pin.registry_errors(data, label=REGISTRY_PATH.name)
+    if schema_errors:
+        return schema_errors
     errors: list[str] = []
     for dependency, pin in sorted(load_registry().items()):
         version, expected_sha = pin
@@ -311,6 +342,13 @@ def refresh_registry() -> list[str]:
                 f"{REGISTRY_PATH.name}: {dependency} v{version} peels to {actual}, "
                 f"registry says {expected_sha}"
             )
+    errors.extend(
+        buildkit_pin.upstream_errors(
+            load_buildkit_pin(),
+            upstream.resolve_annotated_tag_tree,
+            label=REGISTRY_PATH.name,
+        )
+    )
     return errors
 
 
@@ -422,13 +460,17 @@ def main(argv: list[str] | None = None) -> int:
         for error in errors:
             print(error)
         return 1
+    buildkit_version = buildkit_pin.pin_version(load_buildkit_pin())
     if command == "check":
         sites = sum(len(extract_pins(path)) for path in discover_sources())
-        print(f"pins verified against registry: {sites} sites, {len(load_registry())} dependencies")
+        print(
+            f"pins verified against registry: {sites} sites, {len(load_registry())} dependencies, "
+            f"buildkit {buildkit_version}"
+        )
     elif command == "refresh":
-        print(f"registry verified upstream: {len(load_registry())} dependencies")
+        print(f"registry verified upstream: {len(load_registry())} dependencies, buildkit {buildkit_version}")
     elif command == "outdated":
-        print(f"all pins current: {len(load_registry())} dependencies")
+        print(f"all pins current: {len(load_registry())} dependencies, buildkit {buildkit_version}")
     else:
         state = "would be current" if args.dry_run else "current"
         print(f"pins {state} after bump: {len(load_registry())} dependencies")

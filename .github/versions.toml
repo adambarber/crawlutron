@@ -36,12 +36,12 @@
 [pairs]
 "artifacts" = ["actions/upload-artifact", "actions/download-artifact"]
 
-# Intentional holds on newer upstream releases. Each entry must name a reason;
-# this table may only shrink. Empty means every pin must be latest stable.
 [buildkit]
 version = "v0.35.2"
 tag_object = "17bd46fa9e1d34503234c13c66c5e1aa0aa3c5eb"
 commit = "44bd8481ac316b532d5514834d7796cfcd1f4ec6"
 tree = "1141d106164be5109bb96787abecdff4db77b398"
 
+# Intentional holds on newer upstream releases. Each entry must name a reason;
+# this table may only shrink. Empty means every pin must be latest stable.
 [outdated_waivers]

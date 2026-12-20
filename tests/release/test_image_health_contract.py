@@ -29,6 +29,16 @@ def test_rehearsal_spec_states_the_derived_budget_and_triage_contract() -> None:
     assert "bounded curl probes" in text
     assert "max-time = min(parsed timeout, 10s)" in text
     assert "BuildKit v0.35.2" in text
+    assert "follows BuildKit v0.35.2 `parser.Parse` rules with two deliberate divergences:" in text
+    assert (
+        "a trailing continuation at EOF is refused as incomplete "
+        "(parser.Parse returns no error and accepts the truncated line)"
+    ) in text
+    assert (
+        "lines longer than 65535 bytes are scanned (parser.Parse's 64KiB scanner stops: "
+        "a file with no instructions before any instruction, or a dockerfile line greater "
+        "than max allowed size of 65535 after one)"
+    ) in text
     assert "<<- EOF" in text
     assert all(command in text for command in ("ADD", "COPY", "RUN"))
     assert "quote arithmetic shifts" in text

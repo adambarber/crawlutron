@@ -101,6 +101,42 @@ def peel_to_commit(dependency: str, version: str) -> str | None:
     return sha
 
 
+def resolve_annotated_tag_tree(dependency: str, version: str) -> tuple[str, str, str] | None:
+    """Resolve an annotated tag to (tag_object, commit, tree), failing closed on any mismatch."""
+    tag_name = version if version.startswith("v") else f"v{version}"
+    ref = gh_json(f"repos/{dependency}/git/ref/tags/{tag_name}")
+    ref_object = _object(ref, "object")
+    tag_object = ref_object.get("sha") if ref_object else None
+    if (
+        ref_object is None
+        or ref_object.get("type") != "tag"
+        or not isinstance(tag_object, str)
+        or not SHA.fullmatch(tag_object)
+    ):
+        return None
+    tag = gh_json(f"repos/{dependency}/git/tags/{tag_object}")
+    tag_object_payload = _object(tag, "object")
+    if not isinstance(tag, dict) or tag.get("tag") != tag_name:
+        return None
+    commit = tag_object_payload.get("sha") if tag_object_payload else None
+    if (
+        tag_object_payload is None
+        or tag_object_payload.get("type") != "commit"
+        or not isinstance(commit, str)
+        or not SHA.fullmatch(commit)
+    ):
+        return None
+    commit_payload = gh_json(f"repos/{dependency}/commits/{commit}")
+    if not isinstance(commit_payload, dict) or commit_payload.get("sha") != commit:
+        return None
+    commit_object = _object(commit_payload, "commit")
+    tree_object = _object(commit_object, "tree") if commit_object else None
+    tree = tree_object.get("sha") if tree_object else None
+    if not isinstance(tree, str) or not SHA.fullmatch(tree):
+        return None
+    return tag_object, commit, tree
+
+
 def latest_version(dependency: str) -> str | None:
     """Latest stable upstream tag from the tag list, not a bundle-style release."""
     items = gh_items(f"repos/{dependency}/tags?per_page=100") or []

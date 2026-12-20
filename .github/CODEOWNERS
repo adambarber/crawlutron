@@ -43,7 +43,9 @@ scripts/release/image.py @adambarber
 scripts/release/attestation_bundle.py @adambarber
 scripts/release/image_health.py @adambarber
 scripts/release/dockerfile_heredoc.py @adambarber
+scripts/buildkit_pin.py @adambarber
 utils/image_health_model.py @adambarber
+tests/test_buildkit_pin.py @adambarber
 tests/release/test_image_health_dockerfile.py @adambarber
 tests/release/test_image_health_dockerfile_corpus.py @adambarber
 scripts/release/image_smoke.py @adambarber

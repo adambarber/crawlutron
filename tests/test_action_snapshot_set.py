@@ -33,7 +33,10 @@ def _pin_tree(
     workflows.mkdir(parents=True)
     registry = tmp_path / ".github" / "versions.toml"
     registry.write_text(
-        f'[actions]\n"{_DEPENDENCY}" = {{ version = "1.0.0", sha = "{_SHA_A}" }}\n\n[outdated_waivers]\n',
+        f'[actions]\n"{_DEPENDENCY}" = {{ version = "1.0.0", sha = "{_SHA_A}" }}\n'
+        '\n[buildkit]\nversion = "v1.1.0"\n'
+        f'tag_object = "{_SHA_A}"\ncommit = "{_SHA_A}"\ntree = "{_SHA_A}"\n'
+        "\n[outdated_waivers]\n",
         encoding="utf-8",
     )
     site = _SITE.format(dependency=_DEPENDENCY, sha=_SHA_A, version="1.0.0")

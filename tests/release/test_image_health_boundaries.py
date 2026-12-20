@@ -26,6 +26,7 @@ from tests.release._image_health_doubles import (
     wait_refusal,
     write_dockerfile,
 )
+from utils.image_health_model import InspectStateRefusal, preview_raw, preview_repr
 
 _INSPECT_STATE_CASES = (
     (
@@ -367,3 +368,58 @@ def test_refusal_message_table_prints_exact_text_for_every_reason() -> None:
     assert set(expected) == set(image_health.HealthRefusalReason)
     for reason, message in expected.items():
         assert image_health.refusal_message(reason, health=health, detail="boom") == message
+
+
+def test_preview_helpers_cap_exact_32_33_boundary_with_literal_messages() -> None:
+    """Kills preview-limit-off-by-one, prefix and marker mutants on both helpers."""
+    short = "a" * 32
+    long = "a" * 33
+    assert preview_repr(short) == "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+    assert preview_raw(short) == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert preview_repr(long) == "'aaaaaaaaaaaaaaaa...<33 chars>'"
+    assert preview_raw(long) == "aaaaaaaaaaaaaaaa...<33 chars>"
+
+
+def test_parse_inspect_state_caps_oversized_malformed_and_non_dict_payloads() -> None:
+    """Kills inspect-repr-unbounded on both the JSON-decode and non-dict arms."""
+    malformed = "x" * 1_000_000
+    with pytest.raises(InspectStateRefusal) as malformed_refusal:
+        image_health.parse_inspect_state(malformed)
+    assert str(malformed_refusal.value) == "'xxxxxxxxxxxxxxxx...<1000000 chars>'"
+    non_dict = '"' + "x" * 1_000_000 + '"'
+    with pytest.raises(InspectStateRefusal) as non_dict_refusal:
+        image_health.parse_inspect_state(non_dict)
+    assert str(non_dict_refusal.value) == "'\"xxxxxxxxxxxxxxx...<1000002 chars>'"
+
+
+def test_parse_healthcheck_caps_oversized_option_token_and_unknown_option_name() -> None:
+    """Kills option-token and unknown-option preview mutants with exact messages."""
+    bad_token = "z" * 100
+    expected_token = "HEALTHCHECK has an invalid option token: 'zzzzzzzzzzzzzzzz...<100 chars>'"
+    with pytest.raises(image_health.HealthDeclarationError) as refusal:
+        image_health.parse_healthcheck(REAL_HEALTHCHECK.replace("--interval=30s", bad_token))
+    assert str(refusal.value) == expected_token
+    empty_value = "--" + "b" * 100 + "="
+    expected_empty = "HEALTHCHECK has an invalid option token: '--bbbbbbbbbbbbbb...<103 chars>'"
+    with pytest.raises(image_health.HealthDeclarationError) as empty_refusal:
+        image_health.parse_healthcheck(REAL_HEALTHCHECK.replace("--interval=30s", empty_value))
+    assert str(empty_refusal.value) == expected_empty
+    unknown = "--" + "q" * 100 + "=1"
+    with pytest.raises(image_health.HealthDeclarationError) as unknown_refusal:
+        image_health.parse_healthcheck(REAL_HEALTHCHECK.replace("--interval=30s", unknown))
+    assert str(unknown_refusal.value) == ("HEALTHCHECK has unknown option: --qqqqqqqqqqqqqqqq...<100 chars>")
+
+
+def test_inspect_refused_long_stderr_is_capped_in_the_failure_line(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills inspect-stderr: a hostile long docker inspect stderr is preview_raw capped."""
+    err, _, _, _ = wait_refusal(
+        monkeypatch,
+        tmp_path,
+        capsys,
+        inspect=lambda: completed(1, stderr="E" * 100),
+    )
+    assert err.splitlines()[0] == ("Smoke failed: docker inspect failed: EEEEEEEEEEEEEEEE...<100 chars>")

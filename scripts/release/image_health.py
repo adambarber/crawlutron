@@ -20,6 +20,8 @@ from utils.image_health_model import (
     HealthTimingRefusal,
     HeredocScan,
     InspectStateRefusal,
+    preview_raw,
+    preview_repr,
 )
 from utils.paths import REPO_ROOT
 
@@ -111,13 +113,13 @@ def _healthcheck_instruction(text: str) -> str:
 def _parse_option_token(token: str) -> tuple[HealthOption, str]:
     """One --name=value option token, translated to a typed option."""
     if not token.startswith("--"):
-        raise HealthDeclarationError(f"HEALTHCHECK has an invalid option token: {token!r}")
+        raise HealthDeclarationError(f"HEALTHCHECK has an invalid option token: {preview_repr(token)}")
     name, separator, value = token[2:].partition("=")
     if not separator or not name or not value:
-        raise HealthDeclarationError(f"HEALTHCHECK has an invalid option token: {token!r}")
+        raise HealthDeclarationError(f"HEALTHCHECK has an invalid option token: {preview_repr(token)}")
     option = _OPTION_NAMES.get(name)
     if option is None:
-        raise HealthDeclarationError(f"HEALTHCHECK has unknown option: --{name}")
+        raise HealthDeclarationError(f"HEALTHCHECK has unknown option: --{preview_raw(name)}")
     return option, value
 
 
@@ -215,9 +217,9 @@ def parse_inspect_state(stdout: str) -> ContainerHealth:
     try:
         payload = json.loads(stdout)
     except (json.JSONDecodeError, TypeError) as exc:
-        raise InspectStateRefusal(repr(stdout)) from exc
+        raise InspectStateRefusal(preview_repr(stdout)) from exc
     if not isinstance(payload, dict):
-        raise InspectStateRefusal(repr(stdout))
+        raise InspectStateRefusal(preview_repr(stdout))
     phase, failing_streak = _health_phase_and_streak(payload)
     exit_raw = payload.get("ExitCode")
     exit_code = exit_raw if _is_int(exit_raw) else None

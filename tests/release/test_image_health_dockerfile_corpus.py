@@ -1,20 +1,24 @@
-"""BuildKit v0.35.2 parser.Parse ground-truth matrix for Dockerfile heredoc classification."""
+"""BuildKit v0.35.2 parser.Parse ground-truth matrix for Dockerfile heredoc classification.
+
+The external anchor is the upstream moby/buildkit v0.35.2 parser.Parse corpus recorded in
+the fixture; its tag object, commit and tree come from the governed registry pin.
+"""
 
 from __future__ import annotations
 
 import json
-import tomllib
 from dataclasses import dataclass
 
 import pytest
 
+import scripts.pin_verify as pin_verify
+from scripts import buildkit_pin
 from scripts.release.dockerfile_heredoc import logical_instructions
 from scripts.walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from utils.image_health_model import HeredocScan
 
 _FIXTURE = REPO_ROOT / "tests" / "fixtures" / "image_health_dockerfile_corpus.json"
-_REGISTRY = REPO_ROOT / ".github" / "versions.toml"
 _BUILDKIT_VERSION = "v0.35.2"
 _CORPUS_SIZE = 164
 
@@ -56,16 +60,14 @@ _CASES = _load_cases()
 
 
 def test_corpus_fixture_pins_the_buildkit_v0352_revision_and_size() -> None:
-    """Kills an unpinned or truncated corpus: metadata equals the version registry."""
+    """External anchor: BuildKit v0.35.2 Parse; metadata equals load_buildkit_pin()."""
     document = _load_document()
-    registry = tomllib.loads(read_file_text(_REGISTRY))
-    buildkit = registry["buildkit"]
-    assert isinstance(buildkit, dict)
-    assert buildkit["version"] == _BUILDKIT_VERSION
-    assert document["buildkit_version"] == buildkit["version"]
-    assert document["tag_object"] == buildkit["tag_object"]
-    assert document["commit"] == buildkit["commit"]
-    assert document["tree"] == buildkit["tree"]
+    pin = pin_verify.load_buildkit_pin()
+    assert buildkit_pin.pin_version(pin) == _BUILDKIT_VERSION
+    assert document["buildkit_version"] == buildkit_pin.pin_version(pin)
+    assert document["tag_object"] == buildkit_pin.pin_tag_object(pin)
+    assert document["commit"] == buildkit_pin.pin_commit(pin)
+    assert document["tree"] == buildkit_pin.pin_tree(pin)
     assert document["count"] == _CORPUS_SIZE
     assert len(_CASES) == _CORPUS_SIZE
     assert len({case.case_id for case in _CASES}) == _CORPUS_SIZE

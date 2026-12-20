@@ -327,11 +327,6 @@ def assert_timing_refusal(
     pytest.fail("expected HealthTimingRefusal, but the timing call returned")
 
 
-def preview_token(token: str) -> str:
-    """The exact refusal preview spelling for one hostile option token."""
-    return repr(token) if len(token) <= 32 else repr(f"{token[:16]}...<{len(token)} chars>")
-
-
 def with_option(option: str, value: str) -> str:
     """Replace one REAL_HEALTHCHECK option spelling with a test value."""
     return REAL_HEALTHCHECK.replace(option, value)

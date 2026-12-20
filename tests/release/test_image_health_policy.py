@@ -10,7 +10,6 @@ from scripts.release import image_health
 from tests.release._image_health_doubles import (
     assert_healthcheck_refusal,
     assert_timing_refusal,
-    preview_token,
     with_option,
 )
 from utils.image_health_model import (
@@ -72,20 +71,20 @@ def test_retries_accepts_decimal_digits_within_bounds(token: str, expected: int)
 @pytest.mark.parametrize(
     ("token", "expected"),
     [
-        ("0", f"HEALTHCHECK --retries must be between 1 and 2147483647: {preview_token('0')}"),
-        ("000", f"HEALTHCHECK --retries must be between 1 and 2147483647: {preview_token('000')}"),
+        ("0", "HEALTHCHECK --retries must be between 1 and 2147483647: '0'"),
+        ("000", "HEALTHCHECK --retries must be between 1 and 2147483647: '000'"),
         (
             "2147483648",
             "HEALTHCHECK --retries must be between 1 and 2147483647: '2147483648'",
         ),
         (
             "9" * 5000,
-            f"HEALTHCHECK --retries must be between 1 and 2147483647: {preview_token('9' * 5000)}",
+            "HEALTHCHECK --retries must be between 1 and 2147483647: '9999999999999999...<5000 chars>'",
         ),
-        ("-1", f"HEALTHCHECK --retries must be a positive integer: {preview_token('-1')}"),
-        ("+3", f"HEALTHCHECK --retries must be a positive integer: {preview_token('+3')}"),
-        ("3.0", f"HEALTHCHECK --retries must be a positive integer: {preview_token('3.0')}"),
-        ("three", f"HEALTHCHECK --retries must be a positive integer: {preview_token('three')}"),
+        ("-1", "HEALTHCHECK --retries must be a positive integer: '-1'"),
+        ("+3", "HEALTHCHECK --retries must be a positive integer: '+3'"),
+        ("3.0", "HEALTHCHECK --retries must be a positive integer: '3.0'"),
+        ("three", "HEALTHCHECK --retries must be a positive integer: 'three'"),
     ],
     ids=[
         "zero",

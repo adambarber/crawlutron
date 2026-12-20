@@ -7,7 +7,6 @@ import pytest
 from tests.release._image_health_doubles import (
     assert_healthcheck_refusal,
     assert_timing_refusal,
-    preview_token,
     with_option,
 )
 from utils.image_health_model import (
@@ -23,12 +22,12 @@ _MAX_GO_DURATION = "2562047h47m16.854775807s"
 _MIN_GO_DURATION = "-2562047h47m16.854775808s"
 
 
-def _expected_invalid(flag: str, token: str) -> str:
-    return f"HEALTHCHECK --{flag} has an invalid duration: {preview_token(token)}"
+def _expected_invalid(flag: str, preview: str) -> str:
+    return f"HEALTHCHECK --{flag} has an invalid duration: {preview}"
 
 
-def _expected_range(flag: str, token: str) -> str:
-    return f"HEALTHCHECK --{flag} is outside the int64-nanosecond range: {preview_token(token)}"
+def _expected_range(flag: str, preview: str) -> str:
+    return f"HEALTHCHECK --{flag} is outside the int64-nanosecond range: {preview}"
 
 
 def _parse_ok(token: str) -> HealthDuration:
@@ -149,33 +148,33 @@ def test_long_fraction_keeps_exact_truncation_in_linear_state() -> None:
 
 
 @pytest.mark.parametrize(
-    "token",
+    ("token", "preview"),
     [
-        "00",
-        "+00",
-        "-00",
-        "0.0",
-        "+",
-        "-",
-        ".",
-        ".s",
-        "30",
-        "1.5",
-        "1e3s",
-        "1E3s",
-        "1_0s",
-        "١s",
-        "1١s",
-        "1s-2s",
-        "++1s",
-        "--1s",
-        "1.2.3s",
-        "1..2s",
-        "1S",
-        "1MS",
-        "inf",
-        "NaN",
-        "1s\x00",
+        ("00", "'00'"),
+        ("+00", "'+00'"),
+        ("-00", "'-00'"),
+        ("0.0", "'0.0'"),
+        ("+", "'+'"),
+        ("-", "'-'"),
+        (".", "'.'"),
+        (".s", "'.s'"),
+        ("30", "'30'"),
+        ("1.5", "'1.5'"),
+        ("1e3s", "'1e3s'"),
+        ("1E3s", "'1E3s'"),
+        ("1_0s", "'1_0s'"),
+        ("١s", "'١s'"),
+        ("1١s", "'1١s'"),
+        ("1s-2s", "'1s-2s'"),
+        ("++1s", "'++1s'"),
+        ("--1s", "'--1s'"),
+        ("1.2.3s", "'1.2.3s'"),
+        ("1..2s", "'1..2s'"),
+        ("1S", "'1S'"),
+        ("1MS", "'1MS'"),
+        ("inf", "'inf'"),
+        ("NaN", "'NaN'"),
+        ("1s\x00", "'1s\\x00'"),
     ],
     ids=[
         "double-zero",
@@ -205,27 +204,27 @@ def test_long_fraction_keeps_exact_truncation_in_linear_state() -> None:
         "nul",
     ],
 )
-def test_duration_grammar_refuses_each_non_go_form_with_exact_message(token: str) -> None:
+def test_duration_grammar_refuses_each_non_go_form_with_exact_message(token: str, preview: str) -> None:
     """Kills m45-duration-accepts-any-invalid, m20-double-zero-accepted,
     m22-duration-underscore-accepted, m23-duration-exponent-accepted,
     m24-duration-unicode-digits-accepted and m12-regex-residue-parser."""
     assert_healthcheck_refusal(
         with_option("--interval=30s", f"--interval={token}"),
-        _expected_invalid("interval", token),
+        _expected_invalid("interval", preview),
     )
 
 
 @pytest.mark.parametrize(
-    "token",
+    ("token", "preview"),
     [
-        "2562047h47m16.854775808s",
-        "2562047h47m16s854775808ns",
-        "9223372037s",
-        "9223372036854775808ns",
-        "9223372036.9s",
-        "9" * 5000 + "s",
-        "1" + "0" * 400 + "s",
-        "2562047h47m16.854775808s0ns",
+        ("2562047h47m16.854775808s", "'2562047h47m16.854775808s'"),
+        ("2562047h47m16s854775808ns", "'2562047h47m16s854775808ns'"),
+        ("9223372037s", "'9223372037s'"),
+        ("9223372036854775808ns", "'9223372036854775808ns'"),
+        ("9223372036.9s", "'9223372036.9s'"),
+        ("9" * 5000 + "s", "'9999999999999999...<5001 chars>'"),
+        ("1" + "0" * 400 + "s", "'1000000000000000...<402 chars>'"),
+        ("2562047h47m16.854775808s0ns", "'2562047h47m16.854775808s0ns'"),
     ],
     ids=[
         "one-ns-over-max-compound",
@@ -238,26 +237,33 @@ def test_duration_grammar_refuses_each_non_go_form_with_exact_message(token: str
         "compound-over-max",
     ],
 )
-def test_duration_range_refuses_positive_overflow_with_exact_message(token: str) -> None:
+def test_duration_range_refuses_positive_overflow_with_exact_message(token: str, preview: str) -> None:
     """Kills m15-go-duration-no-range-guard and m41-positive-max-plus-one-allowed."""
     assert_healthcheck_refusal(
         with_option("--interval=30s", f"--interval={token}"),
-        _expected_range("interval", token),
+        _expected_range("interval", preview),
     )
 
 
 @pytest.mark.parametrize(
-    "token",
-    ["", " 1s", "1s ", "1 s", "1\t2s", "\n1s"],
+    ("token", "preview"),
+    [
+        ("", "''"),
+        (" 1s", "' 1s'"),
+        ("1s ", "'1s '"),
+        ("1 s", "'1 s'"),
+        ("1\t2s", "'1\\t2s'"),
+        ("\n1s", "'\\n1s'"),
+    ],
     ids=["empty", "leading-space", "trailing-space", "inner-space", "tab", "newline"],
 )
-def test_duration_parse_refuses_empty_and_whitespace_tokens_directly(token: str) -> None:
+def test_duration_parse_refuses_empty_and_whitespace_tokens_directly(token: str, preview: str) -> None:
     """Kills m21-duration-whitespace-accepted and m45-duration-accepts-any-invalid."""
     assert_timing_refusal(
         lambda: HealthDuration.parse(token, HealthOption.START_PERIOD),
         HealthOption.START_PERIOD,
         HealthTimingRefusalReason.INVALID_DURATION,
-        _expected_invalid("start-period", token),
+        _expected_invalid("start-period", preview),
     )
 
 
@@ -267,7 +273,7 @@ def test_duration_parse_refuses_retries_option_as_wrong_grammar() -> None:
         lambda: HealthDuration.parse("3", HealthOption.RETRIES),
         HealthOption.RETRIES,
         HealthTimingRefusalReason.INVALID_DURATION,
-        _expected_invalid("retries", "3"),
+        _expected_invalid("retries", "'3'"),
     )
 
 
@@ -277,15 +283,18 @@ def test_duration_range_accepts_exact_negative_min() -> None:
 
 
 @pytest.mark.parametrize(
-    "token",
-    ["-2562047h47m16.854775809s", "-9223372036854775809ns"],
+    ("token", "preview"),
+    [
+        ("-2562047h47m16.854775809s", "'-2562047h47m16.854775809s'"),
+        ("-9223372036854775809ns", "'-9223372036854775809ns'"),
+    ],
     ids=["compound-below-min", "literal-below-min"],
 )
-def test_duration_range_refuses_negative_below_min(token: str) -> None:
+def test_duration_range_refuses_negative_below_min(token: str, preview: str) -> None:
     """Kills m15-go-duration-no-range-guard on the negative int64 overflow side."""
     assert_timing_refusal(
         lambda: HealthDuration.parse(token, HealthOption.START_PERIOD),
         HealthOption.START_PERIOD,
         HealthTimingRefusalReason.DURATION_OUT_OF_RANGE,
-        _expected_range("start-period", token),
+        _expected_range("start-period", preview),
     )

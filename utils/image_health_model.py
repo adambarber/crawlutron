@@ -128,9 +128,23 @@ class HealthRefusalReason(Enum):
     BUDGET_REFUSAL = auto()
 
 
-def _preview(value: str) -> str:
-    """Keep refusal text readable for hostile oversized tokens."""
-    return repr(value) if len(value) <= 32 else repr(f"{value[:16]}...<{len(value)} chars>")
+_PREVIEW_LIMIT = 32
+_PREVIEW_PREFIX = 16
+
+
+def _truncate_preview(value: str) -> str:
+    """The capped prefix and character count for one hostile oversized token."""
+    return f"{value[:_PREVIEW_PREFIX]}...<{len(value)} chars>"
+
+
+def preview_repr(value: str) -> str:
+    """Quote a refusal token, capping hostile oversized tokens at 32 characters."""
+    return repr(value) if len(value) <= _PREVIEW_LIMIT else repr(_truncate_preview(value))
+
+
+def preview_raw(value: str) -> str:
+    """Cap a raw refusal detail at 32 characters without adding quotes."""
+    return value if len(value) <= _PREVIEW_LIMIT else _truncate_preview(value)
 
 
 class HealthDurationRefusal(ValueError):
@@ -189,9 +203,9 @@ class HealthDuration:
         """Parse a Go duration string exactly into integer nanoseconds, refusing by option."""
         spec = HEALTH_OPTION_FLAGS[option]
         if spec.kind is not HealthValueKind.DURATION:
-            raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+            raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value))
         if not value:
-            raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+            raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value))
         index = 0
         sign = 1
         if value[0] in "+-":
@@ -200,12 +214,14 @@ class HealthDuration:
         if value[index:] == "0":
             return cls(0)
         if index == len(value):
-            raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+            raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value))
         total = 0
         while index < len(value):
             character = value[index]
             if not (character == "." or "0" <= character <= "9"):
-                raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+                raise HealthTimingRefusal(
+                    option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value)
+                )
             whole = 0
             whole_overflowed = False
             remaining = len(value) - index
@@ -227,35 +243,41 @@ class HealthDuration:
                 fraction_end = index
             has_fraction_digits = fraction_start != fraction_end
             if not has_integer_digits and not has_fraction_digits:
-                raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+                raise HealthTimingRefusal(
+                    option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value)
+                )
             unit_start = index
             while index < len(value) and value[index] != "." and not ("0" <= value[index] <= "9"):
                 index += 1
             if index == unit_start:
-                raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+                raise HealthTimingRefusal(
+                    option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value)
+                )
             unit_ns = _DURATION_UNITS.get(value[unit_start:index])
             if unit_ns is None:
-                raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_DURATION, _preview(value))
+                raise HealthTimingRefusal(
+                    option, HealthTimingRefusalReason.INVALID_DURATION, preview_repr(value)
+                )
             if whole_overflowed or whole > _HEALTH_DURATION_ABSOLUTE_MAX_NANOSECONDS // unit_ns:
                 raise HealthTimingRefusal(
-                    option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, _preview(value)
+                    option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, preview_repr(value)
                 )
             component = whole * unit_ns
             component += _fraction_nanoseconds(value, fraction_start, fraction_end, unit_ns)
             if component > _HEALTH_DURATION_ABSOLUTE_MAX_NANOSECONDS:
                 raise HealthTimingRefusal(
-                    option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, _preview(value)
+                    option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, preview_repr(value)
                 )
             total += component
             if total > _HEALTH_DURATION_ABSOLUTE_MAX_NANOSECONDS:
                 raise HealthTimingRefusal(
-                    option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, _preview(value)
+                    option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, preview_repr(value)
                 )
         if sign < 0:
             return cls(-total)
         if total > HEALTH_DURATION_MAX_NANOSECONDS:
             raise HealthTimingRefusal(
-                option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, _preview(value)
+                option, HealthTimingRefusalReason.DURATION_OUT_OF_RANGE, preview_repr(value)
             )
         return cls(total)
 
@@ -290,15 +312,15 @@ def _parse_declared_duration(option: HealthOption, value: str) -> HealthDuration
 def _parse_declared_retries(option: HealthOption, value: str) -> int:
     """Parse decimal retry digits within 1..MAX, refusing without unbounded int conversion."""
     if not value or any(not ("0" <= character <= "9") for character in value):
-        raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_RETRIES, _preview(value))
+        raise HealthTimingRefusal(option, HealthTimingRefusalReason.INVALID_RETRIES, preview_repr(value))
     stripped = value.lstrip("0")
     if not stripped:
-        raise HealthTimingRefusal(option, HealthTimingRefusalReason.RETRIES_OUT_OF_RANGE, _preview(value))
+        raise HealthTimingRefusal(option, HealthTimingRefusalReason.RETRIES_OUT_OF_RANGE, preview_repr(value))
     if len(stripped) > len(str(MAX_HEALTHCHECK_RETRIES)):
-        raise HealthTimingRefusal(option, HealthTimingRefusalReason.RETRIES_OUT_OF_RANGE, _preview(value))
+        raise HealthTimingRefusal(option, HealthTimingRefusalReason.RETRIES_OUT_OF_RANGE, preview_repr(value))
     retries = int(stripped)
     if retries > MAX_HEALTHCHECK_RETRIES:
-        raise HealthTimingRefusal(option, HealthTimingRefusalReason.RETRIES_OUT_OF_RANGE, _preview(value))
+        raise HealthTimingRefusal(option, HealthTimingRefusalReason.RETRIES_OUT_OF_RANGE, preview_repr(value))
     return retries
 
 
