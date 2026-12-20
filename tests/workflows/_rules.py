@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from tests.workflows._ci_coverage_rules import (
+    ci_coverage_checkout_history,
     ci_coverage_distinct_junit_paths,
     ci_coverage_download_artifacts,
     ci_coverage_floors_enforced,
@@ -421,6 +422,12 @@ JOB_RULES = (
         Scope.WITH_STEPS,
         "ci coverage job enforces own-code diff coverage with the PR base env",
         ci_coverage_own_diff,
+    ),
+    Rule(
+        RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+        Scope.WITH_STEPS,
+        "ci coverage checkout fetches full history with fetch-depth 0 before own-diff",
+        ci_coverage_checkout_history,
     ),
     Rule(
         RuleId.CI_GATE_JOBS_START_FROM_PREPARE.value,

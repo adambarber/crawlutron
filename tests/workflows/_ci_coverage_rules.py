@@ -380,3 +380,56 @@ def ci_coverage_own_diff(workflow: Workflow, job: Job) -> Iterator[Finding]:
             f"{_OWN_DIFF_MODULE} runs in a step that may be skipped (if: {step.if_})",
         )
     yield from _own_diff_order(workflow, job, step, site, argvs)
+
+
+_CHECKOUT_PREFIX = "actions/checkout@"
+
+
+def _zero_fetch_depth(value: object) -> bool:
+    """True only for an integer 0 or the exact string 0, never a bool or another spelling."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value == 0
+    return isinstance(value, str) and value == "0"
+
+
+def ci_coverage_checkout_history(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The coverage checkout keeps full history for own-diff and precedes the own-diff step."""
+    argvs = _coverage_argvs(workflow, job)
+    if argvs is None:
+        return
+    checkouts = [
+        (index, step)
+        for index, step in enumerate(job.steps)
+        if step.uses and step.uses.startswith(_CHECKOUT_PREFIX)
+    ]
+    if len(checkouts) != 1:
+        yield Finding(
+            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            workflow.stem,
+            job.key,
+            job.line,
+            f"{workflow.path}:{job.line}: coverage must check out exactly once with fetch-depth 0 "
+            "for own-diff",
+        )
+        return
+    index, checkout = checkouts[0]
+    if not _zero_fetch_depth(checkout.with_.get("fetch-depth")):
+        yield Finding(
+            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            workflow.stem,
+            job.key,
+            checkout.line,
+            f"{workflow.path}:{checkout.line}: coverage checkout fetch-depth must be 0 for own-diff",
+        )
+    own_diff = _positions(argvs, _OWN_DIFF_MODULE)
+    if own_diff and index > min(item[0] for item in own_diff):
+        yield Finding(
+            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            workflow.stem,
+            job.key,
+            checkout.line,
+            f"{workflow.path}:{checkout.line}: coverage checkout fetch-depth 0 must precede "
+            f"{_OWN_DIFF_MODULE}",
+        )

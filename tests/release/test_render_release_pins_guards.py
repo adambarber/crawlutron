@@ -209,10 +209,9 @@ def test_main_render_usage_and_module_guard_paths(
 ) -> None:
     """Kills mutants: dropping the usage refusal, render call or __main__ guard."""
     root = _fresh(tmp_path, pin=">=0.5.0", security_line="0.5")
-    monkeypatch.setattr(render_release_pins, "_REPO_ROOT", root)
-    assert render_release_pins.main(["--bogus"]) == 2
+    assert render_release_pins.main(["--bogus"], root=root) == 2
     assert capsys.readouterr().err == "usage: python -m scripts.render_release_pins [--check]\n"
-    assert render_release_pins.main([]) == 0
+    assert render_release_pins.main([], root=root) == 0
     assert render_release_pins.check(root) == []
     capsys.readouterr()
     monkeypatch.setattr(sys, "argv", ["scripts.render_release_pins.py", "--bogus"])

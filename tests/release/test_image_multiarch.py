@@ -250,7 +250,7 @@ def test_a_published_index_listing_exactly_both_platforms_publishes(
     manifest = load_script("image_manifest")
     for platform in image.PLATFORMS:
         assert manifest._arch_reference(version_ref, platform) in creates[0]
-    assert recorded == [f"sha256:{'a' * 64} {image._sbom_path('linux/amd64').name}"]
+    assert recorded == [f"sha256:{'a' * 64} {image.sbom_path('linux/amd64').name}"]
 
 
 def test_each_index_assembles_sources_from_its_own_registry(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -166,6 +166,15 @@ ORACLE_MUTATIONS = (
 )
 
 
+def _oracle_refusal(mutate: Callable[[str], str]) -> str:
+    original, rendered = _oracle_fixture()
+    damaged = mutate(rendered)
+    assert damaged != rendered
+    with pytest.raises(ValueError) as raised:
+        assert_marked_block_preserved(original, damaged, BLOCK, "SECURITY.md")
+    return str(raised.value)
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [(mutate, message) for _name, mutate, message in ORACLE_MUTATIONS],
@@ -175,12 +184,7 @@ def test_security_oracle_bites_prefix_suffix_crlf_and_body_drift(
     mutate: Callable[[str], str], message: str
 ) -> None:
     """Kills mutants M-SEC-WEAK-ORACLE and M-SEC-NO-ORACLE on each oracle axis."""
-    original, rendered = _oracle_fixture()
-    damaged = mutate(rendered)
-    assert damaged != rendered
-    with pytest.raises(ValueError) as raised:
-        assert_marked_block_preserved(original, damaged, BLOCK, "SECURITY.md")
-    assert str(raised.value) == message
+    assert _oracle_refusal(mutate) == message
 
 
 def test_security_oracle_refuses_a_changed_final_newline_state() -> None:
@@ -192,6 +196,95 @@ def test_security_oracle_refuses_a_changed_final_newline_state() -> None:
     with pytest.raises(ValueError) as raised:
         assert_marked_block_preserved(original, damaged, BLOCK, "SECURITY.md")
     assert str(raised.value) == "SECURITY.md: supported-versions block body changed"
+
+
+def _damage_block(rendered: str, body_text: str, *, begin_end: str = "\r\n", end_end: str = "\r\n") -> str:
+    start = rendered.index(BEGIN)
+    end = rendered.index(END) + len(END) + len(end_end)
+    return rendered[:start] + BEGIN + begin_end + body_text + END + end_end + rendered[end:]
+
+
+ORACLE_ENDING_MUTATIONS = (
+    (
+        "one-body-line-ending",
+        lambda rendered: rendered.replace(
+            "| 0.6.x   | Yes (current) |\r\n", "| 0.6.x   | Yes (current) |\n", 1
+        ),
+    ),
+    (
+        "all-body-endings",
+        lambda rendered: _damage_block(rendered, "".join(f"{line}\n" for line in NEW_BODY), begin_end="\r\n"),
+    ),
+    (
+        "end-ending-same-terminated-bool",
+        lambda rendered: rendered.replace(f"{END}\r\n", f"{END}\n", 1),
+    ),
+    (
+        "begin-ending",
+        lambda rendered: rendered.replace(f"{BEGIN}\r\n", f"{BEGIN}\n", 1),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate"),
+    ORACLE_ENDING_MUTATIONS,
+    ids=[name for name, _mutate in ORACLE_ENDING_MUTATIONS],
+)
+def test_security_oracle_bites_every_block_line_ending(name: str, mutate: Callable[[str], str]) -> None:
+    """Kills mutants M-SEC-ENDING and M-SEC-END-ENDING: raw LineRecord endings all matter."""
+    del name
+    assert _oracle_refusal(mutate) == "SECURITY.md: supported-versions block body changed"
+
+
+_MARKER_DAMAGE = (
+    ("missing-begin", lambda text: text.replace(f"{BEGIN}\r\n", "", 1), "must carry exactly one"),
+    ("missing-end", lambda text: text.replace(f"{END}\r\n", "", 1), "must carry exactly one"),
+    (
+        "duplicate-begin",
+        lambda text: text.replace(f"{BEGIN}\r\n", f"{BEGIN}\r\n{BEGIN}\r\n", 1),
+        "must carry exactly one",
+    ),
+    (
+        "duplicate-end",
+        lambda text: text.replace(f"{END}\r\n", f"{END}\r\n{END}\r\n", 1),
+        "must carry exactly one",
+    ),
+    (
+        "extra-marker",
+        lambda text: text.replace(
+            "| Version | Supported     |\r\n", f"{BEGIN}\r\n| Version | Supported     |\r\n", 1
+        ),
+        "must carry exactly one",
+    ),
+    (
+        "reversed",
+        lambda text: f"{END}\r\n{BEGIN}\r\n",
+        "ends before it begins",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "mutate", "message"),
+    _MARKER_DAMAGE,
+    ids=[item[0] for item in _MARKER_DAMAGE],
+)
+def test_security_oracle_refuses_damaged_marker_shapes(
+    name: str, mutate: Callable[[str], str], message: str
+) -> None:
+    """Kills mutant: an oracle accepting missing, extra, duplicate or reversed markers."""
+    del name
+    assert message in _oracle_refusal(mutate)
+
+
+def test_security_oracle_accepts_a_byte_identical_rendered_block() -> None:
+    """Kills mutant: refusing an already-rendered block or changing its bytes on replace."""
+    prefix = "# Security Policy\r\n\r\nIntro line.\r\n"
+    suffix = "\r\n## Tail\r\nkept line\r\n"
+    original = prefix + _block_text(NEW_BODY, "\r\n") + suffix
+    assert replace_marked_block(original, BLOCK, "SECURITY.md") == original
+    assert_marked_block_preserved(original, original, BLOCK, "SECURITY.md")
 
 
 def test_rendered_files_calls_the_marked_block_oracle_for_security(

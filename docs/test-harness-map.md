@@ -38,6 +38,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_cookie_helpers` | Writer for the legacy on-disk cookie jar format. |
 | `_cookie_retry_chain` | The one cookie-retry chain scenario the cffi-retry tests share. |
 | `_coverage_contract` | Independent oracle and readers for every coverage-source consumer. |
+| `_coverage_repo` | Shared real-repository helpers for coverage guard tests. |
 | `_crawl_runners` | Crawl runners: payloads, pages, chains and strategy entry. |
 | `_deferred_close_harnesses` | Reusable deferred-close doubles and loop drivers shared by runtime and transport rows. |
 | `_delivery_gate_harness` | Shared rig for the delivery gate tests: scratch repositories, gh shims, and gate runs. |

@@ -330,23 +330,22 @@ def test_walker_ignores_metadata_spellings_inside_strings_and_arrays(tmp_path: P
 
 
 def test_check_prints_the_drift_verdict_and_a_crash_never_prints_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A crash and drift both exit 1: only the verdict string separates them."""
     _write_tree(tmp_path, pin=">=0.5.0", security_line="0.5")
-    monkeypatch.setattr(render_release_pins, "_REPO_ROOT", tmp_path)
-    assert render_release_pins.main(["--check"]) == 1
+    assert render_release_pins.main(["--check"], root=tmp_path) == 1
     drift = capsys.readouterr().out
     assert render_release_pins.DRIFT_VERDICT in drift
     assert "packages/core/pyproject.toml" in drift
     render_release_pins.render(tmp_path)
     capsys.readouterr()
-    assert render_release_pins.main(["--check"]) == 0
+    assert render_release_pins.main(["--check"], root=tmp_path) == 0
     assert render_release_pins.DRIFT_VERDICT not in capsys.readouterr().out
     _write_tree(tmp_path, pin="~=0.5.0", security_line="0.6")
     capsys.readouterr()
     with pytest.raises(ValueError, match="not a >=/== pin"):
-        render_release_pins.main(["--check"])
+        render_release_pins.main(["--check"], root=tmp_path)
     assert render_release_pins.DRIFT_VERDICT not in capsys.readouterr().out
 
 

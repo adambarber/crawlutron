@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 import coverage
 
+from scripts.git_diff import DiffLineKind, DiffParseError, parse_unified_diff
 from scripts.git_files import run_git
 from utils.paths import REPO_ROOT, own_code_roots
 
@@ -17,36 +18,22 @@ DEFAULT_BASE = "origin/main"
 
 
 def changed_lines(diff_text: str) -> dict[str, set[int]]:
-    """Added or modified new-file line numbers per changed Python path."""
+    """Added new-file line numbers per surviving changed Python path."""
     changed: dict[str, set[int]] = {}
-    current: str | None = None
-    line_number = 0
-    for raw in diff_text.splitlines():
-        if raw.startswith("+++ b/"):
-            path = raw[len("+++ b/") :]
-            current = path if path.endswith(".py") else None
-            if current is not None:
-                changed.setdefault(current, set())
+    raw_lines = diff_text.split("\n")
+    if raw_lines and raw_lines[-1] == "":
+        raw_lines.pop()
+    for diff_file in parse_unified_diff(raw_lines):
+        if diff_file.new_path is None or not diff_file.new_path.endswith(".py"):
             continue
-        if raw.startswith("+++ "):
-            current = None
-            continue
-        if raw.startswith("--- "):
-            continue
-        if raw.startswith("@@ "):
-            if current is None:
-                continue
-            plus = next((token for token in raw.split(" ") if token.startswith("+")), "")
-            start_text, _, _count = plus[1:].partition(",")
-            line_number = int(start_text) if start_text else 0
-            continue
-        if current is None:
-            continue
-        if raw.startswith("+"):
-            changed[current].add(line_number)
-            line_number += 1
-        elif raw.startswith(" "):
-            line_number += 1
+        lines = changed.setdefault(diff_file.new_path, set())
+        for hunk in diff_file.hunks:
+            new_line = hunk.new_start
+            for diff_line in hunk.lines:
+                if diff_line.kind is DiffLineKind.ADDED:
+                    lines.add(new_line)
+                if diff_line.kind is not DiffLineKind.DELETED:
+                    new_line += 1
     return changed
 
 
@@ -92,7 +79,22 @@ def _base_commit(base: str, root: Path) -> str | None:
 
 
 def _own_code_diff(base_commit: str, roots: tuple[str, ...], root: Path) -> str | None:
-    answer = run_git("diff", "--unified=0", "--no-color", base_commit, "HEAD", "--", *roots, root=root)
+    answer = run_git(
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--unified=0",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base_commit,
+        "HEAD",
+        "--",
+        *roots,
+        root=root,
+    )
     return None if answer is None else answer.decode("utf-8")
 
 
@@ -114,7 +116,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if diff_text is None:
         print("own-diff coverage: git diff failed for the own-code roots", file=sys.stderr)
         return 1
-    changed = changed_lines(diff_text)
+    try:
+        changed = changed_lines(diff_text)
+    except DiffParseError as error:
+        print(f"own-diff coverage: malformed git diff: {error}", file=sys.stderr)
+        return 1
     data_file = Path(args.coverage_file) if args.coverage_file is not None else root / args.data
     if not data_file.is_file():
         print(f"own-diff coverage: coverage data is missing at {data_file}", file=sys.stderr)

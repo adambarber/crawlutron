@@ -69,13 +69,13 @@ class MarkedBlock:
 
 @dataclass(frozen=True)
 class _LocatedBlock:
-    """The outside bytes and local shape of one located marked block."""
+    """The raw line records around and inside one located marked block."""
 
-    prefix: str
-    suffix: str
-    body: tuple[str, ...]
-    ending: LineEnding
-    terminated: bool
+    prefix: tuple[LineRecord, ...]
+    suffix: tuple[LineRecord, ...]
+    begin: LineRecord
+    body: tuple[LineRecord, ...]
+    end: LineRecord
 
 
 def _locate_block(text: str, block: MarkedBlock, label: str) -> _LocatedBlock:
@@ -88,21 +88,25 @@ def _locate_block(text: str, block: MarkedBlock, label: str) -> _LocatedBlock:
     begin_index, end_index = begins[0], ends[0]
     if end_index < begin_index:
         raise ValueError(f"{label} supported-versions block ends before it begins")
-    prefix = "".join(_record_text(record) for record in records[:begin_index])
-    suffix = "".join(_record_text(record) for record in records[end_index + 1 :])
-    body = tuple(record.content for record in records[begin_index + 1 : end_index])
-    begin_ending = records[begin_index].ending
-    ending = begin_ending if begin_ending is not None else line_ending_of(text)
-    return _LocatedBlock(prefix, suffix, body, ending, records[end_index].ending is not None)
+    return _LocatedBlock(
+        records[:begin_index],
+        records[end_index + 1 :],
+        records[begin_index],
+        records[begin_index + 1 : end_index],
+        records[end_index],
+    )
 
 
 def replace_marked_block(text: str, block: MarkedBlock, label: str) -> str:
     """Replace the marked block's lines, preserving every byte outside them."""
     located = _locate_block(text, block, label)
-    rendered = located.ending.text.join((block.begin, *block.body, block.end))
-    if located.terminated:
-        rendered += located.ending.text
-    return located.prefix + rendered + located.suffix
+    ending = located.begin.ending or line_ending_of(text)
+    rendered = ending.text.join((block.begin, *block.body, block.end))
+    if located.end.ending is not None:
+        rendered += ending.text
+    prefix = "".join(_record_text(record) for record in located.prefix)
+    suffix = "".join(_record_text(record) for record in located.suffix)
+    return prefix + rendered + suffix
 
 
 def assert_marked_block_preserved(original: str, rendered: str, block: MarkedBlock, label: str) -> None:
@@ -111,5 +115,9 @@ def assert_marked_block_preserved(original: str, rendered: str, block: MarkedBlo
     right = _locate_block(rendered, block, label)
     if left.prefix != right.prefix or left.suffix != right.suffix:
         raise ValueError(f"{label}: bytes outside supported-versions block changed")
-    if right.body != block.body or right.ending is not left.ending or right.terminated != left.terminated:
+    ending = left.begin.ending or line_ending_of(original)
+    expected_begin = LineRecord(block.begin, ending)
+    expected_body = tuple(LineRecord(line, ending) for line in block.body)
+    expected_end = LineRecord(block.end, left.end.ending)
+    if (right.begin, right.body, right.end) != (expected_begin, expected_body, expected_end):
         raise ValueError(f"{label}: supported-versions block body changed")

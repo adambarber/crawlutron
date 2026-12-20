@@ -476,7 +476,7 @@ def test_main_builds_and_smokes_every_declared_platform(tmp_path, monkeypatch) -
     assert built == [(image._local_image("0.5.2", platform), platform) for platform in image.PLATFORMS]
     assert smoked == [image._local_image("0.5.2", platform) for platform in image.PLATFORMS]
     assert sbommed == [
-        (image._local_image("0.5.2", platform), str(image._sbom_path(platform)))
+        (image._local_image("0.5.2", platform), str(image.sbom_path(platform)))
         for platform in image.PLATFORMS
     ]
     assert published == [tags]

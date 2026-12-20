@@ -28,7 +28,6 @@ from utils.paths import REPO_ROOT, file_bytes, workspace_package_dirs
 from utils.release_metadata_model import RootMetadata
 from utils.text_lines import MarkedBlock, assert_marked_block_preserved, replace_marked_block
 
-_REPO_ROOT = REPO_ROOT
 _MANIFEST = ".release-please-manifest.json"
 _CONFIG = "release-please-config.json"
 _BEGIN = "<!-- SUPPORTED_VERSIONS:BEGIN -->"
@@ -406,18 +405,18 @@ def render(root: Path) -> list[Path]:
     return written
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, root: Path = REPO_ROOT) -> int:
     """Render in place by default; ``--check`` only reports the stale files."""
     args = sys.argv[1:] if argv is None else argv
     if args == ["--check"]:
-        stale = check(_REPO_ROOT)
+        stale = check(root)
         for path in stale:
-            print(f"{DRIFT_VERDICT}: {path.relative_to(_REPO_ROOT).as_posix()}")
+            print(f"{DRIFT_VERDICT}: {path.relative_to(root).as_posix()}")
         return 1 if stale else 0
     if args:
         print("usage: python -m scripts.render_release_pins [--check]", file=sys.stderr)
         return 2
-    render(_REPO_ROOT)
+    render(root)
     return 0
 
 

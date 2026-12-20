@@ -179,7 +179,7 @@ def _generate_sbom(image: str, path: pathlib.Path) -> None:
         sys.exit(3)
 
 
-def _sbom_path(platform: str) -> pathlib.Path:
+def sbom_path(platform: str) -> pathlib.Path:
     """The per-platform SBOM file named after its architecture."""
     arch = platform.rsplit("/", 1)[-1]
     return pathlib.Path(f"{_IMAGE_NAME}-sbom-{arch}.cdx.json")
@@ -338,10 +338,10 @@ def main() -> int:
         finally:
             _run(["docker", "rm", "-f", _smoke_name(platform)], capture=True)
     for platform in PLATFORMS:
-        _generate_sbom(local[platform], _sbom_path(platform))
+        _generate_sbom(local[platform], sbom_path(platform))
 
     digests = _publish(images, local)
-    _export_outputs(digests, _sbom_path(PLATFORMS[0]), images)
+    _export_outputs(digests, sbom_path(PLATFORMS[0]), images)
     print(f"image built, smoked, SBOMed, and published for {', '.join(PLATFORMS)}: {', '.join(images)}")
     return 0
 

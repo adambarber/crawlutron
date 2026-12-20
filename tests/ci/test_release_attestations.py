@@ -421,7 +421,7 @@ def test_the_range_gate_bites_a_stale_citation_and_a_shifted_workflow() -> None:
 def test_first_platform_sbom_wording_is_derived_from_image_and_workflow() -> None:
     """Kills mutant: naming the wrong SBOM file or a hand-typed image-sbom artifact."""
     image = load_script("image")
-    filename = image._sbom_path(image.PLATFORMS[0]).name
+    filename = image.sbom_path(image.PLATFORMS[0]).name
     assert filename == "crawlutron-sbom-amd64.cdx.json"
     workflow = yaml.safe_load(read_file_text(RELEASE_WORKFLOW_PATH))
     image_job = workflow["jobs"]["image"]

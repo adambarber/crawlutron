@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from tests.workflows._model import Job, Step, workflow
-from tests.workflows._rules import ci_coverage_floors_enforced, ci_coverage_own_diff
+from tests.workflows._policy import RuleId
+from tests.workflows._rules import (
+    ci_coverage_checkout_history,
+    ci_coverage_floors_enforced,
+    ci_coverage_own_diff,
+)
 from tests.workflows.bites._assertions import assert_rule_names_the_injected_violation
 
 
@@ -317,3 +322,142 @@ _OWN_DIFF_BITES = (
 @pytest.mark.parametrize(("rule", "broken", "hint"), _OWN_DIFF_BITES)
 def test_the_own_diff_rule_names_each_breach(rule, broken: Job, hint: str) -> None:
     assert_rule_names_the_injected_violation(rule, broken, hint)
+
+
+def _coverage_checkout() -> Step:
+    return next(
+        step for step in _ci_coverage().steps if step.uses and step.uses.startswith("actions/checkout@")
+    )
+
+
+def _set_checkout_fetch_depth(value: object | None) -> Job:
+    def edit(step: Step) -> Step:
+        if not (step.uses and step.uses.startswith("actions/checkout@")):
+            return step
+        values = {key: item for key, item in step.with_.items() if key != "fetch-depth"}
+        if value is not None:
+            values["fetch-depth"] = value
+        return step.model_copy(update={"with_": values})
+
+    return _coverage_with_steps(tuple(edit(step) for step in _ci_coverage().steps))
+
+
+def _without_coverage_checkout() -> Job:
+    return _coverage_with_steps(
+        tuple(
+            step
+            for step in _ci_coverage().steps
+            if not (step.uses and step.uses.startswith("actions/checkout@"))
+        )
+    )
+
+
+def _coverage_checkout_after_own_diff() -> Job:
+    checkout = _coverage_checkout()
+    own = _step_running("scripts.coverage_own_diff")
+    rest = tuple(step for step in _ci_coverage().steps if step is not checkout)
+    index = rest.index(own) + 1
+    return _coverage_with_steps((*rest[:index], checkout, *rest[index:]))
+
+
+def _duplicate_coverage_checkout() -> Job:
+    checkout = _coverage_checkout()
+    extra = checkout.model_copy(update={"line": 99})
+    return _coverage_with_steps((*_ci_coverage().steps, extra))
+
+
+_CHECKOUT_HISTORY_BITES = (
+    (
+        ci_coverage_checkout_history,
+        _set_checkout_fetch_depth("1"),
+        "fetch-depth must be 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _set_checkout_fetch_depth(1),
+        "fetch-depth must be 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _set_checkout_fetch_depth(None),
+        "fetch-depth must be 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _set_checkout_fetch_depth("00"),
+        "fetch-depth must be 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _set_checkout_fetch_depth(False),
+        "fetch-depth must be 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _without_coverage_checkout(),
+        "must check out exactly once with fetch-depth 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _duplicate_coverage_checkout(),
+        "must check out exactly once with fetch-depth 0",
+    ),
+    (
+        ci_coverage_checkout_history,
+        _coverage_checkout_after_own_diff(),
+        "must precede scripts.coverage_own_diff",
+    ),
+)
+
+
+@pytest.mark.parametrize(("rule", "broken", "hint"), _CHECKOUT_HISTORY_BITES)
+def test_the_coverage_checkout_history_rule_names_each_breach(rule, broken: Job, hint: str) -> None:
+    assert_rule_names_the_injected_violation(rule, broken, hint)
+
+
+def test_the_live_coverage_checkout_satisfies_its_history_rule() -> None:
+    """Live quiet: ci.yml's coverage checkout is the single fetch-depth 0 step before own-diff."""
+    live = workflow("ci")
+    assert list(ci_coverage_checkout_history(live, live.jobs["coverage"])) == []
+
+
+def test_a_zero_fetch_depth_accepts_both_int_and_string_zero() -> None:
+    """String/int-safe: both YAML int 0 and string '0' clear the fetch-depth check."""
+    for depth in (0, "0"):
+        broken = _set_checkout_fetch_depth(depth)
+        assert list(ci_coverage_checkout_history(workflow("ci"), broken)) == []
+    assert list(ci_coverage_checkout_history(workflow("ci"), _ci_coverage())) == []
+
+
+def test_coverage_checkout_history_findings_name_exact_lines_and_messages() -> None:
+    """Exact failure matrix: job/step lines and fetch-depth wording are pinned."""
+    live = workflow("ci")
+    checkout = _coverage_checkout()
+    path = live.path
+    depth = list(ci_coverage_checkout_history(live, _set_checkout_fetch_depth("1")))
+    assert [(item.rule, item.line, item.message) for item in depth] == [
+        (
+            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            checkout.line,
+            f"{path}:{checkout.line}: coverage checkout fetch-depth must be 0 for own-diff",
+        )
+    ]
+    missing = list(ci_coverage_checkout_history(live, _without_coverage_checkout()))
+    assert [(item.rule, item.line, item.message) for item in missing] == [
+        (
+            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            live.jobs["coverage"].line,
+            f"{path}:{live.jobs['coverage'].line}: coverage must check out exactly once "
+            "with fetch-depth 0 for own-diff",
+        )
+    ]
+    duplicate = list(ci_coverage_checkout_history(live, _duplicate_coverage_checkout()))
+    assert duplicate == missing
+    moved = list(ci_coverage_checkout_history(live, _coverage_checkout_after_own_diff()))
+    assert [(item.rule, item.line, item.message) for item in moved] == [
+        (
+            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            checkout.line,
+            f"{path}:{checkout.line}: coverage checkout fetch-depth 0 must precede scripts.coverage_own_diff",
+        )
+    ]
