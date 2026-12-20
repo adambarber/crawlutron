@@ -14,7 +14,7 @@ from pathlib import Path
 
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
 from crawlutron.storage.migrations.manifest import StoreSchema
-from crawlutron.storage.safe_db import allow_on_loop, txn_read, txn_write
+from crawlutron.storage.safe_db import allow_on_loop, stored_number, txn_read, txn_write
 from crawlutron.storage.sqlite_store import bind_conn_lifecycle
 
 __all__ = ["CoordinationCounters"]
@@ -161,7 +161,8 @@ class CoordinationCounters(CoordinationStore):
                 row = self._conn.execute(
                     "SELECT value FROM coordination_counters WHERE name = ?", (name,)
                 ).fetchone()
-        return 0.0 if row is None else float(row[0])
+        # A corrupt persisted value is refused by column name, never defaulted to 0.0.
+        return 0.0 if row is None else stored_number(row[0], "value", float)
 
     def snapshot(self) -> dict[str, float]:
         """Every recorded name and total, including increments not yet flushed."""
@@ -170,7 +171,8 @@ class CoordinationCounters(CoordinationStore):
                 rows = self._conn.execute("SELECT name, value FROM coordination_counters").fetchall()
             with self._pending_lock:
                 pending = dict(self._pending)
-        merged = {str(name): float(value) for name, value in rows}
+        # Same named refusal as get: never silently drop or zero a corrupt persisted value.
+        merged = {str(name): stored_number(value, "value", float) for name, value in rows}
         for name, value in pending.items():
             merged[name] = merged.get(name, 0.0) + value
         return merged

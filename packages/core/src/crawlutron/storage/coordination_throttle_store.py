@@ -152,6 +152,8 @@ class CoordinationThrottleStore(CoordinationStore):
             if row is None:
                 return False, 0.0
             raw = row[0]
+            # cooldown_until is NOT NULL in the throttle-bucket schema, so this NULL arm is
+            # schema-unreachable; 0.0 keeps the sibling _key_failure_state coercion shape.
             try:
                 cooldown_until = 0.0 if raw is None else stored_number(raw, "cooldown_until", float)
             except ValueError:

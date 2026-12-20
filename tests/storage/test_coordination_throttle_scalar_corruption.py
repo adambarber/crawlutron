@@ -177,11 +177,20 @@ def test_a_corrupt_key_bucket_scalar_refuses_by_column_name(
 
 @pytest.mark.parametrize(
     "cooldown_until",
-    ["not-a-number", b"\x00\xff", "-inf", "nan", "inf", "TRUE"],
-    ids=["text-garbage", "blob", "negative-inf", "nan", "positive-inf", "text-true"],
+    [
+        pytest.param("not-a-number", id="text-garbage"),
+        pytest.param(b"\x00\xff", id="blob"),
+        pytest.param("-inf", id="text-negative-inf"),
+        pytest.param("nan", id="text-nan"),
+        pytest.param("inf", id="text-positive-inf"),
+        pytest.param("TRUE", id="text-true"),
+        pytest.param(float("-inf"), id="real-negative-inf"),
+        pytest.param(float("inf"), id="real-positive-inf"),
+    ],
 )
 def test_a_corrupt_key_cooldown_fails_closed_without_raising(tmp_path: Path, cooldown_until: object) -> None:
-    """Kills M1 (raises/-inf admits), M2 (uncaught), M3 (fail-open), M4 (skips touch)."""
+    """Kills M1 (raises/-inf admits), M2 (uncaught), M3 (fail-open), M4 (skips touch);
+    text, blob, text non-finite and REAL ±inf all refuse through stored_number and touch."""
     store = _store(tmp_path)
     try:
         _seed_key_bucket(store, "corrupt-cooldown", cooldown_until=cooldown_until)
@@ -195,12 +204,13 @@ def test_a_corrupt_key_cooldown_fails_closed_without_raising(tmp_path: Path, coo
 @pytest.mark.parametrize(
     ("seed", "expected"),
     [(50.0, 50.0), (999, 999.0), ("999.0", 999.0)],
-    ids=["real", "int", "numeric-text"],
+    ids=["real-50.0", "int-999-stored-real-999.0", "text-999.0-stored-real-999.0"],
 )
 def test_a_finite_key_cooldown_keeps_its_exact_value_and_touches(
     tmp_path: Path, seed: object, expected: float
 ) -> None:
-    """Kills M5 (forcing the fail-closed sentinel on a finite cell) and M6 (dropping the touch)."""
+    """Kills M5 (sentinel on a finite REAL) and M6 (dropped touch); REAL affinity stores
+    int 999 and text '999.0' as the same REAL 999.0 value, so all three seeds are REAL."""
     store = _store(tmp_path)
     try:
         _seed_key_bucket(store, "finite-cooldown", cooldown_until=seed)
@@ -211,8 +221,8 @@ def test_a_finite_key_cooldown_keeps_its_exact_value_and_touches(
         store.close()
 
 
-def test_a_true_cell_is_the_finite_cooldown_one_not_a_corrupt_bool(tmp_path: Path) -> None:
-    """Kills M5: SQLite REAL affinity stores Python/SQL TRUE as finite 1.0, not a corrupt cell."""
+def test_true_is_stored_as_the_finite_real_one_not_a_corrupt_bool(tmp_path: Path) -> None:
+    """Kills M5: REAL affinity stores Python/SQL TRUE as finite REAL 1.0, a quiet cell."""
     store = _store(tmp_path)
     try:
         _seed_key_bucket(store, "true-cooldown", cooldown_until=True)
