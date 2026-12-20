@@ -136,7 +136,7 @@ class HttpServiceTransport:
         """
         try:
             payload = response.json()
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
             raise ServiceRefusal(self._endpoint.base_url, f"{label} answered a non-JSON body") from error
         if not isinstance(payload, dict):
             raise ServiceRefusal(self._endpoint.base_url, f"{label} answered no result: not a JSON object")
