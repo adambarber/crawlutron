@@ -22,6 +22,7 @@ from crawlutron_mcp.protocol import result_response
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from crawlutron_mcp.server import discover_result, tools_list_result
 from crawlutron_mcp.transport import ServiceRefusal
+from crawlutron_mcp_app import __main__ as entry
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_mcp_app.server import dispatch, serve
 from crawlutron_sdk.wire import Endpoint
@@ -241,24 +242,88 @@ async def test_an_unrelayable_answer_is_an_error_envelope_not_a_dead_server(fram
     assert "http://service" in str(error["message"])
 
 
+async def _serve_app(monkeypatch, app, requests: str) -> tuple[list[str], int]:
+    """Run serve over scripted stdin against one ASGI app; return output lines and exit."""
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(requests))
+    monkeypatch.setattr(sys, "stdout", stdout)
+    wire = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=app)))
+    try:
+        code = await serve(wire)
+    finally:
+        await wire.aclose()
+    return stdout.getvalue().splitlines(), code
+
+
 async def test_the_stdio_loop_survives_an_unrelayable_answer(monkeypatch) -> None:
     """One bad relayed call is one error line: the loop keeps serving and exits 0, never 3."""
     body, _needle = _UNRELAYABLE_BODIES["empty"]
-    stdout = io.StringIO()
     requests = "".join(json.dumps(_tool_call_body(request_id)) + "\n" for request_id in (7, 8))
-    monkeypatch.setattr(sys, "stdin", io.StringIO(requests))
-    monkeypatch.setattr(sys, "stdout", stdout)
-    wire = HttpServiceTransport(Endpoint("http://service", transport=httpx.ASGITransport(app=_BodyApp(body))))
-    try:
-        assert await serve(wire) == 0
-    finally:
-        await wire.aclose()
-    lines = stdout.getvalue().splitlines()
+    lines, code = await _serve_app(monkeypatch, _BodyApp(body), requests)
+    assert code == 0
     assert len(lines) == 2, lines
     assert all(str(INTERNAL_ERROR) in line for line in lines), lines
 
 
-def _tool_call_body(request_id: int) -> dict[str, JsonValue]:
+@pytest.mark.parametrize("failing_id", [7, "req-7"])
+async def test_the_stdio_loop_answers_a_poisoned_envelope_with_its_id(monkeypatch, failing_id) -> None:
+    """A NaN result answers one exact -32603 line with its id, then serves the next call.
+
+    Kills R1 (no guard raises and writes zero lines), R2 (wrong code or null id), and R3
+    (exception text in the message).
+    """
+    requests = "".join(json.dumps(_tool_call_body(request_id)) + "\n" for request_id in (failing_id, 8))
+    lines, code = await _serve_app(monkeypatch, _PoisonedRelayApp(), requests)
+    assert code == 0
+    assert len(lines) == 2, lines
+    refused = json.loads(lines[0])
+    assert refused == {
+        "jsonrpc": "2.0",
+        "error": {"code": INTERNAL_ERROR, "message": "Internal error"},
+        "id": failing_id,
+    }
+    assert "nan" not in lines[0].lower(), lines[0]
+    assert "service-payload" not in lines[0], lines[0]
+    served = json.loads(lines[1])
+    assert isinstance(served, dict), served
+    assert served["id"] == 8
+    result = served["result"]
+    assert isinstance(result, dict), served
+    assert result["structuredContent"] == {"tool": "admit"}
+    assert result["isError"] is False
+    assert "error" not in served
+
+
+def test_the_entry_point_services_a_poisoned_envelope_without_exiting_three(monkeypatch) -> None:
+    """The real entry point answers a poisoned result and exits 0 on EOF, never 3.
+
+    Kills R4: letting the emission refusal reach _start turns this into exit 3.
+    """
+    out = io.StringIO()
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_tool_call_body(11)) + "\n"))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    app = _PoisonedRelayApp()
+    monkeypatch.setattr(
+        entry,
+        "HttpServiceTransport",
+        lambda _endpoint: HttpServiceTransport(
+            Endpoint("http://service", transport=httpx.ASGITransport(app=app))
+        ),
+    )
+    assert entry.main(["--base-url", "http://service"]) == 0
+    assert "crawlutron-mcp:" not in err.getvalue(), err.getvalue()
+    lines = out.getvalue().splitlines()
+    assert len(lines) == 1, lines
+    assert json.loads(lines[0]) == {
+        "jsonrpc": "2.0",
+        "error": {"code": INTERNAL_ERROR, "message": "Internal error"},
+        "id": 11,
+    }
+
+
+def _tool_call_body(request_id: int | str) -> dict[str, JsonValue]:
     """One ``tools/call`` request body, as the loop would decode it."""
     return {
         "jsonrpc": "2.0",
@@ -277,3 +342,35 @@ class _BodyApp:
     async def __call__(self, scope, receive, send) -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": self._body})
+
+
+_POISONED_RESULT = (
+    b'{"jsonrpc": "2.0", "id": 1, "result": {"content": [], '
+    b'"structuredContent": {"value": NaN, "poison": "service-payload"}, "isError": false}}'
+)
+_RELAY_RESULT = (
+    b'{"jsonrpc": "2.0", "id": 1, "result": {"content": [], '
+    b'"structuredContent": {"tool": "admit"}, "isError": false}}'
+)
+
+
+class _PoisonedRelayApp:
+    """An ASGI stub: healthy, contract-complete, one NaN tools/call answer then one valid."""
+
+    def __init__(self) -> None:
+        self._calls = 0
+
+    async def __call__(self, scope, receive, send) -> None:
+        method = dict(scope["headers"]).get(b"mcp-method", b"").decode("ascii")
+        if scope["path"] == "/health":
+            body = b"{}"
+        elif method == "server/discover":
+            body = json.dumps(result_response(1, discover_result())).encode()
+        elif method == "tools/list":
+            body = json.dumps(result_response(1, tools_list_result())).encode()
+        else:
+            self._calls += 1
+            body = _POISONED_RESULT if self._calls == 1 else _RELAY_RESULT
+        headers = [(b"content-type", b"application/json")]
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": body})

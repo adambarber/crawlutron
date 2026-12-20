@@ -7,9 +7,10 @@ is the service's own result object, relayed untouched.
 from __future__ import annotations
 
 import sys
+from typing import cast
 
 from crawlutron.models.json_value import JsonValue
-from crawlutron.safety.json_safe import ParseRefused, dump_json, parse_json
+from crawlutron.safety.json_safe import EmissionRefused, ParseRefused, dump_json, parse_json
 from crawlutron_mcp.constants import INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND
 from crawlutron_mcp.protocol import (
     ProtocolValidationError,
@@ -117,6 +118,11 @@ async def serve(transport: ServiceTransport) -> int:
             response = await dispatch(body, transport)
         if response is None:
             continue
-        sys.stdout.write(dump_json(response) + "\n")
+        try:
+            rendered = dump_json(response)
+        except EmissionRefused:
+            request_id = cast(int | str | None, response.get("id"))
+            rendered = dump_json(error_response(request_id, INTERNAL_ERROR, "Internal error"))
+        sys.stdout.write(rendered + "\n")
         sys.stdout.flush()
     return 0
