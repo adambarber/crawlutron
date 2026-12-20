@@ -119,7 +119,7 @@ Derived from the live :class:`Rule` objects in ``tests/invariants/``. Nothing he
 ### ADMITTED_NARROWING entries
 | Rule | walked / claimed | kind | reason |
 | --- | --- | --- | --- |
-| `fetch-fakes-come-from-the-sanctioned-builder` | 1334 walked of 1335 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
+| `fetch-fakes-come-from-the-sanctioned-builder` | 1337 walked of 1338 claimed | admitted narrowing | the sanctioned fetch-double implementations are excluded from the walk; the rule governs the tests home minus those sanctioned files |
 | `no-hand-rolled-error-envelopes` | 540 walked of 542 claimed | admitted narrowing | sanctioned envelope modules are excluded from the error-door walk; the rule governs the error-door surface minus those sanctioned files |
 | `storage-reads-funnel-through-the-read-door` | 493 walked of 532 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the read-door walk; the rule governs the app surface minus those sanctioned files |
 | `storage-writes-funnel-through-the-write-door` | 493 walked of 532 claimed | admitted narrowing | migrations and sanctioned wrappers are excluded from the write-door walk; the rule governs the app surface minus those sanctioned files |

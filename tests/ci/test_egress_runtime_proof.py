@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import ast
+import configparser
 import inspect
 import json
 import os
-import re
 import subprocess
 import time
 import uuid
@@ -62,11 +62,23 @@ DIAGNOSTICS_DIR = REPO_ROOT / "tmp" / "egress-diagnostics"
 def bounded_pytest_timeout(ini_path: Path | None = None) -> float:
     """The global pytest timeout the module must fit inside, read from the declared config."""
     path = ini_path or REPO_ROOT / "pytest.ini"
-    for line in read_file_text(path).splitlines():
-        match = re.fullmatch(r"\s*timeout\s*=\s*(\d+)\s*", line)
-        if match:
-            return float(match.group(1))
-    raise DeadlineDerivationError(f"{path} declares no timeout")
+
+    class _CaseSensitiveParser(configparser.ConfigParser):
+        """Config parser preserving the exact option spelling."""
+
+        def optionxform(self, optionstr: str) -> str:
+            return optionstr
+
+    parser = _CaseSensitiveParser(interpolation=None, default_section="\0no-default", strict=True)
+    try:
+        parser.read_string(read_file_text(path), source=str(path))
+    except configparser.Error as error:
+        raise DeadlineDerivationError(f"{path}: {error}") from error
+    if (raw := parser.get("pytest", "timeout", fallback=None)) is None:
+        raise DeadlineDerivationError(f"{path} declares no timeout")
+    if not (raw.isascii() and raw.isdigit()):
+        raise DeadlineDerivationError(f"timeout {raw!r} is not an unsigned whole number of seconds")
+    return float(int(raw))
 
 
 def merged_compose_document(
@@ -91,16 +103,7 @@ def setup_deadline_seconds() -> float:
 
 def _docker_compose_base_argv(project_name: str) -> list[str]:
     """Base docker compose argv for the test project (main + test override)."""
-    return [
-        "docker",
-        "compose",
-        "-p",
-        project_name,
-        "-f",
-        str(COMPOSE_FILE),
-        "-f",
-        str(TEST_COMPOSE_FILE),
-    ]
+    return ["docker", "compose", "-p", project_name, "-f", str(COMPOSE_FILE), "-f", str(TEST_COMPOSE_FILE)]
 
 
 def _docker_compose(project_name: str, cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:

@@ -9,8 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from scripts import battery_lock
-from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
+from utils.git import run_git
 
 STACK_LOCK_NAME = "egress-stack.lock"
 # Seconds a row waits for a peer's stack: the 120s test clock pays this wait, build+up (~40s)
@@ -20,7 +20,10 @@ STACK_LOCK_WAIT_SECONDS = 45.0
 
 def git_common_dir(args: list[str]) -> str:
     """The absolute git common dir every worktree of this repo shares."""
-    return run_cmd(["git", *args], cwd=REPO_ROOT, check=True).stdout.strip()
+    output = run_git(*args, root=REPO_ROOT)
+    if output is None:
+        raise RuntimeError(f"git {' '.join(args)} failed in {REPO_ROOT}")
+    return output.decode("utf-8").strip()
 
 
 def stack_lock_path() -> Path:

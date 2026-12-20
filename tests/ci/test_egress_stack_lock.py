@@ -141,6 +141,52 @@ def test_every_worker_and_worktree_resolves_one_lock_path() -> None:
     assert path.name == STACK_LOCK_NAME
 
 
+def _expected_lock_path() -> Path:
+    """The shared lock path derived from hermetic git state, independent of ambient GIT_*."""
+    command = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]
+    done = run_cmd(command, cwd=REPO_ROOT, check=True, env=git_env())
+    return (Path(done.stdout.strip()) / STACK_LOCK_NAME).resolve()
+
+
+@pytest.mark.parametrize(
+    ("env_name", "relative"),
+    [
+        ("GIT_DIR", "missing-dir"),
+        ("GIT_DIR", ".git"),
+        ("GIT_COMMON_DIR", ".git"),
+        ("GIT_WORK_TREE", "."),
+        ("GIT_INDEX_FILE", ".git/index"),
+    ],
+    ids=[
+        "invalid-git-dir",
+        "valid-decoy-git-dir",
+        "decoy-git-common-dir",
+        "git-work-tree",
+        "git-index-file",
+    ],
+)
+def test_stack_lock_ignores_hostile_git_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_name: str, relative: str
+) -> None:
+    """Kills lock-git-ambient-env-inherited and lock-git-env-partial-strip mutants."""
+    decoy = tmp_path / "decoy"
+    init = run_cmd(["git", "init", str(decoy)], env=git_env())
+    assert init.returncode == 0, init.stderr
+    expected = _expected_lock_path()
+    hostile = tmp_path / "missing-dir" if relative == "missing-dir" else decoy / relative
+    monkeypatch.setenv(env_name, str(hostile))
+    assert stack_lock_path().resolve() == expected
+
+
+def test_git_common_dir_refuses_when_git_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills lock-git-none-handling: an unavailable git raises loudly instead of empty output."""
+    args = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(RuntimeError) as caught:
+        git_common_dir(args)
+    assert str(caught.value) == f"git {' '.join(args)} failed in {REPO_ROOT}"
+
+
 def _install_fake_docker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """Install a fake docker executable on PATH that logs one JSON call per invocation."""
     fake_bin = tmp_path / "bin"
@@ -160,13 +206,14 @@ def test_stack_setup_failure_preserves_error_and_teardown_scratch_env(
     """Kills late-env-binding, teardown-env-dropped, teardown-env-repo-root, lock-fd-not-closed
     and docker-down-argv-wrong mutants."""
     from scripts.battery_lock import acquire_exclusive_lock
+    from tests.ci import _egress_lock as lock_module
     from tests.ci import test_egress_runtime_proof as proof
     from tests.ci._egress_health import DeadlineDerivationError
 
     repo = tmp_path / "git-common"
     init = run_cmd(["git", "init", str(repo)], env=git_env())
     assert init.returncode == 0, init.stderr
-    monkeypatch.setenv("GIT_COMMON_DIR", str(repo / ".git"))
+    monkeypatch.setattr(lock_module, "REPO_ROOT", repo)
     lock_path = stack_lock_path()
     assert lock_path.resolve() == (repo / ".git" / STACK_LOCK_NAME).resolve()
     assert lock_path.resolve().is_relative_to(tmp_path.resolve())

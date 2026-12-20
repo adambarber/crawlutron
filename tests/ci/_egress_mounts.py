@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from os import scandir
+from os.path import samefile
 from pathlib import Path
 
 from tests.chokepoint_paths import REPO_ROOT
@@ -50,16 +51,13 @@ def _checkout_contains(root: Path) -> bool:
     """Whether root resolves to the checkout, using nearest existing ancestor same-file identity."""
     candidate = root.expanduser().resolve(strict=False)
     while not candidate.exists():
-        parent = candidate.parent
-        if parent == candidate:
-            return False
-        candidate = parent
+        candidate = candidate.parent
     while True:
         try:
-            if candidate.samefile(REPO_ROOT):
+            if samefile(candidate, REPO_ROOT):
                 return True
         except OSError:
-            pass
+            return True
         parent = candidate.parent
         if parent == candidate:
             return False
@@ -74,7 +72,6 @@ def refuse_checkout_mount_root(root: Path) -> None:
 
 def stack_mount_env(root: Path, base: Mapping[str, str]) -> dict[str, str]:
     """Prepare scratch bind mounts and return compose env with an auto-allocated ingress port."""
-    refuse_checkout_mount_root(root)
     prepare_bind_mounts(root)
     return {**base, "COMPOSE_HOST_PORT": "", **bind_mount_env(root)}
 
@@ -109,6 +106,7 @@ def prepare_bind_mounts(root: Path) -> None:
     """Create and repair bind-mount trees: files 0666, dirs 0777.
     Symlink entries and symlink mount paths are skipped by contract.
     """
+    refuse_checkout_mount_root(root)
     for name in BIND_MOUNTS:
         mount = root / name
         try:
@@ -188,30 +186,63 @@ class ComposeVolumeError(ValueError):
     """A compose volume entry that is not valid short or long syntax."""
 
 
+class ComposeDollarKind(StrEnum):
+    """How compose treats a dollar sign by the character that follows it."""
+
+    LITERAL = "literal"
+    ESCAPED = "escaped"
+    BRACED = "braced"
+    NAMED = "named"
+
+
+def _compose_dollar_kind(following: str) -> ComposeDollarKind:
+    """Classify one dollar sign from its following character (or empty at the end)."""
+    if following == "$":
+        return ComposeDollarKind.ESCAPED
+    if following == "{":
+        return ComposeDollarKind.BRACED
+    if following == "_" or "A" <= following <= "Z" or "a" <= following <= "z":
+        return ComposeDollarKind.NAMED
+    return ComposeDollarKind.LITERAL
+
+
 def _require_literal_target(target: str) -> None:
-    if "${" in target:
-        raise ComposeVolumeError(f"compose volume target {target!r} must be a literal container path")
+    index = 0
+    while index < len(target):
+        if target[index] == "$":
+            kind = _compose_dollar_kind(target[index + 1] if index + 1 < len(target) else "")
+            if kind is ComposeDollarKind.BRACED or kind is ComposeDollarKind.NAMED:
+                raise ComposeVolumeError(f"compose volume target {target!r} must be a literal container path")
+            index += 2 if kind is ComposeDollarKind.ESCAPED else 1
+        else:
+            index += 1
+
+
+def _consume_dollar_char(spec: str, index: int, current: list[str], depth: int) -> tuple[int, int, str]:
+    """Consume one dollar character and return its lookahead, depth and buffer state."""
+    following = spec[index] if index < len(spec) else ""
+    kind = _compose_dollar_kind(following)
+    if kind is ComposeDollarKind.ESCAPED or kind is ComposeDollarKind.BRACED:
+        current.append(following)
+        return index + 1, depth + (1 if kind is ComposeDollarKind.BRACED else 0), ""
+    if following:
+        return index + 1, depth, following
+    return index, depth, ""
 
 
 def _split_short_fields(spec: str) -> list[str]:
     fields: list[str] = []
     current: list[str] = []
     separators = depth = index = 0
-    pending_dollar = False
     buffered = ""
     while index < len(spec) or buffered:
         if buffered:
             ch, buffered = buffered, ""
         else:
             ch, index = spec[index], index + 1
-        was_pending, pending_dollar = pending_dollar, False
-        if was_pending and ch in "${":
-            current.append(ch)
-            depth += 1 if ch == "{" else 0
-            continue
         if ch == "$":
-            pending_dollar = True
             current.append(ch)
+            index, depth, buffered = _consume_dollar_char(spec, index, current, depth)
             continue
         if depth > 0:
             depth += 1 if ch == "{" else -1 if ch == "}" else 0

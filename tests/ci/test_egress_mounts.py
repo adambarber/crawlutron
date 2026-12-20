@@ -293,10 +293,11 @@ def test_base_compose_bind_mounts_are_scratch_relocatable() -> None:
 
 
 def _assert_checkout_refused(root: Path) -> None:
-    """Assert stack_mount_env refuses root with the exact checkout message."""
-    with pytest.raises(ValueError) as caught:
-        stack_mount_env(root, {})
-    assert str(caught.value) == f"egress bind mounts must live outside the checkout: {root}"
+    """Assert stack_mount_env and prepare_bind_mounts refuse root with the exact message."""
+    for call in (lambda: stack_mount_env(root, {}), lambda: prepare_bind_mounts(root)):
+        with pytest.raises(ValueError) as caught:
+            call()
+        assert str(caught.value) == f"egress bind mounts must live outside the checkout: {root}"
 
 
 def test_checkout_mount_root_is_refused_before_preparing(monkeypatch, tmp_path: Path) -> None:
@@ -328,11 +329,32 @@ def test_checkout_mount_root_is_refused_before_preparing(monkeypatch, tmp_path: 
         assert not (tmp_path / name).exists()
 
 
+def test_samefile_oserror_refuses_checkout_mounts_without_creating_dirs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills checkout-contains-oserror-swallowed: PermissionError refuses before mkdir."""
+    root = tmp_path / "mounts"
+
+    def refuse(_left: Path, _right: Path) -> bool:
+        raise PermissionError(13, "Permission denied", str(root))
+
+    monkeypatch.setattr(egress_mounts, "samefile", refuse, raising=False)
+    with pytest.raises(ValueError) as caught:
+        prepare_bind_mounts(root)
+    assert str(caught.value) == f"egress bind mounts must live outside the checkout: {root}"
+    assert not root.exists()
+
+
+_CASE_INSENSITIVE_ALIAS = Path(str(REPO_ROOT).lower())
+
+
+@pytest.mark.skipif(
+    not _CASE_INSENSITIVE_ALIAS.exists(),
+    reason="checkout volume is case-sensitive (Linux); case-insensitive CI covers this row",
+)
 def test_case_insensitive_checkout_alias_is_refused_when_volume_is_insensitive() -> None:
-    """Kills case-sensitive containment mutants on case-insensitive volumes; Linux stays green."""
-    alias = Path(str(REPO_ROOT).lower())
-    if not alias.exists():
-        return
+    """Kills case-sensitive containment mutants on case-insensitive volumes; skipped on Linux."""
+    alias = _CASE_INSENSITIVE_ALIAS
     assert alias.samefile(REPO_ROOT)
     for root in (alias, alias / "tmp" / "egress-mounts-never-created"):
         _assert_checkout_refused(root)

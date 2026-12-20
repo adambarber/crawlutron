@@ -235,6 +235,12 @@ def test_long_read_only_accepts_bool_and_casefolded_tokens(raw: object, read_onl
         ("${A:-./logs:/app/logs", _entry("${A:-./logs:/app/logs", "an unterminated interpolation")),
         ("${A:-${B:-x}:/app/logs", _entry("${A:-${B:-x}:/app/logs", "an unterminated interpolation")),
         ("./logs:${TARGET}", _LITERAL),
+        ("./logs:/app/${TARGET}", "compose volume target '/app/${TARGET}' must be a literal container path"),
+        ("./logs:/app/${X", _entry("./logs:/app/${X", "an unterminated interpolation")),
+        ("./logs:$TARGET", "compose volume target '$TARGET' must be a literal container path"),
+        ("./logs:/app/$LOGS", "compose volume target '/app/$LOGS' must be a literal container path"),
+        ("/app/$LOGS", "compose volume target '/app/$LOGS' must be a literal container path"),
+        ("./logs:$TARGET:ro", "compose volume target '$TARGET' must be a literal container path"),
         ("/app/${TARGET}", "compose volume target '/app/${TARGET}' must be a literal container path"),
         (None, "compose volume entry must be a string or mapping, got NoneType"),
         (42, "compose volume entry must be a string or mapping, got int"),
@@ -247,6 +253,18 @@ def test_long_read_only_accepts_bool_and_casefolded_tokens(raw: object, read_onl
         ({"type": "bind", "source": "./x", "target": 3}, _long("requires target as a string")),
         ({"type": "bind", "source": "./x", "target": ""}, _long("target must not be empty")),
         ({"type": "bind", "source": "./x", "target": "${TARGET}"}, _LITERAL),
+        (
+            {"type": "bind", "source": "./x", "target": "$TARGET"},
+            "compose volume target '$TARGET' must be a literal container path",
+        ),
+        (
+            {"type": "bind", "source": "./x", "target": "/app/$LOGS"},
+            "compose volume target '/app/$LOGS' must be a literal container path",
+        ),
+        (
+            {"type": "bind", "source": "./x", "target": "/app/a$b"},
+            "compose volume target '/app/a$b' must be a literal container path",
+        ),
         ({"type": "bind", "target": "/x"}, _long("bind mount requires a source")),
         ({"type": "bind", "source": None, "target": "/x"}, _long("source must be a string, got NoneType")),
         ({"type": "volume", "source": 2, "target": "/x"}, _long("source must be a string, got int")),
@@ -261,6 +279,49 @@ def test_every_compose_volume_refusal_names_its_exact_reason(entry: object, mess
     with pytest.raises(ComposeVolumeError) as caught:
         parse_compose_volume(entry)
     assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    ("spec", "source", "target", "options", "read_only"),
+    [
+        ("./logs:$$TARGET", "./logs", "$$TARGET", (), False),
+        ("./logs:/app/$${X", "./logs", "/app/$${X", (), False),
+        ("./logs:/app/foo$", "./logs", "/app/foo$", (), False),
+        ("./logs:/app/$1", "./logs", "/app/$1", (), False),
+        ("./logs:/app/$-", "./logs", "/app/$-", (), False),
+        ("./logs:/app/$é", "./logs", "/app/$é", (), False),
+        ("$LOGS:/app/logs", "$LOGS", "/app/logs", (), False),
+        ("$$LOGS:/app/logs:ro", "$$LOGS", "/app/logs", (_O.RO,), True),
+    ],
+)
+def test_short_literal_dollar_forms_are_accepted(
+    spec: str,
+    source: str,
+    target: str,
+    options: tuple[ComposeVolumeOption, ...],
+    read_only: bool,
+) -> None:
+    """Kills dollar-escape-unhandled, dollar-escape-single-consumed and target-any-dollar-refused."""
+    assert parse_compose_volume(spec) == _sb(source, target, options, read_only)
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["$$TARGET", "/app/$${TARGET}", "/app/$$$", "/app/foo$", "/app/$1", "/app/$-", "/app/$é"],
+)
+def test_long_literal_dollar_targets_are_accepted(target: str) -> None:
+    """Kills long target-any-dollar-refused and dollar-escape mutants."""
+    entry = {"type": "bind", "source": "./logs", "target": target}
+    assert parse_compose_volume(entry) == _lb(_T.BIND, "./logs", target)
+
+
+@pytest.mark.parametrize("target", ["$TARGET", "/app/$LOGS", "/app/a$b", "/app/$_"])
+def test_long_named_interpolation_targets_are_refused(target: str) -> None:
+    """Kills long dollar-identifier-start-dropped mutants."""
+    entry = {"type": "bind", "source": "./logs", "target": target}
+    with pytest.raises(ComposeVolumeError) as caught:
+        parse_compose_volume(entry)
+    assert str(caught.value) == f"compose volume target {target!r} must be a literal container path"
 
 
 def test_contract_accepts_duplicate_compliant_declarations_and_returns_targets_frozenset() -> None:
@@ -344,6 +405,10 @@ def test_contract_refusals_name_exact_documents_and_messages(
         (
             {"type": "bind", "target": "/app/logs"},
             _AT + _long("bind mount requires a source"),
+        ),
+        (
+            "./logs:/app/$LOGS",
+            _AT + "compose volume target '/app/$LOGS' must be a literal container path",
         ),
     ],
 )

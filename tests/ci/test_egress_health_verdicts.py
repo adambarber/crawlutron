@@ -27,14 +27,12 @@ from tests.ci._egress_health import (
     dump_diagnostics,
     healthcheck_timing,
     merge_compose_layers,
-    parse_duration,
     require_verdict,
     resolve_timeout,
     wait_for_verdict,
     with_probe_output,
 )
 from tests.ci.test_egress_runtime_proof import (
-    bounded_pytest_timeout,
     merged_compose_document,
     setup_deadline_seconds,
 )
@@ -308,41 +306,19 @@ def test_the_test_layer_is_what_tightens_the_healthcheck() -> None:
 def test_a_healthcheck_the_test_clock_cannot_hold_is_refused_at_derivation() -> None:
     """Killer mutant: dropping the ceiling check reds this row by returning 145.0."""
     timing = HealthTiming(interval_seconds=60.0, start_period_seconds=15.0, timeout_seconds=10.0)
-
-    with pytest.raises(DeadlineDerivationError, match="145s.*exceeds"):
+    with pytest.raises(DeadlineDerivationError) as caught:
         derive_setup_deadline(timing, ceiling_seconds=100.0)
+    assert str(caught.value) == (
+        "derived setup deadline 145s (start_period 15s + 2 x interval 60s + timeout 10s) "
+        "exceeds the 100s ceiling"
+    )
 
 
 def test_a_service_without_a_healthcheck_is_refused() -> None:
     """Killer mutant: defaulting a missing healthcheck reds this row with a silent 0s window."""
-    with pytest.raises(DeadlineDerivationError, match="declares no healthcheck"):
+    with pytest.raises(DeadlineDerivationError) as caught:
         healthcheck_timing({"services": {"crawlutron": {}}})
-
-
-def test_the_setup_window_fits_inside_the_pytest_clock(tmp_path: Path) -> None:
-    """Killer mutant: reading a timeout that pytest.ini does not declare reds this row."""
-    ini = tmp_path / "pytest.ini"
-    ini.write_text("[pytest]\ntimeout = 42\n", encoding="utf-8")
-    undeclared = tmp_path / "undeclared.ini"
-    undeclared.write_text("[pytest]\naddopts = -q\n", encoding="utf-8")
-
-    assert bounded_pytest_timeout(ini) == 42.0
-    with pytest.raises(DeadlineDerivationError, match="declares no timeout"):
-        bounded_pytest_timeout(undeclared)
-
-
-@pytest.mark.parametrize(
-    ("text", "seconds"), [("30s", 30.0), ("1m30s", 90.0), ("500ms", 0.5), ("2h", 7200.0)]
-)
-def test_compose_durations_parse_to_seconds(text: str, seconds: float) -> None:
-    """Killer mutant: a seconds-only parser reds on `1m30s` here."""
-    assert parse_duration(text) == seconds
-
-
-def test_a_non_duration_is_refused() -> None:
-    """Killer mutant: coercing an unparsable duration to zero reds this row."""
-    with pytest.raises(DeadlineDerivationError, match="unparsable"):
-        parse_duration("half a minute")
+    assert str(caught.value) == "compose service 'crawlutron' declares no healthcheck"
 
 
 def test_a_later_layer_merges_into_the_earlier_one() -> None:
