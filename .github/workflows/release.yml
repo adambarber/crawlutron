@@ -321,7 +321,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # Provenance attestation signs each published image with OIDC.
+      # SBOM attestation signs each published image with OIDC.
       attestations: write
       id-token: write
     strategy:
@@ -357,7 +357,7 @@ jobs:
           push-to-registry: true
 
   sbom:
-    name: Attach the dependency SBOM to the ${{ matrix.package.name }} release
+    name: Attach the whole-workspace dependency SBOM to the ${{ matrix.package.name }} release
     needs: [released, publish]
     if: ${{ needs.released.outputs.selected != '[]' }}
     runs-on: ubuntu-24.04
@@ -379,7 +379,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - name: Build and attach the SBOM from the frozen lock
+      - name: Build and attach the whole-workspace SBOM from the frozen lock
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ matrix.package.tag }}

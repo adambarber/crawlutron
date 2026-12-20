@@ -246,3 +246,58 @@ def test_bump_never_rewrites_the_buildkit_pin(bump_tree: Path) -> None:
     assert "moby/buildkit" not in [name for name, _version in peeled]
     after = read_file_text(registry)
     assert after.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0] == block
+
+
+_MOVED_TAG_ERROR = f"versions.toml: owner/stale v1.0.0 peels to {_NEW_SHA}, registry says {_SHA_A}"
+
+
+def _refresh(monkeypatch: pytest.MonkeyPatch, peel: Callable[[str, str], str | None]) -> list[str]:
+    """Run refresh_registry with gh present and tag peeling stubbed at the seam."""
+    monkeypatch.setattr(pv.shutil, "which", lambda _name: "/usr/bin/gh")
+    monkeypatch.setattr(pv, "peel_to_commit", peel)
+    return pv.refresh_registry()
+
+
+def _moved_tag_errors(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Refresh errors when owner/stale's upstream tag moved to a new commit."""
+    return _refresh(monkeypatch, _fake_peel(**{"owner/stale": _NEW_SHA, "owner/current": _SHA_B}))
+
+
+def test_refresh_verifies_every_pin_and_prints_the_exact_quiet_line(
+    registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: refresh skipping the registry or altering the quiet success line."""
+    peel = _fake_peel(**{"owner/stale": _SHA_A, "owner/current": _SHA_B})
+    assert _refresh(monkeypatch, peel) == []
+    assert pv.main(["refresh"]) == 0
+    assert capsys.readouterr().out == "registry verified upstream: 2 dependencies\n"
+
+
+def test_refresh_names_dependency_version_peel_and_registry_sha_for_a_moved_tag(
+    registry: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant: dropping dependency, version, peel result or registry SHA from the error."""
+    assert _moved_tag_errors(monkeypatch) == [_MOVED_TAG_ERROR]
+
+
+def test_refresh_checks_a_waived_dependency(registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: skipping an outdated_waivers entry during the upstream peel check."""
+    registry.write_text(
+        read_file_text(registry).replace(
+            "[outdated_waivers]\n", '[outdated_waivers]\n"owner/stale" = "intentional hold"\n'
+        ),
+        encoding="utf-8",
+    )
+    assert _moved_tag_errors(monkeypatch) == [_MOVED_TAG_ERROR]
+
+
+def test_refresh_refuses_a_tag_that_cannot_be_peeled(registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: treating a failed peel as current instead of reporting cannot peel."""
+    peel = _fake_peel(**{"owner/current": _SHA_B})
+    assert _refresh(monkeypatch, peel) == ["versions.toml: cannot peel owner/stale v1.0.0"]
+
+
+def test_refresh_requires_gh_on_path(registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: attempting network peels when gh is absent instead of refusing."""
+    monkeypatch.setattr(pv.shutil, "which", lambda _name: None)
+    assert pv.refresh_registry() == ["pin-verify refresh requires gh on PATH"]

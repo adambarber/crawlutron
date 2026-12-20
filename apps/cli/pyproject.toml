@@ -3,6 +3,17 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Text Processing :: Markup :: HTML",
+]
 name = "crawlutron-cli"
 version = "0.4.0"
 description = "The Crawlutron CLI app: owns the crawlutron console script"
@@ -38,3 +49,9 @@ crawlutron-safe-url = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/crawlutron_cli"]
+
+[project.urls]
+Homepage = "https://github.com/adambarber/crawlutron"
+Issues = "https://github.com/adambarber/crawlutron/issues"
+Changelog = "https://github.com/adambarber/crawlutron/blob/main/CHANGELOG.md"
+Security = "https://github.com/adambarber/crawlutron/blob/main/SECURITY.md"

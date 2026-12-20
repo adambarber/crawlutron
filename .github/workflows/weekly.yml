@@ -145,7 +145,7 @@ jobs:
   manifest-drift-guard:
     name: Action-manifest snapshot drift guard
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -170,6 +170,12 @@ jobs:
         run: .venv/bin/python -m scripts.vendor_action_snapshots
         env:
           # The fetch is a read without a write scope: the runner token only stops
+          # the anonymous quota from making the guard red for a network reason.
+          GH_TOKEN: ${{ github.token }}
+      - name: Fail if a pinned tag no longer peels to its registry commit
+        run: .venv/bin/python -m scripts.pin_verify refresh
+        env:
+          # The peel is a read without a write scope: the runner token only stops
           # the anonymous quota from making the guard red for a network reason.
           GH_TOKEN: ${{ github.token }}
       - name: Fail if a pin or its vendored snapshot is absent from the snapshot tree

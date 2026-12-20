@@ -77,6 +77,7 @@
     "tests/api/test_async_crawl_semaphore.py | tests/api/test_async_crawl_semaphore.py | 03252c7adf92c089": 1,
     "tests/api/test_body_cap_streaming.py | tests/api/test_body_cap_streaming.py | 06c02c73f6ad6cd7": 1,
     "tests/api/test_cookie_offload.py | tests/transport/test_fetch_edges.py | b9705d453689d08b": 1,
+    "tests/api/test_crawl.py | tests/mcp/test_mcp_crawl_delivery_refusal.py | 5135d9e3fc5b5f62": 1,
     "tests/api/test_domain_error_rebase.py | tests/api/test_domain_error_rebase.py | 9678e1d2accf4405": 1,
     "tests/api/test_job_batch_bounds.py | tests/api/test_jobs_execution.py | 21497539676772c7": 1,
     "tests/api/test_job_control.py | tests/service/test_resume_wedge_liveness.py | 718dcef9fd6ef134": 1,
@@ -214,8 +215,6 @@
     "tests/release/test_attestation_bundle.py | tests/release/test_release_artifacts.py | 8a24c464f5a7cffd": 1,
     "tests/release/test_image_readme.py | tests/release/test_image_readme.py | 8242efee389e082b": 1,
     "tests/release/test_publication_predicate.py | tests/release/test_publication_predicate.py | 0ba9f7eafd88cfee": 1,
-    "tests/release/test_release_artifacts.py | tests/release/test_sbom.py | f1ecad621b573ee6": 1,
-    "tests/release/test_release_artifacts.py | tests/release/test_sbom.py | f9d8427fc24824c5": 1,
     "tests/release_bites/test_build_assert_without_selector.py | tests/release_bites/test_install_graph_retry_probe.py | 38ab4f22d9089d8b": 1,
     "tests/release_bites/test_build_assert_without_selector.py | tests/release_bites/test_install_graph_retry_probe.py | ae45f326fc5b300d": 1,
     "tests/release_bites/test_build_assert_without_selector.py | tests/release_bites/test_production_attach_without_token.py | ae45f326fc5b300d": 1,
@@ -339,5 +338,5 @@
     "tests/workflows/test_battery_shards.py | tests/workflows/test_battery_shards.py | 398deef2edda5809": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1
   },
-  "count": 340
+  "count": 339
 }

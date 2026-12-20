@@ -151,6 +151,10 @@ def test_every_declared_platform_is_built_and_smoked_against_the_host(
 
     builds = [command for command in docker.commands if command[1:3] == ["buildx", "build"]]
     assert [command[command.index("--platform") + 1] for command in builds] == list(image.PLATFORMS)
+    assert all("--load" in command for command in builds)
+    assert not any("--provenance" in token for command in builds for token in command), (
+        "buildx --load cannot carry provenance; the attest-image job attests the SBOM"
+    )
     runs = [command for command in docker.commands if command[1] == "run"]
     assert [command[-1] for command in runs] == [
         image._local_image(_VERSION, platform) for platform in image.PLATFORMS

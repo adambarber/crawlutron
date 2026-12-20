@@ -3,6 +3,17 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Text Processing :: Markup :: HTML",
+]
 name = "crawlutron-mcp-sdk"
 version = "0.8.0"
 description = "Transport-agnostic Model Context Protocol (2026-07-28) surface for the Crawlutron crawler"
@@ -29,3 +40,9 @@ packages = ["src/crawlutron_mcp"]
 # this workspace and its version is git-derived at build time.
 crawlutron-core = { workspace = true }
 crawlutron-safe-url = { workspace = true }
+
+[project.urls]
+Homepage = "https://github.com/adambarber/crawlutron"
+Issues = "https://github.com/adambarber/crawlutron/issues"
+Changelog = "https://github.com/adambarber/crawlutron/blob/main/CHANGELOG.md"
+Security = "https://github.com/adambarber/crawlutron/blob/main/SECURITY.md"

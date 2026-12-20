@@ -172,11 +172,14 @@ def test_the_mutation_probe_is_bounded_and_floor_gated() -> None:
 def test_the_manifest_guard_keeps_drift_as_the_git_diff_verdict() -> None:
     """The fetch reports misses; only the snapshot diff decides drift, after the roster check."""
     job = workflow("weekly").jobs["manifest-drift-guard"]
-    refresh = job.step_named("Re-fetch every pinned action manifest and vendor snapshots")
-    assert "scripts.vendor_action_snapshots" in (refresh.run or "")
-    assert refresh.env.get("GH_TOKEN") == "${{ github.token }}", (
+    vendor = job.step_named("Re-fetch every pinned action manifest and vendor snapshots")
+    assert "scripts.vendor_action_snapshots" in (vendor.run or "")
+    assert vendor.env.get("GH_TOKEN") == "${{ github.token }}", (
         "an unauthenticated gh fetch is rate limited on a shared runner"
     )
+    peel = job.step_named("Fail if a pinned tag no longer peels to its registry commit")
+    assert (peel.run or "").strip() == ".venv/bin/python -m scripts.pin_verify refresh"
+    assert dict(peel.env) == {"GH_TOKEN": "${{ github.token }}"}
     roster = job.step_named("Fail if a pin or its vendored snapshot is absent from the snapshot tree")
     assert "scripts.pin_verify check" in (roster.run or "")
     verdict = job.step_named("Fail if any vendored snapshot drifted from its pinned manifest")
@@ -187,11 +190,12 @@ def test_the_manifest_guard_keeps_drift_as_the_git_diff_verdict() -> None:
     assert "exit 1" in untracked_run, "printing git status without failing leaves untracked drift quiet"
     order = [step.name for step in job.steps]
     assert (
-        order.index(refresh.name)
+        order.index(vendor.name)
+        < order.index(peel.name)
         < order.index(roster.name)
         < order.index(verdict.name)
         < order.index(untracked.name)
-    ), "the fetch must create a missing snapshot before the roster and both drift checks judge it"
+    ), "the fetch must create missing snapshots and the peel check must precede both drift checks"
     assert all(step.continue_on_error is None for step in job.steps), "a masked guard is not a guard"
 
 

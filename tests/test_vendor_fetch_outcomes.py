@@ -19,7 +19,7 @@ from scripts.walk_primitives import read_file_text
 _ACTION = "owner/action"
 _SHA = "a" * 40
 _MANIFEST = "action.yml"
-_MANIFEST_JOB_TIMEOUT_MINUTES = 10
+_MANIFEST_JOB_TIMEOUT_MINUTES = 20
 _MANIFEST_JOB_OVERHEAD_SECONDS = 120
 
 
@@ -154,19 +154,22 @@ def test_a_failed_gh_call_raises_its_kind_instead_of_returning_none(
 
 
 def test_the_manifest_guard_timeout_covers_every_pinned_fetch() -> None:
-    from scripts.pin_verify import pinned_sites
+    from scripts.pin_verify import load_registry, pinned_sites
     from tests.workflows._model import workflow
 
     job = workflow("weekly").jobs["manifest-drift-guard"]
     timeout_minutes = job.timeout_minutes
     assert timeout_minutes is not None
     pinned = len(dict.fromkeys(pinned_sites()))
-    # Each pin costs two gh requests at the transport's own timeout: tree, then manifest blob.
-    worst_case_seconds = pinned * 2 * pins.GH_API_TIMEOUT_SECONDS
+    dependencies = len(load_registry())
+    # Each pin costs two gh requests (tree, then manifest blob); each registry entry's
+    # refresh costs up to three (tag ref, annotated tag peel, commit check).
+    worst_case_seconds = (pinned * 2 + dependencies * 3) * pins.GH_API_TIMEOUT_SECONDS
     budget_seconds = timeout_minutes * 60
     assert worst_case_seconds + _MANIFEST_JOB_OVERHEAD_SECONDS <= budget_seconds, (
-        f"{pinned} pins x 2 x {pins.GH_API_TIMEOUT_SECONDS}s = {worst_case_seconds}s worst case "
-        f"plus {_MANIFEST_JOB_OVERHEAD_SECONDS}s overhead exceeds the {timeout_minutes}-minute job"
+        f"{pinned} pins x 2 + {dependencies} dependencies x 3 at {pins.GH_API_TIMEOUT_SECONDS}s "
+        f"= {worst_case_seconds}s worst case plus {_MANIFEST_JOB_OVERHEAD_SECONDS}s overhead "
+        f"exceeds the {timeout_minutes}-minute job"
     )
     assert timeout_minutes == _MANIFEST_JOB_TIMEOUT_MINUTES, (
         f"manifest-drift-guard declares {timeout_minutes} minutes; "

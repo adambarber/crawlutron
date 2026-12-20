@@ -1,6 +1,6 @@
-"""Build and attach the dependency SBOM to the release.
+"""Build and attach the whole-workspace dependency SBOM to the release.
 
-This replaces the `sbom` job from release.yml.
+The frozen workspace lock is exported and attached as workspace-sbom.cdx.json.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ def main() -> int:
 
     with tempfile.NamedTemporaryFile(mode="w", suffix="-lock.txt", delete=False) as f:
         lock_txt = Path(f.name)
-    sbom_path = Path("sbom.cdx.json")
+    sbom_path = Path("workspace-sbom.cdx.json")
 
     _export_lock(lock_txt)
     _generate_sbom(lock_txt, sbom_path)

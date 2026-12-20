@@ -55,24 +55,29 @@ Exit codes: 0 success (built, version asserted, twine check strict passes); 2 en
 Semantic validation: no wheel built ⇒ failure; a wheel carrying a version other than the released entry's version ⇒ failure naming file+line. Static versions in `pyproject.toml` bind the build to the exact release commit; a repeat push reuses the declared version (`skip-existing` makes TestPyPI upload a no-op until release-please bumps it).
 RELEASE_TAG rule: `SELECTOR`/`VERSION` come from the released entry resolved at HEAD (or at `RELEASE_TAG` when non-empty); empty `RELEASE_TAG` on tag push resolves tags at HEAD.
 
-### Container image build, smoke, push, attest (release.yml:233-316)
+### Container image build, smoke, push (release.yml:253-313, `image`)
 
 Name: scripts/release/image.py
 argv: python3 scripts/release/image.py (no positional args)
 Env contract:
 - `NATIVE_VERSION`: root package version (release root_version); drives the image tag (lowercased, `+` → `-`).
-- Permissions required: `packages: write`, `attestations: write`, `id-token: write`.
+- Permissions required: `packages: write`, `id-token: write` (keyless cosign signing uses OIDC; the SBOM attestation runs in `attest-image`).
 - Builds from the workflow's fixed Dockerfile (`apps/service/Dockerfile`, `target: runtime`, `push: false`, `load: true`); the release version comes from the resolver, not the checkout.
 Smoke contract:
 - Runs the image, polls `/health` through bounded curl probes (connect timeout 5s, max-time = min(parsed timeout, 10s)), classifies Docker's `.State.Status`/`.State.Health.Status`/`FailingStreak`/`ExitCode` into distinct never-started, exited, unhealthy, still-starting, no-health, healthy-host-unreachable and unknown-health failures, and bounds the wait by the Dockerfile HEALTHCHECK budget (start_period + retries * (interval + timeout) + margin); then curls `/ready` through the same bounded probe.
 - HEALTHCHECK derivation follows BuildKit v0.35.2 `parser.Parse` rules with two deliberate divergences: a trailing continuation at EOF is refused as incomplete (parser.Parse returns no error and accepts the truncated line), and lines longer than 65535 bytes are scanned (parser.Parse's 64KiB scanner stops: a file with no instructions before any instruction, or a dockerfile line greater than max allowed size of 65535 after one); logical instructions assemble with `# escape=` or backslash continuations joined directly (leading continuation whitespace preserved, comments and blank continuation lines skipped, a trailing continuation at EOF refused), and heredocs are recognized only on case-insensitive ADD, COPY and RUN (plus one-level ONBUILD wrapping one) after builder flags are stripped and JSON string-array form is excluded (malformed JSON starting `[` falls back to shell form; all other instructions stay quiet). The shell word lexer uses raw quotes and backslash escapes regardless of the `# escape` directive; `<<` consumes only space/tab/CR, `-` is consumed only adjacent before that whitespace (`<<-EOF` refused, `<<- EOF` quiet, `<< -EOF` names delimiter `-EOF` with chomp false), unclosed quotes stay quiet, parameter-expansion modifiers reset the shared word buffer so `<<${UNSET:-a}` stays quiet while `<<${UNSET}` is refused, and quote arithmetic shifts because a top-level `<<` is a heredoc introducer refused with `Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation` before any body line is read (`$((1<<2))` stays quiet while `$(( 1 << 2 ))` is refused). Duration parsing is exact integer nanoseconds with Go duration bounds owned by the health model.
 - Bakes `version("crawlutron")` from `/app/.venv/bin/python` inside the container and asserts it equals `NATIVE_VERSION`.
-- Only after the smoke passes: `docker push`, then `actions/attest-build-provenance` with push-to-registry: true.
-Exit codes: 0 success (smoke passed, pushed, attested); 2 env/version error; 3 build or smoke failure; 4 push or attestation failure.
-Semantic validation: `NATIVE_VERSION` empty (root not released) ⇒ the entrypoint is a no-op, not an error (guarded by `root_version != ''` in release.yml:236).
+- Only after the smoke passes: `docker push`; the buildx `--load` path carries no provenance flag.
+Exit codes: 0 success (smoke passed, pushed); 2 env/version error; 3 build or smoke failure; 4 push failure.
+Semantic validation: `NATIVE_VERSION` empty (root not released) ⇒ the entrypoint is a no-op, not an error (guarded by `root_version != ''` in release.yml:256).
 RELEASE_TAG rule: empty on tag push ⇒ tag images at HEAD's root version; non-empty names a specific tag.
 
-### Dependency SBOM attach (release.yml:318-349)
+### Image SBOM attestation (release.yml:315-357, `attest-image`)
+
+- The `attest-image` matrix job downloads the image job's per-platform SBOM and runs `actions/attest-sbom` with `push-to-registry: true` for every derived registry subject.
+- Permissions required: `packages: write`, `attestations: write`, `id-token: write`.
+
+### Whole-workspace dependency SBOM attach (release.yml:359-386)
 
 Name: scripts/release/sbom.py
 argv: python3 scripts/release/sbom.py (no positional args)
@@ -80,10 +85,10 @@ Env contract:
 - `TAG`: the package tag (`<name>-v<version>`).
 - `GH_TOKEN`: GitHub token for `gh release upload`.
 - Permissions required: `contents: write`.
-- Builds `sbom.cdx.json` from the frozen lock (`uv export --frozen --no-dev --no-emit-workspace --format requirements-txt`) via `cyclonedx-bom==8.0.1` (`cyclonedx-py requirements ... -o sbom.cdx.json --of json`).
-- Uploads `sbom.cdx.json` to the release `$TAG` with `--clobber`.
+- Builds `workspace-sbom.cdx.json` from the whole-workspace frozen lock (`uv export --frozen --no-dev --no-emit-workspace --format requirements-txt`) via `cyclonedx-bom==8.0.1` (`cyclonedx-py requirements ... -o workspace-sbom.cdx.json --of json`); the same whole-workspace dependency SBOM asset is attached to each selected package's release.
+- Uploads `workspace-sbom.cdx.json` to the release `$TAG` with `--clobber`.
 Exit codes: 0 success; 2 env error; 3 export or SBOM generation failure; 4 upload failure.
-Semantic validation: the lock is frozen (`--frozen`); a stale manifest fails immediately rather than producing a mismatched SBOM.
+Semantic validation: the lock is frozen (`--frozen`); a stale manifest fails immediately rather than producing a mismatched SBOM, and the asset name states the whole-workspace dependency closure.
 RELEASE_TAG rule: `TAG` is derived from the released entry's tag; empty is not valid here (SBOM always attaches to a concrete tag).
 
 ### Distribution artifacts + checksums attach (release.yml:351-384)

@@ -30,8 +30,9 @@ that dispatched by commit SHA is gone: the dispatch API accepts a ref name,
 never a SHA. Provision the App id/key as a one-time owner step before using the
 dispatch.
 
-The release PR re-renders SECURITY.md supported-versions pins and internal
-version pins with `python3 -m scripts.render_release_pins`, then refreshes
+The release PR re-renders SECURITY.md supported-versions pins, internal version
+pins, and the root classifiers and `[project.urls]` metadata copied into every
+member manifest with `python3 -m scripts.render_release_pins`, then refreshes
 `uv.lock`: a version bump makes the lock stale, and the lock gate runs on every
 commit after the PR lands.
 
@@ -72,7 +73,7 @@ tag at the same commit can never publish the root, and vice versa.
 | `validate-all` | nothing | validates the **full** released set before any upload; always runs when `selected` is non-empty |
 | `install-graph` | nothing | installs the just-published `name==version` from the index and runs `pip check`; a missing-distribution report names the unfetched spec and waits for the index to offer it before one final window, so a slow member publish no longer exhausts a fixed budget |
 | `image` | the `runtime` image to every registry target in `registry_targets()` — **GHCR** (`ghcr.io`) and **Docker Hub** (`docker.io`) when `DOCKERHUB_USERNAME` is set (the release workflow wires it, so both publish) | only when the event-selected component is the root (`crawlutron`); runs the image before pushing, asserting the baked root distribution via `version('crawlutron')` equals the tag, and renders one page in the bundled browser |
-| `sbom` | a CycloneDX SBOM attached to the selected package's release | built from the frozen lock |
+| `sbom` | the whole-workspace dependency SBOM (`workspace-sbom.cdx.json`) attached to the selected package's release | built from the frozen workspace lock, so every selected package release carries the same whole-workspace dependency closure |
 | `release-artifacts` | attaches the selected package's distributions and checksums | one matrix job over the selected component |
 
 Publishing is one matrix job per component with `max-parallel: 1`, so uploads are

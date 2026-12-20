@@ -14,6 +14,7 @@ import yaml
 import scripts.pin_verify as pv
 from tests._ci_contract import ENV_CREDENTIAL_INPUTS, RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
 from tests._host_assert import host_in_text
+from tests._walk_primitives import read_file_text
 from tests._workflow_documents import typed_jobs
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._script_loader import load_script
@@ -349,3 +350,26 @@ class TestSupplyChainPosture:
         assert "scripts/release/image.py" in owners, "CODEOWNERS missing the image entrypoint"
         image = service_dockerfile().as_posix()
         assert image in owners, f"CODEOWNERS missing {image}, the image definition the release builds"
+
+
+REHEARSAL_SPEC = REPO_ROOT / "docs" / "REHEARSAL-SPEC.md"
+
+
+class TestAttestationClaimsMatchTheWorkflow:
+    """The docs name the attestation that actually runs, never the removed provenance one."""
+
+    def test_release_workflow_comment_matches_attest_sbom_only(self) -> None:
+        """Kills mutant: restoring the false Provenance attestation comment or dropping attest-sbom."""
+        text = read_file_text(RELEASE_WORKFLOW_PATH)
+        assert "Provenance attestation" not in text
+        assert "SBOM attestation signs each published image with OIDC." in text
+        assert "actions/attest-sbom" in text
+
+    def test_rehearsal_spec_names_attest_sbom_and_never_build_provenance(self) -> None:
+        """Kills mutant: restoring actions/attest-build-provenance or the stale image ranges."""
+        spec = read_file_text(REHEARSAL_SPEC)
+        assert "attest-build-provenance" not in spec
+        assert "attest-sbom" in spec
+        assert "attest-image" in spec
+        assert "release.yml:253-313" in spec
+        assert "release.yml:315-357" in spec

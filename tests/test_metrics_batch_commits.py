@@ -119,11 +119,17 @@ async def test_no_store_path_still_works() -> None:
 async def test_multi_worker_summation_unchanged(tmp_path) -> None:
     """Two workers on one database sum their counters instead of overwriting."""
     path = str(tmp_path / "sum.db")
-    first = runtime_metrics.MetricsStore(counters=coordination_counters.CoordinationCounters(path))
-    second = runtime_metrics.MetricsStore(counters=coordination_counters.CoordinationCounters(path))
-    await first.observe_crawl(results=_rendered(1), elapsed_ms=10.0)
-    await second.observe_crawl(results=_rendered(1), elapsed_ms=20.0)
+    first_counters = coordination_counters.CoordinationCounters(path)
+    second_counters = coordination_counters.CoordinationCounters(path)
+    first = runtime_metrics.MetricsStore(counters=first_counters)
+    second = runtime_metrics.MetricsStore(counters=second_counters)
+    try:
+        await first.observe_crawl(results=_rendered(1), elapsed_ms=10.0)
+        await second.observe_crawl(results=_rendered(1), elapsed_ms=20.0)
 
-    snap = await first.snapshot()
-    assert snap.crawl_results_total == 2.0
-    assert snap.total_elapsed_ms == 30.0
+        snap = await first.snapshot()
+        assert snap.crawl_results_total == 2.0
+        assert snap.total_elapsed_ms == 30.0
+    finally:
+        first_counters.close()
+        second_counters.close()
