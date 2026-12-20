@@ -12,11 +12,22 @@ import json
 import yaml
 
 import scripts.pin_verify as pv
-from tests._ci_contract import ENV_CREDENTIAL_INPUTS, RELEASE_WORKFLOW_PATH, WORKFLOW_PATH
+from tests._ci_contract import (
+    ENV_CREDENTIAL_INPUTS,
+    RELEASE_WORKFLOW_PATH,
+    WORKFLOW_PATH,
+)
 from tests._host_assert import host_in_text
 from tests._walk_primitives import read_file_text
 from tests._workflow_documents import typed_jobs
 from tests.chokepoint_paths import REPO_ROOT
+from tests.ci._release_doc_claims import (
+    exit_code_offenders,
+    job_spans_from_text,
+    live_job_spans,
+    sbom_wording_offenders,
+    stale_citation_offenders,
+)
 from tests.release._script_loader import load_script
 
 SERVICE_ROOT = REPO_ROOT
@@ -366,10 +377,103 @@ class TestAttestationClaimsMatchTheWorkflow:
         assert "actions/attest-sbom" in text
 
     def test_rehearsal_spec_names_attest_sbom_and_never_build_provenance(self) -> None:
-        """Kills mutant: restoring actions/attest-build-provenance or the stale image ranges."""
+        """Kills mutant: restoring actions/attest-build-provenance or stale prose."""
         spec = read_file_text(REHEARSAL_SPEC)
         assert "attest-build-provenance" not in spec
         assert "attest-sbom" in spec
         assert "attest-image" in spec
-        assert "release.yml:253-313" in spec
-        assert "release.yml:315-357" in spec
+
+
+def test_every_rehearsal_spec_workflow_range_matches_a_derived_job_span() -> None:
+    """Kills mutant: a stale job line range surviving in the rehearsal spec."""
+    spans = live_job_spans()
+    assert spans["release.yml"]["image"] == (253, 313)
+    assert spans["release.yml"]["publish-build"] == (118, 155)
+    assert spans["release.yml"]["release-artifacts"] == (388, 433)
+    assert spans["release.yml"]["install-graph"] == (221, 251)
+    assert spans["released.yml"]["released"] == (29, 50)
+    assert stale_citation_offenders(read_file_text(REHEARSAL_SPEC), spans) == []
+
+
+def test_the_range_gate_bites_a_stale_citation_and_a_shifted_workflow() -> None:
+    """Kills mutant: comparing against hand-typed ranges instead of derived job spans."""
+    synthetic = "jobs:\n  first:\n    runs-on: x\n\n  second:\n    runs-on: y\n"
+    spans = job_spans_from_text(synthetic)
+    assert spans == {"first": (2, 3), "second": (5, 6)}
+    spec = read_file_text(REHEARSAL_SPEC)
+    planted = spec.replace("release.yml:118-155", "release.yml:101-163", 1)
+    assert planted != spec
+    offenders = stale_citation_offenders(planted, live_job_spans())
+    assert any("release.yml:101-163 is not a live job span" in item for item in offenders)
+    planted_single = spec.replace("release.yml:256", "release.yml:9999", 1)
+    assert planted_single != spec
+    assert any(
+        "release.yml:9999 is outside every job" in item
+        for item in stale_citation_offenders(
+            planted_single,
+            {"release.yml": spans, "released.yml": spans},
+        )
+    )
+
+
+def test_first_platform_sbom_wording_is_derived_from_image_and_workflow() -> None:
+    """Kills mutant: naming the wrong SBOM file or a hand-typed image-sbom artifact."""
+    image = load_script("image")
+    filename = image._sbom_path(image.PLATFORMS[0]).name
+    assert filename == "crawlutron-sbom-amd64.cdx.json"
+    workflow = yaml.safe_load(read_file_text(RELEASE_WORKFLOW_PATH))
+    image_job = workflow["jobs"]["image"]
+    assert image_job["outputs"]["sbom-path"] == "${{ steps.image.outputs.sbom-path }}"
+    uploads = [
+        step
+        for step in image_job["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        and "image.outputs.sbom-path" in str(step.get("with", {}).get("path", ""))
+    ]
+    assert len(uploads) == 1
+    artifact = uploads[0]["with"]["name"]
+    assert artifact == "image-sbom"
+    spec = read_file_text(REHEARSAL_SPEC)
+    assert sbom_wording_offenders(spec, filename, artifact) == []
+    planted = spec.replace(filename, "crawlutron-sbom.cdx.json", 1)
+    assert planted != spec
+    assert any(
+        f"omits derived filename {filename}" in item
+        for item in sbom_wording_offenders(planted, filename, artifact)
+    )
+    no_artifact = spec.replace("`image-sbom` artifact", "wrong artifact", 1)
+    assert any(
+        f"omits derived artifact {artifact}" in item
+        for item in sbom_wording_offenders(no_artifact, filename, artifact)
+    )
+    no_platform = spec.replace("`PLATFORMS[0]`, ", "", 1)
+    assert any(
+        "omits PLATFORMS[0]" in item for item in sbom_wording_offenders(no_platform, filename, artifact)
+    )
+    assert sbom_wording_offenders("no sentence here", filename, artifact)
+
+
+def test_exit_code_map_rows_match_derived_script_codes_and_exact_sentences() -> None:
+    """Kills mutant: a stale image push-only scope or missing documented exit code."""
+    spec = read_file_text(REHEARSAL_SPEC)
+    assert exit_code_offenders(spec) == []
+    stale_image = spec.replace(
+        _image_exit_line(),
+        "Exit codes: 0 success (smoke passed, pushed); 2 env/version error; "
+        "3 build or smoke failure; 4 push failure.",
+        1,
+    )
+    assert stale_image != spec
+    assert any("exit-code sentence drifted" in item for item in exit_code_offenders(stale_image))
+    dropped = spec.replace("4 upload failure.", "upload failure.", 1)
+    assert dropped != spec
+    assert any("documented exit codes" in item for item in exit_code_offenders(dropped))
+    assert exit_code_offenders("no sections", ((("Name: missing"), ("x",), "expected"),))
+    assert exit_code_offenders("Name: x\nno exit line", ((("Name: x"), ("x",), "expected"),))
+
+
+def _image_exit_line() -> str:
+    for line in read_file_text(REHEARSAL_SPEC).splitlines():
+        if line.startswith("Exit codes: 0 success (smoke passed"):
+            return line
+    raise AssertionError("the image exit-code sentence is missing")

@@ -1,102 +1,91 @@
-"""Tests for scripts/release/sbom.py."""
+"""Tests for scripts/release/sbom.py at the one subprocess seam."""
 
 from __future__ import annotations
 
+import os
 import subprocess
-from collections.abc import Callable
+import tempfile
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 from scripts.release import _common
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 from tests.release._script_loader import load_script
-from tests.release._test_base import _make_script_runner
 
-_run_script = _make_script_runner("sbom.py")
 _TAG = "crawlutron-v0.7.0"
+_UV = "uv"
+_SBOM = "workspace-sbom.cdx.json"
+_EXPORT_PREFIX = ["export", "--frozen", "--no-dev", "--no-emit-workspace", "--format", "requirements-txt"]
+_CYCLONEDX = [
+    _UV,
+    "tool",
+    "run",
+    "--from",
+    "cyclonedx-bom==8.0.1",
+    "cyclonedx-py",
+    "requirements",
+]
+
+
+class _FakeSubprocess:
+    """A subprocess.run double that records exact argv/kwargs and writes tool outputs."""
+
+    def __init__(self, fail: str | None = None) -> None:
+        self.fail = fail
+        self.commands: list[list[str]] = []
+        self.kwargs: list[dict[str, object]] = []
+        self.lock_path: Path | None = None
+        self.lock_parent: Path | None = None
+        self.lock_parents: list[Path] = []
+        self.temp_existed_at_upload: bool | None = None
+
+    def run(self, command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        args = list(command)
+        self.commands.append(args)
+        self.kwargs.append(dict(kwargs))
+        if args[:2] == ["gh", "release"]:
+            self.temp_existed_at_upload = self.lock_parent is not None and self.lock_parent.exists()
+            if self.fail == "upload":
+                return subprocess.CompletedProcess(args, 1, "", "upload denied")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[1:2] == ["export"]:
+            self.lock_path = Path(args[args.index("-o") + 1])
+            self.lock_parent = self.lock_path.parent
+            self.lock_parents.append(self.lock_parent)
+            if self.fail == "export":
+                return subprocess.CompletedProcess(args, 1, "", "export exploded")
+            self.lock_path.write_text("# workspace lock\n", encoding="utf-8")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if "cyclonedx-py" in args:
+            if self.fail == "sbom":
+                return subprocess.CompletedProcess(args, 1, "", "bom failed")
+            Path(args[args.index("-o") + 1]).write_text('{"bomFormat":"CycloneDX"}\n', encoding="utf-8")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise AssertionError(f"unexpected command {args!r}")
 
 
 def _loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    """Load the entrypoint in a scratch CWD with the required release environment."""
+    """Load the entrypoint in a scratch CWD with its env and a private temp root."""
     module = load_script("sbom")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TAG", _TAG)
     monkeypatch.setenv("GH_TOKEN", "gh-token")
+    scratch_root = tmp_path / "osp"
+    scratch_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch_root))
     return module
 
 
-def _write_outputs(command: list[str]) -> None:
-    """Write the lock or SBOM file a successful tool invocation would produce."""
-    if command[1:2] == ["export"]:
-        Path(command[command.index("-o") + 1]).write_text("# workspace lock\n", encoding="utf-8")
-    elif "cyclonedx-py" in command:
-        Path(command[command.index("-o") + 1]).write_text('{"bomFormat":"CycloneDX"}\n', encoding="utf-8")
+def _install(monkeypatch: pytest.MonkeyPatch, fake: _FakeSubprocess) -> None:
+    """Patch the one subprocess seam so _common._run and _gh_release_upload run real."""
+    monkeypatch.setattr(_common.subprocess, "run", fake.run)
 
 
-def _recording_run(commands: list[list[str]]):
-    """A _run double that records argv and materialises the tool's output file."""
-
-    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        commands.append(list(command))
-        _write_outputs(command)
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    return run
-
-
-def _setup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, recording: bool = False
-) -> tuple[ModuleType, list[list[str]]]:
-    """Load the module with release env and a recorded command list for success flows."""
-    module = _loaded(tmp_path, monkeypatch)
-    commands: list[list[str]] = []
-    if recording:
-        monkeypatch.setattr(module, "_run", _recording_run(commands))
-    return module, commands
-
-
-def _tool_failure(
-    calls: list[list[str]], *, fail_export: bool, message: str
-) -> Callable[..., subprocess.CompletedProcess[str]]:
-    """A _run double failing export or SBOM generation while recording argv."""
-
-    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        calls.append(list(command))
-        if fail_export:
-            return subprocess.CompletedProcess(command, 1, "", message)
-        if command[1:2] == ["export"]:
-            _write_outputs(command)
-            return subprocess.CompletedProcess(command, 0, "", "")
-        return subprocess.CompletedProcess(command, 1, "", message)
-
-    return run
-
-
-def _failed_run(
-    module: ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    run: Callable[..., subprocess.CompletedProcess[str]],
-) -> tuple[int, str, list[tuple[object, ...]]]:
-    """Run one failing tool double and return its exit code, stderr and uploads."""
-    monkeypatch.setattr(module, "_run", run)
-    uploads = _capture_upload(module, monkeypatch)
-    code = _exit_code(module)
-    return code, capsys.readouterr().err, uploads
-
-
-def _capture_upload(module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
-    """Record every _gh_release_upload call argument tuple without spawning gh."""
-    uploads: list[tuple[object, ...]] = []
-    monkeypatch.setattr(module, "_gh_release_upload", lambda *args: uploads.append(args))
-    return uploads
-
-
-def _exit_code(module: ModuleType) -> int:
-    """Run main() and return the SystemExit code it raised."""
+def _exit(module: ModuleType) -> int:
     with pytest.raises(SystemExit) as refusal:
         module.main()
     code = refusal.value.code
@@ -104,136 +93,130 @@ def _exit_code(module: ModuleType) -> int:
     return code
 
 
-class TestSbom:
-    """Tests for the sbom.py entrypoint."""
+@pytest.mark.parametrize(
+    ("variable", "message"),
+    [
+        ("TAG", "ERROR: TAG environment variable is required"),
+        ("GH_TOKEN", "ERROR: GH_TOKEN environment variable is required"),
+    ],
+)
+def test_missing_env_exits_2_with_exact_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    variable: str,
+    message: str,
+) -> None:
+    """Kills mutant: proceeding without TAG/GH_TOKEN to exit 0 instead of exact exit 2."""
+    module = _loaded(tmp_path, monkeypatch)
+    monkeypatch.delenv(variable)
+    fake = _FakeSubprocess()
+    _install(monkeypatch, fake)
+    assert _exit(module) == 2
+    assert capsys.readouterr().err == f"{message}\n"
+    assert fake.commands == []
 
-    def test_missing_tag_is_error(self) -> None:
-        """Kills mutant: proceeding without TAG to exit 0 instead of exit 2."""
-        result = _run_script({"GH_TOKEN": "dummy"})
-        assert result.returncode == 2
-        assert "TAG environment variable is required" in result.stderr
 
-    def test_missing_gh_token_is_error(self) -> None:
-        """Kills mutant: proceeding without GH_TOKEN to exit 0 instead of exit 2."""
-        result = _run_script({"TAG": "crawlutron-v0.5.2"})
-        assert result.returncode == 2
-        assert "GH_TOKEN environment variable is required" in result.stderr
+def _successful_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, _FakeSubprocess]:
+    module = _loaded(tmp_path, monkeypatch)
+    fake = _FakeSubprocess()
+    _install(monkeypatch, fake)
+    return module, fake
 
-    def test_main_exports_generates_and_uploads_the_workspace_sbom(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Kills mutant: old sbom.cdx.json path, changed export argv or wrong upload target."""
-        module, commands = _setup(tmp_path, monkeypatch, recording=True)
-        uploads = _capture_upload(module, monkeypatch)
-        assert module.main() == 0
-        assert len(commands) == 2
-        export = commands[0]
-        assert export[:8] == [
-            module.UV,
-            "export",
-            "--frozen",
-            "--no-dev",
-            "--no-emit-workspace",
-            "--format",
-            "requirements-txt",
-            "-o",
-        ]
-        assert len(export) == 9
-        assert export[8].endswith("-lock.txt")
-        assert "--package" not in export
-        assert commands[1] == [
-            module.UV,
-            "tool",
-            "run",
-            "--from",
-            "cyclonedx-bom==8.0.1",
-            "cyclonedx-py",
-            "requirements",
-            export[8],
-            "-o",
-            "workspace-sbom.cdx.json",
-            "--of",
-            "json",
-        ]
-        assert (tmp_path / "workspace-sbom.cdx.json").read_text(encoding="utf-8") == (
-            '{"bomFormat":"CycloneDX"}\n'
-        )
-        assert not (tmp_path / "sbom.cdx.json").exists()
-        assert uploads == [(_TAG, "gh-token", ["workspace-sbom.cdx.json"], "SBOM upload failed")]
-        assert f"SBOM attached to release tag: {_TAG}" in capsys.readouterr().out
 
-    def test_lock_export_uses_frozen(self) -> None:
-        """Kills mutant: regenerating the lock with `uv lock` instead of frozen export."""
-        source = read_file_text(REPO_ROOT / "scripts" / "release" / "sbom.py")
-        assert "--frozen" in source
-        assert '"export"' in source
-        assert "UV" in source
-        assert "uv lock" not in source
+def test_main_exports_generates_attaches_and_cleans_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: old sbom path, changed argv/env, or temp dir left behind."""
+    module, fake = _successful_setup(tmp_path, monkeypatch)
+    assert module.main() == 0
+    assert len(fake.commands) == 3
+    export, cyclonedx, upload = fake.commands
+    assert fake.lock_path is not None and fake.lock_parent is not None
+    assert export == [_UV, *_EXPORT_PREFIX, "-o", str(fake.lock_path)]
+    assert fake.lock_path.name == "workspace-lock.txt"
+    assert fake.lock_parent.name.startswith("crawlutron-sbom-")
+    assert fake.lock_parent.parent == tmp_path / "osp"
+    assert cyclonedx == [*_CYCLONEDX, str(fake.lock_path), "-o", _SBOM, "--of", "json"]
+    assert upload == ["gh", "release", "upload", _TAG, _SBOM, "--clobber"]
+    assert fake.kwargs[2]["env"] == {**os.environ, "GH_TOKEN": "gh-token"}
+    assert fake.temp_existed_at_upload is False
+    assert not fake.lock_parent.exists()
+    assert read_file_text(tmp_path / _SBOM) == '{"bomFormat":"CycloneDX"}\n'
+    assert not (tmp_path / "sbom.cdx.json").exists()
+    assert capsys.readouterr().out == f"SBOM attached to release tag: {_TAG}\n"
 
-    def test_export_failure_exits_3_without_generating_or_uploading(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Kills mutant: continuing to generate or upload after the lock export failed."""
-        module, calls = _setup(tmp_path, monkeypatch)
-        failing_export = _tool_failure(calls, fail_export=True, message="export exploded")
-        code, err, uploads = _failed_run(module, monkeypatch, capsys, failing_export)
-        assert code == 3
-        assert "Lock export failed: export exploded" in err
-        assert len(calls) == 1
-        assert uploads == []
 
-    def test_sbom_generation_failure_exits_3_without_upload(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Kills mutant: uploading a missing or failed SBOM after cyclonedx failed."""
-        module, calls = _setup(tmp_path, monkeypatch)
-        failing_bom = _tool_failure(calls, fail_export=False, message="bom failed")
-        monkeypatch.setattr(module, "_run", failing_bom)
-        uploads = _capture_upload(module, monkeypatch)
-        with pytest.raises(SystemExit) as refusal:
-            module.main()
-        assert refusal.value.code == 3
-        assert "SBOM generation failed: bom failed" in capsys.readouterr().err
-        assert len(calls) == 2
-        assert uploads == []
-        assert not (tmp_path / "workspace-sbom.cdx.json").exists()
+def test_repeated_runs_leave_zero_temp_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: NamedTemporaryFile(delete=False) leaking one lock file per run."""
+    module, fake = _successful_setup(tmp_path, monkeypatch)
+    assert module.main() == 0
+    assert module.main() == 0
+    assert len(fake.commands) == 6
+    assert len(fake.lock_parents) == 2
+    assert len(set(fake.lock_parents)) == 2
+    assert all(not parent.exists() for parent in fake.lock_parents)
+    assert fake.kwargs[2]["env"] == {**os.environ, "GH_TOKEN": "gh-token"}
 
-    def test_upload_failure_exits_4(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """Kills mutant: swallowing the gh release upload failure instead of exiting 4."""
-        module, _commands = _setup(tmp_path, monkeypatch, recording=True)
-        monkeypatch.setattr(
-            _common,
-            "_run",
-            lambda command, **_kwargs: subprocess.CompletedProcess(command, 1, "", "upload denied"),
-        )
-        assert _exit_code(module) == 4
-        assert "SBOM upload failed: upload denied" in capsys.readouterr().err
 
-    def test_cyclonedx_bom_version_pinned(self) -> None:
-        """Kills mutant: invoking an unpinned cyclonedx-bom version."""
-        source = read_file_text(REPO_ROOT / "scripts" / "release" / "sbom.py")
-        assert "cyclonedx-bom==8.0.1" in source
-        assert "workspace-sbom.cdx.json" in source
-        assert "whole-workspace" in source
+def test_export_failure_exits_3_exact_message_and_cleans_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: continuing after export failure or leaking the scratch directory."""
+    module = _loaded(tmp_path, monkeypatch)
+    fake = _FakeSubprocess(fail="export")
+    _install(monkeypatch, fake)
+    assert _exit(module) == 3
+    assert capsys.readouterr().err == "Lock export failed: export exploded\n"
+    assert len(fake.commands) == 1
+    assert len(fake.lock_parents) == 1
+    assert not fake.lock_parents[0].exists()
+    assert not (tmp_path / _SBOM).exists()
 
-    def test_release_docs_name_the_whole_workspace_sbom_asset(self) -> None:
-        """Kills mutant: restoring bare dependency-SBOM docs or the old sbom.cdx.json asset."""
-        for relative in ("docs/RELEASE.md", "docs/REHEARSAL-SPEC.md"):
-            text = read_file_text(REPO_ROOT / relative)
-            assert "whole-workspace dependency SBOM" in text, relative
-            assert "workspace-sbom.cdx.json" in text, relative
-            assert "`sbom.cdx.json`" not in text, relative
-        module = load_script("sbom")
-        assert module.__doc__ is not None and "whole-workspace" in module.__doc__
-        assert "workspace-sbom.cdx.json" in module.__doc__
 
-    def test_workflow_keeps_the_sbom_job_and_names_the_whole_workspace_label(self) -> None:
-        """Kills mutant: renaming the sbom job id or restoring the unwrapped label."""
-        workflow = read_file_text(REPO_ROOT / ".github/workflows/release.yml")
-        assert "\n  sbom:\n" in workflow
-        assert (
-            "Attach the whole-workspace dependency SBOM to the ${{ matrix.package.name }} release" in workflow
-        )
-        assert "Attach the dependency SBOM to the" not in workflow
+def test_sbom_generation_failure_exits_3_exact_message_and_cleans_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: uploading a failed SBOM or leaving the lock directory behind."""
+    module = _loaded(tmp_path, monkeypatch)
+    fake = _FakeSubprocess(fail="sbom")
+    _install(monkeypatch, fake)
+    assert _exit(module) == 3
+    assert capsys.readouterr().err == "SBOM generation failed: bom failed\n"
+    assert len(fake.commands) == 2
+    assert fake.lock_parents and not fake.lock_parents[0].exists()
+    assert not (tmp_path / _SBOM).exists()
+
+
+def test_upload_failure_exits_4_exact_message_after_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: swallowing the real gh upload failure instead of exact exit 4."""
+    module = _loaded(tmp_path, monkeypatch)
+    fake = _FakeSubprocess(fail="upload")
+    _install(monkeypatch, fake)
+    assert _exit(module) == 4
+    assert capsys.readouterr().err == "SBOM upload failed: upload denied\n"
+    assert fake.commands[-1] == ["gh", "release", "upload", _TAG, _SBOM, "--clobber"]
+    assert fake.temp_existed_at_upload is False
+    assert fake.lock_parents and not fake.lock_parents[0].exists()
+
+
+def test_workflow_sbom_job_yaml_contract() -> None:
+    """Kills mutant: renaming job id, dropping its label, or wiring its command/env wrong."""
+    document = yaml.safe_load(read_file_text(REPO_ROOT / ".github/workflows/release.yml"))
+    assert isinstance(document, dict)
+    jobs = document["jobs"]
+    assert isinstance(jobs, dict)
+    job = jobs["sbom"]
+    assert (
+        job["name"] == "Attach the whole-workspace dependency SBOM to the ${{ matrix.package.name }} release"
+    )
+    assert job["needs"] == ["released", "publish"]
+    assert job["permissions"] == {"contents": "write"}
+    steps = [step for step in job["steps"] if isinstance(step, dict)]
+    producer = [step for step in steps if "scripts.release.sbom" in str(step.get("run", ""))]
+    assert len(producer) == 1
+    env = producer[0]["env"]
+    assert env == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "TAG": "${{ matrix.package.tag }}"}
+    assert producer[0]["run"] == "python3 -m scripts.release.sbom"

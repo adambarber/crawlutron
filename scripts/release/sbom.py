@@ -57,13 +57,12 @@ def _generate_sbom(lock_txt: Path, sbom_path: Path) -> None:
 
 def main() -> int:
     tag, gh_token = _release_credentials()
-
-    with tempfile.NamedTemporaryFile(mode="w", suffix="-lock.txt", delete=False) as f:
-        lock_txt = Path(f.name)
     sbom_path = Path("workspace-sbom.cdx.json")
+    with tempfile.TemporaryDirectory(prefix="crawlutron-sbom-") as scratch:
+        lock_txt = Path(scratch) / "workspace-lock.txt"
+        _export_lock(lock_txt)
+        _generate_sbom(lock_txt, sbom_path)
 
-    _export_lock(lock_txt)
-    _generate_sbom(lock_txt, sbom_path)
     _gh_release_upload(tag, gh_token, [str(sbom_path)], "SBOM upload failed")
 
     print(f"SBOM attached to release tag: {tag}")
