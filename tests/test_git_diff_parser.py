@@ -315,6 +315,11 @@ _MALFORMED = (
         "hunk line exceeds declared counts: ' context'",
     ),
     (
+        "deleted-overrun",
+        "--- a/x.py\n+++ b/x.py\n@@ -0,0 +1,2 @@\n+first\n-old\n",
+        "hunk line exceeds declared counts: '-old'",
+    ),
+    (
         "backslash-after-zero",
         "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n\\ bogus\n",
         "unrecognized diff line inside hunk: '\\\\ bogus'",
@@ -328,6 +333,16 @@ _MALFORMED = (
         "malformed-hunk-number",
         "--- a/x.py\n+++ b/x.py\n@@ -x +1 @@\n",
         "malformed hunk header: '@@ -x +1 @@'",
+    ),
+    (
+        "malformed-hunk-prefix",
+        "--- a/x.py\n+++ b/x.py\n@@bad\n",
+        "malformed hunk header: '@@bad'",
+    ),
+    (
+        "malformed-hunk-separator",
+        "--- a/x.py\n+++ b/x.py\n@@ -1+1 @@\n",
+        "malformed hunk header: '@@ -1+1 @@'",
     ),
     (
         "hunk-without-file-header",
@@ -402,3 +417,57 @@ def test_parse_empty_stream_and_metadata_only_stream_are_quiet() -> None:
     """Kills mutant: requiring a file record for an empty or metadata-only diff."""
     assert parse_unified_diff([]) == ()
     assert parse_unified_diff(["diff --git a/x.bin b/x.bin", "Binary files differ"]) == ()
+
+
+def test_quoted_path_trailing_backslash_and_octal_overflow_raise_exact() -> None:
+    """Kills mutants: leaking ValueError or accepting malformed/overflow quoted path escapes."""
+    for raw in ('"b/bad\\', '"b/\\777.py"', '"b/\\400.py"'):
+        text = "--- a/x.py\n+++ " + raw + "\n"
+        with pytest.raises(DiffParseError) as raised:
+            changed_lines(text)
+        assert str(raised.value) == f"malformed quoted diff path: {raw!r}"
+
+
+def test_multiple_file_headers_without_diff_git_flush_earlier_file() -> None:
+    """Kills mutant: not flushing the previous file when a second --- header arrives."""
+    lines = [
+        "--- a/x.py",
+        "+++ b/x.py",
+        "@@ -1 +1 @@",
+        "-a",
+        "+b",
+        "--- a/y.py",
+        "+++ b/y.py",
+        "@@ -1 +1 @@",
+        "-c",
+        "+d",
+    ]
+    assert parse_unified_diff(lines) == (
+        DiffFile(
+            "x.py",
+            "x.py",
+            (
+                DiffHunk(
+                    1,
+                    1,
+                    1,
+                    1,
+                    (DiffLine(DiffLineKind.DELETED, "a"), DiffLine(DiffLineKind.ADDED, "b")),
+                ),
+            ),
+        ),
+        DiffFile(
+            "y.py",
+            "y.py",
+            (
+                DiffHunk(
+                    1,
+                    1,
+                    1,
+                    1,
+                    (DiffLine(DiffLineKind.DELETED, "c"), DiffLine(DiffLineKind.ADDED, "d")),
+                ),
+            ),
+        ),
+    )
+    assert changed_lines("\n".join(lines)) == {"x.py": {1}, "y.py": {1}}
