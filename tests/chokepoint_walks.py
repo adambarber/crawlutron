@@ -36,6 +36,8 @@ from tests._walk_primitives import (
     trees_under,
 )
 from tests._walk_readers import (
+    annotated_args,
+    assignment_calls,
     assignment_targets,
     assignments,
     async_function_defs,
@@ -49,6 +51,7 @@ from tests._walk_readers import (
     dict_displays,
     f_strings,
     from_imports,
+    import_statements,
     imported_module_names,
     local_nodes,
     local_subtree,
@@ -99,12 +102,14 @@ from tests._walk_trees import (
 
 __all__ = [
     "SANCTIONED",
+    "annotated_args",
     "app_offenders",
     "app_python_files",
     "app_trees",
     "assert_detector",
     "assert_fires_once",
     "assert_stays_clean",
+    "assignment_calls",
     "assignment_targets",
     "assignments",
     "async_function_defs",
@@ -135,6 +140,7 @@ __all__ = [
     "from_imports",
     "functions",
     "has_method_call",
+    "import_statements",
     "imported_module_names",
     "lineno",
     "literal_keyword_membership_offenders",

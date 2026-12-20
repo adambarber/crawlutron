@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from pathlib import Path
 
 from scripts.release._common import released, selected_component
-from tests._release_git import git_env
+from tests.release_bites.conftest import commit_seed, git_in
 
 ROOT_MANIFEST = (
     '[project]\nname = "crawlutron"\nversion = "1.2.3"\n\n[tool.uv.workspace]\nmembers = ["packages/*"]\n'
@@ -17,31 +15,15 @@ ROOT_TAG = "crawlutron-v1.2.3"
 MEMBER_TAG = "alpha-v1.2.3"
 
 
-def _git(root: Path, *argv: str) -> None:
-    git = shutil.which("git")
-    assert git is not None, "git must be on PATH to build the election fixture"
-    environment = git_env()
-    subprocess.run(
-        [git, "-c", "user.name=bite", "-c", "user.email=bite@example.invalid", *argv],
-        cwd=str(root),
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-
-
 def _tagged_at_one_commit(tmp_path: Path) -> Path:
     """A disposable repo where the root and a member tag point at one commit."""
     root = tmp_path / "election"
     (root / "packages" / "alpha").mkdir(parents=True)
     (root / "pyproject.toml").write_text(ROOT_MANIFEST, encoding="utf-8")
     (root / "packages" / "alpha" / "pyproject.toml").write_text(MEMBER_MANIFEST, encoding="utf-8")
-    _git(root, "init", "-q")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-q", "-m", "release")
-    _git(root, "tag", MEMBER_TAG)
-    _git(root, "tag", ROOT_TAG)
+    commit_seed(root, "release")
+    git_in(root, "tag", MEMBER_TAG)
+    git_in(root, "tag", ROOT_TAG)
     return root
 
 

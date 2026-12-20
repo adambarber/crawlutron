@@ -10,7 +10,6 @@ import types
 import pytest
 
 from tests.workflows._model import (
-    JOBS,
     Job,
     Step,
     Workflow,
@@ -41,12 +40,7 @@ from tests.workflows._rules import (
     weekly_artifacts,
     weekly_lowest_direct,
 )
-
-_SAMPLE: Job = next(job for job in JOBS if job.steps)
-
-
-def _mutate(**changes) -> Job:
-    return _SAMPLE.model_copy(update=changes)
+from tests.workflows.bites._workflow_fixture import mutate_sample, step_with
 
 
 def _job_from(stem: str, key: str) -> Job:
@@ -69,40 +63,34 @@ def _weekly_lowest() -> Job:
     return _job_from("weekly", "lowest-direct-resolution")
 
 
-def _step(**changes) -> Step:
-    raw = {**_SAMPLE.steps[0].model_dump(by_alias=True), **changes}
-    if "run" in changes:
-        raw.pop("uses", None)
-    if "uses" in changes:
-        raw.pop("run", None)
-    return Step.create(raw)
-
-
 @pytest.mark.parametrize(
     ("rule", "broken"),
     [
-        (needs_resolve, _mutate(needs=("ghost-job",))),
-        (no_event_splicing_in_run, _mutate(steps=(_step(run="echo ${{ github.event.x }}"),))),
-        (no_event_splicing_in_run, _mutate(steps=(_step(run="echo ${{github.event.x}}"),))),
-        (no_event_splicing_in_run, _mutate(steps=(_step(run="echo ${{ (github.event.x) }}"),))),
-        (no_event_splicing_in_run, _mutate(steps=(_step(run="echo ${{ tojson(github.event) }}"),))),
-        (no_event_splicing_in_run, _mutate(steps=(_step(run="echo ${{ github['event'].x }}"),))),
-        (no_bare_pytest, _mutate(steps=(_step(name="Bite", run="python -m pytest"),))),
+        (needs_resolve, mutate_sample(needs=("ghost-job",))),
+        (no_event_splicing_in_run, mutate_sample(steps=(step_with(run="echo ${{ github.event.x }}"),))),
+        (no_event_splicing_in_run, mutate_sample(steps=(step_with(run="echo ${{github.event.x}}"),))),
+        (no_event_splicing_in_run, mutate_sample(steps=(step_with(run="echo ${{ (github.event.x) }}"),))),
+        (no_event_splicing_in_run, mutate_sample(steps=(step_with(run="echo ${{ tojson(github.event) }}"),))),
+        (no_event_splicing_in_run, mutate_sample(steps=(step_with(run="echo ${{ github['event'].x }}"),))),
+        (no_bare_pytest, mutate_sample(steps=(step_with(name="Bite", run="python -m pytest"),))),
         (
             no_bare_pytest,
-            _mutate(steps=(_step(name="Bite", run="pytest", env={"UNRELATED": "-m not slow"}),)),
+            mutate_sample(steps=(step_with(name="Bite", run="pytest", env={"UNRELATED": "-m not slow"}),)),
         ),
-        (no_bare_pytest, _mutate(steps=(_step(name="Bite", run='git commit -m "msg" && pytest'),))),
-        (no_pip_install, _mutate(steps=(_step(name="Bite", run="pip install x"),))),
-        (no_pip_install, _mutate(steps=(_step(name="Bite", run="pip3 install x"),))),
-        (no_pip_install, _mutate(steps=(_step(name="Bite", run="pip --no-cache-dir install x"),))),
-        (no_pip_install, _mutate(steps=(_step(name="Bite", run="pip \\\n  --no-cache-dir install x"),))),
-        (no_heredoc, _mutate(steps=(_step(run="cat <<EOF"),))),
-        (no_heredoc, _mutate(steps=(_step(run="cat <<'PY' > x.py"),))),
-        (no_heredoc, _mutate(steps=(_step(run="python <<PYCODE"),))),
+        (no_bare_pytest, mutate_sample(steps=(step_with(name="Bite", run='git commit -m "msg" && pytest'),))),
+        (no_pip_install, mutate_sample(steps=(step_with(name="Bite", run="pip install x"),))),
+        (no_pip_install, mutate_sample(steps=(step_with(name="Bite", run="pip3 install x"),))),
+        (no_pip_install, mutate_sample(steps=(step_with(name="Bite", run="pip --no-cache-dir install x"),))),
+        (
+            no_pip_install,
+            mutate_sample(steps=(step_with(name="Bite", run="pip \\\n  --no-cache-dir install x"),)),
+        ),
+        (no_heredoc, mutate_sample(steps=(step_with(run="cat <<EOF"),))),
+        (no_heredoc, mutate_sample(steps=(step_with(run="cat <<'PY' > x.py"),))),
+        (no_heredoc, mutate_sample(steps=(step_with(run="python <<PYCODE"),))),
         (
             unique_step_ids,
-            _mutate(steps=(_step(id="same"), _step(id="same"))),
+            mutate_sample(steps=(step_with(id="same"), step_with(id="same"))),
         ),
         (
             codeql_security_events_write,
@@ -328,7 +316,7 @@ def test_artifact_bites_names_missing_artifacts(rule, stem, rule_id) -> None:
 
 
 def test_an_escaped_unquoted_export_value_is_honoured() -> None:
-    filtered = _mutate(steps=(_step(name="Bite", run="export PYTEST_ADDOPTS=-m\\ slow; pytest"),))
+    filtered = mutate_sample(steps=(step_with(name="Bite", run="export PYTEST_ADDOPTS=-m\\ slow; pytest"),))
     assert not list(no_bare_pytest(parent_workflow(filtered), filtered))
 
 
@@ -338,24 +326,26 @@ def test_quoted_parentheses_do_not_change_scope() -> None:
         "(export PYTEST_ADDOPTS=\"-m 'not (browser or slow)'\"; pytest)",
         'then (export PYTEST_ADDOPTS="-m slow"; pytest)',
     ):
-        filtered = _mutate(steps=(_step(name="Bite", run=run),))
+        filtered = mutate_sample(steps=(step_with(name="Bite", run=run),))
         assert not list(no_bare_pytest(parent_workflow(filtered), filtered)), run
 
 
 def test_an_export_inside_the_same_subshell_filters_its_pytest() -> None:
-    scoped = _mutate(steps=(_step(name="Bite", run='(export PYTEST_ADDOPTS="-m slow"; pytest)'),))
+    scoped = mutate_sample(steps=(step_with(name="Bite", run='(export PYTEST_ADDOPTS="-m slow"; pytest)'),))
     assert not list(no_bare_pytest(parent_workflow(scoped), scoped))
 
 
 def test_an_export_only_filters_subsequent_invocations() -> None:
-    ordered = _mutate(steps=(_step(name="Bite", run='pytest; export PYTEST_ADDOPTS="-m slow"; pytest'),))
+    ordered = mutate_sample(
+        steps=(step_with(name="Bite", run='pytest; export PYTEST_ADDOPTS="-m slow"; pytest'),)
+    )
     assert len(list(no_bare_pytest(parent_workflow(ordered), ordered))) == 1
 
 
 def test_a_nested_quote_export_value_is_honoured() -> None:
-    filtered = _mutate(
+    filtered = mutate_sample(
         steps=(
-            _step(
+            step_with(
                 name="Bite",
                 run="export PYTEST_ADDOPTS=\"-m 'not (browser or slow)'\"; pytest",
             ),
@@ -365,22 +355,22 @@ def test_a_nested_quote_export_value_is_honoured() -> None:
 
 
 def test_two_pytest_invocations_yield_two_findings() -> None:
-    mixed = _mutate(steps=(_step(name="Bite", run="pytest -m slow; pytest"),))
+    mixed = mutate_sample(steps=(step_with(name="Bite", run="pytest -m slow; pytest"),))
     assert len(list(no_bare_pytest(parent_workflow(mixed), mixed))) == 1
-    broken = _mutate(steps=(_step(name="Bite", run="pytest; pytest"),))
+    broken = mutate_sample(steps=(step_with(name="Bite", run="pytest; pytest"),))
     assert len(list(no_bare_pytest(parent_workflow(broken), broken))) == 2
 
 
 def test_a_job_with_a_direct_pytest_must_use_the_door() -> None:
-    broken = _mutate(steps=(_step(name="Bite", run="pytest"),))
+    broken = mutate_sample(steps=(step_with(name="Bite", run="pytest"),))
     assert list(uses_tests_door(parent_workflow(broken), broken))
 
 
 def test_a_door_step_without_if_is_clean() -> None:
-    clean = _mutate(
+    clean = mutate_sample(
         steps=(
-            _step(name="Door", uses="$/.github/actions/run-tests"),
-            _step(name="Prove", run="true"),
+            step_with(name="Door", uses="$/.github/actions/run-tests"),
+            step_with(name="Prove", run="true"),
         )
     )
     assert not list(door_no_if(parent_workflow(clean), clean))
@@ -388,8 +378,10 @@ def test_a_door_step_without_if_is_clean() -> None:
 
 def test_a_door_step_with_if_false_is_refused() -> None:
     """Planting step-level if:false on the door must be named file:line."""
-    door = _step(name="Door", uses="$/.github/actions/run-tests").model_copy(update={"if": "${{ false }}"})
-    broken = _mutate(steps=(door, _step(name="Prove", run="true")))
+    door = step_with(name="Door", uses="$/.github/actions/run-tests").model_copy(
+        update={"if": "${{ false }}"}
+    )
+    broken = mutate_sample(steps=(door, step_with(name="Prove", run="true")))
     findings = list(door_no_if(parent_workflow(broken), broken))
     assert findings
     assert findings[0].rule == "door-no-if"
@@ -398,13 +390,13 @@ def test_a_door_step_with_if_false_is_refused() -> None:
 
 def test_a_direct_pytest_under_if_false_is_still_bare_pytest() -> None:
     """`if: false` does not bypass the sealed no-bare-pytest rule."""
-    base = _step(name="Bite", run="pytest")
-    broken = _mutate(steps=(base.model_copy(update={"if": "${{ false }}"}),))
+    base = step_with(name="Bite", run="pytest")
+    broken = mutate_sample(steps=(base.model_copy(update={"if": "${{ false }}"}),))
     assert list(no_bare_pytest(parent_workflow(broken), broken))
 
 
 def test_an_inline_marker_filter_is_not_a_bare_suite_run() -> None:
-    filtered = _mutate(steps=(_step(name="Bite", run="PYTEST_ADDOPTS='-m slow' pytest"),))
+    filtered = mutate_sample(steps=(step_with(name="Bite", run="PYTEST_ADDOPTS='-m slow' pytest"),))
     assert not list(no_bare_pytest(parent_workflow(filtered), filtered))
 
 

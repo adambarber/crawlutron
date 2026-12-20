@@ -9,7 +9,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import call_nodes, trees_under
+from tests.chokepoint_walks import call_nodes, import_statements, trees_under
 
 _INVARIANTS_DIR = REPO_ROOT / "tests" / "invariants"
 
@@ -145,7 +145,7 @@ def _bindings(tree: ast.Module) -> tuple[dict[str, set[str]], set[str]]:
     """Names bound to ``Rule``/``Registry`` by import, and any ``tests.rules`` alias."""
     classes: dict[str, set[str]] = {"Rule": set(), "Registry": set()}
     modules: set[str] = set()
-    for node in ast.walk(tree):
+    for node in import_statements(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "tests.rules":
             for alias in node.names:
                 if alias.name in classes:

@@ -40,7 +40,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_clone_funnel_table` | The clone-funnel funnel table (FUNNELS rows) the sweep clones. |
 | `_commit_gate_support` | Shared infrastructure for the commit-msg gate test suites. |
 | `_concurrency_probe` | Shared in-process concurrency-bound probing for the sync-crawl and search doors. |
-| `_cookie_helpers` | Writer for the legacy on-disk cookie jar format. |
+| `_cookie_helpers` | Shared cookie-slot cap helpers and legacy cookie-jar writer for tests. |
 | `_cookie_retry_chain` | The one cookie-retry chain scenario the cffi-retry tests share. |
 | `_coverage_contract` | Independent oracle and readers for every coverage-source consumer. |
 | `_coverage_repo` | Shared real-repository helpers for coverage guard tests. |
@@ -357,4 +357,4 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | Module | Purpose |
 | --- | --- |
 | `_assertions` | Shared assertion for the workflow rule bite tables. |
-| `_workflow_fixture` | Shared workflow fixtures for the publish bite suites. |
+| `_workflow_fixture` | Shared workflow fixtures for the workflow bite suites. |

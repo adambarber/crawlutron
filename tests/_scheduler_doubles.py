@@ -10,6 +10,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_task import CrawlTask
 from crawlutron.transport.results import failed_result_for
 from crawlutron.transport.scheduler import DomainScheduler
+from crawlutron.vocabulary.strategies import BROWSER_HEADLESS
 from tests._result_builders import engine_result
 
 # The two job shapes ``DomainScheduler.run`` is polymorphic over.
@@ -37,6 +38,13 @@ def make_scheduler(of: type[DomainScheduler] = DomainScheduler, **overrides) -> 
     ``scheduler_of`` exists for a specialized subclass -- still built through
     the shared defaults rather than re-spelling them a second time."""
     return of(**{**_SERIAL_UNTHROTTLED, **overrides})
+
+
+def pinned_scheduler(domain: str = "example.com") -> DomainScheduler:
+    """A scheduler wide enough for pinned-strategy tests, with ``domain`` on the browser tier."""
+    scheduler = make_scheduler(global_limit=8, per_domain_limit=8)
+    scheduler.set_pinned_strategy(domain, BROWSER_HEADLESS)
+    return scheduler
 
 
 def trip_circuit(scheduler: DomainScheduler, domain: str, *, failures: int | None = None) -> None:
@@ -121,6 +129,7 @@ __all__ = [
     "engine_envelope",
     "make_scheduler",
     "ok_worker",
+    "pinned_scheduler",
     "run_through",
     "trip_circuit",
 ]

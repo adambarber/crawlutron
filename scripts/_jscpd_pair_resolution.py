@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import subprocess
 import tempfile
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from scripts.executables import require_repo_tool
+from scripts.walk_primitives import read_file_text
 from tests._support._jscpd_report_types import JscpdDuplicate, JscpdLocation, JscpdReport
 from utils.paths import REPO_ROOT, package_roots, scan_roots
 
@@ -391,3 +393,44 @@ def _cross_pair_id(duplicate: JscpdDuplicate, profile: str) -> LocationPair:
         for side in ("firstFile", "secondFile")
     ]
     return min(_location_pair([first, second]) for first in sides[0] for second in sides[1])
+
+
+def _side_is_import_only(key: LocationKey) -> bool:
+    """Whether one reported clone side lies wholly inside import statements."""
+    path = SERVICE_ROOT / key[0]
+    if not path.is_file():
+        return False
+    text = read_file_text(path)
+    lines = text.splitlines()
+    start, end = key[1], key[2]
+    if start < 1 or end < start or end > len(lines):
+        return False
+    try:
+        tree = ast.parse(text, filename=key[0])
+    except SyntaxError as error:
+        raise ValueError(f"cannot classify clone {key[0]}:{start}-{end}: {error}") from error
+    import_lines: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            import_lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.stmt) or isinstance(node, ast.Import | ast.ImportFrom):
+            continue
+        node_end = node.end_lineno or node.lineno
+        if node.lineno <= end and node_end >= start:
+            return False
+    ranged = range(start, end + 1)
+    if not any(lineno in import_lines for lineno in ranged):
+        return False
+    return all(
+        lineno in import_lines or not lines[lineno - 1].strip() or lines[lineno - 1].strip().startswith("#")
+        for lineno in ranged
+    )
+
+
+def is_import_only(duplicate: JscpdDuplicate, profile: str) -> bool:
+    """Whether BOTH sides of a reported clone consist only of import statements."""
+    pair = _pair_for(duplicate, profile)
+    first = _side_is_import_only(pair[0])
+    second = _side_is_import_only(pair[1])
+    return first and second

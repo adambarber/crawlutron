@@ -89,6 +89,27 @@ def callable_defs(root: ast.AST) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef
     )
 
 
+def assignment_calls(root: ast.AST) -> Iterator[tuple[ast.Assign, ast.Call]]:
+    """Every assignment whose value is a call, paired with that call."""
+    for node in _narrow(root, "assignment", ast.Assign):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            yield node, node.value
+
+
+def annotated_args(root: ast.AST) -> Iterator[tuple[ast.arg, ast.expr]]:
+    """Every annotated argument under ``root``, paired with its annotation."""
+    for node in _narrow(root, "arg", ast.arg):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            yield node, node.annotation
+
+
+def import_statements(root: ast.AST) -> Iterator[ast.Import | ast.ImportFrom]:
+    """Every ``import`` and ``from ... import`` statement under ``root``."""
+    for node in _narrow(root, "import", ast.Import, ast.ImportFrom):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            yield node
+
+
 def writes(root: ast.AST) -> tuple[ast.Assign | ast.AnnAssign | ast.AugAssign, ...]:
     """Every statement that binds a name. `assignments` turns these into triples."""
     return tuple(
@@ -105,8 +126,14 @@ def bare_call_names(root: ast.AST) -> set[str]:
 
 def imported_module_names(root: ast.AST) -> frozenset[str]:
     """Every absolute dotted module a tree imports, both import forms, relative excluded."""
-    names = {node.module for node in from_imports(root) if node.module and not node.level}
-    names.update(alias.name for node in plain_imports(root) for alias in node.names)
+    names = {
+        node.module
+        for node in import_statements(root)
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level
+    }
+    names.update(
+        alias.name for node in import_statements(root) if isinstance(node, ast.Import) for alias in node.names
+    )
     return frozenset(names)
 
 

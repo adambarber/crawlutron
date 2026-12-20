@@ -5,7 +5,16 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from tests.chokepoint_walks import calls_to_any
+from tests.chokepoint_walks import (
+    attribute_calls,
+    attribute_reads,
+    call_leaf_name,
+    call_nodes,
+    calls_to_any,
+    from_imports,
+    plain_imports,
+    string_constant,
+)
 
 _SUITE = Path(__file__).parent
 _PARSERS = frozenset(
@@ -37,47 +46,30 @@ def _yaml_violations(path: Path) -> list[tuple[int, str]]:
     if path.name == "_model.py":
         return []
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    aliases = {"yaml"} | {
-        item.asname
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import)
-        for item in node.names
-        if item.name == "yaml" and item.asname
-    }
-    found = [
-        (node.lineno, "yaml import")
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "yaml"
-    ]
-    for node in ast.walk(tree):
+    aliases = {"yaml"}
+    for import_node in plain_imports(tree):
+        for item in import_node.names:
+            if item.name == "yaml" and item.asname:
+                aliases.add(item.asname)
+    found = [(node.lineno, "yaml import") for node in from_imports(tree) if node.module == "yaml"]
+    for attribute in attribute_reads(tree):
         if (
-            isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id in aliases
-            and node.attr in _PARSERS
+            isinstance(attribute.value, ast.Name)
+            and attribute.value.id in aliases
+            and attribute.attr in _PARSERS
         ):
-            found.append((node.lineno, f"yaml.{node.attr}"))
-        if isinstance(node, ast.Call):
-            names = {node.func.id} if isinstance(node.func, ast.Name) else set()
-            if isinstance(node.func, ast.Attribute):
-                names.add(node.func.attr)
-            literals = {
-                arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)
-            }
-            if names & {"getattr", "__import__", "import_module"} and (
-                "yaml" in literals or literals & _PARSERS
-            ):
-                found.append((node.lineno, "dynamic yaml access"))
+            found.append((attribute.lineno, f"yaml.{attribute.attr}"))
+    for call in call_nodes(tree):
+        literals = {text for arg in call.args if (text := string_constant(arg)) is not None}
+        if call_leaf_name(call) in {"getattr", "__import__", "import_module"} and (
+            "yaml" in literals or literals & _PARSERS
+        ):
+            found.append((call.lineno, "dynamic yaml access"))
     return found
 
 
 def _parse_door_calls(source: str) -> set[str]:
-    tree = ast.parse(source)
-    return {
-        node.func.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-    }
+    return {callee.attr for _call, callee in attribute_calls(ast.parse(source))}
 
 
 def _cast_calls(source: str) -> list[int]:

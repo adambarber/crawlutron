@@ -11,7 +11,13 @@ import pathlib
 
 from tests._walk_primitives import read_file_text, scan_findings
 from tests.chokepoint_paths import REPO_ROOT
-from tests.chokepoint_walks import assignment_targets, call_leaf_name, call_nodes, target_names
+from tests.chokepoint_walks import (
+    assignment_targets,
+    call_leaf_name,
+    call_nodes,
+    name_reads,
+    target_names,
+)
 from utils.paths import TESTS_DIR
 
 #: The caller-visible door: masking only, controls intact, so a log line must never use it.
@@ -137,16 +143,14 @@ def _display_door_in_a_logging_module(path: pathlib.Path) -> list[tuple[int, str
     tree = ast.parse(read_file_text(path))
     calls: list[int] = []
     builds_logger = False
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == DISPLAY_DOOR:
-                calls.append(node.lineno)
-            elif isinstance(func, ast.Attribute) and func.attr == DISPLAY_DOOR:
-                calls.append(node.lineno)
-            elif isinstance(func, ast.Attribute) and func.attr == "getLogger":
-                builds_logger = True
-        if isinstance(node, ast.Name) and node.id in _LOGGER_NAMES and isinstance(node.ctx, ast.Store):
+    for node in call_nodes(tree):
+        leaf = call_leaf_name(node)
+        if leaf == DISPLAY_DOOR:
+            calls.append(node.lineno)
+        elif isinstance(node.func, ast.Attribute) and leaf == "getLogger":
+            builds_logger = True
+    for name_node in name_reads(tree):
+        if name_node.id in _LOGGER_NAMES and isinstance(name_node.ctx, ast.Store):
             builds_logger = True
     if not builds_logger:
         return []

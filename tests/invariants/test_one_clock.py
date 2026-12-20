@@ -7,7 +7,7 @@ import pathlib
 from collections.abc import Iterator
 
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import functions, offender_at
+from tests.chokepoint_walks import call_nodes, functions, offender_at
 from tests.invariants._clock_family import dotted_name
 from tests.invariants._proof_paths import ELSEWHERE as _ELSEWHERE
 from tests.rules import Bites, Registry, Rule, Silent
@@ -172,8 +172,8 @@ def _clock_call_offenders(tree: ast.Module, path: pathlib.Path) -> Iterator[str]
     if path not in _SCHEDULER_PACKAGE:
         return
     aliased_roots = _aliased_time_roots(tree)
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+    for node in call_nodes(tree):
+        if not isinstance(node.func, ast.Attribute):
             continue
         dotted = dotted_name(node.func)
         if not _offending_time_call(dotted, aliased_roots):
@@ -197,8 +197,8 @@ def _from_import_offenders(tree: ast.Module, path: pathlib.Path) -> Iterator[str
     if path not in _SCHEDULER_PACKAGE:
         return
     imported = _from_imported_clocks(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in imported:
+    for node in call_nodes(tree):
+        if isinstance(node.func, ast.Name) and node.func.id in imported:
             yield offender_at(
                 path,
                 node,

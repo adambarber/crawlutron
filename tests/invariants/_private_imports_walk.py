@@ -7,9 +7,7 @@ the stated hole. Instance reaches are per-function, same-module classes qualifie
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
-
-ReachInstances = dict[tuple[int | None, str], str]
+from collections.abc import Callable, Iterator
 
 from tests._walk_primitives import enclosing_function, parent_map
 from tests.chokepoint_walks import (
@@ -111,19 +109,27 @@ def _instance_home_for(
     return _instance_home(instances, parents, base, base.id)
 
 
-def _attribute_reach_keys(tree: ast.Module, instances: ReachInstances) -> Iterator[tuple[str, int]]:
-    """Resolved reach key and line for every private crawlutron attribute read.
-
-    An instance base resolves to its class home via ``_instance_private_key``;
-    any other base falls through to the import-resolved dotted name."""
+def _reach_keys(
+    tree: ast.Module,
+    instances: dict[tuple[int | None, str], str],
+    select: Callable[[ast.AST], tuple[str, ast.expr, ast.AST] | None],
+) -> Iterator[tuple[str, int]]:
+    """Resolve each selected node to its reach key and line."""
     parents = parent_map(tree)
     for node in nodes_of(tree):
-        if not isinstance(node, ast.Attribute) or node.attr.startswith("__"):
+        chosen = select(node)
+        if chosen is None:
             continue
-        home = _instance_home_for(node.value, node.attr, instances, parents)
-        key = f"{home}.{node.attr}" if home else resolved_expr_name(tree, node)
-        if key:
-            yield key, node.lineno
+        attr, base, expression = chosen
+        target = _instance_home_for(base, attr, instances, parents) or resolved_expr_name(tree, expression)
+        if target:
+            yield f"{target}.{attr}", getattr(node, "lineno", 0)
+
+
+def _attribute_target(node: ast.AST) -> tuple[str, ast.expr, ast.AST] | None:
+    if not isinstance(node, ast.Attribute) or node.attr.startswith("__"):
+        return None
+    return node.attr, node.value, node
 
 
 def _literal_attribute(call: ast.Call) -> str:
@@ -138,22 +144,13 @@ def _literal_attribute(call: ast.Call) -> str:
     return ""
 
 
-def _getattr_reach_keys(tree: ast.Module, instances: ReachInstances) -> Iterator[tuple[str, int]]:
-    """Resolved reach key and line for every literal-named attribute-substitution call.
-
-    ``getattr(engine, "_x")`` spells what ``engine._x`` does; attrgetter and
-    ``vars(x)["_x"]`` compute it at runtime and are the stated dynamic hole."""
-    parents = parent_map(tree)
-    for node in nodes_of(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        attr = _literal_attribute(node)
-        if not attr:
-            continue
-        base = node.args[0]
-        target = _instance_home_for(base, attr, instances, parents) or resolved_expr_name(tree, base)
-        if target:
-            yield f"{target}.{attr}", node.lineno
+def _literal_call_target(node: ast.AST) -> tuple[str, ast.expr, ast.AST] | None:
+    if not isinstance(node, ast.Call):
+        return None
+    attr = _literal_attribute(node)
+    if not attr:
+        return None
+    return attr, node.args[0], node.args[0]
 
 
 def _cross_module_reach_keys(tree: ast.Module, module: str) -> Iterator[tuple[str, int]]:
@@ -162,8 +159,8 @@ def _cross_module_reach_keys(tree: ast.Module, module: str) -> Iterator[tuple[st
     An attribute read names its base's module in its own spelling; a getattr call
     does not, so its literal name is attributable only through the instance's class.
     """
-    yield from _attribute_reach_keys(tree, {})
-    yield from _getattr_reach_keys(tree, _typed_locals(tree, module, parent_map(tree)))
+    yield from _reach_keys(tree, {}, _attribute_target)
+    yield from _reach_keys(tree, _typed_locals(tree, module, parent_map(tree)), _literal_call_target)
 
 
 def _private_app_names(tree: ast.Module) -> dict[str, int]:
@@ -185,9 +182,9 @@ def _private_app_names(tree: ast.Module) -> dict[str, int]:
             continue
         for alias in import_node.names:
             record(f"{import_node.module}.{alias.name}", import_node.lineno)
-    for key, lineno in _attribute_reach_keys(tree, instances):
+    for key, lineno in _reach_keys(tree, instances, _attribute_target):
         record(key, lineno)
-    for key, lineno in _getattr_reach_keys(tree, instances):
+    for key, lineno in _reach_keys(tree, instances, _literal_call_target):
         record(key, lineno)
     reached: tuple[ast.AST, ...] = nodes_of(tree)
     for node in reached:

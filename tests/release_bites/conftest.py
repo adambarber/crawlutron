@@ -43,6 +43,27 @@ def assert_refusal(result: subprocess.CompletedProcess[str], message: str) -> No
     assert message in combined, f"Expected specific refusal, got: {combined!r}"
 
 
+def git_in(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    """Run git in the disposable repository at ``root`` with the hermetic environment."""
+    git = shutil.which("git")
+    assert git is not None, "git must be on PATH to build a disposable repository"
+    return subprocess.run(
+        [git, "-c", "user.name=bite", "-c", "user.email=bite@example.invalid", *argv],
+        cwd=str(root),
+        env=git_env(),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
+def commit_seed(root: Path, message: str) -> None:
+    """Initialise ``root`` as a git repo and commit its current tree with ``message``."""
+    git_in(root, "init", "-q")
+    git_in(root, "add", "-A")
+    git_in(root, "commit", "-q", "-m", message)
+
+
 def _pin_modules() -> tuple[str, ...]:
     """Every `scripts/` module the pin tooling imports, transitively from its AST."""
     pending = ["pin_verify.py"]

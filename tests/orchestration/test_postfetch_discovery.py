@@ -254,10 +254,7 @@ def test_post_fetch_discovery_parses_html_once(monkeypatch):
     parse_html_tree (diagnostics), the links parser, and the pagination parser
     share one composed parse; js_endpoints is a regex, no parse.
     """
-    import crawlutron.extraction.discovery as disc
-    from tests._discovery_parse_counter import count_parse_html_tree
-
-    counts = count_parse_html_tree(monkeypatch)
+    from tests._discovery_parse_counter import discover_with_parse_count
 
     html = (
         "<html><body>"
@@ -268,15 +265,13 @@ def test_post_fetch_discovery_parses_html_once(monkeypatch):
         "</body></html>"
     )
     source = canonical("http://example.com/")
-    result = disc.extract_post_fetch_discovery(
-        html,
+    result = discover_with_parse_count(
+        monkeypatch,
         source,
-        host_policy=UNRESTRICTED_HOST_POLICY,
+        html,
         include_diagnostics=True,
-        include_links=True,
         include_js_endpoints=True,
     )
-    assert counts["parse_html_tree"] == 1
     assert result["discovered_link_count"] == 2
     assert result["next_page_url"] == canonical("http://example.com/p2")
 

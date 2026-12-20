@@ -30,6 +30,7 @@ from tests._walk_primitives import (
     parsed_source,
 )
 from tests.chokepoint_paths import REPO_ROOT, TRANSPORT_DIR, relative_posix
+from tests.chokepoint_walks import assignments, literal_text
 
 _MARKER = "x-crawlutron-egress-refusal"
 _FAKE = "dial-failed"
@@ -170,38 +171,20 @@ _DOOR_FILE = "packages/core/src/crawlutron/transport/transport.py"
 _DOOR_METHOD = "is_proxy_dial_failure"
 
 
-def _folded_constant(node: ast.AST) -> object | None:
-    """Fold a literal Add chain to one constant; None for anything dynamic."""
-    if isinstance(node, ast.Constant):
-        return node.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _folded_constant(node.left), _folded_constant(node.right)
-        if isinstance(left, str) and isinstance(right, str):
-            return left + right
-    return None
-
-
 def _marker_names(tree: ast.Module) -> set[str]:
     """Module constants holding the marker, so indirection cannot dodge the gate."""
     names: set[str] = set()
-    targets: list[ast.expr]
-    value: ast.expr | None
-    for node in list(tree.body):
-        if isinstance(node, ast.Assign):
-            targets, value = node.targets, node.value
-        elif isinstance(node, ast.AnnAssign):
-            targets, value = [node.target], node.value
-        else:
+    for _node, target, value in assignments(tree.body):
+        if value is None or literal_text(value) != _MARKER:
             continue
-        if value is None or _folded_constant(value) != _MARKER:
-            continue
-        names.update(target.id for target in targets if isinstance(target, ast.Name))
+        if isinstance(target, ast.Name):
+            names.add(target.id)
     return names
 
 
 def _is_marker(node: ast.AST, names: set[str]) -> bool:
     """True when an expression carries the marker directly or by module constant."""
-    if _folded_constant(node) == _MARKER:
+    if literal_text(node) == _MARKER:
         return True
     return isinstance(node, ast.Name) and node.id in names
 

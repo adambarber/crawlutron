@@ -1,7 +1,5 @@
 """The three cookie paths round-trip through one per-namespace cookie-store concept (#123)."""
 
-import json
-
 from crawlutron.storage.coordination_cookies import SharedCookieStore
 from crawlutron.transport.cookie_jar import CookieJar
 from crawlutron.transport.cookie_store import (
@@ -9,6 +7,13 @@ from crawlutron.transport.cookie_store import (
     CookieStore,
     InMemoryCookieStore,
     bound_slot,
+)
+from tests._cookie_helpers import (
+    BOUNDED_LOAD_CAP,
+    SLOT_CAP,
+    assert_oversized_load_bounded,
+    assert_slot_capped_with_newest,
+    seed_slot_pair,
 )
 from tests._policy_factories import canonical
 
@@ -146,25 +151,17 @@ def test_inmemory_clear_all_removes_every_namespace():
 
 def test_inmemory_merge_bounds_one_slot_to_the_byte_cap():
     """The in-memory medium bounds a slot exactly as the shared store does (#1026)."""
-    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=400)
-    store.merge("", "example.com", {"old": "x" * 200})
-    store.merge("", "example.com", {"new": "y" * 200})
-
-    slot = store.load("", "example.com")
-    assert len(json.dumps(slot).encode("utf-8")) <= 400
-    assert "new" in slot
+    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=SLOT_CAP)
+    seed_slot_pair(store)
+    assert_slot_capped_with_newest(store, SLOT_CAP)
 
 
 def test_inmemory_load_bounds_an_oversized_slot_and_reports_it():
     """Directly stored oversized data is bounded on read and reports it (#1026 P2-2)."""
-    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=100)
+    store = InMemoryCookieStore(max_hosts_per_namespace=8, max_slot_bytes=BOUNDED_LOAD_CAP)
     _medium = store
     _medium._data[("", "example.com")] = {"huge": "z" * 1000}
-
-    result = store.load("", "example.com")
-
-    assert len(json.dumps(result).encode("utf-8")) <= 100
-    assert store.last_load_bounded is True
+    assert_oversized_load_bounded(store, BOUNDED_LOAD_CAP)
 
 
 def test_inmemory_load_within_budget_does_not_set_bounded_flag():

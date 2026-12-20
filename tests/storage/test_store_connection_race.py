@@ -87,6 +87,68 @@ def _peer_locked_store(tmp_path, name: str, *, already_wal: bool = False, releas
         peer.release()
 
 
+class _ScriptedConnection:
+    """Shared connection double for the busy-timeout and progress-handler paths."""
+
+    isolation_level = None
+
+    def __init__(self, timeline: Timeline) -> None:
+        self.timeouts: list[int] = []
+        self.progress_handler: Callable[[], int] | None = None
+        self._timeline = timeline
+
+    def set_progress_handler(self, handler, n: int) -> None:
+        self.progress_handler = handler
+
+    def _record_busy_timeout(self, statement: str) -> bool:
+        if not statement.startswith("PRAGMA busy_timeout="):
+            return False
+        self.timeouts.append(int(statement.rsplit("=", 1)[1]))
+        return True
+
+
+class _LockedConnection(_ScriptedConnection):
+    """Refuses the WAL pragma once with a spent busy deadline."""
+
+    def __init__(self, timeline: Timeline) -> None:
+        super().__init__(timeline)
+        self.attempts = 0
+
+    def execute(self, statement: str):
+        if self._record_busy_timeout(statement):
+            return self
+        self.attempts += 1
+        assert self.attempts == 1, "the retry loop kept going past its deadline"
+        self._timeline.advance(0.5)
+        raise sqlite3.OperationalError("database is locked")
+
+
+class _StalledConnection(_ScriptedConnection):
+    """A busy wait that ignores busy_timeout until the progress handler aborts."""
+
+    def execute(self, statement: str):
+        if self._record_busy_timeout(statement):
+            return self
+        if self.progress_handler is None:
+            self._timeline.advance(10.0)
+        else:
+            while self.progress_handler() == 0:
+                self._timeline.advance(0.005)
+        raise sqlite3.OperationalError("database is locked")
+
+
+def _install_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    timeline: Timeline,
+    sleeps: list[float],
+    factory: Callable[[Timeline], _ScriptedConnection],
+) -> tuple[_ScriptedConnection, sqlite3.Connection]:
+    """Point the chokepoint at a scripted connection over ``timeline``, recording sleeps."""
+    stub = factory(timeline)
+    monkeypatch.setattr(sqlite_store, "time", SimpleNamespace(monotonic=timeline, sleep=sleeps.append))
+    return stub, cast(sqlite3.Connection, stub)
+
+
 def test_setup_outlasts_a_peer_beyond_the_busy_timeout(tmp_path):
     """Proves the retry loop, not `busy_timeout`, is what carries the wait.
 
@@ -103,30 +165,8 @@ def test_setup_refuses_a_peer_that_never_releases(monkeypatch) -> None:
     timeline = Timeline(1000.0)
     sleeps: list[float] = []
 
-    class _LockedConnection:
-        isolation_level = None
-
-        def __init__(self) -> None:
-            self.timeouts: list[int] = []
-            self.attempts = 0
-            self.progress_handler: Callable[[], int] | None = None
-
-        def set_progress_handler(self, handler, n: int) -> None:
-            self.progress_handler = handler
-
-        def execute(self, statement: str):
-            if statement.startswith("PRAGMA busy_timeout="):
-                self.timeouts.append(int(statement.rsplit("=", 1)[1]))
-                return self
-            self.attempts += 1
-            assert self.attempts == 1, "the retry loop kept going past its deadline"
-            timeline.advance(0.5)
-            raise sqlite3.OperationalError("database is locked")
-
     # The chokepoint only runs PRAGMAs here; this stand-in refuses the WAL one without a real lock.
-    stub = _LockedConnection()
-    conn = cast(sqlite3.Connection, stub)
-    monkeypatch.setattr(sqlite_store, "time", SimpleNamespace(monotonic=timeline, sleep=sleeps.append))
+    stub, conn = _install_connection(monkeypatch, timeline, sleeps, _LockedConnection)
 
     with pytest.raises(sqlite3.OperationalError, match="locked"):
         configure_store_connection(conn, busy_timeout_ms=5000, wal_retry_seconds=0.5)
@@ -142,33 +182,7 @@ def test_stalled_wal_conversion_refused_within_budget(monkeypatch) -> None:
     wal_retry_seconds = 0.5
     quantum = 0.005  # one progress-handler tick may advance the clock past the deadline
 
-    class _StalledConnection:
-        isolation_level = None
-
-        def __init__(self) -> None:
-            self.timeouts: list[int] = []
-            self.progress_handler: Callable[[], int] | None = None
-
-        def execute(self, statement: str):
-            if statement.startswith("PRAGMA busy_timeout="):
-                recorded = self.timeouts
-                recorded.append(int(statement.rsplit("=", 1)[1]))
-                return self
-            # Simulate a busy wait that ignores busy_timeout; it yields only when
-            # the progress handler aborts at the deadline.
-            if self.progress_handler is None:
-                timeline.advance(10.0)
-            else:
-                while self.progress_handler() == 0:
-                    timeline.advance(0.005)
-            raise sqlite3.OperationalError("database is locked")
-
-        def set_progress_handler(self, handler, n: int) -> None:
-            self.progress_handler = handler
-
-    stub = _StalledConnection()
-    monkeypatch.setattr(sqlite_store, "time", SimpleNamespace(monotonic=timeline, sleep=sleeps.append))
-    conn = cast(sqlite3.Connection, stub)
+    stub, conn = _install_connection(monkeypatch, timeline, sleeps, _StalledConnection)
 
     started = timeline()
     with pytest.raises(sqlite3.OperationalError, match="locked"):

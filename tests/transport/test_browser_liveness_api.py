@@ -88,7 +88,7 @@ def _doubles_without_liveness(tree: ast.Module) -> list[str]:
     return [
         node.name
         for node in class_defs(tree)
-        if any(isinstance(item, ast.AsyncFunctionDef) and item.name == "new_page" for item in node.body)
+        if _is_new_page_double(node)
         and not any(isinstance(item, ast.FunctionDef) and item.name == "is_connected" for item in node.body)
     ]
 

@@ -14,6 +14,7 @@ from tests.chokepoint_walks import (
     offender_at,
     resolved_call_name,
     returns,
+    single_target_name_assignments,
     try_blocks,
 )
 from tests.invariants._shared import function_defs
@@ -278,6 +279,12 @@ def _normalize_or_none_offenders(tree, path):
             if len(body) != 1:
                 continue
             stmt = body[0]
+            discard_rename = any(
+                isinstance(assign_node.value, ast.Name) and assign_node.value.id != target
+                for assign_node, target in single_target_name_assignments(
+                    (stmt,), lambda value: isinstance(value, ast.Name)
+                )
+            )
             is_discard = (
                 (
                     isinstance(stmt, ast.Return)
@@ -285,13 +292,7 @@ def _normalize_or_none_offenders(tree, path):
                     and stmt.value.value is None
                 )
                 or isinstance(stmt, ast.Pass)
-                or (
-                    isinstance(stmt, ast.Assign)
-                    and len(stmt.targets) == 1
-                    and isinstance(stmt.targets[0], ast.Name)
-                    and isinstance(stmt.value, ast.Name)
-                    and stmt.value.id != stmt.targets[0].id
-                )
+                or discard_rename
             )
             if is_discard:
                 yield offender_at(

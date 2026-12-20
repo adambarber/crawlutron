@@ -26,7 +26,11 @@ def _cross_tree_duplicate() -> JscpdDuplicate:
     A harness re-spelling production's truth looks like one legitimate copy on
     each side, so a per-tree gate has nothing to object to even in principle."""
     return _duplicate(
-        "packages/core/src/crawlutron/orchestration/recursive.py", "tests/_recursive_harnesses.py"
+        "packages/core/src/crawlutron/orchestration/recursive.py",
+        "tests/_recursive_harnesses.py",
+        start=43,
+        end=45,
+        fragment="cross-tree code",
     )
 
 

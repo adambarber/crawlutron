@@ -9,7 +9,6 @@ from __future__ import annotations
 from crawlutron.models.crawl_result import CrawlResult
 from crawlutron.models.taxonomy import CrawlError
 from crawlutron.transport.results import terminal_attempt
-from crawlutron.transport.scheduler import DomainScheduler
 from crawlutron.vocabulary.strategies import BROWSER_HEADLESS, HTTP_DECLARED_CRAWLER
 from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
@@ -18,6 +17,7 @@ from crawlutron.vocabulary.taxonomy import (
 from tests._chain_policies import chain_policy
 from tests._crawl_runners import run_chain
 from tests._fetch_doubles import FetcherDouble
+from tests._scheduler_doubles import pinned_scheduler
 
 
 def _failed_worker(classification: CrawlClassification, error: CrawlError | None = None):
@@ -68,12 +68,6 @@ async def test_a_disabled_browser_config_never_requeues():
     )
 
 
-def _pinned_browser_scheduler() -> DomainScheduler:
-    scheduler = DomainScheduler(global_limit=8, per_domain_limit=8, delay_seconds=0.0)
-    scheduler.set_pinned_strategy("example.com", BROWSER_HEADLESS)
-    return scheduler
-
-
 async def test_a_browser_pin_without_a_worker_falls_back_to_the_http_rung():
     """A pin naming a renderer this config lacks must re-climb, not strand the page.
 
@@ -85,7 +79,7 @@ async def test_a_browser_pin_without_a_worker_falls_back_to_the_http_rung():
         return (200, b"<html>ok</html>", "text/html")
 
     fetcher = FetcherDouble(_ok_http)
-    scheduler = _pinned_browser_scheduler()
+    scheduler = pinned_scheduler()
 
     result = await run_chain(
         fetcher=fetcher,
@@ -106,8 +100,7 @@ async def test_a_pin_survives_a_failure_that_is_not_its_fault():
     Killer mutant: widening the pin gate to clear on any failure -- the walk then
     re-descends and re-dials a host whose verdict was already a page failure.
     """
-    scheduler = DomainScheduler(global_limit=8, per_domain_limit=8, delay_seconds=0.0)
-    scheduler.set_pinned_strategy("example.com", BROWSER_HEADLESS)
+    scheduler = pinned_scheduler()
     unclimbed = FetcherDouble(lambda _url, _sent, *_: (200, b"<html>http rung</html>", "text/html"))
 
     result = await run_chain(

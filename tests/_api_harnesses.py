@@ -96,19 +96,6 @@ def webhook_recorder():
     return deliveries, recording_webhook
 
 
-def timed_out_fetch_result():
-    """The typed EffectResult one timed-out crawl fetch returns."""
-    from crawlutron.service.effects import EffectKind, EffectOutcome, EffectResult
-
-    return EffectResult(
-        kind=EffectKind.FETCH,
-        outcome=EffectOutcome.TIMED_OUT,
-        error="effect timed out",
-        error_code="effect_timeout",
-        elapsed_seconds=0.0,
-    )
-
-
 async def never_runs_crawl(*args, **kwargs):
     raise AssertionError("a crawl that never got a slot must never execute")
 

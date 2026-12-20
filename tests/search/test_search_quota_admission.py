@@ -13,6 +13,10 @@ from pathlib import Path
 import pytest
 
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.models.caller_identity import CallerIdentity
+from crawlutron.models.search_request import SearchRequest
+from crawlutron.models.search_response import SearchResponse
+from crawlutron.models.search_result_item import SearchResultItem
 from crawlutron.search import endpoint
 from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION, Tracking
 from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
@@ -27,32 +31,20 @@ def _settings() -> CrawlerSettings:
     )
 
 
-def _caller(caller_id: str, max_concurrency: int):
-    from crawlutron.models.caller_identity import CallerIdentity
-
+def _caller(caller_id: str, max_concurrency: int) -> CallerIdentity:
     return CallerIdentity(caller_id=caller_id, authenticated=True, max_concurrency=max_concurrency)
-
-
-def _search_request(query: str):
-    from crawlutron.models.search_request import SearchRequest
-
-    return SearchRequest(query=query)
-
-
-def _result_item(url: str, title: str, description: str):
-    from crawlutron.models.search_result_item import SearchResultItem
-
-    return SearchResultItem(url=url, title=title, description=description)
 
 
 def _tracking(tracker: CallerConcurrencyTracker) -> Tracking:
     return Tracking(job_store=None, concurrency_tracker=tracker)
 
 
-async def _admitted_search(tracker: CallerConcurrencyTracker, caller, *, query: str = "x"):
+async def _admitted_search(
+    tracker: CallerConcurrencyTracker, caller: CallerIdentity, *, query: str = "x"
+) -> SearchResponse:
     """One endpoint-direct search under the given caller's tracking."""
     return await endpoint.search(
-        _search_request(query), settings=_settings(), caller=caller, tracking=_tracking(tracker)
+        SearchRequest(query=query), settings=_settings(), caller=caller, tracking=_tracking(tracker)
     )
 
 
@@ -74,11 +66,11 @@ class _CountingProvider:
         self._calls = calls
         self._release = release
 
-    async def search(self, query: str, limit: int, timeout: float) -> list[object]:
+    async def search(self, query: str, limit: int, timeout: float) -> list[SearchResultItem]:
         self._calls.append((query, limit))
         if self._release is not None:
             await self._release.wait()
-        return [_result_item("https://example.gov/a", "A", "d")]
+        return [SearchResultItem(url="https://example.gov/a", title="A", description="d")]
 
 
 def _stub_provider(
@@ -150,7 +142,7 @@ async def test_gathered_searches_cannot_exceed_the_caller_quota(monkeypatch: pyt
     release = asyncio.Event()
     tracker, resolved, calls = _tracked_provider(monkeypatch, release=release)
 
-    async def _run(query: str):
+    async def _run(query: str) -> SearchResponse:
         return await _admitted_search(tracker, _caller("k1", 2), query=query)
 
     async def _third() -> bool:
@@ -205,7 +197,7 @@ async def test_a_direct_search_without_tracking_still_enters_the_quota_door(monk
 
     monkeypatch.setattr(CALLER_QUOTA_ADMISSION, "admit", _counted)
     _tracked_provider(monkeypatch)
-    response = await endpoint.search(_search_request("x"), settings=_settings())
+    response = await endpoint.search(SearchRequest(query="x"), settings=_settings())
     assert response.success is True, response
     assert entered == [1]
 

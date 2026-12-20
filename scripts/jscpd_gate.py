@@ -153,8 +153,12 @@ def _run(args: argparse.Namespace) -> int:
         print(shortfall, file=sys.stderr)
         return 1
 
-    duplicates = report["duplicates"]
-    duplicated_lines = int(statistics["duplicatedLines"])
+    duplicates = [
+        duplicate
+        for duplicate in report["duplicates"]
+        if not resolver.is_import_only(duplicate, args.profile)
+    ]
+    duplicated_lines = sum(_footprint(duplicate) for duplicate in duplicates)
     total_lines = int(statistics.get("lines", 0))
     percentage = 100 * duplicated_lines / total_lines if total_lines else 0.0
     if _score_duplicates(duplicates, args.profile):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 
-from tests.chokepoint_walks import assignments, class_defs, functions, nodes_of, offender_at
+from tests.chokepoint_walks import annotated_args, assignments, class_defs, functions, nodes_of, offender_at
 
 __all__ = [
     "_CONVENTIONAL_STORE_NAMES",
@@ -67,12 +67,12 @@ def _self_attr_receivers(tree: ast.AST | None) -> dict[str, str]:
 def _store_receivers(function: ast.AST, tree: ast.Module | None = None) -> dict[str, str]:
     """Name -> store class, for the store-typed bindings of one function."""
     receivers: dict[str, str] = {}
+    for arg, annotation in annotated_args(function):
+        spelled = ast.unparse(annotation)
+        if spelled in _STORE_CLASSES:
+            receivers[arg.arg] = spelled
     for node in nodes_of(function):
-        if isinstance(node, ast.arg) and node.annotation is not None:
-            annotation = ast.unparse(node.annotation)
-            if annotation in _STORE_CLASSES:
-                receivers[node.arg] = annotation
-        elif isinstance(node, ast.Assign):
+        if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name) and (owned := _named_store(node.value)):
                     receivers[target.id] = owned

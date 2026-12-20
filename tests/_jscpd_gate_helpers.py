@@ -230,10 +230,13 @@ def _duplicate(
     first_path: str = "packages/core/crawlutron/new.py",
     second_path: str = "packages/core/crawlutron/other.py",
     fragment: str = "duplicate",
+    *,
+    start: int = 10,
+    end: int = 20,
 ) -> JscpdDuplicate:
     return {
-        "firstFile": {"name": first_path, "start": 10, "end": 20},
-        "secondFile": {"name": second_path, "start": 30, "end": 40},
+        "firstFile": {"name": first_path, "start": start, "end": end},
+        "secondFile": {"name": second_path, "start": start, "end": end},
         "fragment": fragment,
     }
 
