@@ -6,13 +6,69 @@ widened or narrowed form would let one side accept what the other refuses.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 
-SHA = re.compile(r"[0-9a-f]{40}\Z")
-VERSION = re.compile(r"\d+(?:\.\d+)*\Z")
-#: The one `uses:` grammar the extractor and the rewriter share.
-USES = re.compile(r"uses:\s*(\S+?)(?:\s+#\s*(\S+))?\s*$")
+from utils.pin_model import UsesRef as UsesRef
+
+
+def is_commit_sha(value: str) -> bool:
+    """Whether ``value`` is exactly 40 lowercase hexadecimal characters."""
+    return len(value) == 40 and all(char in "0123456789abcdef" for char in value)
+
+
+def parse_dotted_version(value: str) -> tuple[int, ...] | None:
+    """Numeric dotted version, refusing signs, pre-releases and empty segments."""
+    if not value:
+        return None
+    parts = value.split(".")
+    if any(not part or not all(char.isdecimal() for char in part) for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def _parse_uses_tail(tail: str) -> UsesRef | None:
+    """Parse the text after a ``uses:`` token into its ref and optional comment."""
+    index = 0
+    length = len(tail)
+    while index < length and tail[index].isspace():
+        index += 1
+    if index >= length:
+        return None
+    ref_start = index
+    while index < length and not tail[index].isspace():
+        index += 1
+    ref = tail[ref_start:index]
+    rest = tail[index:]
+    probe = 0
+    while probe < len(rest) and rest[probe].isspace():
+        probe += 1
+    if probe >= len(rest):
+        return UsesRef(ref, None)
+    if rest[probe] != "#":
+        return None
+    probe += 1
+    while probe < len(rest) and rest[probe].isspace():
+        probe += 1
+    comment_start = probe
+    while probe < len(rest) and not rest[probe].isspace():
+        probe += 1
+    comment = rest[comment_start:probe]
+    if not comment or any(not char.isspace() for char in rest[probe:]):
+        return None
+    return UsesRef(ref, comment)
+
+
+def parse_uses_line(line: str) -> UsesRef | None:
+    """The first parseable ``uses:`` declaration on a line, or None when none fits."""
+    cursor = 0
+    while True:
+        hit = line.find("uses:", cursor)
+        if hit < 0:
+            return None
+        parsed = _parse_uses_tail(line[hit + len("uses:") :])
+        if parsed is not None:
+            return parsed
+        cursor = hit + 1
 
 
 def object_table(value: object, key: str) -> dict[str, object] | None:
@@ -36,10 +92,7 @@ def action_subpath(action: str) -> str:
 
 def parse_version(value: str) -> tuple[int, ...] | None:
     """Numeric dotted version; pre-releases and bundle-style tags are not stable."""
-    text = value.removeprefix("v")
-    if not VERSION.fullmatch(text):
-        return None
-    return tuple(int(part) for part in text.split("."))
+    return parse_dotted_version(value.removeprefix("v"))
 
 
 def latest_stable_tag(tags: Sequence[str]) -> str | None:

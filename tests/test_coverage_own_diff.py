@@ -1,186 +1,292 @@
-"""Behavioral tests for the own-code diff coverage guard."""
+"""Real-repository and real-coverage-data rows for the own-code diff guard."""
 
 from __future__ import annotations
 
 import runpy
 import sys
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 import pytest
 
 from scripts import coverage_own_diff
+from scripts.git_files import run_git
+from tests._coverage_contract import run_coverage_probe
 from tests.chokepoint_paths import REPO_ROOT
 
-
-class _FakeData:
-    def __init__(self, measured: list[str]) -> None:
-        self._measured = measured
-
-    def measured_files(self) -> list[str]:
-        return self._measured
+SUCCESS_ONE = "own-diff coverage: 1 touched own-code file(s), 1 changed line(s), 0 uncovered\n"
+SUCCESS_ZERO = "own-diff coverage: 0 touched own-code file(s), 0 changed line(s), 0 uncovered\n"
+SCOPE_REFUSAL = "own-diff coverage: utils/mod.py: touched own-code file is outside the coverage scope\n"
 
 
-class _FakeCoverage:
-    instances: list[_FakeCoverage] = []
-    measured: list[str] = []
-    missing: dict[str, set[int]] = {}
-
-    def __init__(self, **kwargs: object) -> None:
-        self.kwargs = kwargs
-        self.loaded = False
-        _FakeCoverage.instances.append(self)
-
-    def load(self) -> None:
-        self.loaded = True
-
-    def get_data(self) -> _FakeData:
-        return _FakeData(_FakeCoverage.measured)
-
-    def analysis2(self, path: str) -> tuple[str, list[int], list[int], list[int], str]:
-        return path, [], [], sorted(_FakeCoverage.missing.get(path, set())), ""
+def _git(root: Path, *args: str) -> bytes:
+    output = run_git(*args, root=root)
+    assert output is not None, f"git {' '.join(args)} failed in {root}"
+    return output
 
 
-def _workspace(tmp_path: Path) -> Path:
-    root = tmp_path / "repo"
-    root.mkdir()
-    (root / "pyproject.toml").write_text('[tool.uv.workspace]\nmembers = ["packages/*"]\n', encoding="utf-8")
-    (root / "packages/core").mkdir(parents=True)
-    (root / "packages/core/pyproject.toml").write_text(
-        '[project]\nname = "sample-core"\nversion = "0.1.0"\n', encoding="utf-8"
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _apply_files(root: Path, files: dict[str, str | None]) -> None:
+    for relative, content in files.items():
+        if content is None:
+            (root / relative).unlink()
+        else:
+            _write(root / relative, content)
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, "add", "-A")
+    _git(
+        root,
+        "-c",
+        "user.name=Own Diff",
+        "-c",
+        "user.email=own-diff@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        message,
     )
-    (root / "packages/core/mod.py").write_text("", encoding="utf-8")
-    (root / "utils").mkdir()
-    (root / "utils/mod.py").write_text("\n", encoding="utf-8")
-    (root / "scripts").mkdir()
-    (root / "scripts/mod.py").write_text("\n", encoding="utf-8")
-    (root / ".coverage").write_text("data", encoding="utf-8")
-    return root
+    return _git(root, "rev-parse", "HEAD").decode("utf-8").strip()
 
 
-def test_changed_lines_extracts_added_python_lines_and_ignores_other_paths() -> None:
-    """Kills mutant: counting deleted lines or non-Python files as changed."""
-    diff = (
-        "diff --git a/utils/a.py b/utils/a.py\n"
-        "--- a/utils/a.py\n"
-        "+++ b/utils/a.py\n"
-        "@@ -1,2 +1,3 @@\n"
-        " keep\n"
-        "+added\n"
-        "-removed\n"
-        "@@ -8,0 +10,1 @@\n"
-        "+later\n"
-        "diff --git a/scripts/data.json b/scripts/data.json\n"
-        "--- a/scripts/data.json\n"
-        "+++ b/scripts/data.json\n"
-        "@@ -1 +1 @@\n"
-        '+{"x": 1}\n'
-        "diff --git a/utils/gone.py b/utils/gone.py\n"
-        "--- a/utils/gone.py\n"
-        "+++ /dev/null\n"
-        "@@ -1 +0,0 @@\n"
-        "-gone\n"
+class _StandUpOptions(TypedDict, total=False):
+    """Optional repository stand-up inputs shared by both fixture helpers."""
+
+    base_utils: str
+    head_utils: str | None
+    base_scripts: str
+    head_scripts: str | None
+    base_extra: dict[str, str | None] | None
+    head_extra: dict[str, str | None] | None
+    relative_files: bool
+
+
+def _stand_up(base_dir: Path, **options: Unpack[_StandUpOptions]) -> tuple[Path, str]:
+    base_utils = options.get("base_utils", "VALUE = 1\n")
+    head_utils = options.get("head_utils")
+    base_scripts = options.get("base_scripts", "VALUE = 1\n")
+    head_scripts = options.get("head_scripts")
+    base_extra = options.get("base_extra")
+    head_extra = options.get("head_extra")
+    relative_files = options.get("relative_files", True)
+    root = base_dir / "repo"
+    root.mkdir(parents=True)
+    _git(root, "init", "-q")
+    _git(root, "config", "gc.auto", "0")
+    relative = "true" if relative_files else "false"
+    _write(
+        root / "pyproject.toml",
+        '[tool.uv.workspace]\nmembers = ["packages/*"]\n\n'
+        f"[tool.coverage.run]\nrelative_files = {relative}\n",
     )
-    assert coverage_own_diff.changed_lines(diff) == {"utils/a.py": {2, 10}}
+    _write(
+        root / "packages/core/pyproject.toml",
+        '[project]\nname = "sample-core"\nversion = "0.1.0"\n',
+    )
+    _write(root / "packages/core/mod.py", "VALUE = 1\n")
+    _write(root / "utils/__init__.py", "")
+    _write(root / "utils/mod.py", base_utils)
+    _write(root / "scripts/__init__.py", "")
+    _write(root / "scripts/mod.py", base_scripts)
+    _apply_files(root, base_extra or {})
+    base = _commit(root, "base")
+    if head_utils is not None:
+        _write(root / "utils/mod.py", head_utils)
+    if head_scripts is not None:
+        _write(root / "scripts/mod.py", head_scripts)
+    _apply_files(root, head_extra or {})
+    _commit(root, "head")
+    return root, base
 
 
-def _install_runtime(
-    monkeypatch: pytest.MonkeyPatch,
+def _prepared_repo(
+    base_dir: Path,
     *,
-    measured: list[str],
-    missing: dict[str, set[int]],
-    merge_base: bytes | None = b"base-sha\n",
-    diff: str | None = "--- a/utils/mod.py\n+++ b/utils/mod.py\n@@ -0,0 +1,2 @@\n+line1\n+line2\n",
-) -> None:
-    _FakeCoverage.instances = []
-    _FakeCoverage.measured = measured
-    _FakeCoverage.missing = missing
-    monkeypatch.setattr(coverage_own_diff.coverage, "Coverage", _FakeCoverage)
-
-    def fake_git(*args: str, root: Path | None = None, **kwargs: object) -> bytes | None:
-        del root, kwargs
-        if args[:1] == ("merge-base",):
-            return merge_base
-        if args[:1] == ("diff",):
-            return None if diff is None else diff.encode("utf-8")
-        raise AssertionError(f"unexpected git call {args}")
-
-    monkeypatch.setattr(coverage_own_diff, "run_git", fake_git)
+    imports: tuple[str, ...],
+    data_file: Path | None = None,
+    path_insert: Path | None = None,
+    **options: Unpack[_StandUpOptions],
+) -> tuple[Path, str]:
+    root, base = _stand_up(base_dir, **options)
+    data = data_file if data_file is not None else root / coverage_own_diff.DATA_FILE
+    lines = ["import sys\n"]
+    if path_insert is not None:
+        lines.append(f"sys.path.insert(0, {str(path_insert)!r})\n")
+    lines.extend(f"import {name}\n" for name in imports)
+    run_coverage_probe(root, "".join(lines), data_file=data)
+    return root, base
 
 
-def test_main_refuses_an_unmeasured_touched_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Kills mutant: claiming coverage for a touched file the tracer never measured."""
-    root = _workspace(tmp_path)
-    _install_runtime(monkeypatch, measured=[], missing={})
-    assert coverage_own_diff.main(["--root", str(root), "--base", "origin/main"]) == 1
-    assert capsys.readouterr().err == (
-        "own-diff coverage: utils/mod.py: touched own-code file is outside the coverage scope\n"
+def _run_main(root: Path, base: str, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, str, str]:
+    capsys.readouterr()
+    code = coverage_own_diff.main(["--root", str(root), "--base", base, *extra])
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_real_git_diff_changed_lines_selects_added_python_lines_only(tmp_path: Path) -> None:
+    """Kills mutant: counting deleted/non-Python lines from a synthetic diff string."""
+    root, base = _stand_up(
+        tmp_path,
+        base_utils="line1\nline2\n",
+        head_utils="line1\nadded\nline2\n",
+        base_extra={"scripts/data.json": '{"x": 1}\n', "utils/gone.py": "gone\n"},
+        head_extra={"scripts/data.json": '{"x": 2}\n', "utils/gone.py": None},
     )
+    assert (root / "utils/gone.py").exists() is False
+    diff = _git(root, "diff", "--unified=0", "--no-color", base, "HEAD", "--", "scripts", "utils")
+    changed = coverage_own_diff.changed_lines(diff.decode("utf-8"))
+    assert changed == {"utils/mod.py": {2}}
+    context_diff = _git(root, "diff", "--unified=3", "--no-color", base, "HEAD", "--", "scripts", "utils")
+    assert " line1" in context_diff.decode("utf-8")
+    assert coverage_own_diff.changed_lines(context_diff.decode("utf-8")) == {"utils/mod.py": {2}}
 
 
-def test_main_names_each_uncovered_changed_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Kills mutant: ignoring missing statement lines on a changed file."""
-    root = _workspace(tmp_path)
-    _install_runtime(monkeypatch, measured=["utils/mod.py"], missing={"utils/mod.py": {2}})
-    assert coverage_own_diff.main(["--root", str(root), "--base", "0" * 40]) == 1
-    assert capsys.readouterr().err == "own-diff coverage: utils/mod.py:2: changed line is not executed\n"
+def test_base_commit_uses_default_ref_for_empty_or_zero_base(tmp_path: Path) -> None:
+    """Kills mutant: an initial-push empty/zero base skips the default base resolution."""
+    root, base = _stand_up(tmp_path, head_utils="VALUE = 1\nOTHER = 2\n")
+    if coverage_own_diff.DEFAULT_BASE.startswith("origin/"):
+        _git(root, "update-ref", f"refs/remotes/{coverage_own_diff.DEFAULT_BASE}", base)
+    assert coverage_own_diff._base_commit("", root) == base
+    assert coverage_own_diff._base_commit("0", root) == base
 
 
 def test_main_passes_when_every_changed_line_is_executed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Kills mutant: refusing a fully covered own-code diff."""
-    root = _workspace(tmp_path)
-    _install_runtime(monkeypatch, measured=[str(root / "utils/mod.py")], missing={})
-    assert coverage_own_diff.main(["--root", str(root), "--base", "origin/main"]) == 0
-    assert capsys.readouterr().out == (
-        "own-diff coverage: 1 touched own-code file(s), 2 changed line(s), 0 uncovered\n"
+    """Kills mutants M-COV-FAIL and M-COV-MSG: real executed data must print the exact line."""
+    root, base = _prepared_repo(tmp_path, imports=("utils.mod",), head_utils="VALUE = 1\nOTHER = 2\n")
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (0, SUCCESS_ONE, "")
+
+
+def test_main_names_each_uncovered_changed_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant M-COV-ALWAYS-PASS: real unexecuted changed line must fail named."""
+    root, base = _prepared_repo(
+        tmp_path,
+        imports=("utils.mod",),
+        base_utils="def kept():\n    return 1\n",
+        head_utils="def kept():\n    extra = 2\n    return 1\n",
+    )
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (
+        1,
+        "",
+        "own-diff coverage: utils/mod.py:2: changed line is not executed\n",
     )
 
 
-def test_main_refuses_missing_data_unresolvable_base_and_git_failure(
+def test_main_refuses_a_touched_own_code_file_outside_the_coverage_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Kills mutants: passing without data, a base, or a diff."""
-    root = _workspace(tmp_path)
-    (root / ".coverage").unlink()
-    _install_runtime(monkeypatch, measured=[], missing={})
-    assert coverage_own_diff.main(["--root", str(root)]) == 1
-    assert "coverage data is missing" in capsys.readouterr().err
-    _install_runtime(monkeypatch, measured=[], missing={}, merge_base=None)
-    assert coverage_own_diff.main(["--root", str(root)]) == 1
-    assert "cannot resolve base ref" in capsys.readouterr().err
-    _install_runtime(monkeypatch, measured=[], missing={}, diff=None)
-    assert coverage_own_diff.main(["--root", str(root)]) == 1
-    assert "git diff failed" in capsys.readouterr().err
+    """Kills mutant: real unmeasured touched file must name the scope refusal."""
+    root, base = _prepared_repo(tmp_path, imports=("scripts.mod",), head_utils="VALUE = 1\nTOUCHED = 2\n")
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (1, "", SCOPE_REFUSAL)
 
 
-def test_main_accepts_an_explicit_coverage_file_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Kills mutant: ignoring the explicit coverage-file override."""
-    root = _workspace(tmp_path)
+def test_main_keeps_an_outside_root_measured_path_quiet_and_still_reports_touched_unmeasured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: failing on an outside-root measured file while masking touched unmeasured."""
+    outside = tmp_path / "outside_mod.py"
+    _write(outside, "VALUE = 1\n")
+    root, base = _prepared_repo(
+        tmp_path / "pass",
+        imports=("utils.mod", "outside_mod"),
+        path_insert=tmp_path,
+        head_utils="VALUE = 1\nOTHER = 2\n",
+    )
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (0, SUCCESS_ONE, "")
+    second, second_base = _prepared_repo(
+        tmp_path / "fail",
+        imports=("scripts.mod", "outside_mod"),
+        path_insert=tmp_path,
+        head_utils="VALUE = 1\nTOUCHED = 2\n",
+    )
+    monkeypatch.chdir(second)
+    assert _run_main(second, second_base, capsys) == (1, "", SCOPE_REFUSAL)
+
+
+def test_main_normalizes_absolute_measured_paths_when_relative_files_is_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant N16: absolute measured paths must normalize onto repo-relative changed paths."""
+    root, base = _prepared_repo(
+        tmp_path,
+        imports=("utils.mod",),
+        head_utils="VALUE = 1\nOTHER = 2\n",
+        relative_files=False,
+    )
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (0, SUCCESS_ONE, "")
+
+
+def test_main_refuses_missing_data_and_unresolvable_base_exact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutants: passing without data or with an unresolved base ref."""
+    root, base = _stand_up(tmp_path, head_utils="VALUE = 1\nOTHER = 2\n")
+    monkeypatch.chdir(root)
+    missing = (
+        f"own-diff coverage: coverage data is missing at {root.resolve() / coverage_own_diff.DATA_FILE}\n"
+    )
+    assert _run_main(root, base, capsys) == (1, "", missing)
+    assert _run_main(root, "missing-base", capsys) == (
+        1,
+        "",
+        "own-diff coverage: cannot resolve base ref 'missing-base'\n",
+    )
+
+
+def test_main_reports_a_git_diff_failure_when_the_blob_object_is_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: treating a failed git diff as an empty diff."""
+    root, base = _stand_up(tmp_path, head_utils="VALUE = 1\nOTHER = 2\n")
+    blob = _git(root, "rev-parse", "HEAD:utils/mod.py").decode("utf-8").strip()
+    loose = root / ".git" / "objects" / blob[:2] / blob[2:]
+    assert loose.is_file()
+    loose.unlink()
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (
+        1,
+        "",
+        "own-diff coverage: git diff failed for the own-code roots\n",
+    )
+
+
+def test_main_accepts_an_explicit_coverage_file_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant: ignoring --coverage-file and reading the root default instead."""
     override = tmp_path / "elsewhere.coverage"
-    override.write_text("data", encoding="utf-8")
-    _install_runtime(monkeypatch, measured=["utils/mod.py"], missing={})
-    assert coverage_own_diff.main(["--root", str(root), "--coverage-file", str(override)]) == 0
-    assert _FakeCoverage.instances[0].kwargs["data_file"] == str(override)
-    assert _FakeCoverage.instances[0].kwargs["config_file"] is True
+    root, base = _prepared_repo(
+        tmp_path,
+        imports=("utils.mod",),
+        data_file=override,
+        head_utils="VALUE = 1\nOTHER = 2\n",
+    )
+    assert not (root / coverage_own_diff.DATA_FILE).exists()
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys, "--coverage-file", str(override)) == (0, SUCCESS_ONE, "")
 
 
-def test_main_normalizes_absolute_measured_paths_and_rejects_outside_paths(
+def test_main_accepts_an_empty_own_code_diff_with_exact_zero_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Kills mutant: failing to normalize measured absolute paths onto changed paths."""
-    root = _workspace(tmp_path)
-    other = tmp_path / "other.py"
-    other.write_text("x = 1\n", encoding="utf-8")
-    _install_runtime(monkeypatch, measured=[str(other)], missing={})
-    assert coverage_own_diff.main(["--root", str(root)]) == 1
-    assert "outside the coverage scope" in capsys.readouterr().err
-    _install_runtime(monkeypatch, measured=[str(root / "utils/mod.py")], missing={})
-    assert coverage_own_diff.main(["--root", str(root)]) == 0
+    """Kills mutant: reporting a crash or nonzero for an empty own-code diff."""
+    root, base = _prepared_repo(tmp_path, imports=("scripts.mod",), head_extra={"README.md": "docs\n"})
+    monkeypatch.chdir(root)
+    assert _run_main(root, base, capsys) == (0, SUCCESS_ZERO, "")
 
 
 def test_module_guard_runs_main_and_exits_with_its_code(

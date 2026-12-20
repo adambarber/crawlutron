@@ -293,12 +293,90 @@ def _report_keeps_running(workflow: Workflow, job: Job, argvs: list[list[str]]) 
         )
 
 
+def _coverage_argvs(workflow: Workflow, job: Job) -> list[list[str]] | None:
+    """Coverage job argv tokens per step, or None for every other job."""
+    if not _is_coverage(workflow, job):
+        return None
+    return [_argv(str(step.run or "")) for step in job.steps]
+
+
 def ci_coverage_floors_enforced(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """The coverage job runs both doors after combining and before reporting."""
-    if not _is_coverage(workflow, job):
+    argvs = _coverage_argvs(workflow, job)
+    if argvs is None:
         return
-    argvs = [_argv(str(step.run or "")) for step in job.steps]
     yield from _undeclared_doors(workflow, job, argvs)
     for door in COVERAGE_FLOOR_DOORS:
         yield from _door_sites(workflow, job, argvs, door)
     yield from _report_keeps_running(workflow, job, argvs)
+
+
+_OWN_DIFF_MODULE = "scripts.coverage_own_diff"
+_OWN_DIFF_BASE_ENV = "${{ github.event.pull_request.base.sha || github.event.before }}"
+_OWN_DIFF_RUN = '.venv/bin/python -m scripts.coverage_own_diff --base "$BASE_SHA"'
+
+
+def _own_diff_finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
+    return Finding(
+        RuleId.CI_COVERAGE_OWN_DIFF.value,
+        workflow.stem,
+        job.key,
+        line,
+        f"{workflow.path}:{line}: {message}",
+    )
+
+
+def _own_diff_order(
+    workflow: Workflow, job: Job, step, site: tuple[int, int], argvs: list[list[str]]
+) -> Iterator[Finding]:
+    """Ordering and command-contract checks for one own-diff site."""
+    combine = max(_positions(argvs, "coverage", word="combine"), default=None)
+    if combine is None or site <= combine:
+        yield _own_diff_finding(
+            workflow, job, step.line, f"{_OWN_DIFF_MODULE} does not run after `coverage combine`"
+        )
+    for door in COVERAGE_FLOOR_DOORS:
+        door_sites = _positions(argvs, door)
+        if not door_sites or site[0] < min(item[0] for item in door_sites):
+            yield _own_diff_finding(workflow, job, step.line, f"{_OWN_DIFF_MODULE} does not run after {door}")
+    report = min(_positions(argvs, "scripts.coverage_reports"), default=None)
+    if report is None or site[0] > report[0]:
+        yield _own_diff_finding(
+            workflow, job, step.line, f"{_OWN_DIFF_MODULE} does not run before the coverage reports"
+        )
+    if str(step.env.get("BASE_SHA", "")) != _OWN_DIFF_BASE_ENV:
+        yield _own_diff_finding(
+            workflow, job, step.line, f"{_OWN_DIFF_MODULE} BASE_SHA env must be {_OWN_DIFF_BASE_ENV}"
+        )
+    if str(step.run or "") != _OWN_DIFF_RUN:
+        yield _own_diff_finding(workflow, job, step.line, f"{_OWN_DIFF_MODULE} run must be {_OWN_DIFF_RUN}")
+
+
+def ci_coverage_own_diff(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The coverage job runs the own-code diff gate once with the PR base env."""
+    argvs = _coverage_argvs(workflow, job)
+    if argvs is None:
+        return
+    sites = _positions(argvs, _OWN_DIFF_MODULE)
+    if len(sites) != 1:
+        yield _own_diff_finding(
+            workflow,
+            job,
+            job.line,
+            f"coverage job must run {_OWN_DIFF_MODULE} exactly once, found {len(sites)}",
+        )
+        return
+    site = sites[0]
+    step = job.steps[site[0]]
+    argv = argvs[site[0]]
+    token = site[1]
+    if not _keeps_exit_code(argv[token + 2 :]) or _is_negated(argv, token):
+        yield _own_diff_finding(workflow, job, step.line, f"{_OWN_DIFF_MODULE} exit code can be swallowed")
+    if str(step.if_ or "") not in _ENFORCING_IFS:
+        yield _own_diff_finding(
+            workflow,
+            job,
+            step.line,
+            f"{_OWN_DIFF_MODULE} runs in a step that may be skipped (if: {step.if_})",
+        )
+    yield from _own_diff_order(workflow, job, step, site, argvs)

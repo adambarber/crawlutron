@@ -335,7 +335,7 @@ class TestSupplyChainPosture:
         for action in SUPPORTED_ACTIONS:
             pin = registry.get(action)
             assert pin is not None, f"{action} is missing from .github/versions.toml"
-            assert pv.SHA.fullmatch(pv.pin_sha(pin)), f"{action} sha is not a full commit"
+            assert pv.is_commit_sha(pv.pin_sha(pin)), f"{action} sha is not a full commit"
 
     def test_every_workflow_pin_matches_the_registry(self) -> None:
         """The workflow pins and the registry agree (offline check)."""
@@ -348,7 +348,7 @@ class TestSupplyChainPosture:
                 uses = str(step.get("uses", ""))
                 if any(marker in uses for marker in SUPPORTED_ACTIONS):
                     ref = uses.rsplit("@", 1)[1].split(" ")[0]
-                    assert pv.SHA.fullmatch(ref), f"{name}: {uses} is not SHA-pinned"
+                    assert pv.is_commit_sha(ref), f"{name}: {uses} is not SHA-pinned"
 
     def test_codeowners_covers_the_surface(self) -> None:
         """The release-owner boundary still names every touched file."""

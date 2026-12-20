@@ -8,6 +8,7 @@ from pathlib import Path
 
 from scripts import render_release_pins
 from tests._walk_primitives import read_file_text
+from utils.paths import file_bytes
 
 CLASSIFIERS = (
     "Development Status :: 4 - Beta",
@@ -129,3 +130,23 @@ def register_member(root: Path, path: str, name: str) -> None:
     config = json.loads(read_file_text(root / "release-please-config.json"))
     config["packages"][path] = {"package-name": name}
     (root / "release-please-config.json").write_text(json.dumps(config), encoding="utf-8")
+
+
+def stage_owned_override(root: Path, relative: str, text: str) -> Path:
+    """Stand up a coherent release tree, then overwrite one owned file's exact bytes."""
+    write_tree(root, pin=">=0.6.0", security_line="0.6")
+    target = root / relative
+    target.write_bytes(text.encode("utf-8"))
+    return target
+
+
+def render_one_owned(root: Path, relative: str) -> bytes:
+    """Render one changed owned path, assert it goes idle afterward, and return its bytes."""
+    assert {path.relative_to(root).as_posix() for path in render_release_pins.check(root)} == {relative}
+    written = {path.relative_to(root).as_posix() for path in render_release_pins.render(root)}
+    assert written == {relative}
+    result = file_bytes(root / relative)
+    assert render_release_pins.check(root) == []
+    assert render_release_pins.render(root) == []
+    assert file_bytes(root / relative) == result
+    return result

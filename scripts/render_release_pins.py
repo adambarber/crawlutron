@@ -26,6 +26,7 @@ from scripts.toml_document import (
 )
 from utils.paths import REPO_ROOT, file_bytes, workspace_package_dirs
 from utils.release_metadata_model import RootMetadata
+from utils.text_lines import MarkedBlock, assert_marked_block_preserved, replace_marked_block
 
 _REPO_ROOT = REPO_ROOT
 _MANIFEST = ".release-please-manifest.json"
@@ -100,24 +101,23 @@ def _release_line(version: str) -> str:
     return f"{parts[0]}.{parts[1]}"
 
 
+def _security_block(line: str) -> MarkedBlock:
+    """The supported-versions block body for one release line."""
+    return MarkedBlock(
+        _BEGIN,
+        _END,
+        (
+            "| Version | Supported     |",
+            "|---------|---------------|",
+            f"| {line}.x   | Yes (current) |",
+            f"| < {line}   | No            |",
+        ),
+    )
+
+
 def _render_security(text: str, line: str) -> str:
     """Replace the supported-versions block with the live release line's block."""
-    lines = text.splitlines()
-    if lines.count(_BEGIN) != 1 or lines.count(_END) != 1:
-        raise ValueError("SECURITY.md must carry exactly one supported-versions block")
-    start, end = lines.index(_BEGIN), lines.index(_END)
-    if end < start:
-        raise ValueError("SECURITY.md supported-versions block ends before it begins")
-    block = [
-        _BEGIN,
-        "| Version | Supported     |",
-        "|---------|---------------|",
-        f"| {line}.x   | Yes (current) |",
-        f"| < {line}   | No            |",
-        _END,
-    ]
-    joined = "\n".join([*lines[:start], *block, *lines[end + 1 :]])
-    return f"{joined}\n" if text.endswith("\n") else joined
+    return replace_marked_block(text, _security_block(line), "SECURITY.md")
 
 
 def _toml_string(value: str) -> str:
@@ -170,10 +170,6 @@ def _root_metadata(root: Path) -> RootMetadata:
     )
 
 
-def _newline(text: str) -> str:
-    return "\r\n" if "\r\n" in text else "\n"
-
-
 def _classifier_block(classifiers: tuple[str, ...], newline: str) -> str:
     lines = [f"classifiers = [{newline}"]
     lines.extend(f"    {_toml_string(item)},{newline}" for item in classifiers)
@@ -214,7 +210,7 @@ def _metadata_edits(
             f"{label}: unsupported TOML spelling for owned metadata: project is not a [project] table"
         )
     header = headers[0]
-    newline = _newline(document.text)
+    newline = document.line_ending.text
     edits: list[TextEdit] = []
     classifier_kvs = document.find(_CLASSIFIERS)
     block = _classifier_block(classifiers, newline)
@@ -237,10 +233,11 @@ def _metadata_edits(
         owned_statements = [
             statement for statement in document.descendants(_URLS) if isinstance(statement, TomlKeyValue)
         ]
-        for statement in owned_statements:
-            edits.append(TextEdit(statement.line_span, ""))
-        prefix = "" if document.text.endswith("\n") else newline
-        edits.append(TextEdit(TextSpan(len(document.text), len(document.text)), prefix + url_block))
+        edits.extend(
+            document.append_block_edits(
+                url_block, removed=[statement.line_span for statement in owned_statements]
+            )
+        )
     return edits
 
 
@@ -357,7 +354,7 @@ def _render_manifest(
     text = apply_edits(original, edits, label) if edits else original
     rendered_data = _parse_toml(text, label)
     owned = (_DEPENDENCIES,) if is_root else (_CLASSIFIERS, _URLS, _DEPENDENCIES)
-    assert_preserved(original, text, owned, label)
+    assert_preserved(original, text, owned, label, edits=edits)
     return text, _verify_manifest(rendered_data, versions, label)
 
 
@@ -384,7 +381,11 @@ def rendered_files(root: Path) -> dict[Path, str]:
         rendered[path] = text
         seen += found
     security = root / "SECURITY.md"
-    rendered[security] = _render_security(file_bytes(security).decode("utf-8"), security_line)
+    security_original = file_bytes(security).decode("utf-8")
+    security_block = _security_block(security_line)
+    security_text = _render_security(security_original, security_line)
+    assert_marked_block_preserved(security_original, security_text, security_block, "SECURITY.md")
+    rendered[security] = security_text
     if seen == 0:
         raise ValueError("no internal pins found; the render would be vacuous")
     return rendered

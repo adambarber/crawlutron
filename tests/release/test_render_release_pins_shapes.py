@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import pytest
 
 from scripts import render_release_pins
 from scripts.requirement_parse import RequirementOperator, normalize_name, parse_requirement
-from scripts.toml_document import KeyPath, lex_toml
+from scripts.toml_document import KeyPath, TextEdit, TomlTableHeader, lex_toml
 from tests._walk_primitives import read_file_text
 from tests.release._pin_tree import (
     CLASSIFIER_BLOCK,
@@ -78,7 +78,7 @@ def test_inline_or_dotted_only_project_fails_closed_named(tmp_path: Path, text: 
     )
     with pytest.raises(ValueError) as raised:
         render_release_pins.check(tmp_path)
-    assert str(raised.value) == expected or expected in str(raised.value)
+    assert str(raised.value) == expected
 
 
 def test_invalid_toml_is_plain_value_error_with_label_prefix(tmp_path: Path) -> None:
@@ -271,7 +271,7 @@ def test_unrenderable_internal_pin_forms_are_refused(tmp_path: Path) -> None:
 
 
 def test_multiline_array_pins_pair_with_their_item_spans(tmp_path: Path) -> None:
-    """Kills mutant: pairing dependencies by line number instead of array item spans."""
+    """Kills mutant: rewriting the whole dependencies statement and dropping array comments."""
     write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
     text = (
         '[project]\nname = "sample-core"\nversion = "0.6.0"\n'
@@ -297,9 +297,11 @@ def test_render_invokes_the_preservation_oracle_for_every_manifest(
     original = render_release_pins.assert_preserved
     seen: list[str] = []
 
-    def spy(before: str, after: str, owned: Iterable[KeyPath], label: str) -> None:
+    def spy(
+        before: str, after: str, owned: Iterable[KeyPath], label: str, edits: Sequence[TextEdit] = ()
+    ) -> None:
         seen.append(label)
-        original(before, after, owned, label)
+        original(before, after, owned, label, edits=edits)
 
     monkeypatch.setattr(render_release_pins, "assert_preserved", spy)
     render_release_pins.render(tmp_path)
@@ -358,3 +360,10 @@ def test_table_region_and_find_contracts_on_member_document() -> None:
     assert document.find(KeyPath(("project", "classifiers")))[0].path.segments == ("project", "classifiers")
     assert len(document.descendants(KeyPath(("project", "urls")))) == 2
     assert document.key_value_spans(KeyPath(("project", "urls", "Homepage")))[0].start < len(text)
+    header = next(
+        statement
+        for statement in document.statements
+        if isinstance(statement, TomlTableHeader) and statement.path == KeyPath(("project", "urls"))
+    )
+    region = document.table_region(header)
+    assert text[region.start : region.end] == '[project.urls]\nHomepage = "x"\n'

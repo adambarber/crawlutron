@@ -7,16 +7,18 @@ refuses on is the one the CI battery measured and the coverage job combined.
 from __future__ import annotations
 
 import importlib.util
+import io
 from pathlib import Path
 from types import SimpleNamespace
 
+import coverage
 import pytest
 
 from scripts import coverage_gate
 from tests._ci_contract import COVERAGE_FLOOR_DOORS
+from tests._coverage_contract import run_coverage_probe
 from tests.chokepoint_paths import REPO_ROOT
 from tests.invariants._coverage_floors import OVERALL_FLOOR
-from utils.paths import own_code_roots
 
 _FAR_FUTURE = 10**12
 
@@ -102,18 +104,24 @@ def test_measured_total_omits_own_code_roots_so_the_floor_surface_stays_packages
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Kills mutant: folding utils/scripts into the overall floor measurement."""
-    import coverage
-
-    seen: dict[str, object] = {}
-
-    def recorder(**kwargs: object) -> float:
-        seen.update(kwargs)
-        return 99.0
-
-    cov = coverage.Coverage(config_file=False, data_file=str(tmp_path / "empty.coverage"))
-    monkeypatch.setattr(cov, "report", recorder)
-    assert coverage_gate.measured_total(cov) == 99.0
-    assert seen["omit"] == [f"{root}/*" for root in own_code_roots()]
+    (tmp_path / "pyproject.toml").write_text("[tool.coverage.run]\nrelative_files = true\n", encoding="utf-8")
+    (tmp_path / "package").mkdir()
+    (tmp_path / "package" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "package" / "mod.py").write_text("A = 1\nB = 2\n", encoding="utf-8")
+    (tmp_path / "utils").mkdir()
+    (tmp_path / "utils" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "utils" / "mod.py").write_text(
+        "def skipped():\n    return 1\n\nVALUE = 1\n", encoding="utf-8"
+    )
+    data = tmp_path / ".coverage"
+    run_coverage_probe(tmp_path, "import package.mod\nimport utils.mod\n", data_file=data)
+    monkeypatch.chdir(tmp_path)
+    cov = coverage.Coverage(config_file=True, data_file=str(data))
+    cov.load()
+    measured = coverage_gate.measured_total(cov)
+    assert measured == 100.0
+    without_omit = cov.report(file=io.StringIO(), ignore_errors=True, omit=None)
+    assert without_omit < measured
 
 
 def test_staleness_reason_names_the_measurement(tmp_path: Path) -> None:

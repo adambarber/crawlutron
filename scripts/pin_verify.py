@@ -18,8 +18,7 @@ from utils.paths import REPO_ROOT
 ROOT = REPO_ROOT
 REGISTRY_PATH = ROOT / ".github" / "versions.toml"
 SNAPSHOT_SUBDIR = snapshots.SNAPSHOT_SUBDIR
-SHA = grammar.SHA
-USES = grammar.USES
+is_commit_sha = grammar.is_commit_sha
 
 # Positional aliases keep the registry data out of a class the metrics budget seals at zero.
 Pin = tuple[str, str]
@@ -58,7 +57,7 @@ def load_registry() -> dict[str, Pin]:
         if not isinstance(name, str) or not isinstance(value, dict):
             raise ValueError(f"{REGISTRY_PATH}: malformed entry for {name!r}")
         version, sha = value.get("version"), value.get("sha")
-        if not isinstance(version, str) or not isinstance(sha, str) or not SHA.fullmatch(sha):
+        if not isinstance(version, str) or not isinstance(sha, str) or not grammar.is_commit_sha(sha):
             raise ValueError(f"{REGISTRY_PATH}: malformed version or sha for {name}")
         result[name] = (version, sha)
     return result
@@ -70,16 +69,24 @@ def discover_sources() -> list[Path]:
     return sorted({*workflows, *actions})
 
 
+def _uses_site(line: str) -> tuple[str, str, str, str | None] | None:
+    """Parse one guarded `uses:` site into (name, sha, ref, comment), or None."""
+    parsed = grammar.parse_uses_line(line)
+    if parsed is None:
+        return None
+    name, separator, sha = parsed.ref.partition("@")
+    if not separator or not name or name.startswith("./"):
+        return None
+    return name, sha, parsed.ref, parsed.comment
+
+
 def extract_pins(source: Path) -> list[PinSite]:
     pins: list[PinSite] = []
     for line_no, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
-        match = USES.search(line)
-        if match is None:
+        site = _uses_site(line)
+        if site is None:
             continue
-        ref, comment = match.groups()
-        name, separator, sha = ref.partition("@")
-        if not separator or not name or name.startswith("./"):
-            continue
+        name, sha, _ref, comment = site
         pins.append(
             (
                 str(source.relative_to(ROOT)),
@@ -167,7 +174,7 @@ def verify_pins() -> list[str]:
                 continue
             used.add(dependency)
             expected_version, expected_sha = pin
-            if not SHA.fullmatch(site_sha):
+            if not grammar.is_commit_sha(site_sha):
                 errors.append(f"{where}: {dependency} pin {site_sha!r} is not a commit SHA")
             elif site_sha != expected_sha:
                 errors.append(f"{where}: {dependency} pins {site_sha}, registry says {expected_sha}")
@@ -187,7 +194,7 @@ def pinned_sites() -> list[tuple[str, str]]:
         (name, sha)
         for source in discover_sources()
         for _file, _line, name, sha, _version in extract_pins(source)
-        if SHA.fullmatch(sha or "")
+        if grammar.is_commit_sha(sha or "")
     ]
 
 
@@ -384,13 +391,10 @@ def _rewrite_sites(changes: dict[str, tuple[str, str, str, str]]) -> None:
         lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
         updated = False
         for number, line in enumerate(lines):
-            match = USES.search(line)
-            if match is None:
+            site = _uses_site(line)
+            if site is None:
                 continue
-            ref, comment = match.groups()
-            name, separator, _ = ref.partition("@")
-            if not separator or name.startswith("./"):
-                continue
+            name, _sha, ref, comment = site
             try:
                 dependency = dependency_name(name)
             except ValueError:
@@ -401,7 +405,7 @@ def _rewrite_sites(changes: dict[str, tuple[str, str, str, str]]) -> None:
             revised = line.replace(ref, f"{name}@{new_sha}", 1)
             revised = (
                 revised.replace(comment, f"v{new_v}", 1)
-                if comment
+                if comment is not None
                 else revised.rstrip("\r\n") + f" # v{new_v}\n"
             )
             lines[number] = revised
@@ -437,7 +441,7 @@ def bump(
         if newest <= current:
             continue
         commit = peel(name, latest)
-        if commit is None or not SHA.fullmatch(commit):
+        if commit is None or not grammar.is_commit_sha(commit):
             errors.append(f"{name}: cannot peel v{latest} to a commit")
             continue
         changes[name] = (version, sha, latest, commit)

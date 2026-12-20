@@ -14,7 +14,7 @@ HOOK_CONFIG := $(SUITE_DIR)/.pre-commit-config.yaml
 # path would resolve against an empty root and silently fall through to PATH.
 VENV_BIN := $(SUITE_DIR)/.venv/bin
 PRE_COMMIT ?= $(if $(wildcard $(VENV_BIN)/pre-commit),$(VENV_BIN)/pre-commit,pre-commit)
-# Coverage source flags derive once from pyproject + yoyo migration dirs, never copied.
+# Coverage source flags derive once from pyproject source_pkgs, yoyo migration dirs and own-code roots, never copied.
 COV_ARGS := $(shell $(PYTHON) -m scripts.coverage_source_pkgs --cov-args)
 
 .PHONY: help install test test-fast test-all coverage-report graph lint typecheck clean rehearsal rehearsal-bites

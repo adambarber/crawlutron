@@ -11,6 +11,7 @@ from tests.workflows._ci_coverage_rules import (
     ci_coverage_if_always,
     ci_coverage_junit_upload,
     ci_coverage_needs,
+    ci_coverage_own_diff,
     ci_coverage_single_artifact,
     ci_coverage_upload_hidden,
     ci_coverage_uploads_coverage_xml,
@@ -414,6 +415,12 @@ JOB_RULES = (
         Scope.WITH_STEPS,
         "ci coverage job enforces the global and per-package floors",
         ci_coverage_floors_enforced,
+    ),
+    Rule(
+        RuleId.CI_COVERAGE_OWN_DIFF.value,
+        Scope.WITH_STEPS,
+        "ci coverage job enforces own-code diff coverage with the PR base env",
+        ci_coverage_own_diff,
     ),
     Rule(
         RuleId.CI_GATE_JOBS_START_FROM_PREPARE.value,

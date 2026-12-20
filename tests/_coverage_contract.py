@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import re
+import os
 import shlex
 import sys
 import tomllib
+from pathlib import Path
 
 from scripts.executables import require_executable
 from tests._subprocess_helpers import run_cmd
@@ -18,16 +19,23 @@ MAKEFILE = REPO_ROOT / "Makefile"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 HELPER_MODULE = "scripts.coverage_source_pkgs"
 HELPER_FLAG = "--cov-args"
-_HELPER_IN_ACTION = re.compile(r'cov_args="\$\((?P<command>[^)]*)\)"')
-_LITERAL_COV = re.compile(r"--cov=[^\s\"']+")
-_DOCUMENTED_COVERAGE = re.compile(r"^#\s+(python -m coverage run .*)$", re.MULTILINE)
+_DOCUMENTED_COMMAND_PREFIX = "python -m coverage run "
+_COV_FLAG_PREFIX = "--cov="
+_COV_ARGS_MARKER = 'cov_args="$('
+_COV_ARGS_CLOSE = ')"'
 
 
 def documented_coverage_command() -> str:
     """The exact documented `python -m coverage run` command line from pyproject."""
-    matches = _DOCUMENTED_COVERAGE.findall(read_file_text(PYPROJECT))
+    matches: list[str] = []
+    for raw in read_file_text(PYPROJECT).splitlines():
+        if not raw.startswith("#") or len(raw) < 2 or not raw[1].isspace():
+            continue
+        body = raw[1:].lstrip()
+        if body.startswith(_DOCUMENTED_COMMAND_PREFIX):
+            matches.append(body.rstrip())
     assert len(matches) == 1, f"expected one documented coverage run command, got {matches}"
-    return matches[0].strip()
+    return matches[0]
 
 
 def derived_sources() -> tuple[str, ...]:
@@ -68,17 +76,33 @@ def action_exec_lines() -> tuple[str, ...]:
     return lines
 
 
+def _cov_args_commands(run: str) -> list[str]:
+    """Every `cov_args="$(...)"` command substitution body in a shell script."""
+    found: list[str] = []
+    cursor = 0
+    while True:
+        start = run.find(_COV_ARGS_MARKER, cursor)
+        if start < 0:
+            return found
+        body_start = start + len(_COV_ARGS_MARKER)
+        end = run.find(_COV_ARGS_CLOSE, body_start)
+        if end < 0:
+            return found
+        found.append(run[body_start:end])
+        cursor = end + len(_COV_ARGS_CLOSE)
+
+
 def action_helper_invocation() -> tuple[str, ...]:
     """The tokens of the command substitution that fills the door's COV_ARGS."""
-    matches = _HELPER_IN_ACTION.findall(action_run_step())
-    helper_matches = [match for match in matches if HELPER_MODULE in match]
-    assert len(helper_matches) == 1, f"door must invoke {HELPER_MODULE} once to build COV_ARGS: {matches}"
-    return tuple(shlex.split(helper_matches[0]))
+    commands = _cov_args_commands(action_run_step())
+    helper_commands = [command for command in commands if HELPER_MODULE in command]
+    assert len(helper_commands) == 1, f"door must invoke {HELPER_MODULE} once to build COV_ARGS: {commands}"
+    return tuple(shlex.split(helper_commands[0]))
 
 
 def action_literal_cov_flags() -> list[str]:
     """Any hand-copied --cov source flags left in the door step."""
-    return _LITERAL_COV.findall(action_run_step())
+    return literal_cov_flags(action_run_step())
 
 
 def action_coverage_flags() -> tuple[str, ...]:
@@ -103,9 +127,46 @@ def makefile_pytest_line() -> str:
 
 def makefile_coverage_flags() -> tuple[str, ...]:
     """The --cov flags the Makefile coverage-report recipe actually expands to."""
-    return tuple(re.findall(r"--cov=[^\s]+", makefile_pytest_line()))
+    return tuple(literal_cov_flags(makefile_pytest_line()))
+
+
+def _logical_lines(text: str) -> list[str]:
+    """Shell logical lines with trailing backslash continuations joined."""
+    logical: list[str] = []
+    buffer = ""
+    for line in text.splitlines():
+        buffer += line
+        trailing = len(buffer) - len(buffer.rstrip("\\"))
+        if trailing % 2 == 1:
+            buffer = buffer[:-1] + " "
+            continue
+        logical.append(buffer)
+        buffer = ""
+    if buffer:
+        logical.append(buffer)
+    return logical
 
 
 def literal_cov_flags(text: str) -> list[str]:
-    """Hand-copied --cov source flags present in one consumer's text."""
-    return _LITERAL_COV.findall(text)
+    """Hand-copied --cov source flags present in one consumer's shell lines."""
+    flags: list[str] = []
+    for line in _logical_lines(text):
+        for token in shlex.split(line, comments=True):
+            if token.startswith(_COV_FLAG_PREFIX) and len(token) > len(_COV_FLAG_PREFIX):
+                flags.append(token)
+    return flags
+
+
+def run_coverage_probe(root: Path, body: str, *, data_file: Path) -> None:
+    """Measure one real coverage probe script under root at data_file."""
+    probe = root / "_coverage_probe.py"
+    probe.write_text(body, encoding="utf-8")
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = str(root)
+    proc = run_cmd(
+        [sys.executable, "-m", "coverage", "run", "--data-file", str(data_file), str(probe)],
+        cwd=root,
+        env=environment,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert data_file.is_file()

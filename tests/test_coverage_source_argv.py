@@ -7,6 +7,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from tests._coverage_contract import (
     HELPER_FLAG,
     HELPER_MODULE,
@@ -16,6 +18,7 @@ from tests._coverage_contract import (
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import file_bytes
 
 _EXPECTED_DOCUMENT = {
     "tool": {
@@ -41,6 +44,12 @@ def _assert_regenerated_document(text: str) -> None:
     assert lines.count(_STALE_PROSE) == 0
     assert "lists 9 import names" not in text
     assert "stale" not in text
+
+
+def _run_helper_cli(root: Path) -> None:
+    """Run the no-arg regeneration CLI in root and assert success."""
+    proc = run_cmd([sys.executable, "-m", HELPER_MODULE], cwd=root)
+    assert proc.returncode == 0, proc.stderr
 
 
 def _member(root: Path, member: str, package: str) -> None:
@@ -71,7 +80,14 @@ def _synthetic_workspace(tmp_path: Path, *, stale_sources: bool = False) -> Path
     )
     shutil.copytree(REPO_ROOT / "utils", root / "utils")
     (root / "scripts").mkdir()
-    for name in ("__init__.py", "coverage_source_pkgs.py", "walk_primitives.py", "git_files.py"):
+    for name in (
+        "__init__.py",
+        "coverage_source_pkgs.py",
+        "toml_document.py",
+        "toml_syntax.py",
+        "walk_primitives.py",
+        "git_files.py",
+    ):
         shutil.copy2(REPO_ROOT / "scripts" / name, root / "scripts" / name)
     _member(root, "core", "alpha")
     return root
@@ -141,8 +157,7 @@ def test_the_helper_no_arg_cli_rewrites_the_derived_source_lists(tmp_path: Path)
     """Mutant: no-arg no-op, clobber, append-dup, duplicate prose or return mismatch reds."""
     root = _synthetic_workspace(tmp_path / "cli", stale_sources=True)
     before = read_file_text(root / "pyproject.toml")
-    proc = run_cmd([sys.executable, "-m", HELPER_MODULE], cwd=root)
-    assert proc.returncode == 0, proc.stderr
+    _run_helper_cli(root)
     after = read_file_text(root / "pyproject.toml")
     assert after != before
     _assert_regenerated_document(after)
@@ -161,3 +176,103 @@ def test_the_helper_no_arg_cli_rewrites_the_derived_source_lists(tmp_path: Path)
     assert return_after != return_before
     assert returned.stdout == return_after
     _assert_regenerated_document(return_after)
+
+
+PRESERVING_ORIGINAL = (
+    "# keep header comment\r\n"
+    '[tool.uv.workspace]\r\nmembers = ["packages/*"]\r\n\r\n'
+    "# keep unrelated comment\r\n"
+    "# `source_pkgs` lists all 9 import names derived from the uv workspace members.\r\n"
+    "[tool.coverage.run]\r\n"
+    'source_pkgs = [\r\n    "stale",\r\n]  # keep trailing array comment\r\n'
+    'source = [\r\n    "stale/migrations",\r\n] # keep source trailing\r\n'
+    "# keep footer comment"
+)
+
+
+def _assert_preserving_output(after: str) -> None:
+    assert tomllib.loads(after) == _EXPECTED_DOCUMENT
+    assert "\r\n" in after
+    assert after.replace("\r\n", "").find("\n") == -1
+    for kept in (
+        "# keep header comment",
+        "# keep unrelated comment",
+        "# keep footer comment",
+        "]  # keep trailing array comment",
+        "] # keep source trailing",
+        "# `source_pkgs` lists 1 import names derived from the uv workspace members.",
+    ):
+        assert kept in after
+    assert "stale" not in after
+    assert after.endswith("# keep footer comment")
+
+
+def test_regenerate_preserves_comments_line_endings_and_trailing_array_comments(
+    tmp_path: Path,
+) -> None:
+    """Kills mutant M-REGEX-SUB: a TOML rewrite must preserve non-owned bytes and comments."""
+    root = _synthetic_workspace(tmp_path, stale_sources=True)
+    pyproject = root / "pyproject.toml"
+    pyproject.write_bytes(PRESERVING_ORIGINAL.encode("utf-8"))
+    _run_helper_cli(root)
+    _assert_preserving_output(file_bytes(pyproject).decode("utf-8"))
+
+
+def test_regenerate_in_process_writes_the_same_preserving_bytes(tmp_path: Path) -> None:
+    """Kills mutant: measuring regeneration only in a subprocess leaves its lines uncovered."""
+    from scripts import coverage_source_pkgs as helper
+
+    root = _synthetic_workspace(tmp_path, stale_sources=True)
+    pyproject = root / "pyproject.toml"
+    pyproject.write_bytes(PRESERVING_ORIGINAL.encode("utf-8"))
+    rendered = helper.regenerate(root)
+    after = file_bytes(pyproject).decode("utf-8")
+    assert rendered == after
+    _assert_preserving_output(after)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected_path"),
+    [
+        ('source_pkgs = [\n    "stale",\n]', 'source_pkgs = "broken"', "source_pkgs"),
+        ('source_pkgs = [\n    "stale",\n]', "", "source_pkgs"),
+        ('source = [\n    "stale/migrations",\n]', "", "source"),
+    ],
+    ids=["non-array", "missing-source-pkgs", "missing-source"],
+)
+def test_regenerate_refuses_a_missing_or_non_array_source_statement(
+    tmp_path: Path, old: str, new: str, expected_path: str
+) -> None:
+    """Kills mutant: silently leaving a malformed coverage-run declaration unrendered."""
+    root = _synthetic_workspace(tmp_path, stale_sources=True)
+    pyproject = root / "pyproject.toml"
+    text = read_file_text(pyproject)
+    broken = text.replace(old, new)
+    assert broken != text
+    pyproject.write_text(broken, encoding="utf-8")
+    script = (
+        "from scripts import coverage_source_pkgs as helper\n"
+        "try:\n    helper.regenerate()\n"
+        "except ValueError as error:\n    print(error)\n"
+        "else:\n    raise SystemExit(1)\n"
+    )
+    proc = run_cmd([sys.executable, "-c", script], cwd=root)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == (
+        f"pyproject.toml: expected one ('tool', 'coverage', 'run', '{expected_path}') array statement"
+    )
+
+
+def test_regenerate_in_process_refuses_a_missing_source_statement(tmp_path: Path) -> None:
+    """Kills mutant: missing declaration is silently left unwritten in process."""
+    from scripts import coverage_source_pkgs as helper
+
+    root = _synthetic_workspace(tmp_path, stale_sources=True)
+    pyproject = root / "pyproject.toml"
+    text = read_file_text(pyproject).replace('source = [\n    "stale/migrations",\n]', "")
+    pyproject.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError) as raised:
+        helper.regenerate(root)
+    assert str(raised.value) == (
+        "pyproject.toml: expected one ('tool', 'coverage', 'run', 'source') array statement"
+    )

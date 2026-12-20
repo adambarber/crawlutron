@@ -249,12 +249,12 @@ def test_table_region_covers_header_and_owned_statement_lines_only() -> None:
 
 
 def test_assert_preserved_table_region_keeps_next_table_lead_comment_outside() -> None:
-    """Kills mutant: table_region swallowing the next table's lead comment into owned bytes."""
+    """Kills mutant T01: table_region swallowing the next table's lead comment into owned bytes."""
     owned = (KeyPath(("project", "urls")),)
     original = '[project.urls]\nHomepage = "x"\n\n# lead for next table\n[project.scripts]\nmain = "m"\n'
     preserved = '[project.urls]\nHomepage = "y"\n\n# lead for next table\n[project.scripts]\nmain = "m"\n'
     assert_preserved(original, preserved, owned, "doc")
-    dropped_lead = '[project.urls]\nHomepage = "y"\n\n[project.scripts]\nmain = "m"\n'
+    dropped_lead = '[project.urls]\nHomepage = "y"\n[project.scripts]\nmain = "m"\n'
     with pytest.raises(ValueError, match="bytes outside owned spans changed"):
         assert_preserved(original, dropped_lead, owned, "doc")
 

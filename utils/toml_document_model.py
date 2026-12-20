@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from utils.text_lines import LineEnding
 
 
 class TokenKind(enum.Enum):
@@ -201,10 +204,61 @@ class TomlDocument:
             end = max(end, statement.line_span.end)
         return TextSpan(start, end)
 
+    @property
+    def line_ending(self) -> LineEnding:
+        """The first structural newline token's ending; LF when the document has none."""
+        for token in self.tokens:
+            if token.kind is TokenKind.NEWLINE:
+                raw = self.text[token.span.start : token.span.end]
+                return LineEnding.CRLF if raw == "\r\n" else LineEnding.LF
+        return LineEnding.LF
+
+    def append_block_edits(self, block: str, removed: Sequence[TextSpan] = ()) -> list[TextEdit]:
+        """Plan in-place removals plus one appended-block edit owning its EOF boundary."""
+        spans = sorted(removed, key=lambda span: (span.start, span.end))
+        cursor = 0
+        for span in spans:
+            if span.start < 0 or span.end < span.start or span.end > len(self.text):
+                raise ValueError(
+                    f"removed span ({span.start}, {span.end}) is out of bounds "
+                    f"for text length {len(self.text)}"
+                )
+            if span.start < cursor:
+                raise ValueError(
+                    f"removed span ({span.start}, {span.end}) overlaps "
+                    f"an earlier removed span ending at {cursor}"
+                )
+            cursor = span.end
+        trailing_reversed: list[TextSpan] = []
+        boundary = len(self.text)
+        for span in reversed(spans):
+            if span.end != boundary:
+                break
+            trailing_reversed.append(span)
+            boundary = span.start
+        trailing = list(reversed(trailing_reversed))
+        non_trailing = spans[: len(spans) - len(trailing)]
+        append_start = trailing[0].start if trailing else len(self.text)
+        prefix = self.text[:append_start]
+        replacement = block if prefix.endswith("\n") else self.line_ending.text + block
+        edits = [TextEdit(span, "") for span in non_trailing]
+        edits.append(
+            TextEdit(TextSpan(append_start, len(self.text)), replacement, EditOwnership.APPENDED_BLOCK)
+        )
+        return edits
+
+
+class EditOwnership(enum.Enum):
+    """How an edit's replacement relates to the document's owned spans."""
+
+    IN_PLACE = "in_place"
+    APPENDED_BLOCK = "appended_block"
+
 
 @dataclass(frozen=True)
 class TextEdit:
-    """A replacement of one original-offset span."""
+    """A replacement of one original-offset span with its ownership kind."""
 
     span: TextSpan
     replacement: str
+    ownership: EditOwnership = EditOwnership.IN_PLACE

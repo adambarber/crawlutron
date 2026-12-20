@@ -482,3 +482,17 @@ def test_the_coverage_docs_name_the_single_source_derivation() -> None:
     assert "scripts/coverage_source_pkgs.py" in governance
     assert "--cov-args" in governance
     assert not literal_cov_flags(read_file_text(PYPROJECT))
+
+
+def test_literal_cov_flag_scanner_ignores_comments_similar_flags_and_quotes() -> None:
+    """Kills mutant M-REGEX: comment text and --covariates=x are quiet; real flags are named."""
+    from tests._coverage_contract import literal_cov_flags
+
+    assert literal_cov_flags("# --cov=handcopied\n") == []
+    assert literal_cov_flags("python -m pytest --covariates=x\n") == []
+    assert literal_cov_flags("python -m pytest --cov=x\n") == ["--cov=x"]
+    assert literal_cov_flags("python -m pytest '--cov=quoted'\n") == ["--cov=quoted"]
+    assert literal_cov_flags('python -m pytest "--cov=double"\n') == ["--cov=double"]
+    assert literal_cov_flags("python -m pytest --cov=\n") == []
+    assert literal_cov_flags("python -m pytest --cov=x # --cov=comment\n") == ["--cov=x"]
+    assert literal_cov_flags("python -m pytest \\\n  --cov=continued\n") == ["--cov=continued"]

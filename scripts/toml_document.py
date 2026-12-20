@@ -6,6 +6,9 @@ import tomllib
 from collections.abc import Iterable, Sequence
 
 from utils.toml_document_model import (
+    EditOwnership as EditOwnership,
+)
+from utils.toml_document_model import (
     KeyPath as KeyPath,
 )
 from utils.toml_document_model import (
@@ -77,10 +80,9 @@ def lex_document(text: str, label: str) -> TomlDocument:
         raise ValueError(f"{label}: not valid TOML: {error}") from error
 
 
-def apply_edits(text: str, edits: Sequence[TextEdit], label: str) -> str:
-    """Validate and apply edits over original offsets in one deterministic pass."""
-    ordered = sorted(edits, key=lambda edit: (edit.span.start, edit.span.end))
-    pieces: list[str] = []
+def _ordered_edits(text: str, edits: Sequence[TextEdit], label: str) -> tuple[TextEdit, ...]:
+    """Validate bounds and overlap once, returning edits in deterministic application order."""
+    ordered = tuple(sorted(edits, key=lambda edit: (edit.span.start, edit.span.end)))
     cursor = 0
     for edit in ordered:
         start, end = edit.span.start, edit.span.end
@@ -94,11 +96,25 @@ def apply_edits(text: str, edits: Sequence[TextEdit], label: str) -> str:
                     f"{label}: insertion at {start} falls inside an earlier edit ending at {cursor}"
                 )
             raise ValueError(f"{label}: edit ({start}, {end}) overlaps an earlier edit ending at {cursor}")
-        pieces.append(text[cursor:start])
-        pieces.append(edit.replacement)
         cursor = end
+    return ordered
+
+
+def _apply_ordered(text: str, ordered: Sequence[TextEdit]) -> str:
+    """Apply already validated, ordered edits over original offsets in one pass."""
+    pieces: list[str] = []
+    cursor = 0
+    for edit in ordered:
+        pieces.append(text[cursor : edit.span.start])
+        pieces.append(edit.replacement)
+        cursor = edit.span.end
     pieces.append(text[cursor:])
     return "".join(pieces)
+
+
+def apply_edits(text: str, edits: Sequence[TextEdit], label: str) -> str:
+    """Validate and apply edits over original offsets in one deterministic pass."""
+    return _apply_ordered(text, _ordered_edits(text, edits, label))
 
 
 def _owned_spans(document: TomlDocument, owned: tuple[KeyPath, ...]) -> list[TextSpan]:
@@ -113,18 +129,33 @@ def _owned_spans(document: TomlDocument, owned: tuple[KeyPath, ...]) -> list[Tex
     return spans
 
 
-def _outside_text(document: TomlDocument, owned: tuple[KeyPath, ...]) -> str:
-    spans = sorted(_owned_spans(document, owned), key=lambda span: (span.start, span.end))
+def _merged_spans(spans: Iterable[TextSpan]) -> tuple[TextSpan, ...]:
+    """Overlapping or adjacent spans folded into one ordered interval list."""
+    merged: list[TextSpan] = []
+    for span in sorted(spans, key=lambda item: (item.start, item.end)):
+        if merged and span.start <= merged[-1].end:
+            merged[-1] = TextSpan(merged[-1].start, max(merged[-1].end, span.end))
+        else:
+            merged.append(span)
+    return tuple(merged)
+
+
+def _outside_text(text: str, spans: Iterable[TextSpan]) -> str:
+    """The raw bytes left after removing every merged owned span."""
     pieces: list[str] = []
     cursor = 0
-    for span in spans:
-        if span.start < cursor:
-            cursor = max(cursor, span.end)
-            continue
-        pieces.append(document.text[cursor : span.start])
+    for span in _merged_spans(spans):
+        pieces.append(text[cursor : span.start])
         cursor = span.end
-    pieces.append(document.text[cursor:])
+    pieces.append(text[cursor:])
     return "".join(pieces)
+
+
+def _is_owned_boundary(span: TextSpan, length: int, owned: Sequence[TextSpan]) -> bool:
+    """An appended-block original span is EOF-empty or contained in an owned interval."""
+    if span.start == span.end == length:
+        return True
+    return any(item.start <= span.start and span.end <= item.end for item in owned)
 
 
 def _is_owned(path: KeyPath, owned: tuple[KeyPath, ...]) -> bool:
@@ -178,9 +209,52 @@ def _loads(text: str, label: str) -> dict[str, object]:
     return loaded
 
 
-def assert_preserved(original: str, rendered: str, owned: Iterable[KeyPath], label: str) -> None:
+def _seam_spans(
+    original: str,
+    rendered: str,
+    ordered: Sequence[TextEdit],
+    left_doc: TomlDocument,
+    left_owned: tuple[TextSpan, ...],
+    label: str,
+) -> list[TextSpan]:
+    """Validate appended-block boundaries and grant their single separator terminator."""
+    for edit in ordered:
+        if edit.ownership is EditOwnership.APPENDED_BLOCK and not _is_owned_boundary(
+            edit.span, len(original), left_owned
+        ):
+            raise ValueError(f"{label}: appended block edit span is not an owned EOF boundary")
+    if not ordered:
+        return []
+    if _apply_ordered(original, ordered) != rendered:
+        raise ValueError(f"{label}: rendered text does not match the supplied edits")
+    granted: list[TextSpan] = []
+    rendered_offset = 0
+    original_cursor = 0
+    terminator = left_doc.line_ending.text
+    for edit in ordered:
+        rendered_offset += edit.span.start - original_cursor
+        replacement_start = rendered_offset
+        rendered_offset += len(edit.replacement)
+        original_cursor = edit.span.end
+        if edit.ownership is not EditOwnership.APPENDED_BLOCK:
+            continue
+        if edit.replacement.startswith(terminator):
+            preceding = rendered[replacement_start - 1] if replacement_start > 0 else ""
+            if preceding != "\n":
+                granted.append(TextSpan(replacement_start, replacement_start + len(terminator)))
+    return granted
+
+
+def assert_preserved(
+    original: str,
+    rendered: str,
+    owned: Iterable[KeyPath],
+    label: str,
+    edits: Sequence[TextEdit] = (),
+) -> None:
     """Refuse any rewrite that changes non-owned values, types or outside bytes."""
     owned_paths = tuple(owned)
+    ordered = _ordered_edits(original, edits, label) if edits else ()
     left_doc = lex_document(original, label)
     right_doc = lex_document(rendered, label)
     left = _loads(original, label)
@@ -191,5 +265,9 @@ def assert_preserved(original: str, rendered: str, owned: Iterable[KeyPath], lab
         KeyPath(()),
         label,
     )
-    if _outside_text(left_doc, owned_paths) != _outside_text(right_doc, owned_paths):
+    left_spans = _owned_spans(left_doc, owned_paths)
+    left_merged = _merged_spans(left_spans)
+    granted = _seam_spans(original, rendered, ordered, left_doc, left_merged, label)
+    right_spans = [*_owned_spans(right_doc, owned_paths), *granted]
+    if _outside_text(original, left_merged) != _outside_text(rendered, right_spans):
         raise ValueError(f"{label}: bytes outside owned spans changed")

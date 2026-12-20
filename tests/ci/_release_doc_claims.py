@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -12,6 +13,8 @@ from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
 
 REHEARSAL_SPEC = REPO_ROOT / "docs" / "REHEARSAL-SPEC.md"
+EMIT_ROSTER_PATH = "scripts/release/emit_roster.py"
+EMIT_ROSTER_WRITES = 3
 
 EXIT_CODE_ROWS = (
     (
@@ -197,4 +200,129 @@ def exit_code_offenders(
             )
         if line != expected:
             offenders.append(f"{name_line}: exit-code sentence drifted: {line}")
+    return offenders
+
+
+@dataclass(frozen=True)
+class ScriptCitation:
+    """One backticked script line or line-range citation from a document."""
+
+    line: int
+    path: str
+    first: int
+    last: int | None
+
+
+def _parse_script_citation(content: str) -> tuple[str, int, int | None] | None:
+    """Parse one backticked span as a ``path.py:N`` or ``path.py:N-M`` citation."""
+    if not content or any(char in " \t`" for char in content):
+        return None
+    marker = ".py:"
+    index = content.rfind(marker)
+    if index <= 0:
+        return None
+    path = content[: index + len(".py")]
+    tail = content[index + len(marker) :]
+    first_text, separator, last_text = tail.partition("-")
+    if not first_text.isascii() or not first_text.isdigit():
+        return None
+    if separator:
+        if not last_text or not last_text.isascii() or not last_text.isdigit():
+            return None
+        return path, int(first_text), int(last_text)
+    return path, int(first_text), None
+
+
+def script_citations(text: str) -> list[ScriptCitation]:
+    """Every backticked ``.py`` line or range citation in a document, in source order."""
+    found: list[ScriptCitation] = []
+    for line_number, line in enumerate(text.splitlines(), 1):
+        start = 0
+        while True:
+            opening = line.find("`", start)
+            if opening < 0:
+                break
+            closing = line.find("`", opening + 1)
+            if closing < 0:
+                break
+            parsed = _parse_script_citation(line[opening + 1 : closing])
+            if parsed is not None:
+                path, first, last = parsed
+                found.append(ScriptCitation(line_number, path, first, last))
+            start = closing + 1
+    return found
+
+
+def emit_roster_write_span(source: str) -> tuple[int, int]:
+    """Derive the line span of the three out.write calls in the github_output with-block."""
+    tree = ast.parse(source)
+    writes: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        for item in node.items:
+            context = item.context_expr
+            target = item.optional_vars
+            if not isinstance(target, ast.Name) or target.id != "out":
+                continue
+            if not (
+                isinstance(context, ast.Call)
+                and isinstance(context.func, ast.Name)
+                and context.func.id == "open"
+                and context.args
+                and isinstance(context.args[0], ast.Name)
+                and context.args[0].id == "github_output"
+            ):
+                continue
+            writes.extend(
+                inner
+                for inner in ast.walk(node)
+                if isinstance(inner, ast.Call)
+                and isinstance(inner.func, ast.Attribute)
+                and inner.func.attr == "write"
+                and isinstance(inner.func.value, ast.Name)
+                and inner.func.value.id == "out"
+            )
+    if len(writes) != EMIT_ROSTER_WRITES:
+        raise ValueError(
+            f"{EMIT_ROSTER_PATH}: expected {EMIT_ROSTER_WRITES} out.write calls in the "
+            f"github_output with-block, found {len(writes)}"
+        )
+    first = min(call.lineno for call in writes)
+    last = max(call.end_lineno if call.end_lineno is not None else call.lineno for call in writes)
+    return first, last
+
+
+def _derived_script_spans(root: Path) -> dict[str, tuple[int, int]]:
+    """Every cited script whose span is derived from its AST."""
+    return {EMIT_ROSTER_PATH: emit_roster_write_span(read_file_text(root / EMIT_ROSTER_PATH))}
+
+
+def script_citation_offenders(
+    text: str,
+    root: Path = REPO_ROOT,
+    derived_spans: dict[str, tuple[int, int]] | None = None,
+    label: str = "docs/REHEARSAL-SPEC.md",
+) -> list[str]:
+    """Every script citation whose path, bounds or derived write span disagrees with the tree."""
+    spans = _derived_script_spans(root) if derived_spans is None else derived_spans
+    offenders: list[str] = []
+    for citation in script_citations(text):
+        target = root / citation.path
+        if not target.is_file():
+            offenders.append(f"{label}:{citation.line}: {citation.path} does not exist")
+            continue
+        line_count = len(read_file_text(target).splitlines())
+        last = citation.last if citation.last is not None else citation.first
+        cited = f"{citation.path}:{citation.first}"
+        if citation.last is not None:
+            cited += f"-{citation.last}"
+        if citation.first < 1 or last < citation.first or last > line_count:
+            offenders.append(f"{label}:{citation.line}: {cited} is outside the file bounds 1-{line_count}")
+            continue
+        derived = spans.get(citation.path)
+        if derived is not None and (citation.first, last) != derived:
+            offenders.append(
+                f"{label}:{citation.line}: {cited} is not the derived write span {derived[0]}-{derived[1]}"
+            )
     return offenders

@@ -10,7 +10,7 @@ import json
 import shutil
 import subprocess
 
-from scripts.pin_grammar import SHA, latest_stable_tag
+from scripts.pin_grammar import is_commit_sha, latest_stable_tag
 from utils.upstream_failures import NOT_FOUND, RATE_LIMITED, UNAVAILABLE, UpstreamError
 
 GH_API_TIMEOUT_SECONDS = 8
@@ -96,7 +96,7 @@ def peel_to_commit(dependency: str, version: str) -> str | None:
         sha = peeled.get("sha") if peeled else None
         if not isinstance(sha, str):
             return None
-    if not SHA.fullmatch(sha) or gh_json(f"repos/{dependency}/commits/{sha}") is None:
+    if not is_commit_sha(sha) or gh_json(f"repos/{dependency}/commits/{sha}") is None:
         return None
     return sha
 
