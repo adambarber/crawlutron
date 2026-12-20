@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tests._walk_primitives import string_constants
 from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT
+from tests.chokepoint_walks import call_leaf_name
 
 #: The one sanctioned home for masking implementation (safe_url owns redaction).
 HOME = Path("packages/safe-url/src/safe_url/url_redaction.py")
@@ -176,7 +177,7 @@ def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "split"
+            and call_leaf_name(node) == "split"
             and any(isinstance(arg, ast.Constant) and arg.value in _SPLIT_BOUNDS for arg in node.args)
         ):
             splits = True

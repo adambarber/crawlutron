@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 
 from tests._walk_primitives import import_roots, member_import_names
-from tests.config._bundle import Bundle, _finding
+from tests.config._bundle import Bundle
 from tests.config._model import Codecov
 from tests.config._policy import Finding, RuleId
 from utils.paths import REPO_ROOT, yoyo_migration_dirs
@@ -16,30 +16,30 @@ _ALLOWED_CARRYFORWARD = frozenset({"flag_management", "flags"})
 
 def _component_shape(codecov: Codecov) -> Iterator[Finding]:
     if not codecov.components:
-        yield _finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "individual_components is empty")
+        yield Finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "individual_components is empty")
     for name, component in sorted(codecov.components.items()):
         if not name:
-            yield _finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "component_id is required")
+            yield Finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "component_id is required")
         if component.carryforward:
-            yield _finding(
+            yield Finding(
                 RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, f"component {name!r} carries carryforward"
             )
         if component.flag_regexes:
-            yield _finding(
+            yield Finding(
                 RuleId.CODECOV_COMPONENTS,
                 codecov.path.name,
                 1,
                 f"component {name!r} must be path-based, not flag_regexes",
             )
         if not component.paths:
-            yield _finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, f"component {name!r} needs paths")
+            yield Finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, f"component {name!r} needs paths")
 
 
 def _derived_members(codecov: Codecov) -> Iterator[Finding]:
     expected = {PurePosixPath(root).name: f"{root}/**" for root in import_roots()}
     missing = set(expected) - codecov.component_names
     if missing:
-        yield _finding(
+        yield Finding(
             RuleId.CODECOV_COMPONENTS,
             codecov.path.name,
             1,
@@ -48,7 +48,7 @@ def _derived_members(codecov: Codecov) -> Iterator[Finding]:
     for name, glob in expected.items():
         component = codecov.components.get(name)
         if component is not None and component.paths != (glob,):
-            yield _finding(
+            yield Finding(
                 RuleId.CODECOV_COMPONENTS,
                 codecov.path.name,
                 1,
@@ -59,30 +59,28 @@ def _derived_members(codecov: Codecov) -> Iterator[Finding]:
 def _carryforward(codecov: Codecov) -> Iterator[Finding]:
     for site in codecov.carryforward_sites:
         if not site or site[0] not in _ALLOWED_CARRYFORWARD:
-            yield _finding(
+            yield Finding(
                 RuleId.CODECOV_COMPONENTS,
                 codecov.path.name,
                 1,
                 f"carryforward at {'.'.join(site)} outside flag_management/flags",
             )
     if not codecov.flag_carryforward:
-        yield _finding(
+        yield Finding(
             RuleId.CODECOV_COMPONENTS,
             codecov.path.name,
             1,
             "flag_management.default_rules.carryforward must be true",
         )
     if codecov.nightly_joined is not False:
-        yield _finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "flags.nightly.joined must be false")
+        yield Finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "flags.nightly.joined must be false")
 
 
 def codecov_components(bundle: Bundle) -> Iterator[Finding]:
     """Path-based components cover every uv member and carry no carryforward."""
     codecov = bundle.codecov
     if not codecov.individual_components_is_list:
-        yield _finding(
-            RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "individual_components must be a list"
-        )
+        yield Finding(RuleId.CODECOV_COMPONENTS, codecov.path.name, 1, "individual_components must be a list")
         return
     yield from _component_shape(codecov)
     yield from _derived_members(codecov)
@@ -94,11 +92,11 @@ def codecov_informational(bundle: Bundle) -> Iterator[Finding]:
     codecov = bundle.codecov
     for label, status in (("project", codecov.project), ("patch", codecov.patch)):
         if not status.informational:
-            yield _finding(
+            yield Finding(
                 RuleId.CODECOV_INFORMATIONAL, codecov.path.name, 1, f"{label} status must be informational"
             )
         if label == "project" and status.threshold not in (None, "0.5%"):
-            yield _finding(
+            yield Finding(
                 RuleId.CODECOV_INFORMATIONAL,
                 codecov.path.name,
                 1,
@@ -111,7 +109,7 @@ def coverage_source_pkgs(bundle: Bundle) -> Iterator[Finding]:
     run = bundle.pyproject.coverage_run
     expected = frozenset(member_import_names())
     if run.source_pkgs != expected:
-        yield _finding(
+        yield Finding(
             RuleId.COVERAGE_SOURCE_PKGS,
             bundle.pyproject.path.name,
             1,
@@ -124,7 +122,7 @@ def coverage_source_dirs(bundle: Bundle) -> Iterator[Finding]:
     run = bundle.pyproject.coverage_run
     expected = frozenset(path.relative_to(REPO_ROOT).as_posix() for path in yoyo_migration_dirs())
     if run.source != expected:
-        yield _finding(
+        yield Finding(
             RuleId.COVERAGE_SOURCE_DIRS,
             bundle.pyproject.path.name,
             1,
@@ -144,7 +142,7 @@ def coverage_measure_once(bundle: Bundle) -> Iterator[Finding]:
     }
     for name, value in expected.items():
         if getattr(run, name) != value:
-            yield _finding(
+            yield Finding(
                 RuleId.COVERAGE_MEASURE_ONCE,
                 bundle.pyproject.path.name,
                 1,
@@ -158,13 +156,13 @@ def ruff_known_first_party(bundle: Bundle) -> Iterator[Finding]:
     expected = frozenset(member_import_names()) | {"tests", "scripts"}
     missing = expected - ruff.known_first_party
     if missing:
-        yield _finding(
+        yield Finding(
             RuleId.RUFF_KNOWN_FIRST_PARTY,
             bundle.pyproject.path.name,
             1,
             f"known-first-party missing {sorted(missing)}",
         )
     if "D209" in ruff.ignored:
-        yield _finding(
+        yield Finding(
             RuleId.RUFF_KNOWN_FIRST_PARTY, bundle.pyproject.path.name, 1, "the dead D209 ignore came back"
         )

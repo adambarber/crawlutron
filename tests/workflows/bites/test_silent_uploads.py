@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.workflows._model import Step, parent_workflow
-from tests.workflows._rules import no_silent_uploads
+from tests.workflows._rules import is_pinned_codecov_action, no_silent_uploads
 from tests.workflows.bites._assertions import assert_rule_names_the_injected_violation
 from tests.workflows.bites._workflow_fixture import (
     FIELD_ALIASES,
@@ -97,3 +97,49 @@ def test_codecov_with_if_no_files_found_warn_reds() -> None:
         update={"steps": (_codecov_render(with_={"fail_ci_if_error": True, "if_no_files_found": "warn"}),)}
     )
     assert_rule_names_the_injected_violation(no_silent_uploads, clean, "9")
+
+
+@pytest.mark.parametrize(
+    "uses",
+    [
+        "codecov/codecov-action@" + "A" * 40,
+        "codecov/codecov-action@" + "a" * 39,
+        "codecov/codecov-action@" + "a" * 41,
+        "codecov/codecov-action@" + "a" * 39 + "g",
+        "codecov/codecov-action@",
+        "codecov/codecov-action",
+        None,
+    ],
+    ids=["uppercase", "short", "long", "nonhex", "empty-ref", "no-ref", "absent"],
+)
+def test_an_unpinned_codecov_ref_is_not_a_silent_upload_carve_out(uses: object) -> None:
+    """Mutants: dropping length, hex-alphabet, action or separator checks admits each spelling."""
+    assert is_pinned_codecov_action(uses) is False
+
+
+def test_a_pinned_codecov_ref_is_admitted() -> None:
+    """Quiet counterpart: the lowercase 40-hex Codecov action is the one carve-out target."""
+    assert is_pinned_codecov_action(_CODECOV) is True
+
+
+def _two_violating_steps():
+    first = step_with(name="first", line=20, with_={"fail_ci_if_error": False})
+    second = step_with(name="second", line=90, with_={"if-no-files-found": "warn"})
+    return mutate_sample(steps=(first, second))
+
+
+def test_a_hint_only_in_the_second_finding_is_refused() -> None:
+    """Mutants: any() over findings, deleted hint assert, or last-finding selection."""
+    broken = _two_violating_steps()
+    findings = list(no_silent_uploads(parent_workflow(broken), broken))
+    assert len(findings) == 2
+    assert ":20:" in findings[0].message and ":90:" not in findings[0].message
+    assert ":90:" in findings[1].message
+    with pytest.raises(AssertionError):
+        assert_rule_names_the_injected_violation(no_silent_uploads, broken, ":90:")
+
+
+def test_a_hint_only_in_the_first_finding_is_accepted() -> None:
+    """Mutant: last-finding selection refuses this first-only hint."""
+    broken = _two_violating_steps()
+    assert_rule_names_the_injected_violation(no_silent_uploads, broken, ":20:")

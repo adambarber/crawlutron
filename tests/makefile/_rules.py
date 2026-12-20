@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+import shlex
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -18,31 +18,59 @@ from tests._ci_contract import (
 )
 from tests._workflow_documents import failing_result_boards
 from tests.makefile._model import Makefile, Target
-from tests.makefile._policy import RuleId
+from tests.makefile._policy import Finding, RuleId
 from tests.workflows._model import Job, Workflow
 
-# How a Makefile recipe names a hook: the resolved binary or the Makefile's own indirection.
-MAKEFILE_HOOK_ID = re.compile(r"(?:\$\(PRE_COMMIT\)|\bpre-commit)\s+run\s+(\S+)")
 
-# How a gate tool may be spelled in a Makefile recipe, as a pattern rather than a literal string.
-GATE_TOOL_PATTERNS = (
-    r"-m\s+ruff\b",
-    r"-m\s+mypy\b",
-    r"scripts/jscpd_gate\b",
-    r"basedpyright\b",
-    r"tests/invariants/\b",
-)
+def command_tokens(command: str) -> tuple[str, ...]:
+    """The shell command tokenized once, so every Makefile rule reads the same words."""
+    tokens: list[str] = []
+    for index, line in enumerate(command.splitlines()):
+        if index:
+            tokens.append("\n")
+        lexer = shlex.shlex(line, posix=False, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        lexer.quotes = ""
+        lexer.escape = ""
+        for raw in lexer:
+            if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+                raw = raw[1:-1]
+            tokens.append(raw)
+    return tuple(tokens)
+
+
+def precommit_invocation(token: str) -> bool:
+    """Whether one token names the pre-commit binary or the Makefile indirection."""
+    return token == "$(PRE_COMMIT)" or token.rsplit("/", 1)[-1] == "pre-commit"
+
+
+def makefile_hook_ids(command: str) -> tuple[str, ...]:
+    """Every pre-commit hook id a recipe command invokes."""
+    tokens = command_tokens(command)
+    return tuple(
+        tokens[index + 2]
+        for index in range(len(tokens) - 2)
+        if precommit_invocation(tokens[index]) and tokens[index + 1] == "run"
+    )
+
+
+def _restated_gate_tool(command: str) -> bool:
+    """Whether a recipe command runs a gate tool directly instead of by hook id."""
+    tokens = command_tokens(command)
+    for index, token in enumerate(tokens):
+        leaf = token.rsplit("/", 1)[-1]
+        if leaf in {"ruff", "mypy"} and index > 0 and tokens[index - 1] == "-m":
+            return True
+        if leaf == "basedpyright":
+            return True
+        if "scripts/jscpd_gate" in token or "tests/invariants/" in token:
+            return True
+    return False
+
 
 _CONFIG_HOOKS = tuple(_hook_blocks(CONFIG_PATH.read_text(encoding="utf-8")))
 _KNOWN_HOOK_IDS = frozenset(hook_id for hook_id, _ in _CONFIG_HOOKS)
-
-
-@dataclass(frozen=True)
-class Finding:
-    rule: str
-    target: str
-    line: int
-    message: str
 
 
 class Scope(Enum):
@@ -65,7 +93,7 @@ def hook_ids_resolve(makefile: Makefile, target: Target) -> Iterator[Finding]:
     """Every hook id the Makefile delegates to must be declared in .pre-commit-config.yaml."""
     referenced: set[str] = set()
     for line in target.recipe:
-        referenced |= set(MAKEFILE_HOOK_ID.findall(line.command))
+        referenced.update(makefile_hook_ids(line.command))
     unknown = sorted(referenced - _KNOWN_HOOK_IDS)
     if unknown:
         yield Finding(
@@ -80,16 +108,15 @@ def hook_ids_resolve(makefile: Makefile, target: Target) -> Iterator[Finding]:
 def no_gate_restated(makefile: Makefile, target: Target) -> Iterator[Finding]:
     """No recipe runs a gate tool directly instead of by hook id."""
     for line in target.recipe:
-        for pattern in GATE_TOOL_PATTERNS:
-            if re.search(pattern, line.command):
-                yield Finding(
-                    RuleId.MAKEFILE_NO_GATE_RESTATED,
-                    target.name,
-                    line.line,
-                    f"{makefile.path}:{line.line}: target {target.name!r} runs a gate tool directly "
-                    f"({line.command!r}): run it as `pre-commit run <hook-id>` so the command stays "
-                    "in .pre-commit-config.yaml, which is the only declaration of it",
-                )
+        if _restated_gate_tool(line.command):
+            yield Finding(
+                RuleId.MAKEFILE_NO_GATE_RESTATED,
+                target.name,
+                line.line,
+                f"{makefile.path}:{line.line}: target {target.name!r} runs a gate tool directly "
+                f"({line.command!r}): run it as `pre-commit run <hook-id>` so the command stays "
+                "in .pre-commit-config.yaml, which is the only declaration of it",
+            )
 
 
 def jscpd_single_hook(config_text: str) -> Iterator[Finding]:
@@ -122,21 +149,33 @@ TARGET_RULES = (
 )
 
 
-def _needs_referenced(script: str) -> set[str]:
+_NEEDS_PREFIX = "${{ needs."
+_NEEDS_SUFFIX = ".result }}"
+_JOB_NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+
+
+def needs_referenced(script: str) -> set[str]:
     """Every ``needs.<job>.result`` job name asserted in the script text."""
-    import re
-
-    return set(re.findall(r"\$\{\{ needs\.([A-Za-z0-9_-]+)\.result \}\}", script))
-
-
-def _finding(rule: RuleId, target: str, line: int, message: str) -> Finding:
-    return Finding(rule, target, line, message)
+    names: set[str] = set()
+    cursor = 0
+    while True:
+        start = script.find(_NEEDS_PREFIX, cursor)
+        if start < 0:
+            return names
+        name_start = start + len(_NEEDS_PREFIX)
+        end = script.find(_NEEDS_SUFFIX, name_start)
+        if end < 0:
+            return names
+        name = script[name_start:end]
+        if name and all(character in _JOB_NAME_CHARS for character in name):
+            names.add(name)
+        cursor = end + len(_NEEDS_SUFFIX)
 
 
 def ci_required_aggregate(workflow: Workflow, job: Job) -> Iterator[Finding]:
     """The required aggregate must propagate every failure."""
     if job.if_ is None or str(job.if_) != "${{ always() }}":
-        yield _finding(
+        yield Finding(
             RuleId.CI_REQUIRED_AGGREGATE,
             job.key,
             job.line,
@@ -149,9 +188,9 @@ def ci_required_aggregate(workflow: Workflow, job: Job) -> Iterator[Finding]:
     yield from _step_shell_is_errexit(step, job, workflow)
     script = str(step.run or "")
     yield from _assertions_for_every_need(script, needs, step, job, workflow)
-    referenced = _needs_referenced(script)
+    referenced = needs_referenced(script)
     if referenced - needs:
-        yield _finding(
+        yield Finding(
             RuleId.CI_REQUIRED_AGGREGATE,
             job.key,
             step.line,
@@ -166,7 +205,7 @@ def ci_required_aggregate(workflow: Workflow, job: Job) -> Iterator[Finding]:
 def _needs_complete(job: Job, needs: set[str], workflow: Workflow) -> Iterator[Finding]:
     missing = REPORTING_JOBS - needs
     if missing:
-        yield _finding(
+        yield Finding(
             RuleId.CI_REQUIRED_AGGREGATE,
             job.key,
             job.line,
@@ -177,7 +216,7 @@ def _needs_complete(job: Job, needs: set[str], workflow: Workflow) -> Iterator[F
 
 def _step_no_continue_on_error(step, job, workflow) -> Iterator[Finding]:
     if step.continue_on_error is True:
-        yield _finding(
+        yield Finding(
             RuleId.CI_REQUIRED_AGGREGATE,
             job.key,
             step.line,
@@ -188,7 +227,7 @@ def _step_no_continue_on_error(step, job, workflow) -> Iterator[Finding]:
 
 def _step_shell_is_errexit(step, job, workflow) -> Iterator[Finding]:
     if str(step.shell or "") != ERREXIT_SHELL:
-        yield _finding(
+        yield Finding(
             RuleId.CI_REQUIRED_AGGREGATE,
             job.key,
             step.line,
@@ -201,7 +240,7 @@ def _step_shell_is_errexit(step, job, workflow) -> Iterator[Finding]:
 def _assertions_for_every_need(script, needs, step, job, workflow) -> Iterator[Finding]:
     for job_name in sorted(needs):
         if _result_assertion(job_name) not in script:
-            yield _finding(
+            yield Finding(
                 RuleId.CI_REQUIRED_AGGREGATE,
                 job.key,
                 step.line,
@@ -213,7 +252,7 @@ def _assertions_for_every_need(script, needs, step, job, workflow) -> Iterator[F
 def _script_passes_on_all_success(script, needs, step, job, workflow) -> Iterator[Finding]:
     results = {name: "success" for name in needs}
     if _run_script(_render_results(script, results)).returncode != 0:
-        yield _finding(
+        yield Finding(
             RuleId.CI_REQUIRED_AGGREGATE,
             job.key,
             step.line,
@@ -225,7 +264,7 @@ def _script_passes_on_all_success(script, needs, step, job, workflow) -> Iterato
 def _script_fails_on_any_failure(script, needs, step, job, workflow) -> Iterator[Finding]:
     for job_name, outcome, broken in failing_result_boards(needs):
         if _run_script(_render_results(script, broken)).returncode == 0:
-            yield _finding(
+            yield Finding(
                 RuleId.CI_REQUIRED_AGGREGATE,
                 job.key,
                 step.line,

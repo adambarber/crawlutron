@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from tests._host_assert import host_in_text
-from tests.config._bundle import Bundle, _finding, _job, _workflow
+from tests.config._bundle import Bundle, _job, _workflow
 from tests.config._policy import Finding, RuleId
 from tests.workflows._model import Job, Workflow
 
@@ -16,21 +16,21 @@ def ci_supply_chain_jobs(bundle: Bundle) -> Iterator[Finding]:
     for key in ("audit", "secret-scan"):
         job = ci.jobs.get(key)
         if job is None:
-            yield _finding(RuleId.CI_SUPPLY_CHAIN_JOBS, ci.path.name, 1, f"ci must declare the {key} job")
+            yield Finding(RuleId.CI_SUPPLY_CHAIN_JOBS, ci.path.name, 1, f"ci must declare the {key} job")
             continue
         if key not in bundle.reporting_jobs:
-            yield _finding(
+            yield Finding(
                 RuleId.CI_SUPPLY_CHAIN_JOBS, ci.path.name, job.line, f"{key} must be a reporting job"
             )
         runs = " ".join(str(step.run or "") for step in job.steps)
         if key == "audit":
             for needle in ("uv export --frozen", "pip-audit"):
                 if needle not in runs:
-                    yield _finding(
+                    yield Finding(
                         RuleId.CI_SUPPLY_CHAIN_JOBS, ci.path.name, job.line, f"audit must run {needle}"
                     )
         if host_in_text(runs, "gitleaks.io"):
-            yield _finding(
+            yield Finding(
                 RuleId.CI_SUPPLY_CHAIN_JOBS,
                 ci.path.name,
                 job.line,
@@ -41,14 +41,14 @@ def ci_supply_chain_jobs(bundle: Bundle) -> Iterator[Finding]:
 def ci_actionlint_in_reporting(bundle: Bundle) -> Iterator[Finding]:
     """actionlint reports a result, so the required aggregate must depend on it."""
     if "actionlint" not in bundle.reporting_jobs:
-        yield _finding(RuleId.CI_ACTIONLINT_IN_REPORTING, "ci.yml", 1, "actionlint must be a reporting job")
+        yield Finding(RuleId.CI_ACTIONLINT_IN_REPORTING, "ci.yml", 1, "actionlint must be a reporting job")
 
 
 def packaging_triggers(bundle: Bundle) -> Iterator[Finding]:
     """Packaging is reusable only; a push or workflow_run trigger bypasses CI."""
     packaging = _workflow(bundle, "packaging")
     if set(packaging.on_) != {"workflow_call"}:
-        yield _finding(
+        yield Finding(
             RuleId.PACKAGING_TRIGGERS,
             packaging.path.name,
             1,
@@ -61,7 +61,7 @@ def packaging_verify_steps(bundle: Bundle) -> Iterator[Finding]:
     packaging = _workflow(bundle, "packaging")
     for needle in ("twine check --strict", "scripts.check_packaging"):
         if not any(needle in str(step.run or "") for job in packaging.jobs.values() for step in job.steps):
-            yield _finding(
+            yield Finding(
                 RuleId.PACKAGING_VERIFY_STEPS, packaging.path.name, 1, f"packaging must run {needle}"
             )
 
@@ -93,7 +93,7 @@ def ci_junit_upload_shape(bundle: Bundle) -> Iterator[Finding]:
     for key, (name, path) in JUNIT_SHAPE.items():
         job = _job(bundle, "ci", key)
         if job is None:
-            yield _finding(RuleId.CI_JUNIT_UPLOAD_SHAPE, "ci.yml", 1, f"ci has no {key!r} job")
+            yield Finding(RuleId.CI_JUNIT_UPLOAD_SHAPE, "ci.yml", 1, f"ci has no {key!r} job")
             continue
         uploads = [
             step
@@ -101,7 +101,7 @@ def ci_junit_upload_shape(bundle: Bundle) -> Iterator[Finding]:
             if step.uses and "upload-artifact" in step.uses and "junit" in str(step.name or "").lower()
         ]
         if len(uploads) != 1:
-            yield _finding(
+            yield Finding(
                 RuleId.CI_JUNIT_UPLOAD_SHAPE,
                 "ci.yml",
                 job.line,
@@ -115,14 +115,14 @@ def ci_junit_upload_shape(bundle: Bundle) -> Iterator[Finding]:
             ("if-no-files-found", "error"),
         ):
             if step.with_.get(field) != expected:
-                yield _finding(
+                yield Finding(
                     RuleId.CI_JUNIT_UPLOAD_SHAPE,
                     "ci.yml",
                     step.line,
                     f"{key} junit upload {field} must be {expected!r}",
                 )
         if str(step.if_ or "") != "${{ always() }}":
-            yield _finding(
+            yield Finding(
                 RuleId.CI_JUNIT_UPLOAD_SHAPE,
                 ci.path.name,
                 step.line,
@@ -134,7 +134,7 @@ def ci_junit_split_order(bundle: Bundle) -> Iterator[Finding]:
     """Battery junit is split once, before the two split-flagged Codecov uploads."""
     job = _job(bundle, "ci", "coverage")
     if job is None:
-        yield _finding(RuleId.CI_JUNIT_SPLIT_ORDER, "ci.yml", 1, "ci has no coverage job")
+        yield Finding(RuleId.CI_JUNIT_SPLIT_ORDER, "ci.yml", 1, "ci has no coverage job")
         return
     steps = job.steps
     splits = [
@@ -143,7 +143,7 @@ def ci_junit_split_order(bundle: Bundle) -> Iterator[Finding]:
         if "scripts.split_junit junit/battery junit/split" in str(step.run or "")
     ]
     if len(splits) != 1:
-        yield _finding(
+        yield Finding(
             RuleId.CI_JUNIT_SPLIT_ORDER,
             _workflow(bundle, "ci").path.name,
             job.line,
@@ -156,14 +156,14 @@ def ci_junit_split_order(bundle: Bundle) -> Iterator[Finding]:
         if step.uses and "codecov" in step.uses and "junit/split/" in str(step.with_.get("files", ""))
     ]
     if len(uploads) != 2:
-        yield _finding(
+        yield Finding(
             RuleId.CI_JUNIT_SPLIT_ORDER,
             _workflow(bundle, "ci").path.name,
             job.line,
             f"expected two split junit uploads, found {len(uploads)}",
         )
     if any(index <= splits[0] for index, _ in uploads):
-        yield _finding(
+        yield Finding(
             RuleId.CI_JUNIT_SPLIT_ORDER,
             _workflow(bundle, "ci").path.name,
             job.line,
@@ -175,7 +175,7 @@ def ci_junit_split_order(bundle: Bundle) -> Iterator[Finding]:
         if flag in JUNIT_FILES and (
             step.with_.get("files") != JUNIT_FILES[flag] or str(step.if_ or "") != expected_if
         ):
-            yield _finding(
+            yield Finding(
                 RuleId.CI_JUNIT_SPLIT_ORDER,
                 _workflow(bundle, "ci").path.name,
                 step.line,
@@ -187,7 +187,7 @@ def ci_coverage_download_guards(bundle: Bundle) -> Iterator[Finding]:
     """Tolerant coverage downloads carry the exact per-surface skip guard."""
     job = _job(bundle, "ci", "coverage")
     if job is None:
-        yield _finding(RuleId.CI_COVERAGE_DOWNLOAD_GUARDS, "ci.yml", 1, "ci has no coverage job")
+        yield Finding(RuleId.CI_COVERAGE_DOWNLOAD_GUARDS, "ci.yml", 1, "ci has no coverage job")
         return
     for name, guard in DOWNLOAD_GUARDS.items():
         steps = [
@@ -199,7 +199,7 @@ def ci_coverage_download_guards(bundle: Bundle) -> Iterator[Finding]:
         ]
         if len(steps) != 1 or str(steps[0].if_ or "") != guard:
             line = steps[0].line if steps else job.line
-            yield _finding(
+            yield Finding(
                 RuleId.CI_COVERAGE_DOWNLOAD_GUARDS,
                 _workflow(bundle, "ci").path.name,
                 line,
@@ -215,7 +215,7 @@ def ci_no_direct_codecov(bundle: Bundle) -> Iterator[Finding]:
             continue
         for step in job.steps:
             if step.uses and "codecov" in step.uses:
-                yield _finding(
+                yield Finding(
                     RuleId.CI_NO_DIRECT_CODECOV,
                     _workflow(bundle, "ci").path.name,
                     step.line,
@@ -249,7 +249,7 @@ def release_no_fail_fast_matrix(bundle: Bundle) -> Iterator[Finding]:
         for job in item.jobs.values():
             if not _roster_matrix(job) or not job.strategy or job.strategy.fail_fast is False:
                 continue
-            yield _finding(
+            yield Finding(
                 RuleId.RELEASE_NO_FAIL_FAST_MATRIX,
                 item.path.name,
                 job.line,
@@ -273,17 +273,17 @@ def release_validate_before_upload(bundle: Bundle) -> Iterator[Finding]:
             None,
         )
         target = publisher_wf.path.name if publisher_wf else "workflow"
-        yield _finding(RuleId.RELEASE_VALIDATE_BEFORE_UPLOAD, target, 1, "missing publish preflight gate")
+        yield Finding(RuleId.RELEASE_VALIDATE_BEFORE_UPLOAD, target, 1, "missing publish preflight gate")
         return
     item, validator = found
     publisher = _publisher(bundle, item.stem)
     if publisher is None:
-        yield _finding(
+        yield Finding(
             RuleId.RELEASE_VALIDATE_BEFORE_UPLOAD, item.path.name, 1, "no publisher beside the gate"
         )
         return
     if validator.key not in publisher.needs:
-        yield _finding(
+        yield Finding(
             RuleId.RELEASE_VALIDATE_BEFORE_UPLOAD,
             item.path.name,
             publisher.line,
@@ -296,7 +296,7 @@ def release_triggers(bundle: Bundle) -> Iterator[Finding]:
     release = _workflow(bundle, "release")
     path = release.path.name
     if set(release.on_) != {"push", "workflow_dispatch"}:
-        yield _finding(
+        yield Finding(
             RuleId.RELEASE_TRIGGERS,
             path,
             1,
@@ -305,11 +305,11 @@ def release_triggers(bundle: Bundle) -> Iterator[Finding]:
     push = release.on_.get("push")
     patterns = {str(tag) for tag in push.get("tags", ())} if isinstance(push, dict) else set()
     if "v*" not in patterns:
-        yield _finding(RuleId.RELEASE_TRIGGERS, path, 1, "root tags v* must trigger a release")
+        yield Finding(RuleId.RELEASE_TRIGGERS, path, 1, "root tags v* must trigger a release")
     if "*-v*" in patterns:
-        yield _finding(RuleId.RELEASE_TRIGGERS, path, 1, "a wildcard around -v matches unrelated tags")
+        yield Finding(RuleId.RELEASE_TRIGGERS, path, 1, "a wildcard around -v matches unrelated tags")
     for pattern in sorted(patterns):
         if pattern != "v*" and not pattern.startswith("crawlutron"):
-            yield _finding(
+            yield Finding(
                 RuleId.RELEASE_TRIGGERS, path, 1, f"component tag {pattern!r} must be named explicitly"
             )

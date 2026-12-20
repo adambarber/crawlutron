@@ -2,8 +2,12 @@
 
 import asyncio
 
+from crawlutron.models.crawl_status import CrawlStatus
+from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
+from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
 from crawlutron.runtime.metrics import get_metrics
 from crawlutron.service import job_runner
+from crawlutron.vocabulary.taxonomy import CrawlClassification
 from tests._assertions import (
     accepted_crawl,
     completed_crawl,
@@ -14,10 +18,10 @@ from tests._assertions import (
     wire_results,
 )
 from tests._async_harnesses import crawl_api as _crawl_api
-from tests._crawl_response_fixtures import completed_single_shot_payload
 from tests._fetcher_factories import make_crawl_payload
 from tests._host_assert import host_of
 from tests._job_harnesses import single_shot_job
+from tests._policy_factories import canonical
 from tests._result_builders import engine_result
 
 
@@ -43,6 +47,25 @@ async def _webhook_caller(crawl_api, monkeypatch, *, update_client: bool = True)
 # The client + origin + cleared webhook sink come from the shared fixture, so this module does not re-declare
 # the arrangement in a `setup` method. The alias-then-rebind is not ceremony.
 crawl_api = _crawl_api
+
+
+def completed_single_shot_payload(request_id: str = "test-id") -> dict[str, object]:
+    """The stored response payload one completed single-shot crawl leaves."""
+    result = UnifiedCrawlResult(
+        original_url="http://example.com/",
+        normalized_url=canonical("http://example.com/"),
+        final_url=canonical("http://example.com/"),
+        status=CrawlStatus.success,
+        classification=CrawlClassification.rendered,
+        selected_strategy="HTTP_DECLARED_CRAWLER",
+    )
+    return UnifiedCrawlResponse(
+        request_id=request_id,
+        submitted_count=1,
+        policy_schema_version="2026-06-23",
+        success=True,
+        results=[result],
+    ).model_dump()
 
 
 class TestAsyncCrawlApi:

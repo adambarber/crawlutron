@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
+import shlex
 import sys
 
 import yaml
@@ -37,21 +37,40 @@ def configured_floor() -> tuple[int, int, float]:
     refuses a laxer floor, so the gate cannot be a keystroke away from hiding clones.
     """
     document = yaml.safe_load(resolver.PRECOMMIT_CONFIG_PATH.read_text(encoding="utf-8"))
+    repos = document.get("repos") if isinstance(document, dict) else ()
     hooks = [
         hook
-        for repo_hooks in document.get("repos", ())
-        for hook in repo_hooks.get("hooks", ())
-        if hook.get("id") == "jscpd"
+        for repo_hooks in repos or ()
+        if isinstance(repo_hooks, dict)
+        for hook in (repo_hooks.get("hooks") or ())
+        if isinstance(hook, dict) and hook.get("id") == "jscpd"
     ]
     if len(hooks) != 1:
         raise ValueError(f"expected exactly one jscpd hook to read a floor from, found {len(hooks)}")
     entry = hooks[0]["entry"]
+    tokens = shlex.split(entry)
     numbers = {}
     for flag in ("min-lines", "min-tokens", "threshold"):
-        match = re.search(rf"--{flag}\s+(\S+)", entry)
-        if match is None:
+        spelling = f"--{flag}"
+        value: str | None = None
+        for index, token in enumerate(tokens):
+            if token == spelling:
+                if index + 1 >= len(tokens):
+                    raise ValueError(
+                        f"the jscpd hook entry declares no value for --{flag}, so the floor is unreadable"
+                    )
+                value = tokens[index + 1]
+                break
+            if token.startswith(spelling + "="):
+                value = token[len(spelling) + 1 :]
+                if not value:
+                    raise ValueError(
+                        f"the jscpd hook entry declares no value for --{flag}, so the floor is unreadable"
+                    )
+                break
+        if value is None:
             raise ValueError(f"the jscpd hook entry declares no --{flag}, so the floor is unreadable")
-        numbers[flag] = match.group(1)
+        numbers[flag] = value
     return int(numbers["min-lines"]), int(numbers["min-tokens"]), float(numbers["threshold"])
 
 
@@ -140,6 +159,28 @@ def _score_duplicates(duplicates: list[JscpdDuplicate], profile: str) -> int:
     return 1 if duplicates else 0
 
 
+def _partition_duplicates(
+    duplicates: list[JscpdDuplicate], profile: str
+) -> tuple[list[JscpdDuplicate], list[JscpdDuplicate], int, int, int]:
+    """Split reported clones into refused and import-only exempted sides."""
+    refused: list[JscpdDuplicate] = []
+    exempted: list[JscpdDuplicate] = []
+    for duplicate in duplicates:
+        if resolver.is_import_only(duplicate, profile):
+            exempted.append(duplicate)
+        else:
+            refused.append(duplicate)
+    raw_lines = sum(_footprint(duplicate) for duplicate in duplicates)
+    refused_lines = sum(_footprint(duplicate) for duplicate in refused)
+    exempt_lines = sum(_footprint(duplicate) for duplicate in exempted)
+    for first, second in sorted(resolver._pair_for(duplicate, profile) for duplicate in exempted):
+        print(
+            f"jscpd {profile}: import-only duplicate exempted: "
+            f"{first[0]}:{first[1]}-{first[2]} vs {second[0]}:{second[1]}-{second[2]}"
+        )
+    return refused, exempted, raw_lines, refused_lines, exempt_lines
+
+
 def _run(args: argparse.Namespace) -> int:
     """One whole-repo jscpd invocation, scored as a gate."""
     resolver._validate_scan_config(resolver.CONFIG_PATH)
@@ -152,19 +193,16 @@ def _run(args: argparse.Namespace) -> int:
     if shortfall is not None:
         print(shortfall, file=sys.stderr)
         return 1
-
-    duplicates = [
-        duplicate
-        for duplicate in report["duplicates"]
-        if not resolver.is_import_only(duplicate, args.profile)
-    ]
-    duplicated_lines = sum(_footprint(duplicate) for duplicate in duplicates)
+    raw_duplicates = list(report["duplicates"])
+    refused_duplicates, exempted_duplicates, raw_lines, refused_lines, exempt_lines = _partition_duplicates(
+        raw_duplicates, args.profile
+    )
     total_lines = int(statistics.get("lines", 0))
-    percentage = 100 * duplicated_lines / total_lines if total_lines else 0.0
-    if _score_duplicates(duplicates, args.profile):
+    percentage = 100 * refused_lines / total_lines if total_lines else 0.0
+    if _score_duplicates(refused_duplicates, args.profile):
         return 1
 
-    if not duplicates and percentage > args.threshold:
+    if not refused_duplicates and percentage > args.threshold:
         print(
             f"jscpd {args.profile}: {percentage:.6f}% duplicated exceeds {args.threshold:.6f}%",
             file=sys.stderr,
@@ -185,7 +223,9 @@ def _run(args: argparse.Namespace) -> int:
 
     print(
         f"jscpd {args.profile}: 0 clones allowed at {floor[0]} lines/{floor[1]} tokens, "
-        f"{len(duplicates)} duplicate(s), {duplicated_lines} duplicated lines of {total_lines} "
+        f"{len(raw_duplicates)} raw duplicate(s), {len(refused_duplicates)} refused duplicate(s), "
+        f"{len(exempted_duplicates)} import-only pair exempted ({exempt_lines} lines), "
+        f"{raw_lines} raw duplicated lines, {refused_lines} refused duplicated lines of {total_lines} "
         f"({sources} sources)"
     )
     return 0

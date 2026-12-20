@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 
 from tests import _ci_contract as contract
 from tests._walk_primitives import read_file_text
 from tests.makefile._model import Makefile, parse_makefile
-from tests.makefile._rules import MAKEFILE_HOOK_ID
+from tests.makefile._rules import command_tokens, makefile_hook_ids, precommit_invocation
 
 # The one door every test job runs the suite through; its history requirement is derived.
 BATTERY_DOOR = "$/.github/actions/run-tests"
@@ -42,20 +41,26 @@ def pytest_precommit_hooks() -> frozenset[str]:
 def invokes_pytest_hook(script: str, hooks: frozenset[str]) -> bool:
     """Whether a script runs `pre-commit run <id>` for a hook that runs pytest.
 
-    The id is read by the Makefile rules' own compiled pattern: `$(PRE_COMMIT) run x` and
-    `pre-commit run x` are one spelling, and a second copy here would drift from it.
+    The id is read through the Makefile rules' own token walk: `$(PRE_COMMIT) run x`
+    and `pre-commit run x` are one spelling, and a second copy here would drift from it.
     """
-    return bool(set(MAKEFILE_HOOK_ID.findall(script)) & hooks)
+    return bool(set(makefile_hook_ids(script)) & hooks)
 
 
 def runs_every_hook(script: str) -> bool:
     """Whether a script runs `pre-commit run` with no hook id, which runs every hook."""
-    return any(
-        not [word for word in match.group("rest").split() if not word.startswith("-")]
-        for match in re.finditer(
-            r"(?:^|[^\w-])(?:\$\(PRE_COMMIT\)|pre-commit)\s+run\b(?P<rest>[^\n;&|]*)", script
-        )
-    )
+    tokens = command_tokens(script)
+    for index, token in enumerate(tokens):
+        if not precommit_invocation(token) or index + 1 >= len(tokens) or tokens[index + 1] != "run":
+            continue
+        rest: list[str] = []
+        for candidate in tokens[index + 2 :]:
+            if candidate and all(character in ";&|\n" for character in candidate):
+                break
+            rest.append(candidate)
+        if not [word for word in rest if not word.startswith("-")]:
+            return True
+    return False
 
 
 def precommit_reaches_pytest(script: str) -> bool:
@@ -69,8 +74,17 @@ def precommit_reaches_pytest(script: str) -> bool:
 def make_target_names(script: str) -> tuple[str, ...]:
     """Every target a script invokes through `make`, as bare names."""
     found: list[str] = []
-    for match in re.finditer(r"(?:^|[;&|)])\s*(?:\$\(MAKE\)|make)\s+([^;&|)\n]+)", script):
-        found.extend(word for word in match.group(1).split() if not word.startswith("-"))
+    tokens = command_tokens(script)
+    for index, token in enumerate(tokens):
+        if token not in {"$(MAKE)", "make"}:
+            continue
+        if index > 0 and not (set(tokens[index - 1]) <= set(";&|\n")):
+            continue
+        for candidate in tokens[index + 1 :]:
+            if candidate and set(candidate) <= set(";&|\n"):
+                break
+            if not candidate.startswith("-"):
+                found.append(candidate)
     return tuple(found)
 
 

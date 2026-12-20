@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 
 from tests.config._ci_model import CompositeAction, Precommit
 from tests.config._model import Codecov, Pyproject
-from tests.config._policy import Finding, RuleId, finding
+from tests.config._policy import Finding, RuleId
 from tests.config._script_model import ScriptFacts
 from tests.workflows._model import Job, Workflow
 
@@ -38,10 +38,6 @@ class Rule:
     id: RuleId
     rationale: str
     check: Callable[[Bundle], Iterator[Finding]]
-
-
-def _finding(rule: RuleId, target: str, line: int, message: str) -> Finding:
-    return finding(rule, target, line, message)
 
 
 def _workflow(bundle: Bundle, stem: str) -> Workflow:

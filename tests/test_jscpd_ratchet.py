@@ -9,7 +9,7 @@ import pytest
 
 from scripts import _jscpd_pair_resolution as res
 from scripts import jscpd_gate as gate
-from tests._jscpd_gate_helpers import _args, _duplicate, _stub_report
+from tests._jscpd_gate_helpers import _args, _clone_tree, _duplicate, _stub_report
 
 
 def test_the_floor_is_unchanged() -> None:
@@ -31,7 +31,7 @@ def test_a_clean_scan_reports_zero_clones(monkeypatch, capsys) -> None:
     assert gate._run(_args()) == 0
     out = capsys.readouterr().out
     assert "0 clones allowed" in out
-    assert "0 duplicate(s)" in out
+    assert "0 raw duplicate(s), 0 refused duplicate(s), 0 import-only pair exempted (0 lines)" in out
 
 
 def _assert_named_duplicate(monkeypatch, capsys, duplicate) -> None:
@@ -60,16 +60,6 @@ def test_a_scan_that_does_not_cover_the_test_tree_is_not_a_clean_run(monkeypatch
     monkeypatch.setattr(gate, "_test_tree_source_count", lambda: 5000)
     assert gate._run(_args()) == 1
     assert "did not cover the test tree" in capsys.readouterr().err
-
-
-def _clone_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str):
-    (tmp_path / "tests").mkdir(exist_ok=True)
-    for name, body in (("alpha.py", first), ("beta.py", second)):
-        (tmp_path / "tests" / name).write_text(body, encoding="utf-8")
-    monkeypatch.setattr(res, "SERVICE_ROOT", tmp_path)
-    monkeypatch.setattr(gate, "SERVICE_ROOT", tmp_path)
-    lines = len(first.splitlines())
-    return _duplicate("tests/alpha.py", "tests/beta.py", fragment="imports", start=1, end=lines)
 
 
 def test_an_import_only_duplicate_is_exempt_and_a_code_line_still_reds(

@@ -1,6 +1,5 @@
 """Total rules over the typed workflow model; waivers are named and ratcheted."""
 
-import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -182,13 +181,23 @@ def uses_tests_door(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
 
 
-_CODECOV_ACTION_RE = re.compile(r"^codecov/codecov-action@[0-9a-f]{40}$")
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def is_pinned_codecov_action(uses: object) -> bool:
+    """True when an action reference names the SHA-pinned Codecov action."""
+    action, separator, ref = str(uses or "").partition("@")
+    return (
+        separator == "@"
+        and action == "codecov/codecov-action"
+        and len(ref) == 40
+        and all(character in _HEX_DIGITS for character in ref)
+    )
 
 
 def _is_pinned_codecov(step: Step) -> bool:
-    """True when the step uses the SHA-pinned Codecov action (the only admitted
-    silent-upload carve-out target)."""
-    return bool(step.uses and _CODECOV_ACTION_RE.fullmatch(str(step.uses)))
+    """True when the step uses the SHA-pinned Codecov action, the only carve-out target."""
+    return is_pinned_codecov_action(step.uses)
 
 
 def no_silent_uploads(workflow: Workflow, job: Job) -> Iterator[Finding]:

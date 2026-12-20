@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **258** support modules in **19** directories.
+The tree holds **257** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -44,7 +44,6 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_cookie_retry_chain` | The one cookie-retry chain scenario the cffi-retry tests share. |
 | `_coverage_contract` | Independent oracle and readers for every coverage-source consumer. |
 | `_coverage_repo` | Shared real-repository helpers for coverage guard tests. |
-| `_crawl_response_fixtures` | Shared payload builders for stored single-shot crawl responses. |
 | `_crawl_runners` | Crawl runners: payloads, pages, chains and strategy entry. |
 | `_deadline_budget` | The asyncio.timeout spy shared by the transport deadline suites. |
 | `_deferred_close_harnesses` | Reusable deferred-close doubles and loop drivers shared by runtime and transport rows. |

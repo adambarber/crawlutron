@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 from scripts.jscpd_gate import configured_floor
 from tests._ci_contract import COVERAGE_FLOOR_DOORS
-from tests.config._bundle import STRICT_STAGES, Bundle, _finding
+from tests.config._bundle import STRICT_STAGES, Bundle
 from tests.config._policy import Finding, RuleId
 
 
@@ -26,7 +26,7 @@ def precommit_hook_surface(bundle: Bundle) -> Iterator[Finding]:
                         if index + 2 < len(tokens):
                             invoked.add(tokens[index + 2])
     for hook_id in sorted(invoked - declared):
-        yield _finding(
+        yield Finding(
             RuleId.PRECOMMIT_HOOK_SURFACE,
             bundle.precommit.path.name,
             1,
@@ -34,7 +34,7 @@ def precommit_hook_surface(bundle: Bundle) -> Iterator[Finding]:
         )
     for hook in bundle.precommit.hooks:
         if hook.stages is not None and not set(hook.stages) <= STRICT_STAGES:
-            yield _finding(
+            yield Finding(
                 RuleId.PRECOMMIT_HOOK_SURFACE,
                 bundle.precommit.path.name,
                 hook.line,
@@ -46,7 +46,7 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
     """One whole-repo jscpd gate at the configured floor, never a per-tree split."""
     jscpd = [hook for hook in bundle.precommit.hooks if hook.id.split("-")[0] == "jscpd"]
     if len(jscpd) != 1 or jscpd[0].id != "jscpd":
-        yield _finding(
+        yield Finding(
             RuleId.JSCPD_SINGLE_GATE,
             bundle.precommit.path.name,
             1,
@@ -55,7 +55,7 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
         return
     tokens = shlex.split(jscpd[0].entry)
     if "-m" not in tokens or "scripts.jscpd_gate" not in tokens or "all" not in tokens:
-        yield _finding(
+        yield Finding(
             RuleId.JSCPD_SINGLE_GATE,
             bundle.precommit.path.name,
             jscpd[0].line,
@@ -75,7 +75,7 @@ def jscpd_single_gate(bundle: Bundle) -> Iterator[Finding]:
     except (KeyError, TypeError, ValueError):
         observed = None
     if observed != expected:
-        yield _finding(
+        yield Finding(
             RuleId.JSCPD_SINGLE_GATE,
             bundle.precommit.path.name,
             jscpd[0].line,
@@ -91,7 +91,7 @@ def coverage_ci_only(bundle: Bundle) -> Iterator[Finding]:
         tokens = set(shlex.split(hook.entry, comments=True))
         for door in COVERAGE_FLOOR_DOORS:
             if door in tokens:
-                yield _finding(
+                yield Finding(
                     RuleId.COVERAGE_CI_ONLY,
                     bundle.precommit.path.name,
                     hook.line,
@@ -104,7 +104,7 @@ def prepare_action_env(bundle: Bundle) -> Iterator[Finding]:
     action = bundle.prepare
     versions = [step.inputs.get("python-version") for step in action.steps if "python-version" in step.inputs]
     if versions != ["3.12"]:
-        yield _finding(
+        yield Finding(
             RuleId.PREPARE_ACTION_ENV,
             action.path.name,
             1,
@@ -112,13 +112,13 @@ def prepare_action_env(bundle: Bundle) -> Iterator[Finding]:
         )
     runs = " ".join(str(step.run or "") for step in action.steps)
     if "uv sync --frozen --extra dev" not in runs:
-        yield _finding(
+        yield Finding(
             RuleId.PREPARE_ACTION_ENV, action.path.name, 1, "prepare action must install the frozen dev lock"
         )
     if "pip install" in runs:
-        yield _finding(RuleId.PREPARE_ACTION_ENV, action.path.name, 1, "prepare action must not use pip")
+        yield Finding(RuleId.PREPARE_ACTION_ENV, action.path.name, 1, "prepare action must not use pip")
     if any("actions/checkout" in str(step.uses or "") for step in action.steps):
-        yield _finding(
+        yield Finding(
             RuleId.PREPARE_ACTION_ENV,
             action.path.name,
             1,
@@ -128,11 +128,9 @@ def prepare_action_env(bundle: Bundle) -> Iterator[Finding]:
     paths = cache.inputs.get("path", "") if cache else ""
     for name in (".mypy_cache", ".ruff_cache"):
         if name not in paths:
-            yield _finding(
-                RuleId.PREPARE_ACTION_ENV, action.path.name, 1, f"prepare action must cache {name}"
-            )
+            yield Finding(RuleId.PREPARE_ACTION_ENV, action.path.name, 1, f"prepare action must cache {name}")
     if ".gate_fanout" in paths:
-        yield _finding(
+        yield Finding(
             RuleId.PREPARE_ACTION_ENV,
             action.path.name,
             1,

@@ -9,6 +9,7 @@ import pytest
 
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import (
+    call_leaf_name,
     call_nodes,
     enclosing_function,
     offender_at,
@@ -38,12 +39,7 @@ _OPEN_DETECTOR_ONLY = frozenset({"tests/invariants/test_path_open_chokepoint.py"
 
 def _raw_open(node: ast.AST) -> bool:
     """True for ``open(...)`` and ``<expr>.open(...)``: both bypass the read-text door."""
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id in _OPEN_ATTRS
-    return isinstance(func, ast.Attribute) and func.attr in _OPEN_ATTRS
+    return isinstance(node, ast.Call) and call_leaf_name(node) in _OPEN_ATTRS
 
 
 def _open_nodes(tree: ast.Module) -> list[ast.Call]:

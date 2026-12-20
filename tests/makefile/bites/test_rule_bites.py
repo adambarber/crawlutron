@@ -12,6 +12,8 @@ from tests.makefile._rules import (
     ci_required_aggregate,
     hook_ids_resolve,
     jscpd_single_hook,
+    makefile_hook_ids,
+    needs_referenced,
     no_gate_restated,
 )
 from tests.workflows._model import Job, Step, Workflow, parse_workflow
@@ -181,3 +183,55 @@ def test_jscpd_single_hook_rejects_a_second_quoted_jscpd_hook() -> None:
 
 def test_every_ci_rule_has_a_bite() -> None:
     assert ci_required_aggregate.__name__.replace("_", "-") == "ci-required-aggregate"
+
+
+@pytest.mark.parametrize(
+    ("command", "hook_ids"),
+    [
+        ("$(PRE_COMMIT) run ruff --all-files", ("ruff",)),
+        (".venv/bin/pre-commit run mypy --all-files", ("mypy",)),
+        ('cd "$(SUITE_DIR)" && $(PRE_COMMIT) run jscpd --all-files', ("jscpd",)),
+    ],
+)
+def test_makefile_hook_ids_are_a_token_walk(command: str, hook_ids: tuple[str, ...]) -> None:
+    """Mutants: dropping path-leaf matching or the indirection misses a spelling."""
+    assert makefile_hook_ids(command) == hook_ids
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("x ${{ needs.battery.result }} ${{ needs.real-pbkdf2.result }}", {"battery", "real-pbkdf2"}),
+        ("${{ needs.job_1.result }}", {"job_1"}),
+        ("${{ needs.bad name.result }} ${{ needs.result }} ${{ needs.missing }}", set()),
+    ],
+)
+def test_needs_referenced_walks_exact_result_tokens(command: str, expected: set[str]) -> None:
+    """Mutant: removing hyphen from the job-name alphabet drops real-pbkdf2."""
+    assert needs_referenced(command) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "$(PYTHON) -m ruff check app tests scripts",
+        ".venv/bin/python -m mypy --strict tests",
+        ".venv/bin/python scripts/jscpd_gate all",
+        "basedpyright --pythonpath .venv/bin/python",
+        "pytest tests/invariants/test_x.py",
+    ],
+)
+def test_no_gate_restated_flags_every_gate_tool_token_walk(command: str) -> None:
+    """Mutants: dropping any token branch misses that gate tool."""
+    broken = _mutate_target(MAKEFILE, "lint", (RecipeLine(command=command, line=LINT.line),))
+    target = next(t for t in broken.targets if t.name == LINT.name)
+    findings = list(no_gate_restated(broken, target))
+    assert len(findings) == 1
+    assert findings[0].rule == RuleId.MAKEFILE_NO_GATE_RESTATED
+    assert str(LINT.line) in findings[0].message
+
+
+def test_a_hook_invocation_is_not_a_restated_gate_tool() -> None:
+    """Quiet: a hook invocation names ruff after run, never after -m."""
+    target = next(t for t in MAKEFILE.targets if t.name == LINT.name)
+    assert not list(no_gate_restated(MAKEFILE, target))

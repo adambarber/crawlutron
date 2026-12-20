@@ -6,6 +6,7 @@ so only the rule ids its findings name are declared here.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 
@@ -14,3 +15,11 @@ class RuleId(StrEnum):
     MAKEFILE_NO_GATE_RESTATED = "makefile-no-gate-restated"
     CI_REQUIRED_AGGREGATE = "ci-required-aggregate"
     JSCPD_SINGLE_HOOK = "jscpd-single-hook"
+
+
+@dataclass(frozen=True)
+class Finding:
+    rule: str
+    target: str
+    line: int
+    message: str

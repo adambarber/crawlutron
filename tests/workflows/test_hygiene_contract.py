@@ -12,6 +12,7 @@ from tests import _ci_contract as contract
 from tests import _release_tags
 from tests._ci_contract import workflow_files
 from tests._walk_primitives import read_file_text
+from tests._workflow_documents import jobs as typed_jobs
 from tests._workflow_documents import steps, triggers, workflow_document
 from tests.chokepoint_paths import REPO_ROOT
 from tests.makefile._model import parse_makefile
@@ -37,12 +38,6 @@ def _jobs(path) -> dict[str, object]:
     return {str(key): value for key, value in jobs.items()}
 
 
-def _jobs_of(document: dict[object, object]) -> dict[str, dict[str, object]]:
-    from tests._workflow_documents import jobs as typed_jobs
-
-    return typed_jobs(document)
-
-
 def _tag_patterns() -> list[str]:
     """The release workflow's push tag patterns, narrowed from the parsed document."""
     on = triggers(_document(RELEASE_PATH))
@@ -54,7 +49,7 @@ def _tag_patterns() -> list[str]:
 
 
 def _required_steps_from(document: dict[object, object]) -> list[dict[str, object]]:
-    return steps(_jobs_of(document)["required"])
+    return steps(typed_jobs(document)["required"])
 
 
 def _runner_steps(job: object) -> list[dict[str, object]]:
@@ -72,7 +67,7 @@ def test_the_required_needs_are_the_job_graph_derivation() -> None:
 def test_an_added_gate_job_reds_the_aggregate_contract() -> None:
     """Bite: a job the aggregate does not need is reported by name."""
     document = _document(CI_PATH)
-    jobs = _jobs_of(document)
+    jobs = typed_jobs(document)
     jobs["a-new-gate"] = {"runs-on": "ubuntu-24.04", "timeout-minutes": "5", "steps": []}
     document["jobs"] = jobs
     mutated = yaml.safe_dump(document)
@@ -112,7 +107,7 @@ def test_a_timeout_bounded_job_never_steps_on_cancelled() -> None:
     cancelled workflow run, not a job timeout (#1720).
     """
     document = _document(CI_PATH)
-    jobs = _jobs_of(document)
+    jobs = typed_jobs(document)
     for name, job in jobs.items():
         if not isinstance(job, dict) or job.get("timeout-minutes") is None:
             continue

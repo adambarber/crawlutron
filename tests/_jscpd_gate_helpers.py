@@ -188,6 +188,7 @@ def _stub_report(
                 "total": {
                     "sources": _sources_found(sources, roots) if verdict_sources is None else verdict_sources,
                     "percentage": percentage,
+                    "lines": 2000,
                     "duplicatedLines": 5 * len(scoped),
                 }
             },
@@ -224,6 +225,16 @@ def _roots_of(command: list[str]) -> list[str]:
     """
     positionals = command[command.index("--fail-on-empty") + 1 :]
     return [argument for argument in positionals if argument in _KNOWN_ROOTS]
+
+
+def _clone_tree(tmp_path: Path, monkeypatch, first: str, second: str):
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    for name, body in (("alpha.py", first), ("beta.py", second)):
+        (tmp_path / "tests" / name).write_text(body, encoding="utf-8")
+    monkeypatch.setattr(res, "SERVICE_ROOT", tmp_path)
+    monkeypatch.setattr(gate, "SERVICE_ROOT", tmp_path)
+    lines = len(first.splitlines())
+    return _duplicate("tests/alpha.py", "tests/beta.py", fragment="imports", start=1, end=lines)
 
 
 def _duplicate(
