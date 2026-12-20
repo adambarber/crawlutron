@@ -5,11 +5,14 @@ import pathlib
 from collections.abc import Callable
 from functools import cache
 
+import pytest
+
 from scripts.module_graph import IMPORT_ROOTS, _runtime_imports, build_graph
 from tests._walk_primitives import offender_at
 from tests._walk_readers import call_nodes
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import canonical_tree, tree_paths_under
+from tests.chokepoint_walks import tree_paths_under, trees_under
+from tests.invariants._cache_walk_probe import spy_path_reads
 from tests.invariants._layer_skips import (
     ALLOWED_SETTINGS as _ALLOWED_SETTINGS,
 )
@@ -74,16 +77,38 @@ _LAYER_SURFACE_PATHS = _WALKED_PATHS
 _MODELS_VOCAB_SURFACE_PATHS = _MODELS_VOCAB_PATHS
 
 
-def _scope_for(paths: tuple[pathlib.Path, ...]):
+def _scope_for(roots: tuple[pathlib.Path, ...]):
     def scope(*, exclude: frozenset[str] = frozenset()):
         _ = exclude
-        return tuple((path, canonical_tree(path)) for path in paths)
+        return tuple(pair for root in roots for pair in trees_under(root))
 
     return scope
 
 
-_scope = _scope_for(_WALKED_PATHS)
-_models_vocab_scope = _scope_for(_MODELS_VOCAB_PATHS)
+_scope = _scope_for(tuple(import_dir for import_dir, _name in IMPORT_ROOTS))
+_models_vocab_scope = _scope_for((_MODELS_DIR, _VOCAB_DIR))
+
+
+def test_layer_scope_reuses_warm_trees_without_rereading(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills restoring canonical_tree in _scope_for: a repeat layer scope reads no file."""
+    import scripts.walk_primitives as door
+
+    root = tmp_path / "scope"
+    root.mkdir()
+    module = root / "mod.py"
+    module.write_text("value = 1\n", encoding="utf-8")
+    scope = _scope_for((root,))
+    door.clear_tree_cache()
+    try:
+        cold = scope(exclude=frozenset())
+        reads = spy_path_reads(monkeypatch)
+        warm = scope(exclude=frozenset())
+        assert not reads, f"the layer scope re-read {len(reads)} file(s): {reads}"
+        assert warm[0][1] is cold[0][1]
+    finally:
+        door.clear_tree_cache()
 
 
 def test_layer_gate_graph_is_built_and_nonempty() -> None:

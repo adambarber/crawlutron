@@ -9,8 +9,11 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source
+import pytest
+
+from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source, trees_under
 from tests.chokepoint_paths import REPO_ROOT
+from tests.invariants._cache_walk_probe import spy_path_reads
 from tests.rules import Registry, Rule
 
 _SCRIPTS = REPO_ROOT / "scripts"
@@ -75,7 +78,7 @@ def _live_imports() -> dict[str, frozenset[str]]:
 def _scripts_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """Every scripts module with its canonical tree; no owner file is exempt."""
     del exclude
-    return tuple((path, canonical_tree(path)) for path in declared_root_files("scripts"))
+    return trees_under(_SCRIPTS)
 
 
 def _unledgered_imports(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -139,6 +142,28 @@ def test_a_local_relative_import_is_not_a_test_tree_import() -> None:
     """QUIET: ``from . import x`` carries no module name, and a sibling is not ``tests``."""
     relative = parsed_source("from . import helpers\nfrom tests_helpers import gate\n")
     assert not _test_tree_imports(relative)
+
+
+def test_scripts_scope_reuses_warm_trees_without_rereading(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills restoring canonical_tree in _scripts_trees: a repeat scripts scope reads no file."""
+    import scripts.walk_primitives as door
+
+    root = tmp_path / "scripts"
+    root.mkdir()
+    module = root / "mod.py"
+    module.write_text("value = 1\n", encoding="utf-8")
+    monkeypatch.setattr("tests.invariants.test_scripts_import_boundary._SCRIPTS", root)
+    door.clear_tree_cache()
+    try:
+        cold = _scripts_trees()
+        reads = spy_path_reads(monkeypatch)
+        warm = _scripts_trees()
+        assert not reads, f"the scripts scope re-read {len(reads)} file(s): {reads}"
+        assert warm[0][1] is cold[0][1]
+    finally:
+        door.clear_tree_cache()
 
 
 def test_a_builtin_dunder_import_is_detected() -> None:

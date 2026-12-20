@@ -7,6 +7,8 @@ import pathlib
 from collections.abc import Callable
 from unittest import mock
 
+import pytest
+
 
 def assert_second_call_skips_the_walk(call: Callable[..., object], *args: object, root: ast.AST) -> object:
     """Walk ``call(*args)`` on ``root`` twice; the second call must not re-walk it.
@@ -39,6 +41,19 @@ def assert_repeat_call_skips_the_walk[T](call: Callable[[], T]) -> T:
     extra_walks = spy.call_count - walked_once
     assert not extra_walks, f"a repeat call walked the tree {extra_walks} more times"
     return second
+
+
+def spy_path_reads(monkeypatch: pytest.MonkeyPatch) -> list[pathlib.Path]:
+    """Record every ``Path.read_text`` through the real disk door for this test."""
+    reads: list[pathlib.Path] = []
+    original = pathlib.Path.read_text
+
+    def recording(self: pathlib.Path, *args, **kwargs) -> str:
+        reads.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "read_text", recording)
+    return reads
 
 
 def assert_scan_leaves_no_walk_caches[T](scan: Callable[[], T]) -> T:

@@ -12,11 +12,12 @@ import os
 import pathlib
 import sys
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Literal, overload
+from typing import Literal, cast, overload
 
 from scripts.git_files import run_git
 
@@ -197,6 +198,8 @@ def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -
 # Rewrite preserving size/mtime re-parses from fresh bytes. Bounded LRU: oldest out.
 PARSE_CACHE_MAX_ENTRIES = 1536
 _PARSE_CACHE: OrderedDict[tuple[str, str], tuple[ast.Module, dict[str, str]]] = OrderedDict()
+# Weak path-to-live-tree index: warm walks reuse trees without retaining any AST.
+_TREES_BY_PATH: weakref.WeakValueDictionary[pathlib.Path, ast.Module] = weakref.WeakValueDictionary()
 
 # AST schema version - increment when AST structure expectations change
 _AST_SCHEMA_VERSION = "3.12"
@@ -205,6 +208,13 @@ _AST_SCHEMA_VERSION = "3.12"
 def parsed_source(source: str, filename: str = "<module>") -> ast.Module:
     """The single parse entry for source strings, including synthetic gate probes."""
     return ast.parse(source, filename=filename)
+
+
+def _store_parse_entry(key: tuple[str, str], entry: tuple[ast.Module, dict[str, str]]) -> None:
+    """Insert one parse entry and evict the oldest past the cache bound."""
+    _PARSE_CACHE[key] = entry
+    while len(_PARSE_CACHE) > PARSE_CACHE_MAX_ENTRIES:
+        _PARSE_CACHE.popitem(last=False)
 
 
 def _canonical_from_source(path: pathlib.Path, source: str) -> tuple[ast.Module, dict[str, str]]:
@@ -219,9 +229,7 @@ def _canonical_from_source(path: pathlib.Path, source: str) -> tuple[ast.Module,
     metadata = {"source_sha256": source_sha256, "ast_schema_version": _AST_SCHEMA_VERSION}
     object.__setattr__(tree, "_cache_metadata", dict(metadata))
     entry = (tree, metadata)
-    _PARSE_CACHE[key] = entry
-    while len(_PARSE_CACHE) > PARSE_CACHE_MAX_ENTRIES:
-        _PARSE_CACHE.popitem(last=False)
+    _store_parse_entry(key, entry)
     return entry
 
 
@@ -234,7 +242,9 @@ def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, dict[str, str]]:
 
 def canonical_tree(path: pathlib.Path) -> ast.Module:
     """The one shared read-only AST for `path`; callers must not mutate it."""
-    return _canonical_pair(path)[0]
+    tree = _canonical_pair(path)[0]
+    _TREES_BY_PATH[path] = tree
+    return tree
 
 
 def canonical_tree_from_source(path: pathlib.Path, source: str) -> ast.Module:
@@ -257,9 +267,21 @@ def tree_paths_under(directory: pathlib.Path) -> tuple[pathlib.Path, ...]:
 def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """``(path, tree)`` for every module under ``directory``; paths walked once.
 
-    The walk memo holds only paths; each call resolves trees through ``canonical_tree``
-    so retention stays inside the parse cache bound."""
-    return tuple((path, canonical_tree(path)) for path in _tree_paths_under(directory))
+    Warm calls reuse live weak-indexed canonical trees without re-reading;
+    evicted ASTs fall back to ``canonical_tree`` inside the parse bound."""
+    return tuple((path, _warm_tree(path)) for path in _tree_paths_under(directory))
+
+
+def _warm_tree(path: pathlib.Path) -> ast.Module:
+    """The live canonical tree for ``path`` without a read, else a fresh read-backed tree."""
+    live = _TREES_BY_PATH.get(path)
+    if live is not None:
+        metadata = cast(dict[str, str], vars(live)["_cache_metadata"])
+        key = (str(path), metadata["source_sha256"])
+        if key in _PARSE_CACHE:
+            _PARSE_CACHE.move_to_end(key)
+        return live
+    return canonical_tree(path)
 
 
 @lru_cache(maxsize=64)
@@ -269,6 +291,7 @@ def _tree_paths_under(directory: pathlib.Path) -> tuple[pathlib.Path, ...]:
 
 
 def clear_tree_cache() -> None:
-    """Drop the path-walk and parse memos: a caller that changes a walked tree must reset both."""
+    """Drop the path-walk memo, live-tree index and parse cache together."""
     _tree_paths_under.cache_clear()
+    _TREES_BY_PATH.clear()
     _PARSE_CACHE.clear()

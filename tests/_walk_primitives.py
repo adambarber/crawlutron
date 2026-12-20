@@ -17,6 +17,7 @@ from typing import Protocol, cast
 
 # Redundant aliases are explicit re-exports: the suite imports these names from here.
 from scripts.walk_primitives import _PARSE_CACHE as _PARSE_CACHE
+from scripts.walk_primitives import _TREES_BY_PATH as _TREES_BY_PATH
 from scripts.walk_primitives import _parsed_copy as _parsed_copy
 from scripts.walk_primitives import (
     canonical_tree,
@@ -437,7 +438,7 @@ def reset_walk_caches() -> None:
 
 def _has_walk_cache_state() -> bool:
     """Whether the walk/AST caches hold anything right now."""
-    if _PARSE_CACHE or _NODES_BY_ROOT or _PARENTS_BY_ROOT or _NODES_BY_KIND:
+    if _PARSE_CACHE or _TREES_BY_PATH or _NODES_BY_ROOT or _PARENTS_BY_ROOT or _NODES_BY_KIND:
         return True
     return any(cached.cache_info().currsize for cached in _loaded_caches())
 
