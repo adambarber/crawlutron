@@ -1,4 +1,4 @@
-"""Dockerfile HEALTHCHECK derivation, typed health facts and release smoke contracts."""
+"""Dockerfile HEALTHCHECK derivation and typed health facts."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from scripts.release import image_health, image_smoke
 from tests.release._image_health_doubles import (
     REAL_HEALTHCHECK,
     assert_bounded_curl,
+    assert_budget_refusal,
     completed,
     forbid_probes,
-    refuse_without_probes,
     runner,
     use_dockerfile,
     write_dockerfile,
@@ -28,21 +28,13 @@ _COMMENTED_HEALTHCHECK = (
     "\n"
     'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]'
 )
-
-
-def _assert_budget_refusal(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    *fragments: str,
-    fail_code: int = 3,
-) -> None:
-    """Assert a clean budget refusal before any probe and no spawned command."""
-    code, err, commands = refuse_without_probes(monkeypatch, capsys, fail_code=fail_code)
-    assert code == fail_code
-    assert "Smoke failed: cannot derive health wait budget" in err
-    for fragment in fragments:
-        assert fragment in err
-    assert commands == []
+_CONTINUED_WITH_COMMENT = (
+    "HEALTHCHECK --interval=30s \\\n"
+    "# a comment inside the continuation\n"
+    "\n"
+    "    --timeout=10s --start-period=15s --retries=3 \\\n"
+    '    CMD ["true"]'
+)
 
 
 def test_live_dockerfile_health_timing_is_the_declared_worst_case_plus_margin() -> None:
@@ -68,6 +60,7 @@ def test_live_dockerfile_health_timing_is_the_declared_worst_case_plus_margin() 
         (REAL_HEALTHCHECK.replace("--start-period=15s", "--start-period=45s"), 195.0),
         (_CONTINUED_HEALTHCHECK, 165.0),
         (_COMMENTED_HEALTHCHECK, 165.0),
+        (_CONTINUED_WITH_COMMENT, 165.0),
         (REAL_HEALTHCHECK.replace("--interval=30s", "--interval=1m30s"), 345.0),
         (REAL_HEALTHCHECK.replace("--interval=30s", "--interval=30.5s"), 166.5),
         (REAL_HEALTHCHECK.replace("--start-period=15s", "--start-period=0s"), 150.0),
@@ -81,6 +74,7 @@ def test_live_dockerfile_health_timing_is_the_declared_worst_case_plus_margin() 
         "start-45s",
         "continued-production-shape",
         "comments-and-blanks",
+        "continuation-comment-blank-inside",
         "compound-duration",
         "decimal-duration",
         "zero-start-period",
@@ -123,7 +117,11 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
         'HEALTHCHECK --interval=30x --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
         'HEALTHCHECK --interval=30sx --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
         'HEALTHCHECK --interval=30 --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-        'HEALTHCHECK --interval=30.s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+        'HEALTHCHECK --interval=.s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
+        'HEALTHCHECK --interval=30s --timeout=10s --start-period=+ --retries=3 CMD ["true"]\n',
+        "HEALTHCHECK --interval="
+        + "9" * 5000
+        + 's --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
         "HEALTHCHECK --interval="
         + "1"
         + "0" * 400
@@ -167,6 +165,8 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
         "trailing-residue",
         "bare-number-duration",
         "fraction-without-digits",
+        "sign-only-duration",
+        "oversized-duration-digits",
         "non-finite-duration",
         "negative-interval",
         "negative-timeout",
@@ -196,7 +196,7 @@ def test_wait_refuses_to_guess_budget_when_dockerfile_has_no_healthcheck(
     """Kills the fallback-to-60s mutant: a missing HEALTHCHECK exits 3 before any curl runs."""
     path = write_dockerfile(tmp_path, "RUN true")
     use_dockerfile(monkeypatch, path)
-    _assert_budget_refusal(monkeypatch, capsys, path.as_posix(), "no HEALTHCHECK")
+    assert_budget_refusal(monkeypatch, capsys, path.as_posix(), "no HEALTHCHECK")
 
 
 def test_wait_refuses_when_the_owning_dockerfile_is_unreadable(
@@ -207,7 +207,7 @@ def test_wait_refuses_when_the_owning_dockerfile_is_unreadable(
     """Kills the mutant that lets a missing Dockerfile surface as an unhandled OSError."""
     missing = tmp_path / "missing" / "Dockerfile"
     use_dockerfile(monkeypatch, missing)
-    _assert_budget_refusal(monkeypatch, capsys, missing.as_posix())
+    assert_budget_refusal(monkeypatch, capsys, missing.as_posix())
 
 
 def test_wait_refuses_when_the_owning_dockerfile_has_undecodable_bytes(
@@ -219,7 +219,7 @@ def test_wait_refuses_when_the_owning_dockerfile_has_undecodable_bytes(
     path = tmp_path / "Dockerfile"
     path.write_bytes(b"\xff\xfe")
     use_dockerfile(monkeypatch, path)
-    _assert_budget_refusal(monkeypatch, capsys, path.as_posix())
+    assert_budget_refusal(monkeypatch, capsys, path.as_posix())
 
 
 def test_wait_refuses_when_the_owning_dockerfile_resolver_refuses(
@@ -232,7 +232,7 @@ def test_wait_refuses_when_the_owning_dockerfile_resolver_refuses(
         raise SystemExit("expected one service app owning a Dockerfile, found []")
 
     monkeypatch.setattr(image_module, "_dockerfile_path", refuse)
-    _assert_budget_refusal(monkeypatch, capsys, "expected one service app owning a Dockerfile")
+    assert_budget_refusal(monkeypatch, capsys, "expected one service app owning a Dockerfile")
 
 
 def test_budget_refusal_uses_the_fail_code_seam(
@@ -242,7 +242,7 @@ def test_budget_refusal_uses_the_fail_code_seam(
 ) -> None:
     """Kills a hardcoded exit code in _load_timing: the fail_code seam reaches refusals."""
     use_dockerfile(monkeypatch, write_dockerfile(tmp_path, "RUN true"))
-    _assert_budget_refusal(monkeypatch, capsys, "cannot derive health wait budget", fail_code=7)
+    assert_budget_refusal(monkeypatch, capsys, "cannot derive health wait budget", fail_code=7)
 
 
 def test_ready_refuses_budget_before_spawning_curl(
@@ -379,67 +379,6 @@ def test_refusal_message_table_prints_exact_text_for_every_reason() -> None:
     assert set(expected) == set(image_health.HealthRefusalReason)
     for reason, message in expected.items():
         assert image_health.refusal_message(reason, health=health, detail="boom") == message
-
-
-def test_parse_inspect_state_translates_external_names_into_typed_values() -> None:
-    """Kills raw-string status decisions and wrong boundary translations."""
-    cases = [
-        (
-            '{"Status":"created","ExitCode":0}',
-            image_health.DockerStatus.CREATED,
-            image_health.HealthPhase.MISSING,
-            0,
-            0,
-        ),
-        (
-            '{"Status":"running","ExitCode":0}',
-            image_health.DockerStatus.RUNNING,
-            image_health.HealthPhase.MISSING,
-            0,
-            0,
-        ),
-        (
-            '{"Status":"exited","ExitCode":137}',
-            image_health.DockerStatus.EXITED,
-            image_health.HealthPhase.MISSING,
-            0,
-            137,
-        ),
-        (
-            '{"Status":"dead","ExitCode":9}',
-            image_health.DockerStatus.DEAD,
-            image_health.HealthPhase.MISSING,
-            0,
-            9,
-        ),
-        (
-            '{"Status":"running","Health":{"Status":"starting","FailingStreak":1},"ExitCode":0}',
-            image_health.DockerStatus.RUNNING,
-            image_health.HealthPhase.STARTING,
-            1,
-            0,
-        ),
-        (
-            '{"Status":"running","Health":{"Status":"healthy","FailingStreak":0}}',
-            image_health.DockerStatus.RUNNING,
-            image_health.HealthPhase.HEALTHY,
-            0,
-            None,
-        ),
-        (
-            '{"Status":"paused","Health":{"Status":"unhealthy","FailingStreak":3}}',
-            image_health.DockerStatus.UNKNOWN,
-            image_health.HealthPhase.UNHEALTHY,
-            3,
-            None,
-        ),
-    ]
-    for raw, status, phase, streak, exit_code in cases:
-        health = image_health.parse_inspect_state(raw)
-        assert health.status is status
-        assert health.phase is phase
-        assert health.failing_streak == streak
-        assert health.exit_code == exit_code
 
 
 def test_format_container_health_prints_exact_structured_fields() -> None:

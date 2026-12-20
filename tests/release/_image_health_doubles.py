@@ -14,6 +14,7 @@ from scripts.release import image_smoke
 from tests._clocks import Timeline
 
 REAL_HEALTHCHECK = 'HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]'
+EXITED_137_LINE = "Smoke failed: container exited before health passed: exited 137"
 Answer = Callable[[], subprocess.CompletedProcess[str]]
 
 
@@ -161,6 +162,7 @@ def wait_refusal(
     with pytest.raises(SystemExit) as refusal:
         image_smoke._wait_for_health("smoke", fail_code=fail_code)
     assert refusal.value.code == fail_code
+    assert refusal.value.code not in (5, 6)
     return capsys.readouterr().err, timeline, pauses, commands
 
 
@@ -222,6 +224,22 @@ def matching(commands: list[list[str]], *prefix: str) -> list[list[str]]:
     return [command for command in commands if command[: len(prefix)] == list(prefix)]
 
 
+def assert_budget_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    *fragments: str,
+    fail_code: int = 3,
+) -> None:
+    """Assert a clean budget refusal before any probe and no spawned command."""
+    code, err, commands = refuse_without_probes(monkeypatch, capsys, fail_code=fail_code)
+    assert code == fail_code
+    assert code not in (5, 6)
+    assert "Smoke failed: cannot derive health wait budget" in err
+    for fragment in fragments:
+        assert fragment in err
+    assert commands == []
+
+
 def assert_bounded_curl(argv: list[str], url: str, *, max_time: str = "10") -> None:
     """Assert one probe uses the shared bounded curl argv for its URL."""
     assert argv[0] == "curl"
@@ -260,7 +278,7 @@ def assert_timeout_triage(
     expected_first: str,
     expected_state: str,
 ) -> None:
-    """Assert the full derived-budget timeout and its exact first two lines."""
+    """Assert the 165s fixture timeout and its exact first two lines."""
     assert timeline.now == 165.0
     assert len(pauses) == 165
     lines = err.splitlines()

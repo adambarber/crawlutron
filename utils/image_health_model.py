@@ -1,4 +1,4 @@
-"""The release image health model: typed states, timings, refusals and messages.
+"""The release image health model: typed states, timings and refusal errors.
 
 These records are frozen dataclasses and enums in the library layer because
 ``scripts/`` is sealed against classes; ``scripts.release.image_health`` owns the parser.
@@ -6,10 +6,15 @@ These records are frozen dataclasses and enums in the library layer because
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum, auto
 
 HEALTH_BUDGET_MARGIN_SECONDS = 30
+#: Docker's retries option is a positive int count; bound at signed 32-bit.
+MAX_HEALTHCHECK_RETRIES = (1 << 31) - 1
+#: Go time.ParseDuration's int64-nanosecond duration ceiling.
+MAX_HEALTHCHECK_DURATION_NANOSECONDS = (1 << 63) - 1
 
 
 class HealthOption(Enum):
@@ -42,7 +47,7 @@ class HealthPhase(Enum):
 
 
 class HealthRefusalReason(Enum):
-    """Every smoke health-wait refusal this module can classify."""
+    """Every smoke health-wait refusal the parser classifies."""
 
     NEVER_STARTED = auto()
     EXITED = auto()
@@ -65,14 +70,39 @@ class HealthTiming:
     timeout_seconds: float
     retries: int
 
-    @property
-    def budget_seconds(self) -> float:
-        """Docker's worst-case unhealthy time plus the named margin."""
+    def _raw_budget(self) -> float:
         return (
             self.start_period_seconds
             + self.retries * (self.interval_seconds + self.timeout_seconds)
             + HEALTH_BUDGET_MARGIN_SECONDS
         )
+
+    def __post_init__(self) -> None:
+        """Validate the fields and the derived budget before any wait can use it."""
+        if (
+            self.start_period_seconds < 0
+            or self.interval_seconds <= 0
+            or self.timeout_seconds <= 0
+            or self.retries < 1
+        ):
+            raise HealthDeclarationError(
+                "HEALTHCHECK --start-period/--interval/--timeout/--retries declare invalid timing fields"
+            )
+        try:
+            budget = self._raw_budget()
+        except OverflowError as exc:
+            raise HealthDeclarationError(
+                "HEALTHCHECK --start-period/--interval/--timeout/--retries derive an unrepresentable budget"
+            ) from exc
+        if not math.isfinite(budget):
+            raise HealthDeclarationError(
+                "HEALTHCHECK --start-period/--interval/--timeout/--retries derive a non-finite budget"
+            )
+
+    @property
+    def budget_seconds(self) -> float:
+        """Docker's worst-case unhealthy time plus the named margin."""
+        return self._raw_budget()
 
 
 @dataclass(frozen=True)
@@ -86,11 +116,11 @@ class ContainerHealth:
 
 
 class HealthDeclarationError(ValueError):
-    """A Dockerfile HEALTHCHECK declaration is missing or malformed."""
+    """A Dockerfile HEALTHCHECK declaration is missing, malformed or out of range."""
 
 
 class HealthBudgetRefusal(ValueError):
-    """The owning Dockerfile's health budget cannot be parsed or read."""
+    """The owning Dockerfile's health budget cannot be read or validated."""
 
 
 class InspectStateRefusal(ValueError):

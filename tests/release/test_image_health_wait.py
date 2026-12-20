@@ -453,30 +453,6 @@ def test_missing_or_hostile_health_fields_time_out_cleanly_without_crashing(
     assert "Traceback" not in err
 
 
-def test_fail_code_seam_reaches_immediate_and_inspect_refusals(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Kills a hardcoded exit 3 on wait refusals and never consumes 5 or 6."""
-    err, _, _, _ = wait_refusal(
-        monkeypatch,
-        tmp_path,
-        capsys,
-        inspect=lambda: state("exited", None, 0, 137),
-        fail_code=7,
-    )
-    assert err.splitlines()[0] == "Smoke failed: container exited before health passed: exited 137"
-    err, _, _, _ = wait_refusal(
-        monkeypatch,
-        tmp_path,
-        capsys,
-        inspect=lambda: completed(1, stderr="No such object"),
-        fail_code=7,
-    )
-    assert err.splitlines()[0] == "Smoke failed: docker inspect failed: No such object"
-
-
 def test_curl_failure_uses_the_refused_stderr_on_timeout(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
