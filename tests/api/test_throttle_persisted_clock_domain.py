@@ -211,14 +211,14 @@ def test_a_reservation_expires_on_the_process_monotonic_timeline(tmp_path: Path)
         throttle.unbind_shared_db()
 
 
-def _seed_nan_expiry(db: Path, bucket_key: str) -> None:
-    """Write the one cell no clock can order: an expiry only ``float`` reads as nan."""
+def _seed_key_expiry(db: Path, bucket_key: str, cooldown_until: object) -> None:
+    """Write one key_verify expiry cell around the store, the way a corrupt writer would."""
     with closing(sqlite3.connect(db)) as conn:
         conn.execute(
             "INSERT INTO coordination_throttle_buckets (kind, bucket_key, window_started, "
             "count, failures, cooldown_until, max_failures, touched_at) "
-            "VALUES ('key_verify', ?, 0.0, 0, 0, 'nan', 0, 0.0)",
-            (bucket_key,),
+            "VALUES ('key_verify', ?, 0.0, 0, 0, ?, 0, 0.0)",
+            (bucket_key, cooldown_until),
         )
         conn.commit()
 
@@ -232,11 +232,25 @@ def test_a_nan_cooldown_expiry_cools_instead_of_admitting(tmp_path: Path) -> Non
     db = tmp_path / "nan-expiry.db"
     ledger = CoordinationThrottleStore(db)
     try:
-        _seed_nan_expiry(db, "nan-expiry")
+        _seed_key_expiry(db, "nan-expiry", "nan")
         cooling, until = ledger.check_key_bucket("nan-expiry", now=_WALL)
         assert cooling, f"an expiry of {until!r} admitted the request"
     finally:
         ledger.close()
+
+
+def test_a_corrupt_key_cooldown_refuses_the_throttle_check_with_429(tmp_path: Path) -> None:
+    """Kills M1, M2 (ValueError/500) and M3 (fail-open admits instead of 429)."""
+    db = tmp_path / "corrupt-key.db"
+    throttle = Throttle(shared_db_path=db)
+    try:
+        bucket_key = hashlib.sha256(_SECRET.encode("utf-8")).hexdigest()
+        _seed_key_expiry(db, bucket_key, "not-a-number")
+        with pytest.raises(KeyVerifyThrottled) as raised:
+            throttle.check(_SECRET)
+        assert (raised.value.status, raised.value.code) == (429, "key_verify_throttled")
+    finally:
+        throttle.unbind_shared_db()
 
 
 _NON_FINITE_DOORS = [

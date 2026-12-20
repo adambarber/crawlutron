@@ -6,6 +6,7 @@ poison every comparison with NaN, or silently open a fresh window; the door name
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -123,6 +124,18 @@ def _seed_key_bucket(
         conn.commit()
 
 
+def _touched_at(store: CoordinationThrottleStore, bucket_key: str) -> float:
+    """Read the stored touched_at of one key-verify bucket."""
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        row = conn.execute(
+            "SELECT touched_at FROM coordination_throttle_buckets "
+            "WHERE kind = 'key_verify' AND bucket_key = ?",
+            (bucket_key,),
+        ).fetchone()
+    assert row is not None, "the seeded key bucket is missing"
+    return float(row[0])
+
+
 @pytest.mark.parametrize(
     ("failures", "window_started", "cooldown_until", "column"),
     [
@@ -158,5 +171,75 @@ def test_a_corrupt_key_bucket_scalar_refuses_by_column_name(
                 cooldown_seconds=30.0,
                 bucket_capacity=8,
             )
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "cooldown_until",
+    ["not-a-number", b"\x00\xff", "-inf", "nan", "inf", "TRUE"],
+    ids=["text-garbage", "blob", "negative-inf", "nan", "positive-inf", "text-true"],
+)
+def test_a_corrupt_key_cooldown_fails_closed_without_raising(tmp_path: Path, cooldown_until: object) -> None:
+    """Kills M1 (raises/-inf admits), M2 (uncaught), M3 (fail-open), M4 (skips touch)."""
+    store = _store(tmp_path)
+    try:
+        _seed_key_bucket(store, "corrupt-cooldown", cooldown_until=cooldown_until)
+        result = store.check_key_bucket("corrupt-cooldown", now=100.0)
+        assert result == (True, math.inf), f"corrupt cooldown {cooldown_until!r} read as {result!r}"
+        assert _touched_at(store, "corrupt-cooldown") == 100.0
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("seed", "expected"),
+    [(50.0, 50.0), (999, 999.0), ("999.0", 999.0)],
+    ids=["real", "int", "numeric-text"],
+)
+def test_a_finite_key_cooldown_keeps_its_exact_value_and_touches(
+    tmp_path: Path, seed: object, expected: float
+) -> None:
+    """Kills M5 (forcing the fail-closed sentinel on a finite cell) and M6 (dropping the touch)."""
+    store = _store(tmp_path)
+    try:
+        _seed_key_bucket(store, "finite-cooldown", cooldown_until=seed)
+        cooling, until = store.check_key_bucket("finite-cooldown", now=10.0)
+        assert (cooling, until) == (True, expected)
+        assert _touched_at(store, "finite-cooldown") == 10.0
+    finally:
+        store.close()
+
+
+def test_a_true_cell_is_the_finite_cooldown_one_not_a_corrupt_bool(tmp_path: Path) -> None:
+    """Kills M5: SQLite REAL affinity stores Python/SQL TRUE as finite 1.0, not a corrupt cell."""
+    store = _store(tmp_path)
+    try:
+        _seed_key_bucket(store, "true-cooldown", cooldown_until=True)
+        cooling, until = store.check_key_bucket("true-cooldown", now=100.0)
+        assert (cooling, until) == (False, 1.0)
+        assert _touched_at(store, "true-cooldown") == 100.0
+    finally:
+        store.close()
+
+
+def test_an_expired_key_cooldown_admits_and_touches(tmp_path: Path) -> None:
+    """Kills M5 (always fail-closed sentinel) and M6 (dropped touch) on the expired side."""
+    store = _store(tmp_path)
+    try:
+        _seed_key_bucket(store, "expired-cooldown", cooldown_until=0.0)
+        cooling, until = store.check_key_bucket("expired-cooldown", now=100.0)
+        assert (cooling, until) == (False, 0.0)
+        assert _touched_at(store, "expired-cooldown") == 100.0
+    finally:
+        store.close()
+
+
+def test_a_missing_key_bucket_admits_without_creating_a_row(tmp_path: Path) -> None:
+    """Kills M7 (refusing a missing bucket as cooling)."""
+    store = _store(tmp_path)
+    try:
+        assert store.check_key_bucket("missing-key", now=100.0) == (False, 0.0)
+        assert store.count_buckets("key_verify") == 0
     finally:
         store.close()
