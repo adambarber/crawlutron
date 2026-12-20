@@ -15,8 +15,8 @@ from scripts.walk_primitives import read_file_text
 RATCHET_PATH = Path(__file__).with_name("_jscpd_ratchet.json")
 
 #: Ceiling: 974 #2302, 938 #2322, 925 roster, 924/#2218+#2321, 921/#2326, 920/#2005, 917/#2139, 915/#2313,
-#: 906/#2366, 905/#735, 904/#2382, 344/#2346, 343/#2404, 342/#2456, 341/#2449, 339/#2395.
-RATCHET_CEILING = 339
+#: 906/#2366, 905/#735, 904/#2382, 344/#2346, 343/#2404, 342/#2456, 341/#2449, 340/#2410, 338/#2395.
+RATCHET_CEILING = 338
 
 
 def _digest(fragment: str) -> str:

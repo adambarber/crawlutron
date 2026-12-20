@@ -101,11 +101,8 @@ def test_multiline_quote_run_of_six_fails_typed(run: str) -> None:
 
 def test_multiline_literal_backslash_is_ordinary_content() -> None:
     """Kills mutant: applying basic-string trim/escape rules to multiline literals."""
-    _assert_string_value(
-        "value = '''line\\\nnext'''\n",
-        StringStyle.MULTILINE_LITERAL,
-        "'''line\\\nnext'''",
-    )
+    for literal in ("'''line\\'''", "'''line\\" + chr(10) + "next'''"):
+        _assert_string_value(f"value = {literal}\n", StringStyle.MULTILINE_LITERAL, literal)
 
 
 def test_basic_escapes_decode_into_keys_and_values() -> None:
@@ -149,6 +146,7 @@ def test_decode_errors_fail_closed_with_typed_failure(literal: str, failure: Lex
         ("value = bogus\n", LexFailure.INVALID_SCALAR),
         ("value = 1.2.3\n", LexFailure.INVALID_SCALAR),
         ("bad key = 1\n", LexFailure.MISSING_EQUALS),
+        ("a$b = 1\n", LexFailure.INVALID_KEY),
         ("value =\n", LexFailure.MISSING_VALUE),
         ("value = [1, 2] trailing\n", LexFailure.INVALID_STATEMENT),
         ("value = 1\r2\n", LexFailure.UNEXPECTED_CHARACTER),
@@ -305,6 +303,21 @@ def test_assert_preserved_refuses_comment_or_crlf_outside_owned_spans() -> None:
     outside_crlf = '[project]\nclassifiers = ["a"]\n# keep\n[tool]\nx = 2\n'
     with pytest.raises(ValueError, match="bytes outside owned spans changed"):
         assert_preserved(original, outside_crlf, owned, "doc")
+
+
+def test_assert_preserved_refuses_missing_added_keys_and_list_length_change() -> None:
+    """Kills mutants: dropping the dict-key or list-length preservation guards."""
+    owned = (KeyPath(("project", "classifiers")),)
+    original = '[project]\nclassifiers = ["a"]\n[tool]\nx = 2\nlist = [1, 2]\n'
+    missing = '[project]\nclassifiers = ["a"]\n[tool]\nlist = [1, 2]\n'
+    added = '[project]\nclassifiers = ["a"]\n[tool]\nx = 2\ny = 3\nlist = [1, 2]\n'
+    shorter = '[project]\nclassifiers = ["a"]\n[tool]\nx = 2\nlist = [1]\n'
+    with pytest.raises(ValueError, match="non-owned tool keys changed"):
+        assert_preserved(original, missing, owned, "doc")
+    with pytest.raises(ValueError, match="non-owned tool keys changed"):
+        assert_preserved(original, added, owned, "doc")
+    with pytest.raises(ValueError, match="non-owned tool.list length changed"):
+        assert_preserved(original, shorter, owned, "doc")
 
 
 def test_assert_preserved_refuses_non_owned_value_and_invalid_rendered_toml() -> None:

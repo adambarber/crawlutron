@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
@@ -283,6 +284,27 @@ def test_multiline_array_pins_pair_with_their_item_spans(tmp_path: Path) -> None
     rendered = read_file_text(member)
     assert "# keep pin comment" in rendered
     assert '"sample-extract>=0.6.0"' in rendered
+
+
+def test_render_invokes_the_preservation_oracle_for_every_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant: skipping assert_preserved after a render/manifest rewrite."""
+    write_tree(tmp_path, pin=">=0.5.0", security_line="0.5")
+    original = render_release_pins.assert_preserved
+    seen: list[str] = []
+
+    def spy(before: str, after: str, owned: Iterable[KeyPath], label: str) -> None:
+        seen.append(label)
+        original(before, after, owned, label)
+
+    monkeypatch.setattr(render_release_pins, "assert_preserved", spy)
+    render_release_pins.render(tmp_path)
+    assert seen == [
+        "pyproject.toml",
+        "packages/core/pyproject.toml",
+        "packages/extract/pyproject.toml",
+    ]
 
 
 def test_all_manifests_are_validated_before_the_first_write(tmp_path: Path) -> None:
