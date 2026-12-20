@@ -216,8 +216,6 @@ def _scan_double_quote(
                 index += 1
                 pieces.append(following)
                 continue
-            if raw_escapes and not raw_quotes:
-                pieces.append("\\")
         pieces.append(character)
     return None
 

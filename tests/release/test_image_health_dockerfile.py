@@ -72,6 +72,10 @@ def _quiet_budget(prefix: str) -> float:
         'RUN << "EOF"\nHEALTHCHECK NONE\nEOF\n',
         "RUN <<EOF\nbody \\\n",
         "RUN <<EOF\rbody\rEOF\r",
+        "   \\\n   RUN <<EOF\nbody\nEOF\n",
+        "# escape=\nRUN << EOF\nbody\nEOF\n",
+        "# foo=bar\nRUN << EOF\nbody\nEOF\n",
+        r"RUN --mount=x\ y << EOF" + "\nbody\nEOF\n",
     ],
     ids=[
         "run-adjacent",
@@ -115,6 +119,10 @@ def _quiet_budget(prefix: str) -> float:
         "body-fake-healthcheck-quoted-space",
         "streaming-refusal-before-body-continuation",
         "cr-only-separator",
+        "continuation-leading-space-assembly",
+        "empty-directive-value",
+        "invalid-directive-key",
+        "flag-escape-scan",
     ],
 )
 def test_heredoc_instruction_anywhere_refuses_with_exact_message(text: str) -> None:
@@ -164,6 +172,18 @@ def test_heredoc_instruction_anywhere_refuses_with_exact_message(text: str) -> N
         'RUN --mount="x << EOF\nbody\nEOF\n',
         "RUN echo <<<< EOF\n",
         "RUN echo ${UNSET:-<<EOF}\nbody\n",
+        'RUN echo "$@"',
+        'RUN echo "${"',
+        'RUN echo "${}"',
+        'RUN echo "${UNSET',
+        'RUN echo "${UNSET:',
+        'RUN echo "${UNSET:#x}"',
+        'RUN echo "${UNSET:-a',
+        'RUN echo "${UNSET/a',
+        'RUN echo "${UNSET/a/b',
+        'RUN echo "${UNSET@x}"',
+        '# escape=`\nRUN echo "abc\\',
+        "ONBUILD\n",
     ],
     ids=[
         "double-quoted-double-angle",
@@ -205,6 +225,18 @@ def test_heredoc_instruction_anywhere_refuses_with_exact_message(text: str) -> N
         "unclosed-flag-quote",
         "four-angle-here-string",
         "modifier-pattern-heredoc",
+        "special-parameter-dollar",
+        "dollar-brace-open",
+        "dollar-empty-brace",
+        "dollar-unterminated-name",
+        "dollar-colon-missing-modifier",
+        "dollar-colon-raw-modifier",
+        "dollar-modifier-missing-brace",
+        "dollar-slash-missing-pattern-end",
+        "dollar-slash-missing-replacement-end",
+        "dollar-unsupported-modifier",
+        "double-quote-trailing-escape",
+        "onbuild-without-arguments",
     ],
 )
 def test_quiet_heredoc_forms_keep_exact_165_second_budget(text: str) -> None:
@@ -239,6 +271,11 @@ def test_heredoc_refusal_happens_before_reading_body_lines() -> None:
     yielded = list(logical_instructions("RUN <<EOF\nHEALTHCHECK NONE\nEOF\n"))
     assert len(yielded) == 1
     assert yielded[0].heredoc is HeredocScan.HEREDOC
+
+
+def test_empty_trailing_continuation_is_refused_as_incomplete() -> None:
+    """Kills continuation-joins-space on an empty assembled instruction line."""
+    assert_healthcheck_refusal("\\\n", "Dockerfile HEALTHCHECK ends with an incomplete continuation")
 
 
 def test_continuation_joins_without_inserted_space() -> None:
