@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ _PUBLISH_ACTION = "gh-action-pypi-publish"
 _TOKEN_MARKERS = ("PYPI_API_TOKEN", "PYPI_TEST_API_TOKEN")
 
 
-def _tracked_docs() -> dict[Path, str]:
+def _tracked_docs() -> Mapping[Path, str]:
     """Every tracked Markdown document, path to text."""
     return discovered_files(REPO_ROOT, "*.md", include_content=True)
 

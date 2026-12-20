@@ -385,13 +385,20 @@ def _loaded_result_caches() -> tuple[_Cached, ...]:
 
 
 def reset_suite_result_caches() -> None:
-    """Empty every loaded test-suite result or path cache on full reset."""
+    """Empty every loaded test-suite result or path cache and discovery on full reset."""
+    from scripts import walk_primitives as door
+
+    door.clear_discovery_cache()
     for cached in _loaded_result_caches():
         cached.cache_clear()
 
 
 def _has_suite_result_cache_state() -> bool:
-    """True only while a registered result or path cache is populated."""
+    """True while a registered result/path cache or the discovery memo is populated."""
+    from scripts import walk_primitives as door
+
+    if door._DISCOVERY_CACHE or door._DISCOVERY_CACHE_BYTES:
+        return True
     return any(cached.cache_info().currsize for cached in _loaded_result_caches())
 
 

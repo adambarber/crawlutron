@@ -6,6 +6,7 @@ and the live-document roster live here rather than in a test module."""
 from __future__ import annotations
 
 import pathlib
+from collections.abc import Mapping
 
 from tests._walk_primitives import discovered_files, import_roots
 from tests.chokepoint_paths import REPO_ROOT
@@ -28,7 +29,8 @@ def read_doc(relative: str) -> str:
     """Read a tracked doc through the shared filesystem door."""
     path = REPO_ROOT / relative
     found = discovered_files(path.parent, path.name, include_content=True)
-    assert isinstance(found, dict) and path in found, f"{relative}: document is missing"
+    assert isinstance(found, Mapping), f"{relative}: document is missing"
+    assert path in found, f"{relative}: document is missing"
     return found[path]
 
 

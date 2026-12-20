@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import importlib
 import pathlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 from tests._double_surface import class_table, mro_static_members, standin_members
 from tests._walk_primitives import discovered_files
@@ -314,7 +314,7 @@ def _home_index() -> HomeIndex:
     return index
 
 
-def _census(doubles: dict[pathlib.Path, str]) -> dict[str, tuple[pathlib.Path, str]]:
+def _census(doubles: Mapping[pathlib.Path, str]) -> dict[str, tuple[pathlib.Path, str]]:
     """Every top-level class declared in a shared ``_*doubles*`` module, with its source."""
     census: dict[str, tuple[pathlib.Path, str]] = {}
     for path, text in doubles.items():

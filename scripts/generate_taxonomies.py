@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import pathlib
+from collections.abc import Mapping
 
 from scripts.walk_primitives import discovered_files
 from utils.paths import REPO_ROOT
@@ -35,7 +36,7 @@ def _source(root: pathlib.Path, relative: str) -> str:
     """One declaration's text, read through the shared filesystem door."""
     path = root / relative
     found = discovered_files(path.parent, path.name, include_content=True)
-    if not isinstance(found, dict):
+    if not isinstance(found, Mapping):
         raise TypeError(f"{relative}: declaration source is missing")
     return found[path]
 

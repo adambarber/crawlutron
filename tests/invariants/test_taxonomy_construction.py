@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 from typing import cast
 
 import pytest
@@ -30,7 +31,7 @@ def test_generated_projections_are_the_source_of_the_committed_files():
     for relative in GENERATED:
         path = REPO_ROOT / relative
         found = discovered_files(path.parent, path.name, include_content=True)
-        assert isinstance(found, dict) and path in found, f"{relative}: generated projection is missing"
+        assert isinstance(found, Mapping) and path in found, f"{relative}: generated projection is missing"
         assert found[path] == rendered[relative], (
             f"{relative} is not the projection of its source; regenerate with scripts/generate_taxonomies.py"
         )

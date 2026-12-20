@@ -10,9 +10,12 @@ import fnmatch
 import hashlib
 import os
 import pathlib
+import sys
 import threading
 from collections import OrderedDict
+from collections.abc import Mapping
 from functools import lru_cache
+from types import MappingProxyType
 from typing import Literal, overload
 
 from scripts.git_files import run_git
@@ -32,16 +35,16 @@ def discovered_files(
 @overload
 def discovered_files(
     root: pathlib.Path, pattern: str, *, include_content: Literal[True]
-) -> dict[pathlib.Path, str]: ...
+) -> Mapping[pathlib.Path, str]: ...
 
 
 def discovered_files(
     root: pathlib.Path, pattern: str, *, include_content: bool = False
-) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
+) -> tuple[pathlib.Path, ...] | Mapping[pathlib.Path, str]:
     """Git-tracked files under ``root`` matching ``pattern``; skip dirs pruned.
 
-    ``include_content=True`` returns ``{path: text}``; cached per ``(root, pattern,
-    include_content)``. ``run_git`` keeps ambient ``GIT_*`` state out of the answer.
+    ``include_content=True`` returns a read-only ``{path: text}`` mapping; cached per
+    ``(root, pattern, include_content)``. ``run_git`` keeps ambient ``GIT_*`` state out.
     """
     return _discovered_files(root, pattern, content=include_content)
 
@@ -104,12 +107,12 @@ def _index_is_empty(root: pathlib.Path) -> bool:
     return listed is not None and not [name for name in listed.split(b"\0") if name]
 
 
-# Discovery memo bounds: entries LRU-evict oldest first; content sweeps are byte-capped.
+# Discovery memo bounds: entries LRU-evict oldest first; content sweeps are retained-size capped.
 DISCOVERY_CACHE_MAX_ENTRIES = 256
 DISCOVERY_CACHE_MAX_CONTENT_BYTES = 16_777_216
 _DISCOVERY_CACHE: OrderedDict[
     tuple[pathlib.Path, str, bool],
-    tuple[tuple[pathlib.Path, ...] | dict[pathlib.Path, str], int],
+    tuple[tuple[pathlib.Path, ...] | Mapping[pathlib.Path, str], int],
 ] = OrderedDict()
 _DISCOVERY_CACHE_BYTES = 0
 _DISCOVERY_CACHE_LOCK = threading.Lock()
@@ -117,8 +120,9 @@ _DISCOVERY_CACHE_LOCK = threading.Lock()
 
 def _discovered_files(
     root: pathlib.Path, pattern: str, *, content: bool
-) -> tuple[pathlib.Path, ...] | dict[pathlib.Path, str]:
-    """Bounded memo body behind the overloads; only ``clear_discovery_cache`` empties it."""
+) -> tuple[pathlib.Path, ...] | Mapping[pathlib.Path, str]:
+    """Bounded memo body behind the overloads; only ``clear_discovery_cache`` empties it.
+    Content selections are read-only mappings charged at retained object size."""
     global _DISCOVERY_CACHE_BYTES
     key = (root, pattern, content)
     with _DISCOVERY_CACHE_LOCK:
@@ -144,9 +148,11 @@ def _discovered_files(
             selected = tuple(sorted(p for p in keep if p.relative_to(root).as_posix() in tracked))
     if content:
         # Content sweeps survive undecodable bytes: the read door replaces them.
-        content_result = {path: read_file_text(path, errors="replace") for path in selected}
-        result: tuple[pathlib.Path, ...] | dict[pathlib.Path, str] = content_result
-        cost = sum(len(text.encode("utf-8")) for text in content_result.values())
+        content_result: Mapping[pathlib.Path, str] = MappingProxyType(
+            {path: read_file_text(path, errors="replace") for path in selected}
+        )
+        result: tuple[pathlib.Path, ...] | Mapping[pathlib.Path, str] = content_result
+        cost = sum(sys.getsizeof(text) for text in content_result.values())
     else:
         result = selected
         cost = 0
@@ -249,21 +255,20 @@ def tree_paths_under(directory: pathlib.Path) -> tuple[pathlib.Path, ...]:
 
 
 def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """``(path, tree)`` for every module under ``directory``, walked once.
+    """``(path, tree)`` for every module under ``directory``; paths walked once.
 
-    The same ownership as ``app_trees``: a tree re-read per detector is a
-    tree each of them observed separately."""
-    return _trees_under(directory)
+    The walk memo holds only paths; each call resolves trees through ``canonical_tree``
+    so retention stays inside the parse cache bound."""
+    return tuple((path, canonical_tree(path)) for path in _tree_paths_under(directory))
 
 
 @lru_cache(maxsize=64)
-def _trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    if directory.is_file():
-        return ((directory, canonical_tree(directory)),)
-    return tuple((path, canonical_tree(path)) for path in tree_paths_under(directory))
+def _tree_paths_under(directory: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Cached path walk under ``directory``; holds only paths, never parsed trees."""
+    return tree_paths_under(directory)
 
 
 def clear_tree_cache() -> None:
-    """Drop the walk and parse memos: a caller that changes a walked tree must reset both."""
-    _trees_under.cache_clear()
+    """Drop the path-walk and parse memos: a caller that changes a walked tree must reset both."""
+    _tree_paths_under.cache_clear()
     _PARSE_CACHE.clear()

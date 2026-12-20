@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import socket
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,7 @@ def _settings(allowed: str = "", denied: str = "") -> CrawlerSettings:
     )
 
 
-def _compose_documents() -> dict[Path, str]:
+def _compose_documents() -> Mapping[Path, str]:
     """Every discovered compose layer's text, read through the one FS door."""
     from tests._walk_primitives import discovered_files
 

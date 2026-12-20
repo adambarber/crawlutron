@@ -29,10 +29,11 @@ def test_app_trees_is_memoized_without_clearing_the_cache():
 
 
 def test_trees_under_walks_a_fresh_directory_once(tmp_path: Path) -> None:
-    """A cold, test-owned directory proves one rglob for two asks, without evicting a live cache."""
+    """Kills M5: a repeat call reuses the cached path walk and the canonical tree object."""
     (tmp_path / "sample.py").write_text("value = 1\n", encoding="utf-8")
     trees = assert_repeat_call_skips_the_walk(lambda: trees_under(tmp_path))
     assert len(trees) == 1
+    assert trees_under(tmp_path)[0][1] is trees[0][1]
 
 
 def test_tree_module_names_is_memoized_without_clearing_the_cache():

@@ -10,6 +10,7 @@ import ast
 import inspect
 import pathlib
 import sys
+from collections.abc import Mapping
 
 import pytest
 
@@ -143,15 +144,16 @@ def test_the_git_double_binds_only_on_the_declaring_module(
 
 
 def test_clearing_the_tree_cache_makes_a_new_module_visible(tmp_path: pathlib.Path) -> None:
-    """The memo is keyed on the directory, so a caller that changes a walked tree must reset
-    it to see the change -- a reset that misses the live cache leaves the stale walk standing."""
+    """Kills M6: a cleared path memo stops serving the pre-add walk; parse reset clears too."""
     tree = tmp_path / "tree"
     tree.mkdir()
     (tree / "first.py").write_text("value = 1\n", encoding="utf-8")
     before = door.trees_under(tree)
+    assert door._tree_paths_under.cache_info().currsize > 0
     (tree / "second.py").write_text("value = 2\n", encoding="utf-8")
     assert door.trees_under(tree) == before, "the memo must answer the pre-add walk while warm"
     door.clear_tree_cache()
+    assert door._tree_paths_under.cache_info().currsize == 0
     names = {path.name for path, _tree in door.trees_under(tree)}
     assert names == {"first.py", "second.py"}, "the reset left the stale walk in place"
 
@@ -202,21 +204,23 @@ def test_discovery_cache_evicts_oldest_at_entry_bound_and_recomputes_fresh(
         assert len(door._DISCOVERY_CACHE) == bound, (
             f"discovery memo holds {len(door._DISCOVERY_CACHE)} entries past bound {bound}"
         )
-        assert door._DISCOVERY_CACHE_BYTES == 0, "path selections must carry no content byte cost"
+        assert door._DISCOVERY_CACHE_BYTES == 0, "path selections must carry no retained-size cost"
     finally:
         door.clear_discovery_cache()
 
 
-def test_discovery_content_cache_evicts_by_byte_bound_and_skips_oversized_retention(
+def test_discovery_content_cache_evicts_by_retained_size_bound_and_skips_oversized_retention(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Kills M4 (wrong eviction end, no byte decrement, oversized retained) and char-length cost."""
+    """Kills M2a/M2b and eviction mutants: retained-size cost, LRU evict, oversized uncached."""
     declared = getattr(door, "DISCOVERY_CACHE_MAX_CONTENT_BYTES", None)
-    assert isinstance(declared, int) and declared > 0, "no content byte bound declared"
+    assert isinstance(declared, int) and declared > 0, "no content size bound declared"
     assert declared == 16 * 1024 * 1024, f"expected the measured 16 MiB bound, got {declared}"
+    item_size = sys.getsizeof("x = 12345\n")
+    assert item_size == 51 and sys.getsizeof("x = 99999\n") == item_size
     door.clear_discovery_cache()
     try:
-        monkeypatch.setattr(door, "DISCOVERY_CACHE_MAX_CONTENT_BYTES", 20)
+        monkeypatch.setattr(door, "DISCOVERY_CACHE_MAX_CONTENT_BYTES", 2 * item_size)
         roots = [tmp_path / f"content{index}" for index in range(3)]
         for root in roots:
             root.mkdir()
@@ -226,14 +230,16 @@ def test_discovery_content_cache_evicts_by_byte_bound_and_skips_oversized_retent
         (roots[0] / "item.py").write_text("x = 99999\n", encoding="utf-8")
         refreshed = door.discovered_files(roots[0], "*.py", include_content=True)
         assert refreshed == {roots[0] / "item.py": "x = 99999\n"}, (
-            "the oldest ten-byte content entry survived the 20-byte bound"
+            "the oldest content entry survived the two-entry retained-size bound"
         )
-        assert len(door._DISCOVERY_CACHE) == 2 and door._DISCOVERY_CACHE_BYTES == 20, (
-            f"byte accounting drifted: {len(door._DISCOVERY_CACHE)} entries, "
+        assert len(door._DISCOVERY_CACHE) == 2 and door._DISCOVERY_CACHE_BYTES == 2 * item_size, (
+            f"retained-size accounting drifted: {len(door._DISCOVERY_CACHE)} entries, "
             f"{door._DISCOVERY_CACHE_BYTES} bytes"
         )
         door.clear_discovery_cache()
-        monkeypatch.setattr(door, "DISCOVERY_CACHE_MAX_CONTENT_BYTES", 5)
+        small_size = sys.getsizeof("ok")
+        assert small_size == 43
+        monkeypatch.setattr(door, "DISCOVERY_CACHE_MAX_CONTENT_BYTES", small_size)
         small = tmp_path / "small"
         small.mkdir()
         (small / "item.py").write_text("ok", encoding="utf-8")
@@ -246,8 +252,8 @@ def test_discovery_content_cache_evicts_by_byte_bound_and_skips_oversized_retent
         (oversized / "item.py").write_text("éééé", encoding="utf-8")
         assert door.discovered_files(oversized, "*.py", include_content=True) == {
             oversized / "item.py": "éééé"
-        }, "oversized content was retained though its UTF-8 bytes exceed the bound"
-        assert len(door._DISCOVERY_CACHE) == 1 and door._DISCOVERY_CACHE_BYTES == 2, (
+        }, "oversized content was retained though its retained size exceeds the bound"
+        assert len(door._DISCOVERY_CACHE) == 1 and door._DISCOVERY_CACHE_BYTES == small_size, (
             f"oversized result polluted the memo: {len(door._DISCOVERY_CACHE)} entries, "
             f"{door._DISCOVERY_CACHE_BYTES} bytes"
         )
@@ -255,21 +261,27 @@ def test_discovery_content_cache_evicts_by_byte_bound_and_skips_oversized_retent
         door.clear_discovery_cache()
 
 
-def test_clear_discovery_cache_empties_entries_and_byte_accounting(tmp_path: pathlib.Path) -> None:
-    """Kills M3 (a no-op clear) and a clear that leaves the byte tracker nonzero."""
+def test_clear_discovery_cache_empties_entries_and_retained_size_accounting(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Kills M3 (a no-op clear) and a clear that leaves the retained-size tracker nonzero."""
+    expected = sys.getsizeof("éé")
+    assert expected == 59
+    changed = sys.getsizeof("changed")
+    assert changed == 48
     door.clear_discovery_cache()
     try:
         root = tmp_path / "tree"
         root.mkdir()
         (root / "doc.md").write_text("éé", encoding="utf-8")
         assert door.discovered_files(root, "*.md", include_content=True) == {root / "doc.md": "éé"}
-        assert len(door._DISCOVERY_CACHE) == 1 and door._DISCOVERY_CACHE_BYTES == 4
+        assert len(door._DISCOVERY_CACHE) == 1 and door._DISCOVERY_CACHE_BYTES == expected
         door.clear_discovery_cache()
         assert len(door._DISCOVERY_CACHE) == 0, "clear_discovery_cache left entries behind"
-        assert door._DISCOVERY_CACHE_BYTES == 0, "clear_discovery_cache left its byte tracker nonzero"
+        assert door._DISCOVERY_CACHE_BYTES == 0, "clear_discovery_cache left its tracker nonzero"
         (root / "doc.md").write_text("changed", encoding="utf-8")
         assert door.discovered_files(root, "*.md", include_content=True) == {root / "doc.md": "changed"}
-        assert door._DISCOVERY_CACHE_BYTES == len("changed")
+        assert door._DISCOVERY_CACHE_BYTES == changed
     finally:
         door.clear_discovery_cache()
 
@@ -293,50 +305,76 @@ def test_parse_cache_bound_sits_above_committed_test_home_and_below_tracked_repo
         door.clear_discovery_cache()
 
 
-def test_explicit_clear_doors_empty_only_their_own_cache(tmp_path: pathlib.Path) -> None:
-    """Kills M6: discovery reset wired into tree/walk/process reset or clearing too widely."""
+def test_explicit_clear_doors_reach_only_their_own_cache(tmp_path: pathlib.Path) -> None:
+    """Kills M4b and M4d: clear doors stay independent and the two probes stay distinct."""
     from crawlutron.runtime import process_state
+    from tests._walk_primitives import _RESULT_CACHE_OWNER
 
-    door.clear_discovery_cache()
+    process_state.reset_all_process_state()
     door.clear_tree_cache()
+    content_root = tmp_path / "discovery"
+    content_root.mkdir()
+    (content_root / "doc.md").write_text("abc", encoding="utf-8")
+    tree_root = tmp_path / "ast"
+    tree_root.mkdir()
+    (tree_root / "module.py").write_text("value = 1\n", encoding="utf-8")
+    content_size = sys.getsizeof("abc")
+    assert content_size == 44
+
+    def fill_all() -> None:
+        door.discovered_files(content_root, "*.md", include_content=True)
+        door.trees_under(tree_root)
+
     try:
-        content_root = tmp_path / "discovery"
-        content_root.mkdir()
-        (content_root / "doc.md").write_text("abc", encoding="utf-8")
-        tree_root = tmp_path / "ast"
-        tree_root.mkdir()
-        (tree_root / "module.py").write_text("value = 1\n", encoding="utf-8")
-
-        def fill_all() -> None:
-            door.discovered_files(content_root, "*.md", include_content=True)
-            door.trees_under(tree_root)
-
-        def assert_tree_parse_cleared_and_discovery_kept(message: str) -> None:
-            assert door._trees_under.cache_info().currsize == 0
-            assert len(door._PARSE_CACHE) == 0
-            assert len(door._DISCOVERY_CACHE) == 1, message
-            assert door._DISCOVERY_CACHE_BYTES == 3
-
         fill_all()
-        assert len(door._DISCOVERY_CACHE) == 1 and door._DISCOVERY_CACHE_BYTES == 3
-        assert door._trees_under.cache_info().currsize > 0 and len(door._PARSE_CACHE) > 0
+        assert len(door._DISCOVERY_CACHE) == 1 and door._DISCOVERY_CACHE_BYTES == content_size
+        assert door._tree_paths_under.cache_info().currsize > 0 and len(door._PARSE_CACHE) > 0
+        assert shim._has_walk_cache_state() is True
+        assert shim._has_suite_result_cache_state() is True
+        assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is True
         door.clear_discovery_cache()
         assert len(door._DISCOVERY_CACHE) == 0 and door._DISCOVERY_CACHE_BYTES == 0
-        assert door._trees_under.cache_info().currsize > 0, "discovery clear dropped the tree cache"
-        assert len(door._PARSE_CACHE) > 0, "discovery clear dropped the parse cache"
-
-        fill_all()
+        assert door._tree_paths_under.cache_info().currsize > 0
+        assert len(door._PARSE_CACHE) > 0
+        assert shim._has_suite_result_cache_state() is False
+        assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is False
+        for clear in (door.clear_tree_cache, shim.reset_walk_caches):
+            fill_all()
+            clear()
+            assert len(door._DISCOVERY_CACHE) == 1
+            assert door._DISCOVERY_CACHE_BYTES == content_size
+            assert door._tree_paths_under.cache_info().currsize == 0
+            assert len(door._PARSE_CACHE) == 0
+            assert shim._has_walk_cache_state() is False
+            assert shim._has_suite_result_cache_state() is True
+            assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is True
+    finally:
+        door.clear_discovery_cache()
         door.clear_tree_cache()
-        assert_tree_parse_cleared_and_discovery_kept("clear_tree_cache reset the discovery memo")
 
-        fill_all()
-        shim.reset_walk_caches()
-        assert_tree_parse_cleared_and_discovery_kept("reset_walk_caches reset the discovery memo")
-        assert shim._has_walk_cache_state() is False, "discovery state leaked into the walk-state probe"
 
-        fill_all()
+def test_discovery_owner_reset_spares_scoped_and_clears_full(tmp_path: pathlib.Path) -> None:
+    """Kills M4a-M4c: scoped reset spares discovery, full reset clears and owner reports."""
+    from crawlutron.runtime import process_state
+    from tests._walk_primitives import _RESULT_CACHE_OWNER
+
+    process_state.reset_all_process_state()
+    content_root = tmp_path / "discovery"
+    content_root.mkdir()
+    (content_root / "doc.md").write_text("abc", encoding="utf-8")
+    try:
+        door.discovered_files(content_root, "*.md", include_content=True)
+        process_state.reset_all_process_state(per_test_only=True)
+        assert len(door._DISCOVERY_CACHE) == 1
+        assert shim._has_walk_cache_state() is False
+        assert shim._has_suite_result_cache_state() is True
+        assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is True
         process_state.reset_all_process_state()
-        assert_tree_parse_cleared_and_discovery_kept("process reset reset the discovery memo")
+        assert len(door._DISCOVERY_CACHE) == 0 and door._DISCOVERY_CACHE_BYTES == 0
+        assert door._tree_paths_under.cache_info().currsize == 0 and len(door._PARSE_CACHE) == 0
+        assert shim._has_walk_cache_state() is False
+        assert shim._has_suite_result_cache_state() is False
+        assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is False
     finally:
         door.clear_discovery_cache()
         door.clear_tree_cache()
@@ -352,7 +390,7 @@ def test_discovery_cache_keys_path_content_and_pattern_apart(tmp_path: pathlib.P
         paths = door.discovered_files(root, "*.py")
         content = door.discovered_files(root, "*.py", include_content=True)
         assert isinstance(paths, tuple) and paths == (root / "alpha.py",)
-        assert isinstance(content, dict) and content == {root / "alpha.py": "value = 1\n"}
+        assert isinstance(content, Mapping) and content == {root / "alpha.py": "value = 1\n"}
         (root / "alpha.py").write_text("value = 2\n", encoding="utf-8")
         (root / "beta.md").write_text("# doc\n", encoding="utf-8")
         assert door.discovered_files(root, "*.py") == (root / "alpha.py",)
@@ -390,10 +428,10 @@ def test_discovery_cache_hit_promotes_entry_ahead_of_eviction(
         door.clear_discovery_cache()
 
 
-def test_concurrent_miss_on_one_key_charges_bytes_once(
+def test_concurrent_miss_on_one_key_charges_retained_size_once(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Kills M9: an unlocked duplicate insert double-charges or overwrites the byte tracker."""
+    """Kills M9 and M2a/M2b: an unlocked duplicate insert double-charges the tracker."""
     import threading
 
     door.clear_discovery_cache()
@@ -428,15 +466,16 @@ def test_concurrent_miss_on_one_key_charges_bytes_once(
         assert not failures, failures
         assert results == [{root / "doc.md": body}, {root / "doc.md": body}]
         assert len(door._DISCOVERY_CACHE) == 1
-        assert door._DISCOVERY_CACHE_BYTES == len(body.encode("utf-8"))
+        assert sys.getsizeof(body) == 55
+        assert door._DISCOVERY_CACHE_BYTES == sys.getsizeof(body)
     finally:
         door.clear_discovery_cache()
 
 
-def test_discovery_cache_stores_replacement_text_and_its_utf8_cost(
+def test_discovery_cache_stores_replacement_text_and_its_retained_size(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Kills M4d: char-length cost undercounts replacement characters in decoded content."""
+    """Kills M2a/M2b: char-length and UTF-8 costs undercount decoded replacement storage."""
     door.clear_discovery_cache()
     try:
         root = tmp_path / "encoded"
@@ -444,12 +483,14 @@ def test_discovery_cache_stores_replacement_text_and_its_utf8_cost(
         target = root / "doc.md"
         target.write_bytes(b"\xff\xfeok")
         replacement = "\ufffd\ufffdok"
+        expected = sys.getsizeof(replacement)
+        assert expected == 66
         assert door.discovered_files(root, "*.md", include_content=True) == {target: replacement}
-        assert door._DISCOVERY_CACHE_BYTES == len(replacement.encode("utf-8"))
+        assert door._DISCOVERY_CACHE_BYTES == expected
         target.write_bytes(b"ok")
         assert door.discovered_files(root, "*.md", include_content=True) == {target: replacement}
         door.clear_discovery_cache()
         assert door.discovered_files(root, "*.md", include_content=True) == {target: "ok"}
-        assert door._DISCOVERY_CACHE_BYTES == 2
+        assert sys.getsizeof("ok") == 43 and door._DISCOVERY_CACHE_BYTES == 43
     finally:
         door.clear_discovery_cache()

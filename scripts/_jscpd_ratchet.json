@@ -124,7 +124,6 @@
     "tests/invariants/_clock_family.py | tests/invariants/test_extract_readme_contract.py | b23aa0a96c813732": 1,
     "tests/invariants/_clock_family.py | tests/invariants/test_no_sleep_synchronization.py | b9827eff984aa021": 1,
     "tests/invariants/_doc_json_examples.py | tests/invariants/test_doc_contracts.py | 0d387bcc6fdb2d2c": 1,
-    "tests/invariants/_doc_source_scans.py | tests/invariants/test_taxonomy_construction.py | 43809b11c2087bd3": 1,
     "tests/invariants/_lifecycle_census.py | tests/invariants/test_result_errors.py | 7c1e60341cbb6f9d": 2,
     "tests/invariants/_private_imports_walk.py | tests/invariants/_private_imports_walk.py | 9d4d2caeadfaef62": 1,
     "tests/invariants/_public_surface_helpers.py | tests/invariants/test_public_all_roster.py | 8527620bd699a711": 1,
@@ -341,5 +340,5 @@
     "tests/workflows/test_battery_shards.py | tests/workflows/test_battery_shards.py | 398deef2edda5809": 1,
     "tests/workflows/test_hygiene_contract.py | tests/workflows/test_hygiene_contract.py | c1082e21a5f770c9": 1
   },
-  "count": 342
+  "count": 341
 }

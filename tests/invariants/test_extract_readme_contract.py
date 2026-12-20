@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Mapping
 from dataclasses import Field, fields
 from pathlib import Path
 
@@ -30,7 +31,7 @@ _PLANTED_FLAG_ROW = "| Flag | Meaning |\n|---|---|\n| `pdf_ghost_flag` | phantom
 def _read(path: Path) -> str:
     """Read a tracked document through the shared filesystem door."""
     found = discovered_files(path.parent, path.name, include_content=True)
-    assert isinstance(found, dict) and path in found, f"{path.name}: document is missing"
+    assert isinstance(found, Mapping) and path in found, f"{path.name}: document is missing"
     return found[path]
 
 

@@ -174,7 +174,7 @@ def _pytest_probe(tmp_path: Path, args: list[str]) -> dict[str, int]:
         "        self.report['teardown_nodes'] = (\n"
         "            len(walk._NODES_BY_ROOT) + len(walk._PARENTS_BY_ROOT) + len(walk._NODES_BY_KIND)\n"
         "        )\n"
-        "        self.report['teardown_tree'] = walk_primitives._trees_under.cache_info().currsize\n"
+        "        self.report['teardown_tree'] = walk_primitives._tree_paths_under.cache_info().currsize\n"
         "        yield\n"
         "    def pytest_sessionfinish(self, session, exitstatus):\n"
         "        code = exitstatus.value if hasattr(exitstatus, 'value') else exitstatus\n"
@@ -184,7 +184,7 @@ def _pytest_probe(tmp_path: Path, args: list[str]) -> dict[str, int]:
         "        self.report['node_caches'] = (\n"
         "            len(walk._NODES_BY_ROOT) + len(walk._PARENTS_BY_ROOT) + len(walk._NODES_BY_KIND)\n"
         "        )\n"
-        "        self.report['tree_cache'] = walk_primitives._trees_under.cache_info().currsize\n"
+        "        self.report['tree_cache'] = walk_primitives._tree_paths_under.cache_info().currsize\n"
         "        self.report['derived_caches'] = sum(\n"
         "            cache.cache_info().currsize for cache in walk._loaded_caches()\n"
         "        )\n"
@@ -237,7 +237,7 @@ def test_rule_meta_excludes_sweep_stays_within_cache_bounds(tmp_path: Path) -> N
 
     limit = getattr(script_walk, "PARSE_CACHE_MAX_ENTRIES", None)
     assert isinstance(limit, int) and limit > 0, "the parse cache declares no capacity bound"
-    tree_bound = script_walk._trees_under.cache_parameters()["maxsize"]
+    tree_bound = script_walk._tree_paths_under.cache_parameters()["maxsize"]
     assert isinstance(tree_bound, int) and tree_bound > 0
     report = _pytest_probe(
         tmp_path,
@@ -287,7 +287,7 @@ def _sibling_cache_sizes() -> dict[str, int]:
     """Sizes of the walk/AST caches and the _app_names result cache."""
     return {
         "_PARSE_CACHE": len(script_walk._PARSE_CACHE),
-        "_trees_under": script_walk._trees_under.cache_info().currsize,
+        "_tree_paths_under": script_walk._tree_paths_under.cache_info().currsize,
         "_NODES_BY_ROOT": len(walk_primitives._NODES_BY_ROOT),
         "_PARENTS_BY_ROOT": len(walk_primitives._PARENTS_BY_ROOT),
         "_NODES_BY_KIND": len(walk_primitives._NODES_BY_KIND),
