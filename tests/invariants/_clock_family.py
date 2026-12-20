@@ -181,8 +181,11 @@ def suite_paths() -> tuple[pathlib.Path, ...]:
 
 @lru_cache(maxsize=4)
 def suite_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """One shared read-only tree per module under tests/**; derived once, read everywhere."""
-    return trees_under(REPO_ROOT / "tests")
+    """One shared read-only tree per module in ``suite_paths()``; warm via ``trees_under``.
+
+    This registered lru cache retains its tuple until scoped reset."""
+    trees = dict(trees_under(REPO_ROOT / "tests"))
+    return tuple((path, trees[path]) for path in suite_paths())
 
 
 def single_target_assigns(tree: ast.Module) -> Iterator[tuple[str, ast.Assign]]:

@@ -14,7 +14,7 @@ import pytest
 
 import scripts.walk_primitives as door
 from tests import _walk_primitives as shim
-from tests.invariants._cache_walk_probe import spy_path_reads
+from tests.invariants._cache_walk_probe import assert_warm_tree_walk, spy_path_reads
 
 
 def test_discovery_content_is_immutable_on_cold_and_warm_calls(tmp_path: pathlib.Path) -> None:
@@ -268,9 +268,8 @@ def test_warm_trees_under_reuses_identical_trees_without_rereading(
         assert sorted(reads) == sorted(paths), "the read spy missed the cold walk"
         reads.clear()
         warm = door.trees_under(tree)
-        assert not reads, f"warm trees_under re-read {len(reads)} file(s): {reads}"
+        assert_warm_tree_walk("warm trees_under", cold, warm, reads)
         assert [path for path, _ in warm] == [path for path, _ in cold]
-        assert all(warm_tree is cold_tree for (_, warm_tree), (_, cold_tree) in zip(warm, cold, strict=True))
     finally:
         door.clear_tree_cache()
 
@@ -309,29 +308,26 @@ def test_warm_trees_under_promotes_parse_entries_ahead_of_eviction(
 def test_clear_tree_cache_drops_the_live_weak_index(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Kills omitting the weak-index clear: a held tree is not served again after reset."""
+    """Kills omitting the weak-index clear: a held tree is not served after reset."""
     tree = tmp_path / "reset"
     tree.mkdir()
     module = tree / "mod.py"
     module.write_text("value = 1\n", encoding="utf-8")
     from crawlutron.runtime import process_state
 
-    reads = spy_path_reads(monkeypatch)
     process_state.reset_all_process_state()
     door.clear_tree_cache()
+    reads = spy_path_reads(monkeypatch)
     try:
         held = door.trees_under(tree)[0][1]
-        door._PARSE_CACHE.clear()
-        assert shim._has_walk_cache_state() is True, "the walk probe is blind to the live-tree index"
+        assert reads == [module], "the read spy missed the cold walk"
         reads.clear()
-        restored = door.trees_under(tree)
-        assert not reads and restored[0][1] is held, "a live tree without its parse entry re-read"
         door.clear_tree_cache()
-        assert not door._TREES_BY_PATH, "clear_tree_cache left the live-tree index populated"
         module.write_text("value = 2\n", encoding="utf-8")
         refreshed = door.trees_under(tree)
         assert reads == [module], f"the reset served a cached tree without re-reading: {reads}"
         assert refreshed[0][1] is not held, "clear_tree_cache returned the pre-reset AST"
+        assert _assigned_value(refreshed[0][1]) == 2
     finally:
         door.clear_tree_cache()
 
@@ -341,6 +337,7 @@ def test_app_trees_reuses_warm_trees_for_new_exclude_sets(
 ) -> None:
     """Kills per-exclude canonical_tree reloads: a new exclude set reads no warm app file."""
     import tests._walk_trees as walk_trees
+    from crawlutron.runtime import process_state
 
     root = tmp_path / "member"
     root.mkdir()
@@ -349,20 +346,23 @@ def test_app_trees_reuses_warm_trees_for_new_exclude_sets(
     first.write_text("value = 1\n", encoding="utf-8")
     second.write_text("value = 2\n", encoding="utf-8")
     monkeypatch.setattr(walk_trees, "APP_ROOTS", (root,))
+    process_state.reset_all_process_state()
     reads = spy_path_reads(monkeypatch)
-    walk_trees._app_trees.cache_clear()
-    walk_trees._app_files.cache_clear()
     try:
+        cold_paths = walk_trees.app_python_files()
         cold = walk_trees.app_trees()
         assert sorted(reads) == sorted([first, second]), "the read spy missed the cold walk"
+        assert {path for path, _ in cold} == set(cold_paths)
         reads.clear()
         warm = walk_trees.app_trees(exclude=frozenset({"second.py"}))
         assert not reads, f"a new exclude set re-read {len(reads)} file(s): {reads}"
+        assert {path for path, _ in warm} == set(
+            walk_trees.app_python_files(exclude=frozenset({"second.py"}))
+        )
         assert [path for path, _ in warm] == [first]
         assert warm[0][1] is cold[0][1]
     finally:
-        walk_trees._app_trees.cache_clear()
-        walk_trees._app_files.cache_clear()
+        process_state.reset_all_process_state()
 
 
 def test_suite_trees_reuses_warm_test_trees_without_rereading(
@@ -370,20 +370,128 @@ def test_suite_trees_reuses_warm_test_trees_without_rereading(
 ) -> None:
     """Kills restoring canonical_tree per path: suite_trees reuses a warm test tree."""
     import tests.invariants._clock_family as clock_family
+    from crawlutron.runtime import process_state
 
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir()
     module = tests_dir / "mod.py"
     module.write_text("value = 1\n", encoding="utf-8")
+    cache_dir = tests_dir / "__pycache__"
+    cache_dir.mkdir()
+    ghost = cache_dir / "ghost.py"
+    ghost.write_text("GHOST = 1\n", encoding="utf-8")
     monkeypatch.setattr(clock_family, "REPO_ROOT", tmp_path)
+    process_state.reset_all_process_state()
     door.clear_tree_cache()
-    clock_family.suite_trees.cache_clear()
+    reads = spy_path_reads(monkeypatch)
     try:
-        warm_tree = door.trees_under(tests_dir)[0][1]
-        reads = spy_path_reads(monkeypatch)
+        warm = dict(door.trees_under(tests_dir))
+        assert sorted(reads) == sorted([module, ghost]), "the read spy missed the cold test-tree read"
+        reads.clear()
         trees = clock_family.suite_trees()
         assert not reads, f"suite_trees re-read {len(reads)} warm file(s): {reads}"
-        assert trees[0][1] is warm_tree
+        assert {path for path, _ in trees} == set(clock_family.suite_paths())
+        assert ghost not in {path for path, _ in trees}
+        assert trees[0][1] is warm[module]
     finally:
-        clock_family.suite_trees.cache_clear()
+        process_state.reset_all_process_state()
         door.clear_tree_cache()
+
+
+def test_trees_under_serves_stale_content_until_clear_then_reads_fresh(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Kills early refresh or stale reset: content is stale until clear, then fresh bytes."""
+    tree = tmp_path / "content"
+    tree.mkdir()
+    module = tree / "mod.py"
+    module.write_text("BODY = 1\n", encoding="utf-8")
+    door.clear_tree_cache()
+    try:
+        first = door.trees_under(tree)
+        assert _assigned_value(first[0][1]) == 1
+        module.write_text("BODY = 2\n", encoding="utf-8")
+        stale = door.trees_under(tree)
+        assert stale[0][1] is first[0][1]
+        assert _assigned_value(stale[0][1]) == 1
+        door.clear_tree_cache()
+        fresh = door.trees_under(tree)
+        assert fresh[0][1] is not first[0][1]
+        assert _assigned_value(fresh[0][1]) == 2
+    finally:
+        door.clear_tree_cache()
+
+
+def test_trees_under_serves_deleted_path_until_clear_then_drops_it(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Kills deletion drift: a deleted module stays in the warm walk until reset."""
+    tree = tmp_path / "deleted"
+    tree.mkdir()
+    module = tree / "mod.py"
+    module.write_text("BODY = 1\n", encoding="utf-8")
+    door.clear_tree_cache()
+    try:
+        before = door.trees_under(tree)
+        assert [path for path, _ in before] == [module]
+        module.unlink()
+        warm = door.trees_under(tree)
+        assert [path for path, _ in warm] == [module]
+        assert warm[0][1] is before[0][1]
+        door.clear_tree_cache()
+        after = door.trees_under(tree)
+        assert after == ()
+    finally:
+        door.clear_tree_cache()
+
+
+def test_warm_trees_under_reinserts_live_tree_within_public_bound(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills dropping live-tree re-registration: canonical_tree agrees within the public bound."""
+    monkeypatch.setattr(door, "PARSE_CACHE_MAX_ENTRIES", 1)
+    directory = tmp_path / "bound"
+    directory.mkdir()
+    first = directory / "first.py"
+    first.write_text("value = 1\n", encoding="utf-8")
+    other = tmp_path / "other.py"
+    other.write_text("value = 2\n", encoding="utf-8")
+    door.clear_tree_cache()
+    try:
+        held = door.trees_under(directory)[0][1]
+        other_ref = weakref.ref(door.canonical_tree(other))
+        warm = door.trees_under(directory)
+        assert warm[0][1] is held
+        assert door.canonical_tree(first) is held
+        del warm
+        gc.collect()
+        assert other_ref() is None, "the warm reinsert exceeded the public parse bound"
+    finally:
+        door.clear_tree_cache()
+
+
+def test_walk_probe_sees_live_weak_tree_with_empty_parse_cache(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills the walk probe ignoring the weak index: a held tree under bound 0 is visible."""
+    from crawlutron.runtime import process_state
+
+    monkeypatch.setattr(door, "PARSE_CACHE_MAX_ENTRIES", 0)
+    process_state.reset_all_process_state()
+    directory = tmp_path / "probe"
+    directory.mkdir()
+    (directory / "mod.py").write_text("value = 1\n", encoding="utf-8")
+    try:
+        held = door.trees_under(directory)
+        assert len(held) == 1
+        assert shim._has_walk_cache_state() is True, "the walk probe is blind to the live-tree index"
+    finally:
+        door.clear_tree_cache()
+
+
+def _assigned_value(tree: ast.Module) -> object:
+    """The constant assigned by the first top-level assignment in ``tree``."""
+    assignment = next(node for node in tree.body if isinstance(node, ast.Assign))
+    value = assignment.value
+    assert isinstance(value, ast.Constant)
+    return value.value

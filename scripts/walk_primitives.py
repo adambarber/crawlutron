@@ -17,7 +17,7 @@ from collections import OrderedDict
 from collections.abc import Mapping
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Literal, cast, overload
+from typing import Literal, overload
 
 from scripts.git_files import run_git
 
@@ -197,8 +197,14 @@ def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -
 # One canonical AST per (path, source digest); keyed on content, never (mtime, size).
 # Rewrite preserving size/mtime re-parses from fresh bytes. Bounded LRU: oldest out.
 PARSE_CACHE_MAX_ENTRIES = 1536
-_PARSE_CACHE: OrderedDict[tuple[str, str], tuple[ast.Module, dict[str, str]]] = OrderedDict()
-# Weak path-to-live-tree index: warm walks reuse trees without retaining any AST.
+
+
+# Typed parse metadata record: (source_sha256, ast_schema_version).
+type _ParseCacheMetadata = tuple[str, str]
+
+_PARSE_CACHE: OrderedDict[tuple[str, str], tuple[ast.Module, _ParseCacheMetadata]] = OrderedDict()
+# Weak path-to-live-tree index within this module: warm walks retain no AST beside
+# _PARSE_CACHE; suite lru caches are bounded by their registered scoped reset.
 _TREES_BY_PATH: weakref.WeakValueDictionary[pathlib.Path, ast.Module] = weakref.WeakValueDictionary()
 
 # AST schema version - increment when AST structure expectations change
@@ -210,30 +216,45 @@ def parsed_source(source: str, filename: str = "<module>") -> ast.Module:
     return ast.parse(source, filename=filename)
 
 
-def _store_parse_entry(key: tuple[str, str], entry: tuple[ast.Module, dict[str, str]]) -> None:
+def _parse_cache_key(path: pathlib.Path, source_sha256: str) -> tuple[str, str]:
+    """The parse-cache key for one path and source digest."""
+    return (str(path), source_sha256)
+
+
+def _store_parse_entry(key: tuple[str, str], entry: tuple[ast.Module, _ParseCacheMetadata]) -> None:
     """Insert one parse entry and evict the oldest past the cache bound."""
     _PARSE_CACHE[key] = entry
     while len(_PARSE_CACHE) > PARSE_CACHE_MAX_ENTRIES:
         _PARSE_CACHE.popitem(last=False)
 
 
-def _canonical_from_source(path: pathlib.Path, source: str) -> tuple[ast.Module, dict[str, str]]:
+def _tree_parse_metadata(tree: ast.Module) -> _ParseCacheMetadata:
+    """The typed parse metadata record attached by the canonical parse door."""
+    return object.__getattribute__(tree, "_parse_cache_metadata")
+
+
+def _canonical_from_source(path: pathlib.Path, source: str) -> tuple[ast.Module, _ParseCacheMetadata]:
     """Parse once per (path, digest); metadata lives on the canonical tree."""
     source_sha256 = hashlib.sha256(source.encode()).hexdigest()
-    key = (str(path), source_sha256)
+    key = _parse_cache_key(path, source_sha256)
     cached = _PARSE_CACHE.get(key)
     if cached is not None:
         _PARSE_CACHE.move_to_end(key)
         return cached
     tree = parsed_source(source, str(path))
-    metadata = {"source_sha256": source_sha256, "ast_schema_version": _AST_SCHEMA_VERSION}
-    object.__setattr__(tree, "_cache_metadata", dict(metadata))
+    metadata: _ParseCacheMetadata = (source_sha256, _AST_SCHEMA_VERSION)
+    object.__setattr__(
+        tree,
+        "_cache_metadata",
+        {"source_sha256": source_sha256, "ast_schema_version": _AST_SCHEMA_VERSION},
+    )
+    object.__setattr__(tree, "_parse_cache_metadata", metadata)
     entry = (tree, metadata)
     _store_parse_entry(key, entry)
     return entry
 
 
-def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, dict[str, str]]:
+def _canonical_pair(path: pathlib.Path) -> tuple[ast.Module, _ParseCacheMetadata]:
     """Parse once per (path, digest); metadata lives on the canonical tree."""
     if not path.is_file():
         raise FileNotFoundError(f"ast requested for a nonexistent source file: {path}")
@@ -267,8 +288,8 @@ def tree_paths_under(directory: pathlib.Path) -> tuple[pathlib.Path, ...]:
 def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """``(path, tree)`` for every module under ``directory``; paths walked once.
 
-    Warm calls reuse live weak-indexed canonical trees without re-reading;
-    evicted ASTs fall back to ``canonical_tree`` inside the parse bound."""
+    Warm calls reuse live weak-indexed trees until ``clear_tree_cache`` (content or
+    path changes need that reset); this module retains no AST beyond the parse cache."""
     return tuple((path, _warm_tree(path)) for path in _tree_paths_under(directory))
 
 
@@ -276,10 +297,13 @@ def _warm_tree(path: pathlib.Path) -> ast.Module:
     """The live canonical tree for ``path`` without a read, else a fresh read-backed tree."""
     live = _TREES_BY_PATH.get(path)
     if live is not None:
-        metadata = cast(dict[str, str], vars(live)["_cache_metadata"])
-        key = (str(path), metadata["source_sha256"])
+        metadata = _tree_parse_metadata(live)
+        source_sha256, _schema_version = metadata
+        key = _parse_cache_key(path, source_sha256)
         if key in _PARSE_CACHE:
             _PARSE_CACHE.move_to_end(key)
+        else:
+            _store_parse_entry(key, (live, metadata))
         return live
     return canonical_tree(path)
 

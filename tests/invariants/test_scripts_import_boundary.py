@@ -13,7 +13,7 @@ import pytest
 
 from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source, trees_under
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants._cache_walk_probe import spy_path_reads
+from tests.invariants._cache_walk_probe import assert_rule_scope_reuses_warm_trees, spy_path_reads
 from tests.rules import Registry, Rule
 
 _SCRIPTS = REPO_ROOT / "scripts"
@@ -76,9 +76,11 @@ def _live_imports() -> dict[str, frozenset[str]]:
 
 
 def _scripts_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """Every scripts module with its canonical tree; no owner file is exempt."""
+    """Every declared scripts module with its canonical tree; no owner file is exempt."""
     del exclude
-    return trees_under(_SCRIPTS)
+    paths = declared_root_files("scripts")
+    trees = dict(trees_under(_SCRIPTS))
+    return tuple((path, trees[path]) for path in paths)
 
 
 def _unledgered_imports(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -145,23 +147,16 @@ def test_a_local_relative_import_is_not_a_test_tree_import() -> None:
 
 
 def test_scripts_scope_reuses_warm_trees_without_rereading(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Kills restoring canonical_tree in _scripts_trees: a repeat scripts scope reads no file."""
+    """Kills restoring canonical_tree in scripts scope: a repeat rule walk reads no file."""
     import scripts.walk_primitives as door
 
-    root = tmp_path / "scripts"
-    root.mkdir()
-    module = root / "mod.py"
-    module.write_text("value = 1\n", encoding="utf-8")
-    monkeypatch.setattr("tests.invariants.test_scripts_import_boundary._SCRIPTS", root)
     door.clear_tree_cache()
+    reads = spy_path_reads(monkeypatch)
+    rule = SCRIPTS_IMPORT_BOUNDARY
     try:
-        cold = _scripts_trees()
-        reads = spy_path_reads(monkeypatch)
-        warm = _scripts_trees()
-        assert not reads, f"the scripts scope re-read {len(reads)} file(s): {reads}"
-        assert warm[0][1] is cold[0][1]
+        assert_rule_scope_reuses_warm_trees(rule.name, rule.surface, rule.trees, reads)
     finally:
         door.clear_tree_cache()
 

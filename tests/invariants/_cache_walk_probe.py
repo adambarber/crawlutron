@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from unittest import mock
 
 import pytest
@@ -54,6 +54,35 @@ def spy_path_reads(monkeypatch: pytest.MonkeyPatch) -> list[pathlib.Path]:
 
     monkeypatch.setattr(pathlib.Path, "read_text", recording)
     return reads
+
+
+def assert_warm_tree_walk(
+    label: str,
+    cold: Sequence[tuple[pathlib.Path, ast.Module]],
+    warm: Sequence[tuple[pathlib.Path, ast.Module]],
+    reads: Sequence[pathlib.Path],
+) -> None:
+    """Assert a warm tree walk read nothing and returned the cold tree objects."""
+    assert not reads, f"{label} re-read {len(reads)} file(s): {reads}"
+    assert len(warm) == len(cold)
+    assert all(warm_tree is cold_tree for (_, warm_tree), (_, cold_tree) in zip(warm, cold, strict=True))
+
+
+def assert_rule_scope_reuses_warm_trees(
+    label: str,
+    surface: Iterable[pathlib.Path] | None,
+    walk: Callable[[], Sequence[tuple[pathlib.Path, ast.Module]]],
+    reads: list[pathlib.Path],
+) -> None:
+    """Assert a rule scope reads its declared surface once cold and nothing warm."""
+    cold = walk()
+    cold_paths = {path for path, _ in cold}
+    assert cold_paths, f"{label} resolved no declared modules"
+    assert cold_paths == set(surface or ())
+    assert set(reads) == cold_paths and len(reads) == len(cold_paths), f"{label} cold read count drifted"
+    reads.clear()
+    warm = walk()
+    assert_warm_tree_walk(label, cold, warm, reads)
 
 
 def assert_scan_leaves_no_walk_caches[T](scan: Callable[[], T]) -> T:

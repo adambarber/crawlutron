@@ -83,10 +83,10 @@ def _app_files(exclude: frozenset[str]) -> tuple[pathlib.Path, ...]:
 
 @lru_cache(maxsize=16)
 def _app_trees(exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """``(path, tree)`` per exclude set, sharing each file's one cached parse.
+    """``(path, tree)`` per exclude set, reusing warm weak-indexed trees via ``trees_under``.
 
-    The exclude-set key is per-list only; the parse lives in ``canonical_tree``,
-    keyed on the file itself, so fifteen exclude lists still parse each file once.
+    The exclude-set key is per-list only; this registered lru cache retains its tuple
+    until scoped reset, while each file resolves through ``trees_under``/parse cache.
     """
     trees = {path: tree for root in APP_ROOTS for path, tree in trees_under(root)}
     return tuple((path, trees[path]) for path in _app_files(exclude))
