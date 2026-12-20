@@ -9,6 +9,7 @@ from scripts.walk_primitives import read_file_text
 from utils.image_health_model import (
     HEALTH_OPTION_FLAGS,
     ContainerHealth,
+    DockerfileLexState,
     DockerStatus,
     HealthBudgetRefusal,
     HealthDeclarationError,
@@ -86,10 +87,92 @@ _REFUSAL_TEMPLATES: dict[HealthRefusalReason, str] = {
 }
 
 
-def _logical_lines(text: str) -> tuple[str, ...]:
-    """Join Dockerfile continuation lines, skipping blank and comment lines."""
+def _quoted_delimiter_after(instruction: str, position: int) -> tuple[bool, int]:
+    """Whether a heredoc delimiter is a non-empty quoted token starting at position."""
+    quote = instruction[position]
+    cursor = position + 1
+    content_start = cursor
+    while cursor < len(instruction):
+        char = instruction[cursor]
+        if char == "\\" and quote == '"' and cursor + 1 < len(instruction):
+            cursor += 2
+            continue
+        if char == quote:
+            return cursor > content_start, cursor + 1
+        cursor += 1
+    return cursor > content_start, cursor
+
+
+def _lex_angle_operator(instruction: str, index: int) -> tuple[int, bool]:
+    """Return the next lexer index and whether << at index is a heredoc introducer."""
+    if index + 2 < len(instruction) and instruction[index + 2] == "<":
+        return index + 3, False
+    position = index + 2
+    if position < len(instruction) and instruction[position] == "-":
+        position += 1
+    if position < len(instruction):
+        delimiter_char = instruction[position]
+        if delimiter_char in ("'", '"'):
+            present, next_index = _quoted_delimiter_after(instruction, position)
+            return next_index, present
+        if not delimiter_char.isspace() and delimiter_char != "<":
+            return index + 2, True
+    return index + 2, False
+
+
+def _lex_step(
+    instruction: str,
+    index: int,
+    state: DockerfileLexState,
+    resume_state: DockerfileLexState,
+) -> tuple[int, DockerfileLexState, DockerfileLexState, bool]:
+    """Advance the quote/escape state machine one character or operator."""
+    char = instruction[index]
+    if state is DockerfileLexState.BACKSLASH:
+        return index + 1, resume_state, resume_state, False
+    if state is DockerfileLexState.SINGLE_QUOTE:
+        next_state = DockerfileLexState.UNQUOTED if char == "'" else state
+        return index + 1, next_state, resume_state, False
+    if state is DockerfileLexState.DOUBLE_QUOTE:
+        if char == '"':
+            return index + 1, DockerfileLexState.UNQUOTED, resume_state, False
+        if char == "\\":
+            return index + 1, DockerfileLexState.BACKSLASH, state, False
+        return index + 1, state, resume_state, False
+    if char == "\\":
+        return index + 1, DockerfileLexState.BACKSLASH, DockerfileLexState.UNQUOTED, False
+    if char == "'":
+        return index + 1, DockerfileLexState.SINGLE_QUOTE, resume_state, False
+    if char == '"':
+        return index + 1, DockerfileLexState.DOUBLE_QUOTE, resume_state, False
+    if char == "<" and index + 1 < len(instruction) and instruction[index + 1] == "<":
+        next_index, found = _lex_angle_operator(instruction, index)
+        return next_index, DockerfileLexState.UNQUOTED, DockerfileLexState.UNQUOTED, found
+    return index + 1, state, resume_state, False
+
+
+def _has_heredoc_introducer(instruction: str) -> bool:
+    """Conservatively detect an unquoted << heredoc introducer in one instruction."""
+    state = DockerfileLexState.UNQUOTED
+    resume_state = DockerfileLexState.UNQUOTED
+    index = 0
+    while index < len(instruction):
+        index, state, resume_state, found = _lex_step(instruction, index, state, resume_state)
+        if found:
+            return True
+    return False
+
+
+def _scan_instruction_heredoc(instruction: str) -> None:
+    """Refuse one complete instruction carrying a conservatively detected heredoc."""
+    if _has_heredoc_introducer(instruction):
+        raise HealthDeclarationError("Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation")
+
+
+def _healthcheck_instruction(text: str) -> str:
+    """Scan each complete instruction immediately and return the single HEALTHCHECK."""
     buffer = ""
-    instructions: list[str] = []
+    healthchecks: list[str] = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
@@ -98,27 +181,14 @@ def _logical_lines(text: str) -> tuple[str, ...]:
             buffer += line[:-1].rstrip() + " "
             continue
         buffer += line
-        instructions.append(buffer.strip())
+        instruction = buffer.strip()
         buffer = ""
+        _scan_instruction_heredoc(instruction)
+        parts = instruction.split(None, 1)
+        if parts and parts[0].upper() == "HEALTHCHECK":
+            healthchecks.append(instruction)
     if buffer:
         raise HealthDeclarationError("Dockerfile HEALTHCHECK ends with an incomplete continuation")
-    return tuple(instructions)
-
-
-def _healthcheck_instruction(text: str) -> str:
-    """The Dockerfile's single HEALTHCHECK instruction, continuation lines joined."""
-    instructions = _logical_lines(text)
-    for instruction in instructions:
-        parts = instruction.split(None, 1)
-        if parts and parts[0].upper() != "HEALTHCHECK" and "<<" in instruction:
-            raise HealthDeclarationError(
-                "Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation"
-            )
-    healthchecks = [
-        instruction
-        for instruction in instructions
-        if (parts := instruction.split(None, 1)) and parts[0].upper() == "HEALTHCHECK"
-    ]
     if not healthchecks:
         raise HealthDeclarationError("Dockerfile declares no HEALTHCHECK instruction")
     if len(healthchecks) > 1:

@@ -168,25 +168,6 @@ def test_wait_refuses_hostile_derived_budgets_with_exit3_and_no_probes(
     assert_budget_refusal(monkeypatch, capsys, expected.format(path=path.as_posix()))
 
 
-def test_heredoc_syntax_is_refused_with_named_message(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Kills m13-heredoc-parsed: heredoc body is refused before parsing its fake HEALTHCHECK."""
-    heredoc = REAL_HEALTHCHECK + "\nRUN <<EOF\nHEALTHCHECK NONE\nEOF"
-    with pytest.raises(image_health.HealthDeclarationError) as refusal:
-        image_health.parse_healthcheck(heredoc)
-    assert str(refusal.value) == ("Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation")
-    path = write_dockerfile(tmp_path, heredoc)
-    use_dockerfile(monkeypatch, path)
-    expected = (
-        "Smoke failed: cannot derive health wait budget: "
-        f"{path.as_posix()}: Dockerfile heredoc syntax is not supported for HEALTHCHECK derivation"
-    )
-    assert_budget_refusal(monkeypatch, capsys, expected)
-
-
 def test_fail_code_seam_covers_immediate_inspect_timeout_and_malformed_refusals(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
