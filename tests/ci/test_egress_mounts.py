@@ -22,6 +22,7 @@ from tests.ci._egress_mounts import (
     bind_mount_env,
     prepare_bind_mounts,
     refuse_checkout_mount_root,
+    scratch_mount_targets,
     stack_mount_env,
 )
 
@@ -337,41 +338,10 @@ def test_case_insensitive_checkout_alias_is_refused_when_volume_is_insensitive()
         _assert_checkout_refused(root)
 
 
-def _compose_volume_bindings(entry: object) -> tuple[str, str] | None:
-    """A compose volume entry's source and target, string or long syntax."""
-    if isinstance(entry, str):
-        source, separator, target = entry.rpartition(":")
-        return (source, target) if separator else None
-    if isinstance(entry, dict):
-        long_source = entry.get("source")
-        long_target = entry.get("target")
-        if isinstance(long_source, str) and isinstance(long_target, str):
-            return long_source, long_target
-    return None
-
-
 def test_every_compose_app_mount_uses_scratch_interpolation() -> None:
     """Kills literal-volume mutants in every compose layer, dev included."""
-    expected = {
-        "/app/logs": f"${{{COMPOSE_LOGS_DIR_ENV}:-./logs}}:/app/logs",
-        "/app/cache": f"${{{COMPOSE_CACHE_DIR_ENV}:-./cache}}:/app/cache",
-    }
+    expected = frozenset({"/app/logs", "/app/cache"})
     compose_files = discovered_files(REPO_ROOT, "docker-compose*.yml")
     assert compose_files, "no compose file discovered"
-    seen: dict[str, list[str]] = {}
-    for path in compose_files:
-        document = yaml.safe_load(read_file_text(path))
-        services = document.get("services") or {}
-        for definition in services.values():
-            for entry in definition.get("volumes") or []:
-                binding = _compose_volume_bindings(entry)
-                if binding is None:
-                    continue
-                source, target = binding
-                if target not in expected:
-                    continue
-                seen.setdefault(path.name, []).append(f"{source}:{target}")
-                assert f"{source}:{target}" == expected[target], (
-                    f"{path.name} binds {target} from {source!r}, not the scratch interpolation var"
-                )
-    assert seen, "no compose file declares /app/logs or /app/cache bind mounts"
+    documents = {path.name: yaml.safe_load(read_file_text(path)) for path in compose_files}
+    assert scratch_mount_targets(documents) == expected

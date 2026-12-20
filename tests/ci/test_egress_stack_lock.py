@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 import os
-import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
+from scripts.walk_primitives import read_file_text
+from tests._release_git import git_env
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.ci._egress_lock import STACK_LOCK_NAME, git_common_dir, stack_lock_path
@@ -40,6 +42,24 @@ from pathlib import Path
 from scripts.battery_lock import acquire_exclusive_lock
 
 print(acquire_exclusive_lock(Path(sys.argv[1]), 0))
+"""
+
+_FAKE_DOCKER = """\
+#!{interpreter}
+import json
+import os
+import sys
+from pathlib import Path
+
+payload = {{
+    "argv": sys.argv[1:],
+    "env": {{
+        name: os.environ.get(name)
+        for name in ("COMPOSE_CACHE_DIR", "COMPOSE_LOGS_DIR", "COMPOSE_HOST_PORT")
+    }},
+}}
+with Path(os.environ["FAKE_DOCKER_LOG"]).open("a", encoding="utf-8") as log:
+    log.write(json.dumps(payload) + "\\n")
 """
 
 
@@ -121,42 +141,75 @@ def test_every_worker_and_worktree_resolves_one_lock_path() -> None:
     assert path.name == STACK_LOCK_NAME
 
 
+def _install_fake_docker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Install a fake docker executable on PATH that logs one JSON call per invocation."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    docker = fake_bin / "docker"
+    docker.write_text(_FAKE_DOCKER.format(interpreter=sys.executable), encoding="utf-8")
+    docker.chmod(0o755)
+    log_path = tmp_path / "docker-calls.jsonl"
+    monkeypatch.setenv("FAKE_DOCKER_LOG", str(log_path))
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    return log_path
+
+
 def test_stack_setup_failure_preserves_error_and_teardown_scratch_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """Kills late-env-binding mutants: setup failure keeps its own error and teardown has scratch env."""
+    """Kills late-env-binding, teardown-env-dropped, teardown-env-repo-root, lock-fd-not-closed
+    and docker-down-argv-wrong mutants."""
+    from scripts.battery_lock import acquire_exclusive_lock
     from tests.ci import test_egress_runtime_proof as proof
     from tests.ci._egress_health import DeadlineDerivationError
 
-    mount_root = tmp_path / "egress-bind-mounts"
+    repo = tmp_path / "git-common"
+    init = run_cmd(["git", "init", str(repo)], env=git_env())
+    assert init.returncode == 0, init.stderr
+    monkeypatch.setenv("GIT_COMMON_DIR", str(repo / ".git"))
+    lock_path = stack_lock_path()
+    assert lock_path.resolve() == (repo / ".git" / STACK_LOCK_NAME).resolve()
+    assert lock_path.resolve().is_relative_to(tmp_path.resolve())
+    log_path = _install_fake_docker(monkeypatch, tmp_path)
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    monkeypatch.setattr(proof, "REPO_ROOT", tmp_path)
 
-    class _Factory:
-        def mktemp(self, name: str) -> Path:
-            assert name == "egress-bind-mounts"
-            return mount_root
-
-    def fail_setup() -> float:
-        raise DeadlineDerivationError("original setup failure")
-
-    calls: list[tuple[str, list[str], dict[str, str] | None]] = []
-
-    def fake_docker(project_name: str, cmd: list[str], **kwargs: object):
-        env = kwargs.get("env")
-        typed_env = env if isinstance(env, dict) else None
-        calls.append((project_name, cmd, typed_env))
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(proof, "stack_lock_path", lambda: tmp_path / "stack.lock")
-    monkeypatch.setattr(proof, "setup_deadline_seconds", fail_setup)
-    monkeypatch.setattr(proof, "_docker_compose", fake_docker)
-    generator = inspect.unwrap(proof.egress_stack)(_Factory())
+    generator = inspect.unwrap(proof.egress_stack)(tmp_path_factory)
     with pytest.raises(DeadlineDerivationError) as caught:
         next(generator)
 
-    assert str(caught.value) == "original setup failure"
-    assert len(calls) == 1
-    _, cmd, env = calls[0]
-    assert cmd == ["down", "-v", "--remove-orphans"]
-    assert env is not None
+    assert str(caught.value) == f"{tmp_path / 'pytest.ini'} declares no timeout"
+    lines = read_file_text(log_path).splitlines()
+    assert len(lines) == 1, f"expected one docker invocation, got {lines}"
+    call = json.loads(lines[0])
+    argv = call["argv"]
+    project_name = argv[argv.index("-p") + 1]
+    assert project_name.startswith("crawlutron-egress-test-")
+    suffix = project_name.removeprefix("crawlutron-egress-test-")
+    assert len(suffix) == 8 and set(suffix) <= set("0123456789abcdef")
+    assert argv == [
+        "compose",
+        "-p",
+        project_name,
+        "-f",
+        str(REPO_ROOT / "docker-compose.yml"),
+        "-f",
+        str(REPO_ROOT / "docker-compose.test.yml"),
+        "down",
+        "-v",
+        "--remove-orphans",
+    ]
+    env = call["env"]
+    mount_root = Path(env[COMPOSE_CACHE_DIR_ENV]).parent
+    assert Path(env[COMPOSE_LOGS_DIR_ENV]).parent == mount_root
+    assert mount_root.resolve().is_relative_to(tmp_path_factory.getbasetemp().resolve())
+    assert not mount_root.resolve().is_relative_to(REPO_ROOT.resolve())
     assert env[COMPOSE_CACHE_DIR_ENV] == str(mount_root / "cache")
     assert env[COMPOSE_LOGS_DIR_ENV] == str(mount_root / "logs")
+    assert env["COMPOSE_HOST_PORT"] == ""
+    assert (mount_root / "cache").is_dir()
+    assert (mount_root / "logs").is_dir()
+    assert not (proof.DIAGNOSTICS_DIR / project_name).exists()
+    reacquired = acquire_exclusive_lock(lock_path, 0)
+    assert reacquired is not None
+    os.close(reacquired)

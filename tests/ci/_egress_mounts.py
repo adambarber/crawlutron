@@ -4,17 +4,35 @@ from __future__ import annotations
 
 import stat
 from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
 from os import scandir
 from pathlib import Path
 
 from tests.chokepoint_paths import REPO_ROOT
 
+
+@dataclass(frozen=True)
+class ScratchBindMount:
+    """One app bind mount relocated into scratch by compose interpolation env vars."""
+
+    name: str
+    compose_dir_env: str
+    default_relative: str
+    container_target: str
+
+
+_CACHE_MOUNT = ScratchBindMount("cache", "COMPOSE_CACHE_DIR", "./cache", "/app/cache")
+_LOGS_MOUNT = ScratchBindMount("logs", "COMPOSE_LOGS_DIR", "./logs", "/app/logs")
+#: The app bind mounts relocated off the checkout for the egress test stack.
+SCRATCH_BIND_MOUNTS: tuple[ScratchBindMount, ...] = (_CACHE_MOUNT, _LOGS_MOUNT)
+
 #: The host directories docker-compose.yml bind-mounts over the image's own.
-BIND_MOUNTS = ("cache", "logs")
+BIND_MOUNTS = tuple(mount.name for mount in SCRATCH_BIND_MOUNTS)
 
 #: Compose interpolation variables that relocate the bind mounts off the checkout.
-COMPOSE_CACHE_DIR_ENV = "COMPOSE_CACHE_DIR"
-COMPOSE_LOGS_DIR_ENV = "COMPOSE_LOGS_DIR"
+COMPOSE_CACHE_DIR_ENV = _CACHE_MOUNT.compose_dir_env
+COMPOSE_LOGS_DIR_ENV = _LOGS_MOUNT.compose_dir_env
 
 #: Modes and entry budget for repairing bind-mount trees before container start.
 BIND_MOUNT_DIR_MODE = 0o777
@@ -25,10 +43,7 @@ BIND_MOUNT_ENTRY_LIMIT = 50_000
 
 def bind_mount_env(root: Path) -> dict[str, str]:
     """Compose interpolation env placing the app's cache/log bind mounts under root."""
-    return {
-        COMPOSE_CACHE_DIR_ENV: str(root / "cache"),
-        COMPOSE_LOGS_DIR_ENV: str(root / "logs"),
-    }
+    return {mount.compose_dir_env: str(root / mount.name) for mount in SCRATCH_BIND_MOUNTS}
 
 
 def _checkout_contains(root: Path) -> bool:
@@ -107,3 +122,263 @@ def prepare_bind_mounts(root: Path) -> None:
             raise NotADirectoryError(f"bind mount path {mount} is not a directory")
         mount.chmod(BIND_MOUNT_DIR_MODE)
         _repair_bind_mount_entries(mount)
+
+
+class ComposeVolumeSyntax(StrEnum):
+    """The compose volume grammar an entry was written in."""
+
+    SHORT = "short"
+    LONG = "long"
+
+
+class ComposeMountType(StrEnum):
+    """The mount type a long-syntax compose volume declares."""
+
+    BIND = "bind"
+    VOLUME = "volume"
+    TMPFS = "tmpfs"
+    CLUSTER = "cluster"
+    NPIPE = "npipe"
+    IMAGE = "image"
+
+
+class ComposeVolumeOption(StrEnum):
+    """The closed vocabulary of short-syntax compose volume options."""
+
+    RO = "ro"
+    RW = "rw"
+    SELINUX_SHARED = "z"
+    SELINUX_PRIVATE = "Z"
+    NOCOPY = "nocopy"
+    CACHED = "cached"
+    DELEGATED = "delegated"
+    CONSISTENT = "consistent"
+    RPRIVATE = "rprivate"
+    PRIVATE = "private"
+    RSHARED = "rshared"
+    SHARED = "shared"
+    RSLAVE = "rslave"
+    SLAVE = "slave"
+
+
+@dataclass(frozen=True)
+class ShortVolumeBinding:
+    """A parsed short-syntax compose volume binding."""
+
+    source: str | None
+    target: str
+    options: tuple[ComposeVolumeOption, ...]
+    read_only: bool
+
+
+@dataclass(frozen=True)
+class LongVolumeBinding:
+    """A parsed long-syntax compose volume binding."""
+
+    mount_type: ComposeMountType
+    source: str | None
+    target: str
+    read_only: bool
+
+
+type ComposeVolumeBinding = ShortVolumeBinding | LongVolumeBinding
+
+
+class ComposeVolumeError(ValueError):
+    """A compose volume entry that is not valid short or long syntax."""
+
+
+def _require_literal_target(target: str) -> None:
+    if "${" in target:
+        raise ComposeVolumeError(f"compose volume target {target!r} must be a literal container path")
+
+
+def _split_short_fields(spec: str) -> list[str]:
+    fields: list[str] = []
+    current: list[str] = []
+    separators = depth = index = 0
+    pending_dollar = False
+    buffered = ""
+    while index < len(spec) or buffered:
+        if buffered:
+            ch, buffered = buffered, ""
+        else:
+            ch, index = spec[index], index + 1
+        was_pending, pending_dollar = pending_dollar, False
+        if was_pending and ch in "${":
+            current.append(ch)
+            depth += 1 if ch == "{" else 0
+            continue
+        if ch == "$":
+            pending_dollar = True
+            current.append(ch)
+            continue
+        if depth > 0:
+            depth += 1 if ch == "{" else -1 if ch == "}" else 0
+            current.append(ch)
+            continue
+        if ch == ":":
+            if (
+                not fields
+                and len(current) == 1
+                and current[0].isascii()
+                and current[0].isalpha()
+                and index < len(spec)
+            ):
+                next_ch = spec[index]
+                index += 1
+                if next_ch in "/\\":
+                    current.extend((ch, next_ch))
+                    continue
+                buffered = next_ch
+            if separators == 2:
+                raise ComposeVolumeError(f"compose volume entry {spec!r} has too many colons")
+            if not current:
+                raise ComposeVolumeError(f"compose volume entry {spec!r} has an empty section")
+            fields.append("".join(current))
+            current, separators = [], separators + 1
+            continue
+        current.append(ch)
+    if depth:
+        raise ComposeVolumeError(f"compose volume entry {spec!r} has an unterminated interpolation")
+    if not current:
+        if fields:
+            raise ComposeVolumeError(f"compose volume entry {spec!r} has a trailing empty section")
+        raise ComposeVolumeError(f"compose volume entry {spec!r} has an empty section")
+    fields.append("".join(current))
+    return fields
+
+
+def _parse_short_options(spec: str, text: str) -> tuple[tuple[ComposeVolumeOption, ...], bool]:
+    options: list[ComposeVolumeOption] = []
+    read_only = False
+    parts = text.split(",")
+    for position, option in enumerate(parts):
+        if not option:
+            kind = "a trailing empty option" if position == len(parts) - 1 else "an empty option"
+            raise ComposeVolumeError(f"compose volume entry {spec!r} has {kind}")
+        try:
+            parsed = ComposeVolumeOption(option)
+        except ValueError:
+            raise ComposeVolumeError(f"compose volume entry {spec!r} has unknown option {option!r}") from None
+        options.append(parsed)
+        if parsed is ComposeVolumeOption.RO:
+            read_only = True
+        elif parsed is ComposeVolumeOption.RW:
+            read_only = False
+    return tuple(options), read_only
+
+
+def _parse_short_volume(spec: str) -> ShortVolumeBinding:
+    fields = _split_short_fields(spec)
+    source = fields[0] if len(fields) > 1 else None
+    target = fields[1] if len(fields) > 1 else fields[0]
+    options: tuple[ComposeVolumeOption, ...] = ()
+    read_only = False
+    if len(fields) == 3:
+        options, read_only = _parse_short_options(spec, fields[2])
+    _require_literal_target(target)
+    return ShortVolumeBinding(source, target, options, read_only)
+
+
+def _parse_long_read_only(entry: Mapping[str, object]) -> bool:
+    if "read_only" not in entry:
+        return False
+    raw = entry["read_only"]
+    if isinstance(raw, bool):
+        return raw
+    folded = raw.casefold() if isinstance(raw, str) else ""
+    if folded in {"true", "yes", "on"}:
+        return True
+    if folded in {"false", "no", "off"}:
+        return False
+    raise ComposeVolumeError(
+        "compose volume long syntax read_only must be a boolean or one of "
+        f"true/yes/on/false/no/off, got {raw!r}"
+    )
+
+
+def _parse_long_volume(entry: Mapping[str, object]) -> LongVolumeBinding:
+    raw_type = entry.get("type")
+    if not isinstance(raw_type, str):
+        raise ComposeVolumeError("compose volume long syntax requires type as a string")
+    try:
+        mount_type = ComposeMountType(raw_type)
+    except ValueError:
+        raise ComposeVolumeError(f"compose volume long syntax has unknown type {raw_type!r}") from None
+    raw_target = entry.get("target")
+    if not isinstance(raw_target, str):
+        raise ComposeVolumeError("compose volume long syntax requires target as a string")
+    if not raw_target:
+        raise ComposeVolumeError("compose volume long syntax target must not be empty")
+    _require_literal_target(raw_target)
+    source: str | None = None
+    if "source" in entry:
+        raw_source = entry["source"]
+        if not isinstance(raw_source, str):
+            raise ComposeVolumeError(
+                f"compose volume long syntax source must be a string, got {type(raw_source).__name__}"
+            )
+        if not raw_source:
+            raise ComposeVolumeError("compose volume long syntax source must not be empty")
+        source = raw_source
+    if mount_type is ComposeMountType.BIND and source is None:
+        raise ComposeVolumeError("compose volume long syntax bind mount requires a source")
+    return LongVolumeBinding(mount_type, source, raw_target, _parse_long_read_only(entry))
+
+
+def parse_compose_volume(entry: object) -> ComposeVolumeBinding:
+    """Parse one compose volume entry in short or long syntax before interpolation."""
+    if isinstance(entry, str):
+        return _parse_short_volume(entry)
+    if isinstance(entry, Mapping):
+        return _parse_long_volume(entry)
+    raise ComposeVolumeError(f"compose volume entry must be a string or mapping, got {type(entry).__name__}")
+
+
+def scratch_mount_targets(documents: Mapping[str, object]) -> frozenset[str]:
+    """Validate every managed bind mount and return the managed targets declared."""
+    expected_sources = {
+        mount.container_target: f"${{{mount.compose_dir_env}:-{mount.default_relative}}}"
+        for mount in SCRATCH_BIND_MOUNTS
+    }
+    found: set[str] = set()
+    for file_name, document in documents.items():
+        if not isinstance(document, Mapping):
+            raise AssertionError(f"{file_name}: compose document must be a mapping")
+        raw_services = document.get("services")
+        if raw_services is None:
+            raw_services = {}
+        if not isinstance(raw_services, Mapping):
+            raise AssertionError(f"{file_name}: compose services must be a mapping")
+        for service, definition in raw_services.items():
+            if not isinstance(definition, Mapping):
+                raise AssertionError(f"{file_name}: service {service!r} must be a mapping")
+            raw_volumes = definition.get("volumes")
+            if raw_volumes is None:
+                continue
+            if not isinstance(raw_volumes, list):
+                raise AssertionError(f"{file_name}: service {service!r} volumes must be a list")
+            for index, entry in enumerate(raw_volumes):
+                where = f"{file_name}: service {service!r} volumes[{index}]"
+                try:
+                    binding = parse_compose_volume(entry)
+                except ComposeVolumeError as error:
+                    raise ComposeVolumeError(f"{where}: {error}") from error
+                expected_source = expected_sources.get(binding.target)
+                if expected_source is None:
+                    continue
+                if isinstance(binding, LongVolumeBinding) and binding.mount_type is not ComposeMountType.BIND:
+                    raise AssertionError(
+                        f"{where}: {binding.target} long syntax must be type bind, "
+                        f"got {binding.mount_type.value}"
+                    )
+                if binding.source != expected_source:
+                    raise AssertionError(
+                        f"{where}: {binding.target} binds {binding.source!r}, not {expected_source!r}"
+                    )
+                found.add(binding.target)
+    missing = sorted(set(expected_sources) - found)
+    if missing:
+        raise AssertionError(f"compose files missing scratch bind mounts for {', '.join(missing)}")
+    return frozenset(found)
