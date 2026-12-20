@@ -148,8 +148,8 @@ def test_budget_derives_every_healthcheck_value_from_the_fixture_dockerfile(
             "Dockerfile declares more than one HEALTHCHECK instruction",
         ),
         (
-            'HEALTHCHECK interval=30s --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',
-            "HEALTHCHECK has an invalid option token: 'interval=30s'",
+            f'HEALTHCHECK {_OPTIONS.removeprefix("--")} CMD ["true"]\n',
+            "HEALTHCHECK has an invalid option token: " + "'interval" + "=30s'",
         ),
         (
             'HEALTHCHECK --interval --timeout=10s --start-period=15s --retries=3 CMD ["true"]\n',

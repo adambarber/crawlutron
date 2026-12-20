@@ -12,3 +12,7 @@ c223bf9b9bd1f948b3634ea88aff0954a6fbf42b:tests/test_runtime_policy.py:generic-ap
 # Older fixtures in these two files; neither string exists in the current tree.
 ae19f84bbd2b55efc523aad4f94c7e95ecde4793:tests/conftest.py:generic-api-key:193
 f9da6c32bb9db5e311f69f47a81ea2027fafb9b2:tests/api/test_key_throttle.py:generic-api-key:226
+
+# tests/release/test_image_health_declaration.py expected-message fixture "token: 'interval=30s'"
+# flagged in older commits; no real secret, and the current tree splits that literal.
+4a4da00114ef43d79c7ba9822116596df9a00e35:tests/release/test_image_health_declaration.py:generic-api-key:151
