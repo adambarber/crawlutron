@@ -89,6 +89,12 @@ class CrawlResponse(BaseModel):
     request_id: str
     submitted_count: int
     policy_schema_version: str
+    policy_file_sha256: Annotated[
+        str | None,
+        Field(
+            description="SHA-256 of the loaded policy file, or null when the deployment uses no policy file.",
+        ),
+    ] = None
     success: bool
     results: list[dict[str, object]] = Field(default_factory=list)
     delta_summary: Annotated[
@@ -361,6 +367,7 @@ class CapabilitiesResponse(BaseModel):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: str | None = None
     supported_strategies: list[str] = Field(default_factory=list)
     supported_extractions: list[str] = Field(default_factory=list)
     supported_classifications: list[str] = Field(default_factory=list)

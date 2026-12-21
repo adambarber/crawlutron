@@ -315,15 +315,32 @@ def _startup_refusal(
         ('schema_version = "1999-01-01"\n', "policy_file_schema_refusal:"),
         ("schema_version = [\n", "policy_file_parse_error:"),
         ('schema_version = "2026-06-23"\n[limits]\ntimeout_seconds = 0\n', "policy_file_bound_refusal:"),
+        (
+            'schema_version = "2026-06-23"\n[hosts]\nalowed = ["example.com"]\n',
+            "policy_file_schema_refusal:",
+        ),
     ],
-    ids=["stale-schema", "malformed", "out-of-range"],
+    ids=["stale-schema", "malformed", "out-of-range", "unknown-key"],
 )
 def test_service_startup_refuses_bad_policy_files_with_exit_two(
     monkeypatch, capsys, tmp_path, text: str, expected: str
 ) -> None:
-    """Startup refuses before serving, naming the reason token and exiting 2 like bind_posture."""
+    """Startup refuses before serving, naming the reason token and exiting 2 like bind_posture.
+    Killer mutant: drop the service startup PolicyFileRefusal catch.
+    """
     error = _startup_refusal(monkeypatch, capsys, tmp_path, text=text)
     assert error.startswith(f"crawlutron-service: {expected}")
+    assert "Traceback" not in error
+
+
+def test_service_startup_refuses_a_yaml_name_with_the_rename_remedy(monkeypatch, capsys, tmp_path) -> None:
+    """A policy.yml path refuses startup naming the TOML rename, never guessing YAML.
+    Killer mutant: loader accepts a .yml suffix instead of refusing with a rename remedy.
+    """
+    path = write_policy(tmp_path, VALID_POLICY, name="policy.yml")
+    error = _startup_refusal(monkeypatch, capsys, tmp_path, path=str(path))
+    assert error.startswith("crawlutron-service: policy_file_schema_refusal:")
+    assert "rename " in error and ".toml" in error
     assert "Traceback" not in error
 
 

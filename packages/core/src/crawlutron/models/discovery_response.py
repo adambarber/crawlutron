@@ -15,6 +15,7 @@ class DiscoveryPayload(TypedDict):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: str | None
     links: dict[str, str]
     recommended_endpoints: list[str]
     description: str
@@ -33,6 +34,7 @@ class DiscoveryResponse(BaseModel):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: str | None = None
     links: dict[str, str]
     recommended_endpoints: list[str]
     description: str

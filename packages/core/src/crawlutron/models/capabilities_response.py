@@ -26,6 +26,7 @@ class CapabilitiesPayload(TypedDict):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: str | None
     supported_strategies: list[str]
     supported_extractions: list[str]
     supported_classifications: list[str]
@@ -44,6 +45,7 @@ class CapabilitiesResponse(BaseModel):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: str | None = None
     supported_strategies: list[CrawlStrategy]
     supported_extractions: list[CrawlExtractionMethod]
     supported_classifications: list[CrawlClassification]

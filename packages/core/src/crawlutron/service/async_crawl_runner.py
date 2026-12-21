@@ -308,6 +308,7 @@ async def _crawl_and_build_response(
             request_id=request_id,
             submitted_count=result.get("submitted_count"),
             policy_schema_version=result.get("policy_schema_version", ""),
+            policy_file_sha256=result.get("policy_file_sha256"),
             chunking=payload.policy.chunking,
             policy_manifest=result.get("policy_manifest"),
             delivery_failures=[item for item in result.get("delivery_failures", []) if isinstance(item, int)],

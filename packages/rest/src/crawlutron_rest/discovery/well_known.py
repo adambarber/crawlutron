@@ -7,12 +7,14 @@ from crawlutron.discovery.links import OPENAPI_DOCS_LINK
 from crawlutron.models.discovery_response import DiscoveryPayload, DiscoveryResponse
 from crawlutron.models.service_identity import SERVICE_IDENTITY
 from crawlutron_rest.api.dependencies import get_settings as api_get_settings
+from crawlutron_rest.discovery.policy_hash import PolicySource, cached_policy_file, policy_file_sha256
 from crawlutron_rest.discovery.recommended import recommended_endpoints
 
 
-def discovery_payload(settings: CrawlerSettings) -> DiscoveryPayload:
+def discovery_payload(settings: CrawlerSettings, policy_file: PolicySource | None = None) -> DiscoveryPayload:
     return {
         **SERVICE_IDENTITY,
+        "policy_file_sha256": policy_file_sha256(policy_file),
         "links": {
             "openapi": "/openapi.json",
             "swagger_ui": OPENAPI_DOCS_LINK,
@@ -55,6 +57,6 @@ def create_well_known_router() -> APIRouter:
         settings: CrawlerSettings = Depends(api_get_settings),
     ) -> DiscoveryPayload:
         """Discover crawler service contracts."""
-        return discovery_payload(settings)
+        return discovery_payload(settings, cached_policy_file())
 
     return router

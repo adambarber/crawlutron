@@ -21,6 +21,7 @@ from crawlutron.vocabulary.limits import (
 )
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_rest.api.dependencies import get_settings as api_get_settings
+from crawlutron_rest.discovery.policy_hash import PolicySource, cached_policy_file, policy_file_sha256
 
 OUTPUT_FIELDS = [
     "original_url",
@@ -50,10 +51,13 @@ OUTPUT_FIELDS = [
 ]
 
 
-def capabilities_payload(settings: CrawlerSettings) -> CapabilitiesPayload:
+def capabilities_payload(
+    settings: CrawlerSettings, policy_file: PolicySource | None = None
+) -> CapabilitiesPayload:
     """The whole discovery payload, one named section per concern."""
     return {
         **SERVICE_IDENTITY,
+        "policy_file_sha256": policy_file_sha256(policy_file),
         "supported_strategies": [strategy.value for strategy in CrawlStrategy],
         "supported_extractions": [method.value for method in CrawlExtractionMethod],
         "supported_classifications": [c.value for c in CrawlClassification],
@@ -188,6 +192,6 @@ def create_capabilities_router() -> APIRouter:
         settings: CrawlerSettings = Depends(api_get_settings),
     ) -> CapabilitiesPayload:
         """Describe crawler capabilities."""
-        return capabilities_payload(settings)
+        return capabilities_payload(settings, cached_policy_file())
 
     return router

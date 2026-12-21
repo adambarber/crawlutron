@@ -11,6 +11,7 @@ import sys
 import time
 
 from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.policy_file import PolicyFileRefusal, load_policy_file
 from crawlutron.console import SafeArgumentParser
 from crawlutron.deployment import run_up
 from crawlutron.deployment_audit import audit_report
@@ -100,6 +101,11 @@ def _crawl_url_argument(token: str) -> str:
 def _crawl_args() -> argparse.ArgumentParser:
     parser = SafeArgumentParser(prog="crawlutron")
     parser.add_argument("url", type=_crawl_url_argument, help="URL to crawl (http(s)://host or host.tld).")
+    parser.add_argument(
+        "--policy",
+        metavar="PATH",
+        help="TOML policy file to assert against the server's loaded policy sha256.",
+    )
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
     _add_strategy_extraction_args(parser)
@@ -364,6 +370,13 @@ def run_crawl(
     if refusal is not None:
         report_line(f"crawlutron: {refusal}".encode("utf-8", errors="backslashreplace"))
         return EXIT_USAGE
+    policy_file = None
+    if args.policy is not None:
+        try:
+            policy_file = load_policy_file(args.policy)
+        except PolicyFileRefusal as policy_refusal:
+            report_line(redacted_line(f"crawlutron: {policy_refusal}"))
+            return EXIT_USAGE
     target = resolve_target(args)
     if isinstance(target, int):
         return target
@@ -371,6 +384,11 @@ def run_crawl(
     payload = _build_payload(args)
     try:
         with opened_client(client, base_url=base_url, api_key=api_key, factory=CrawlClient) as active:
+            if policy_file is not None:
+                mismatch = active.prove_contract().policy_file_refusal(policy_file)
+                if mismatch is not None:
+                    report_line(redacted_line(f"crawlutron: {mismatch}"))
+                    return EXIT_PROTOCOL
             payload = async_door_payload(args, payload)
             response = active.crawl(payload)
             if args.wait and response.status_code == 202:

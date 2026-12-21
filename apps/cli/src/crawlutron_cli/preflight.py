@@ -68,6 +68,17 @@ def flag_refusal(args: argparse.Namespace) -> str | None:
             "invalid --webhook: expected a non-empty URL "
             "(for example --webhook https://example.com/hook); omit it for no delivery"
         )
+    policy = getattr(args, "policy", None)
+    if policy is not None and not policy.strip():
+        return (
+            "invalid --policy: expected a path to a TOML policy file "
+            "(for example --policy policy.toml); omit it for no assertion"
+        )
+    if policy is not None and not _is_utf8(policy):
+        return (
+            "invalid --policy: expected valid UTF-8 path text "
+            "(for example --policy policy.toml); omit it for no assertion"
+        )
     return None
 
 

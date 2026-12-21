@@ -38,6 +38,8 @@ exists for local runs.
 | `--log-config PATH` | the image's `/app/uvicorn-log-config.json` | JSON logging configuration; absent outside the image, so a plain checkout uses uvicorn's own. |
 | `--reload` | off | Hot reload for development. |
 
+The loaded policy file's SHA-256 is recorded at startup and advertised as `policy_file_sha256` on `/.well-known/crawler-service`, `/v1/capabilities`, and crawl response envelopes.
+
 `--workers` is published back into `CRAWLUTRON_WORKERS` before any pool is sized. Each
 forked worker re-imports the app and rebuilds its own settings, so the environment is the
 only channel the fleet size crosses. A non-positive count is refused, never clamped:

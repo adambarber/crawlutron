@@ -604,6 +604,7 @@ graph LR
     service_admit_endpoint --> transport_robots
     service_admit_endpoint --> host_policy
     service_admit_endpoint --> normalized_url
+    service_async_crawl_publication --> config_settings_cache
     service_async_crawl_publication --> models_json_value
     service_async_crawl_publication --> models_webhook_target
     service_async_crawl_publication --> service_effects
@@ -1606,6 +1607,7 @@ graph LR
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
     crawlutron_cli___main__ --> config_env_census
+    crawlutron_cli___main__ --> config_policy_file
     crawlutron_cli___main__ --> console
     crawlutron_cli___main__ --> deployment
     crawlutron_cli___main__ --> deployment_audit
@@ -1619,6 +1621,7 @@ graph LR
     crawlutron_cli_client --> crawlutron_sdk_errors
     crawlutron_cli_client --> wire
     crawlutron_cli_client --> httpx
+    contract --> config_policy_file
     contract --> discovery_links
     contract --> models_crawl_extraction_method
     contract --> models_json_value
@@ -2118,12 +2121,15 @@ graph LR
     discovery_capabilities --> registry
     discovery_capabilities --> api_dependencies
     discovery_capabilities --> api_route_layer
+    discovery_capabilities --> discovery_policy_hash
     discovery_capabilities --> fastapi
     discovery_health --> models_health_response
     discovery_health --> models_readiness_response
     discovery_health --> runtime_readiness_state
     discovery_health --> api_route_layer
     discovery_health --> fastapi
+    discovery_policy_hash --> config_policy_file
+    discovery_policy_hash --> config_settings_cache
     discovery_recommended --> discovery_recommended_surface
     discovery_recommended_surface --> api_router_identity
     discovery_recommended_surface --> api_router_registry
@@ -2134,6 +2140,7 @@ graph LR
     discovery_well_known --> models_service_identity
     discovery_well_known --> api_dependencies
     discovery_well_known --> api_route_layer
+    discovery_well_known --> discovery_policy_hash
     discovery_well_known --> discovery_recommended
     discovery_well_known --> fastapi
     main --> config_settings

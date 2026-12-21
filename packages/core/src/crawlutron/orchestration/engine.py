@@ -17,7 +17,7 @@ from crawlutron._time import utc_timestamp
 from crawlutron.admission.payload_helpers import checked_payload_urls, payload_policy
 from crawlutron.admission.policy import PolicyTier
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.config.settings_cache import get_cached_settings
+from crawlutron.config.settings_cache import get_cached_policy_file_sha256, get_cached_settings
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.orchestration.request_pipeline import (
@@ -267,6 +267,7 @@ async def crawl_request(
             webhook_url=webhook_url,
             spill_store=spill,
             dependencies=_pipeline_dependencies(fetch_and_decode, resource_gate),
+            policy_file_sha256=get_cached_policy_file_sha256(),
         )
         return await run_crawl_request(state)
     finally:

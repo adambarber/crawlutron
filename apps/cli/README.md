@@ -53,6 +53,16 @@ and `--baseline-request-id ID` make the request a delta crawl, and `--trace` pri
 crawl trace after the result. `--trace` works on a blocking crawl or with `--wait`; with
 `--async` or `--webhook` alone there is no result to trace, so it is refused with exit `2`.
 
+## Asserting the server's policy file
+
+`crawlutron crawl --policy PATH` loads a local TOML policy file through the same loader the
+service uses and compares its SHA-256 with the `policy_file_sha256` the service advertises on
+discovery before posting the crawl. A mismatch, an unloaded server policy, a malformed or absent
+advertised hash refuses with exit `4` and no crawl request is sent; a locally missing, malformed,
+stale-schema, out-of-range, unknown-key, YAML-named or blank path refuses with exit `2` before any
+network call. Without `--policy` the CLI ignores `CRAWLUTRON_POLICY_FILE` and preserves its bytes.
+The flag is an assertion only: it never merges the file into the request policy.
+
 ## Asking the service to admit a URL first
 
 `crawlutron admit URL` sends the raw URL string to `POST /v1/admit` and prints the

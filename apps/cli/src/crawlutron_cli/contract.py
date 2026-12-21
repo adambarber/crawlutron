@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from crawlutron.config.policy_file import PolicyFile
 from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.json_value import JsonValue
@@ -25,6 +26,7 @@ __all__ = [
     "DEFAULT_CONTRACT",
     "DiscoveryMissing",
     "MIN_SUPPORTED_SERVICE_VERSION",
+    "PolicyFileAdvertisement",
     "ServiceContract",
     "prove_contract",
 ]
@@ -49,6 +51,14 @@ class DiscoveryMissing(ContractMismatch):
 
 
 @dataclass(frozen=True)
+class PolicyFileAdvertisement:
+    """Whether the service advertised policy_file_sha256, and the advertised digest."""
+
+    advertised: bool
+    sha256: str | None
+
+
+@dataclass(frozen=True)
 class ServiceContract:
     """Every route the CLI dials, as the service advertised them."""
 
@@ -56,6 +66,28 @@ class ServiceContract:
     admit_path: str
     result_template: str
     trace_template: str
+    policy_file: PolicyFileAdvertisement = PolicyFileAdvertisement(advertised=False, sha256=None)
+
+    def policy_file_refusal(self, local: PolicyFile) -> str | None:
+        """Why the local policy file cannot be asserted against this service, or None."""
+        if not self.policy_file.advertised:
+            return (
+                "service does not advertise policy_file_sha256; upgrade the service to assert --policy, "
+                "or omit --policy"
+            )
+        if self.policy_file.sha256 is None:
+            return (
+                "server has no policy file loaded; start it with --policy or CRAWLUTRON_POLICY_FILE, "
+                "or omit --policy"
+            )
+        if not _is_sha256_hex(self.policy_file.sha256):
+            return "server advertised a malformed policy_file_sha256: expected 64 lowercase hex digits"
+        if self.policy_file.sha256 != local.sha256:
+            return (
+                f"policy file mismatch: local {local.path} sha256 {local.sha256} != server loaded "
+                f"sha256 {self.policy_file.sha256}; use the same policy file on both sides"
+            )
+        return None
 
 
 #: The documented routes an older service serves without a discovery record.
@@ -65,6 +97,46 @@ DEFAULT_CONTRACT = ServiceContract(
     result_template="/v1/crawl/{request_id}",
     trace_template="/v1/crawl/{request_id}/trace",
 )
+
+_SHA256_HEX = frozenset("0123456789abcdef")
+_SHA256_LENGTH = 64
+
+
+def _is_sha256_hex(value: str) -> bool:
+    """True only for 64 lowercase hexadecimal characters; no regex heuristic."""
+    return len(value) == _SHA256_LENGTH and all(character in _SHA256_HEX for character in value)
+
+
+def _advertised_sha(document: dict[str, JsonValue], label: str) -> tuple[bool, str | None]:
+    """Read one discovery document's optional policy_file_sha256 field."""
+    if "policy_file_sha256" not in document:
+        return False, None
+    value = document["policy_file_sha256"]
+    if value is not None and not isinstance(value, str):
+        raise ContractMismatch(
+            f"{label} policy_file_sha256 must be a string or null, not {type(value).__name__}"
+        )
+    return True, value
+
+
+def _policy_file_advertisement(
+    well_known: dict[str, JsonValue], capabilities: dict[str, JsonValue], caps_path: str
+) -> PolicyFileAdvertisement:
+    """The loaded policy hash both discovery documents agree on, or an absent advertisement."""
+    well_present, well_sha = _advertised_sha(well_known, WELL_KNOWN_LINK)
+    caps_present, caps_sha = _advertised_sha(capabilities, caps_path)
+    if not well_present and not caps_present:
+        return PolicyFileAdvertisement(advertised=False, sha256=None)
+    if well_present != caps_present:
+        absent_label = caps_path if well_present else WELL_KNOWN_LINK
+        raise ContractMismatch(
+            f"policy file hash advertisement skew: {absent_label} does not declare policy_file_sha256"
+        )
+    if well_sha != caps_sha:
+        raise ContractMismatch(
+            f"policy file hash skew: {WELL_KNOWN_LINK} says {well_sha!r}, {caps_path} says {caps_sha!r}"
+        )
+    return PolicyFileAdvertisement(advertised=True, sha256=well_sha)
 
 
 def _fetch(client: httpx.Client, base_url: str, path: str, label: str) -> dict[str, JsonValue]:
@@ -232,4 +304,5 @@ def prove_contract(client: httpx.Client, base_url: str) -> ServiceContract:
         admit_path=links["admit"],
         result_template=_template(links, "result_retrieval"),
         trace_template=_template(links, "trace"),
+        policy_file=_policy_file_advertisement(well_known, capabilities, caps_path),
     )

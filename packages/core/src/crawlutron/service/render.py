@@ -14,7 +14,7 @@ from crawlutron.admission.admission_scope import gather_robots_decisions
 from crawlutron.admission.payload_helpers import checked_payload_urls
 from crawlutron.admission.render_options import resolve_render_options
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.config.settings_cache import get_cached_settings
+from crawlutron.config.settings_cache import get_cached_policy_file_sha256, get_cached_settings
 from crawlutron.models.crawl_job import CrawlJob
 from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION
 from crawlutron.models.crawl_result import CrawlResult
@@ -360,6 +360,7 @@ def _render_envelope(
         # Same envelope key as the engine crawl envelope, so one adapter reads
         # both producers; a per-endpoint substitution would be a second source.
         "policy_schema_version": POLICY_SCHEMA_VERSION,
+        "policy_file_sha256": get_cached_policy_file_sha256(),
         "policy_manifest": decisions.manifest(),
         # The worker's own objects, never a serialization: no dict crosses a disk,
         # and the record's key set stays declared once, by the class it is.

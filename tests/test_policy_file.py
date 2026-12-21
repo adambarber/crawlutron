@@ -248,7 +248,9 @@ def test_the_accepted_roster_maps_every_short_key_to_a_field_key() -> None:
 
 
 def test_the_closure_covers_every_settings_field_and_every_policy_tier_field() -> None:
-    """Each PolicyTier field resolves through the roster to a file-expressible settings field."""
+    """Each PolicyTier field resolves through the roster to a file-expressible settings field.
+    Killer mutant: remove a PolicyTier field from the accepted roster or add a non-tier limits key.
+    """
     roster = accepted_key_roster()
     by_field = {item.field: item for item in roster}
     accepted = accepted_field_names()
@@ -266,6 +268,14 @@ def test_the_closure_covers_every_settings_field_and_every_policy_tier_field() -
         assert settings_field in by_field
         assert settings_field in settings_fields
         assert by_field[settings_field].env_name == f"CRAWLUTRON_{settings_field.upper()}"
+    limits_rows = [item for item in roster if item.table == "limits"]
+    limits_tier_fields = {
+        item.field.removeprefix("default_") for item in limits_rows if item.field.startswith("default_")
+    }
+    assert limits_tier_fields <= declared_tier_fields
+    assert all(item.field.startswith("default_") for item in limits_rows)
+    tier_rows = {item.field.removeprefix("default_") for item in roster}
+    assert tier_rows >= declared_tier_fields
 
 
 def test_the_roster_document_agrees_with_the_loader_in_both_directions() -> None:

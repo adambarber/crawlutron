@@ -5,7 +5,7 @@ network/DB); validate_wire_policy rejects with the wire error code.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, NamedTuple
 
 from pydantic import ValidationError
@@ -127,12 +127,8 @@ def _with_omitted_defaults(raw: dict[str, JsonValue], tier: PolicyTier | None) -
         return raw
     raw_limits = raw.get("limits")
     limits: dict[str, JsonValue] = dict(raw_limits) if isinstance(raw_limits, dict) else {}
-    for key, default in (
-        ("timeout_seconds", tier.timeout_seconds),
-        ("max_retries", tier.max_retries),
-        ("respect_robots", tier.respect_robots),
-    ):
-        limits.setdefault(key, default)
+    for tier_field in fields(PolicyTier):
+        limits.setdefault(tier_field.name, getattr(tier, tier_field.name))
     return {**raw, "limits": limits}
 
 

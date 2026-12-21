@@ -12,6 +12,12 @@ class UnifiedCrawlResponse(BaseModel):
     request_id: str = Field(description="Service-generated request identifier.")
     submitted_count: int = Field(description="Number of URLs accepted in the request payload.")
     policy_schema_version: str = Field(description="Policy schema version used for this execution.")
+    policy_file_sha256: Annotated[
+        str | None,
+        Field(
+            description="SHA-256 of the loaded policy file, or null when the deployment uses no policy file.",
+        ),
+    ] = None
     success: bool = Field(description="True if the request was processed without fatal service errors.")
     results: list[UnifiedCrawlResult] = Field(description="Per-URL crawl results in submitted order.")
     delta_summary: dict[str, object] | None = None

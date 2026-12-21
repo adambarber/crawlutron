@@ -430,9 +430,8 @@ DECLARED_SURFACE_RATCHET = {
     # #2322: the local usage-door checks before dialing, one public helper each.
     # #732: add shared auth args, target resolve, and owned-client dial helpers.
     "apps/cli/src/crawlutron_cli/preflight.py": (7, 7),
-    # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
-    # derived route value, the documented fallback, and prove_contract, its one door.
-    "apps/cli/src/crawlutron_cli/contract.py": (6, 1),
+    # #2080: the discovery contract; #733 adds PolicyFileAdvertisement and policy_file_refusal.
+    "apps/cli/src/crawlutron_cli/contract.py": (7, 2),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     # #732: report line, redaction, status echo, parse, and failure handling shared by CLI doors.

@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import cast
 
+from crawlutron.config.settings_cache import get_cached_policy_file_sha256
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service.effects import EffectBounds, EffectContainer, raise_for_effect_failure
@@ -320,7 +321,9 @@ async def deliver_failure_webhook(
         error_payload = (
             await abuild_unified_crawl_response(
                 [],
-                options=EnvelopeOptions(request_id=request_id, success=False),
+                options=EnvelopeOptions(
+                    request_id=request_id, success=False, policy_file_sha256=get_cached_policy_file_sha256()
+                ),
                 adapt=build_unified_result,
             )
         ).model_dump()

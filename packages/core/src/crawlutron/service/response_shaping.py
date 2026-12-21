@@ -76,6 +76,7 @@ class EnvelopeOptions:
 
     request_id: str = ""
     policy_schema_version: str = ""
+    policy_file_sha256: str | None = None
     success: bool = True
     submitted_count: int | None = None
     delta_context: DeltaContext | None = None
@@ -113,6 +114,7 @@ def _response_envelope(
         results=shaped,
         request_id=options.request_id,
         policy_schema_version=options.policy_schema_version,
+        policy_file_sha256=options.policy_file_sha256,
         success=options.success and not options.delivery_failures,
         submitted_count=(result_count if options.submitted_count is None else options.submitted_count),
         policy_manifest=options.policy_manifest,
@@ -284,10 +286,12 @@ def _envelope_options(result: ProducerEnvelope | RenderEnvelope) -> EnvelopeOpti
     delivery_failures = (
         [item for item in delivered if isinstance(item, int)] if isinstance(delivered, list) else []
     )
+    policy_sha = raw.get("policy_file_sha256")
     return EnvelopeOptions(
         request_id=result["request_id"],
         submitted_count=result["submitted_count"],
         policy_schema_version=result["policy_schema_version"],
+        policy_file_sha256=policy_sha if isinstance(policy_sha, str) else None,
         policy_manifest=result.get("policy_manifest"),
         delivery_failures=delivery_failures,
     )

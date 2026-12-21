@@ -108,6 +108,7 @@ class PipelineState:
     spill_max_payload_bytes: int | None = None
     delivery_failures: list[int] = field(default_factory=list)
     decisions: PolicyDecisionLog = field(default_factory=PolicyDecisionLog)
+    policy_file_sha256: str | None = None
 
 
 def build_jobs(state: PipelineState) -> list[CrawlTask]:
@@ -425,6 +426,7 @@ async def _response(state: PipelineState) -> ProducerEnvelope:
         "request_id": state.request_id,
         "submitted_count": len(state.url_pairs),
         "policy_schema_version": POLICY_SCHEMA_VERSION,
+        "policy_file_sha256": state.policy_file_sha256,
         "policy_manifest": state.decisions.manifest(),
         "results": await state.spill.aload_ordered(state.request_id, policy=state.host_policy),
     }
