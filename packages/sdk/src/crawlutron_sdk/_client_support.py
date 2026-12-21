@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -60,6 +60,11 @@ def payload_dict(payload: object) -> dict[str, object]:
     return {}
 
 
+def explain_run_path(request_id: str, limit: int | None, offset: int) -> str:
+    """The retrospective explain path with a quoted id and optional page query."""
+    return f"/v1/explain/{quote(request_id, safe='')}{job_list_query(limit, offset)}"
+
+
 def explain_query(
     url: str,
     check_robots: bool,
@@ -67,7 +72,7 @@ def explain_query(
     max_pages: int,
     occupied_pages: int,
 ) -> str:
-    """The prospective explain query string, omitting defaults and flagging the opt-in."""
+    """The prospective explain query string: url and the robots flag, optional knobs when set."""
     params: list[tuple[str, str]] = [
         ("url", url),
         ("check_robots", "true" if check_robots else "false"),

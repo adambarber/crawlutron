@@ -19,7 +19,11 @@ from crawlutron.models.explain_run_response import ExplainRunResponse as RunResp
 from crawlutron.models.json_value import JsonValue
 from crawlutron.service._admit_gate import gated_explain_url
 from crawlutron.service.explain_run import explain_run_record
-from crawlutron.vocabulary.limits import DEFAULT_JOB_LIST_LIMIT, MAX_JOB_LIST_LIMIT
+from crawlutron.vocabulary.limits import (
+    DEFAULT_JOB_LIST_LIMIT,
+    MAX_EXPLAIN_FORECAST_PAGES,
+    MAX_JOB_LIST_LIMIT,
+)
 from crawlutron_rest.api._depends_singletons import settings_dep
 from crawlutron_rest.api.caller_auth import quota_denials
 from crawlutron_rest.api.dependencies import (
@@ -64,9 +68,15 @@ async def explain(
     request: Request,
     check_robots: Annotated[bool, Query(description="Opt-in robots.txt check (the only I/O path).")] = False,
     scope: Annotated[str | None, Query(description="Optional crawl scope URL.")] = None,
-    max_pages: Annotated[int, Query(ge=0, le=2000, description="Forecast page cap; 0 means unbounded.")] = 0,
+    max_pages: Annotated[
+        int,
+        Query(ge=0, le=MAX_EXPLAIN_FORECAST_PAGES, description="Forecast page cap; 0 means unbounded."),
+    ] = 0,
     occupied_pages: Annotated[
-        int, Query(ge=0, le=2000, description="Pages already admitted before this candidate.")
+        int,
+        Query(
+            ge=0, le=MAX_EXPLAIN_FORECAST_PAGES, description="Pages already admitted before this candidate."
+        ),
     ] = 0,
     settings=settings_dep,
 ) -> ExplainResponse:

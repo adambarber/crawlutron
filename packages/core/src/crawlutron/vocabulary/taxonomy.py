@@ -206,6 +206,14 @@ def status_for_classification(classification: str) -> ResultStatus:
     return CLASSIFICATION_STATUS_BY_LABEL.get(classification, UNKNOWN_CLASSIFICATION_STATUS)
 
 
+#: Classifications recorded without a fetch: admission/policy refusals and stalls.
+PRE_DISPATCH_CLASSIFICATIONS: frozenset[CrawlClassification] = frozenset(
+    member
+    for member in CrawlClassification
+    if status_for_classification(member.value) in {"disallowed", "skipped"}
+) | frozenset({CrawlClassification.admission_stalled})
+
+
 # Classification transience: is a page that failed this way worth another pass?
 TRANSIENT_CLASSIFICATIONS: frozenset[str] = frozenset(
     member.value

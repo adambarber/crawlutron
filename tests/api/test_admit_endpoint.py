@@ -21,6 +21,7 @@ from httpx import AsyncClient
 from crawlutron.config.settings import CrawlerSettings
 from tests._app_factory import serve_fresh_app
 from tests._app_harnesses import admit_app
+from tests._hostile_url_matrix import HOSTILE_URLS
 from tests.chokepoint_paths import SAFE_URL_ROOT
 
 if TYPE_CHECKING:
@@ -438,24 +439,6 @@ class TestProducerVocabularyLoop:
 
 class TestHostileInputSweep:
     """No raise escapes admit_url: every hostile shape is wire data or a 401/422."""
-
-    HOSTILE_URLS = (
-        "http://[::1",  # malformed bracket: urllib's non-literal ValueError
-        "http://[::1]:99999/",  # bracket + out-of-range port
-        "http://example.com:/",  # empty port
-        "http:example.com",  # scheme-relative, no authority
-        "//example.com",  # network-path reference, no scheme
-        "http://example.com/#a#b",  # fragment tricks
-        "http://exa%zzmple.com/",  # invalid percent-escape in host
-        "http://example.com/%zz",  # invalid percent-escape in path
-        "http://[fe80::1%25eth0]/",  # IPv6 with zone id
-        "http://user@/path",  # userinfo, empty host
-        "http://:@example.com/",  # empty userinfo pair
-        "http://.example.com/",  # dot host
-        "http://example.com..../",  # trailing dots
-        "http://example.com:0/",  # port zero
-        "https://[v7.x]/",  # IPvFuture
-    )
 
     @pytest.mark.parametrize("url", HOSTILE_URLS)
     async def test_no_raise_escapes_the_door(self, admit_settings, url):

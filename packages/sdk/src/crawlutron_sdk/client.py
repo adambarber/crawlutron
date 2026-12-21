@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ._client_support import explain_query, job_list_query, payload_dict
+from ._client_support import explain_query, explain_run_path, job_list_query, payload_dict
 from ._deadline import Budget
 from ._polling import _poll_result
 from .client_base import _ClientBase
@@ -169,10 +169,10 @@ class CrawlutronClient(_ClientBase):
     async def explain_run(
         self, request_id: str, *, limit: int | None = None, offset: int = 0
     ) -> ExplainRunResponse:
-        """Retrospective explain for a stored crawl (GET /v1/explain/{request_id})."""
-        path = f"/v1/explain/{quote(request_id, safe='')}{job_list_query(limit, offset)}"
+        """Retrospective explain for a stored crawl; 202 raises accepted, 404 not-found."""
+        path = explain_run_path(request_id, limit, offset)
         response = await self._request("GET", path)
-        return self._finish(response, ExplainRunResponse)
+        return self._finish(response, ExplainRunResponse, accepted_if_pending=True)
 
     async def map_snapshot(self, payload: MapRequest) -> SiteMapResponse:
         """Discover the URL frontier for a root URL (POST /v1/map)."""
@@ -390,9 +390,12 @@ class CrawlutronClientSync(_ClientBase):
     def explain_run(
         self, request_id: str, *, offset: int = 0, limit: int | None = None
     ) -> ExplainRunResponse:
-        path = f"/v1/explain/{quote(request_id, safe='')}{job_list_query(limit, offset)}"
+        """Retrospective explain for a stored crawl; raises CrawlutronAcceptedError on
+        202 pending and CrawlutronNotFoundError on 404.
+        """
+        path = explain_run_path(request_id, limit, offset)
         response = self._request("GET", path)
-        return self._finish(response, ExplainRunResponse)
+        return self._finish(response, ExplainRunResponse, accepted_if_pending=True)
 
     def map_snapshot(self, payload: MapRequest) -> SiteMapResponse:
         response = self._request("POST", "/v1/map", json=payload_dict(payload))

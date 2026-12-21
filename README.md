@@ -123,6 +123,7 @@ outcome is terminal. Use `crawl` for a single blocking call instead.
 | **Revalidation watches** | Register URLs, let sweeps recheck them, receive a webhook when content changes. |
 | **Web search** | `POST /v1/search` turns a query into candidate URLs through a keyed provider (Tavily / Brave / Serper) with a keyless DuckDuckGo fallback. |
 | **Preflight admission** | `POST /v1/admit` gives a verdict on one URL — validity, host policy, egress guard, optional robots — without fetching it. |
+| **Crawl forensics** | `GET /v1/explain` explains a prospective admission verdict (per-check table, refusal, forecast); `GET /v1/explain/{request_id}` projects an owner-scoped stored crawl's admission, attempts, timings, and caps. |
 | **Self-tuning admission** | cgroup-aware, two-tier weighted admission that keeps the HTTP lane riding free CPU while the browser lane stays inside its memory ceiling. |
 | **Agent surfaces** | MCP at `POST /mcp`; discovery at `/.well-known/crawler-service`, `/v1/capabilities`, `/v1/agent-hints`. |
 | **Observability** | Prometheus `/metrics`, structured JSONL logs, and a per-URL strategy trace at `/v1/crawl/{request_id}/trace` (statuses, classifications, timings — no page bodies). |
@@ -212,12 +213,14 @@ how to run it.
 | `POST` | `/v1/search` | Discover public URLs from a query via the configured search provider. |
 | `POST` | `/v1/map` | Crawl a site's link graph and return the discovered URL set (no content extraction). |
 | `POST` | `/v1/admit` | Pre-flight admission verdict for one URL (validity, host policy, egress guard, optional robots check) without fetching. |
+| `GET` | `/v1/explain` | Prospective admission forensics: `would_fetch`, per-check verdicts, refusal, and strategy forecast; `check_robots=true` is the metered opt-in I/O path. |
+| `GET` | `/v1/explain/{request_id}` | Owner-scoped retrospective forensics for a stored crawl: admission results, attempts, timings, address classes, and cap accounting. |
 | `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |
 | `GET` | `/v1/crawl/{request_id}/trace` | Per-URL strategy attempt trace (statuses, classifications, timings; no page bodies). |
 | `POST`/`GET`/`DELETE` | `/v1/watches` | Revalidation watches: register, list, get, delete; sweeps recheck due watches and POST webhooks on change. |
 | `GET`/`POST` | `/v1/jobs` | Whole-site resumable jobs: create (with frontier), list, inspect, pause/resume/cancel. |
 | `POST` | `/mcp` | MCP 2026-07-28 endpoint; `tools/list` is the authoritative tool catalog. |
-| `GET`  | `/v1/capabilities` | Declares supported strategies, classifications, extraction methods, profiles. |
+| `GET`  | `/v1/capabilities` | Declares supported strategies, classifications, extraction methods, profiles, and feature flags including `explain`. |
 | `GET`  | `/v1/agent-hints` | Machine-readable guidance for agents/bots (request shapes, caveats). |
 | `GET`  | `/.well-known/crawler-service` | Service discovery descriptor (links to OpenAPI, agent hints, capabilities). |
 | `POST`/`GET`/`DELETE` | `/v1/keys` | Caller API keys: issue, list, revoke (operator token required). Callers present the key as `X-API-Key`. |

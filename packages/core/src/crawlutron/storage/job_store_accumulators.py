@@ -19,11 +19,11 @@ from crawlutron.safety.json_safe import ParseRefused, dump_json
 from crawlutron.storage.safe_db import in_txn, txn_read
 from crawlutron.storage.sqlite_store import connection_data_version
 from safe_url.host_policy import HostPolicy
-from safe_url.url_redaction import redact_urls_in_text
 
 from .job_digest import digest_total, frame_digest
 from .job_store_append import append_results, append_visited
 from .job_store_collections import FrontierEntryDict, FrontierQueue, _entry_priority
+from .job_store_read import warn_job_load_corrupt
 from .job_store_table_truth import _stored_frontier_item, _stored_object, _table_row_items
 
 if TYPE_CHECKING:
@@ -232,13 +232,7 @@ class JobAccumulators(_AccumulatorReads):
             try:
                 payloads.append(_stored_object(row["payload"], "results"))
             except (ParseRefused, ValueError) as exc:
-                _logger.warning(
-                    "job_store_load_corrupt",
-                    extra={
-                        "job_id": redact_urls_in_text(job_id),
-                        "error": redact_urls_in_text(str(exc)),
-                    },
-                )
+                warn_job_load_corrupt(job_id, exc)
         # The loaded page history is already persisted: remember its identity so a
         # fresh process's first save is a no-op instead of a resync.
         self._record_content(job_id, "results", len(payloads), self._digest([]), self._digest(payloads))

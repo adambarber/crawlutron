@@ -22,7 +22,7 @@ class ExplainPageAdmission(BaseModel):
 
     admitted: bool = Field(description="Whether the page was admitted for fetch.")
     classification: Annotated[
-        AdmitReason | IdleReason | None,
+        AdmitReason | IdleReason | CrawlClassification | None,
         Field(description="The recorded admission refusal classification, when refused."),
     ] = None
     rule: Annotated[
@@ -82,12 +82,24 @@ class ExplainCaps(BaseModel):
         int | None,
         Field(description="Effective max_discovered_links limit, when recorded."),
     ] = None
-    total_discovered: Annotated[int, Field(description="Pages counted as discovered.")] = 0
-    total_crawled: Annotated[int, Field(description="Pages counted as crawled.")] = 0
-    total_failed: Annotated[int, Field(description="Pages counted as failed.")] = 0
-    cap_truncated: Annotated[bool, Field(description="Whether the page cap truncated work.")] = False
-    cap_frontier: Annotated[bool, Field(description="Whether the frontier ceiling stopped work.")] = False
-    cap_overcommitted: Annotated[int, Field(description="Already-admitted work preserved past the cap.")] = 0
+    total_discovered: Annotated[
+        int | None, Field(description="Pages counted as discovered, when the run recorded it.")
+    ] = None
+    total_crawled: Annotated[
+        int | None, Field(description="Pages counted as crawled, when the run recorded it.")
+    ] = None
+    total_failed: Annotated[
+        int | None, Field(description="Pages counted as failed, when the run recorded it.")
+    ] = None
+    cap_truncated: Annotated[
+        bool | None, Field(description="Whether the page cap truncated work, when recorded.")
+    ] = None
+    cap_frontier: Annotated[
+        bool | None, Field(description="Whether the frontier ceiling stopped work, when recorded.")
+    ] = None
+    cap_overcommitted: Annotated[
+        int | None, Field(description="Already-admitted work preserved past the cap, when recorded.")
+    ] = None
 
 
 class ExplainRunResponse(BaseModel):

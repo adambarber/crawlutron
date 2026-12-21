@@ -46,6 +46,10 @@ MAX_FRONTIER_ENTRIES: int = MAX_DISCOVERED_LINKS
 DEFAULT_JOB_LIST_LIMIT: Final[int] = 20
 MAX_JOB_LIST_LIMIT: Final[int] = 100
 
+# Explain forecast page-count bounds: one number for the model schema and the REST query,
+# sharing the 2000 ceiling of the crawl discovery cap so no new literal cap enters the ledger.
+MAX_EXPLAIN_FORECAST_PAGES: Final[int] = MAX_DISCOVERED_LINKS
+
 # Passive browser challenge observation budget (seconds).
 DEFAULT_CHALLENGE_WAIT_SECONDS: int = 15
 

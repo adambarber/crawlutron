@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
     from crawlutron.config.settings import CrawlerSettings
     from crawlutron.models.admit_request import AdmitRequest
     from crawlutron.models.admit_response import AdmitResponse
@@ -13,6 +15,11 @@ if TYPE_CHECKING:
     from crawlutron.models.explain_request import ExplainRequest
     from crawlutron.models.explain_response import ExplainResponse
     from crawlutron.service.caller_auth import CallerQuotaAdmission, Tracking
+
+    class _ExplainEvaluator(Protocol):
+        def __call__(
+            self, payload: ExplainRequest, *, settings: CrawlerSettings | None
+        ) -> Awaitable[ExplainResponse]: ...
 
 
 async def _in_slot[T](
@@ -57,7 +64,7 @@ async def gated_explain_url(
     settings: CrawlerSettings | None,
     tracking: Callable[[], Tracking],
     admission: Callable[[], CallerQuotaAdmission],
-    evaluate: Callable[..., Awaitable[ExplainResponse]] | None = None,
+    evaluate: _ExplainEvaluator | None = None,
 ) -> ExplainResponse:
     """Run explain pure when check_robots is false, else inside the admission slot."""
     if evaluate is None:

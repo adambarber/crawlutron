@@ -31,7 +31,6 @@ from crawlutron.storage.sqlite_store import (
 )
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import redact_urls_in_text
 
 from . import job_store_lease as _lease
 from .job_store_accumulators import JobAccumulators
@@ -51,8 +50,10 @@ from .job_store_read import (
     JobStatusView,
     normalize_job_state,
     owner_statement,
+    read_row_state_for_caller,
     row_to_state,
     status_row,
+    warn_job_load_corrupt,
 )
 from .job_store_reap import JobReap
 from .job_store_state import (
@@ -352,14 +353,22 @@ class JobStore(_JobStoreQueries, JobReap, JobLease):
                     return factory(row, self._row_to_job, with_accumulators=with_accumulators)
         # A TypeError is a read-path bug, not row corruption: it propagates.
         except (ParseRefused, ValueError) as exc:
-            logger.warning(
-                "job_store_load_corrupt",
-                extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
-            )
+            warn_job_load_corrupt(job_id, exc)
             return None
 
     def load_for_caller(self, job_id: str, caller_id: str) -> CrawlJobState | None:
         return self._read_row(job_id, with_accumulators=True, owner=caller_id)
+
+    def row_state_for_caller(self, job_id: str, caller_id: str) -> CrawlJobState | None:
+        """Owner-scoped row-only read: policy, stats and manifest without accumulator tables."""
+        with self._lock:
+            return read_row_state_for_caller(
+                self._conn,
+                job_id,
+                caller_id,
+                host_policy=self._host_policy,
+                tier=self.tier,
+            )
 
     def delete(self, job_id: str) -> bool:
         return self._tombstone_row(
@@ -466,6 +475,7 @@ class JobStore(_JobStoreQueries, JobReap, JobLease):
     aset_status = atwin(set_status)
     aload = atwin(load)
     aload_for_caller = atwin(load_for_caller)
+    arow_state_for_caller = atwin(row_state_for_caller)
     areload_state = atwin(reload_state)
     adelete_for_caller = atwin(delete_for_caller)
     alist_jobs = atwin(list_jobs)

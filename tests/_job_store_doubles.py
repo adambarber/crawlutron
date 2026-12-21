@@ -226,6 +226,10 @@ class LoopGuardJobStore(JobStore):
         _refuse_on_loop("JobStore.load_for_caller")
         return super().load_for_caller(job_id, caller_id)
 
+    def row_state_for_caller(self, job_id, caller_id):
+        _refuse_on_loop("JobStore.row_state_for_caller")
+        return super().row_state_for_caller(job_id, caller_id)
+
     def reload_state(self, job_id, *, frontier_limit=None):
         _refuse_on_loop("JobStore.reload_state")
         return super().reload_state(job_id, frontier_limit=frontier_limit)

@@ -15,6 +15,7 @@ from crawlutron.admission.policy import PolicyTier, read_policy
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.policy_manifest import PolicyManifest
 from crawlutron.safety.json_safe import DepthRefused, ParseRefused, parse_stored_json
+from crawlutron.storage.safe_db import txn_read
 from safe_url import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
 from safe_url.url_redaction import redact_urls_in_text
@@ -78,6 +79,42 @@ def _stored_policy_manifest(text: str | None) -> dict[str, JsonValue] | None:
         _logger.warning("persisted_policy_manifest_corrupt")
         return None
     return payload
+
+
+def warn_job_load_corrupt(job_id: str, exc: ParseRefused | ValueError) -> None:
+    """Log one row-load refusal with the identifier and error redacted."""
+    _logger.warning(
+        "job_store_load_corrupt",
+        extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
+    )
+
+
+def read_row_state_for_caller(
+    conn: sqlite3.Connection,
+    job_id: str,
+    caller_id: str,
+    *,
+    host_policy: HostPolicy,
+    tier: PolicyTier,
+) -> CrawlJobState | None:
+    """Owner-scoped row-only read: policy, stats and manifest without accumulator tables."""
+    statement, params = owner_statement(
+        "SELECT job_id, kind, owner, root_url, policy, status, created_at, updated_at, error, "
+        "stats, in_flight, transient_retries, claimed_by, claimed_at, generation, policy_manifest "
+        "FROM crawl_jobs",
+        True,
+        "",
+        caller_id,
+    )
+    try:
+        with txn_read(conn, owner="job_store.row_state_for_caller"):
+            row = conn.execute(statement, (job_id, *params)).fetchone()
+            if row is None:
+                return None
+            return row_to_state(row, visited=[], results=[], frontier=[], host_policy=host_policy, tier=tier)
+    except (ParseRefused, ValueError) as exc:
+        warn_job_load_corrupt(job_id, exc)
+        return None
 
 
 def row_to_state(
@@ -305,6 +342,8 @@ __all__ = [
     "JobStatusView",
     "normalize_job_state",
     "owner_statement",
+    "read_row_state_for_caller",
     "row_to_state",
     "status_row",
+    "warn_job_load_corrupt",
 ]

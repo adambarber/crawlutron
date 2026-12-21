@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from enum import Enum, auto
 from typing import TYPE_CHECKING, cast
 
 from crawlutron.admission.admission_links import remaining_page_capacity
 from crawlutron.models.admit_request import AdmitRequest
 from crawlutron.models.admit_response import (
-    AdmitChecks,
     AdmitCheckState,
-    AdmitCheckStates,
     AdmitReason,
     AdmitResponse,
 )
@@ -71,26 +71,53 @@ _REASON_TABLE: dict[str, AdmitReason] = {
 }
 
 
+class _OutcomeKind(Enum):
+    """Whether one admission check ran and passed, refused, or did not run."""
+
+    not_run = auto()
+    passed = auto()
+    refused = auto()
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """Typed outcome of one admission check; wire strings are built once at the edge."""
+
+    kind: _OutcomeKind = _OutcomeKind.not_run
+    reason: AdmitReason | None = None
+
+    @property
+    def wire_state(self) -> AdmitCheckState:
+        if self.kind is _OutcomeKind.passed:
+            return "pass"
+        if self.kind is _OutcomeKind.refused:
+            return f"refused:{self.reason}"
+        return "not_run"
+
+
+def _passed() -> _Outcome:
+    return _Outcome(_OutcomeKind.passed)
+
+
+def _refused(reason: AdmitReason) -> _Outcome:
+    return _Outcome(_OutcomeKind.refused, reason)
+
+
+def _outcomes() -> dict[str, _Outcome]:
+    return {key: _Outcome() for key in _CHECK_KEYS}
+
+
 def _reason(reason: str) -> AdmitReason:
     return _REASON_TABLE[reason]
+
+
+def _loader_for(load_robots: _RobotsLoader | None) -> _RobotsLoader:
+    return load_robots_rules if load_robots is None else load_robots
 
 
 def known_reasons() -> frozenset[str]:
     """The closed refusal vocabulary this core reports."""
     return frozenset(_REASON_TABLE)
-
-
-def _blank_checks() -> AdmitChecks:
-    return {key: None for key in _CHECK_KEYS}
-
-
-def _blank_states() -> AdmitCheckStates:
-    return {key: "not_run" for key in _CHECK_KEYS}
-
-
-def _state(reason: AdmitReason | None) -> AdmitCheckState:
-    """The tri-state of a check that ran: pass when None, refused:<reason> otherwise."""
-    return "pass" if reason is None else f"refused:{reason}"
 
 
 def _slot_for(reason: str | None) -> str:
@@ -102,48 +129,71 @@ def _slot_for(reason: str | None) -> str:
     return "egress"
 
 
-def _refuse(
-    checks: AdmitChecks,
-    states: AdmitCheckStates,
+def _response_from(
+    outcomes: dict[str, _Outcome],
     *,
     canonical: NormalizedUrl | None,
     robots_truncated: bool | None = None,
 ) -> AdmitResponse:
     """The breakdown IS the verdict: the first refused check names the outcome."""
-    reason: AdmitReason = "invalid_url"
-    for value in checks.values():
-        if value is not None:
-            reason = value
-            break
+    checks = {
+        key: outcome.reason if outcome.kind is _OutcomeKind.refused else None
+        for key, outcome in outcomes.items()
+    }
+    first = next(
+        (outcome.reason for outcome in outcomes.values() if outcome.kind is _OutcomeKind.refused),
+        None,
+    )
     return AdmitResponse(
-        admitted=False,
-        classification=reason,
+        admitted=first is None,
+        classification=first,
         canonical_url=canonical,
         checks=checks,
-        check_states=states,
+        check_states={key: outcome.wire_state for key, outcome in outcomes.items()},
         robots_truncated=robots_truncated,
     )
 
 
-def _admit_pure(
-    normalized: NormalizedUrl, *, policy: HostPolicy, checks: AdmitChecks, states: AdmitCheckStates
-) -> AdmitResponse:
+def _host_egress_outcomes(normalized: NormalizedUrl, *, policy: HostPolicy) -> tuple[_Outcome, _Outcome]:
     """The host-policy and egress arms, in the constructor's own order."""
     policy_reason = host_policy_reason(normalized.host, policy=policy)
-    checks["host_policy"] = None if policy_reason is None else _reason(policy_reason)
-    states["host_policy"] = _state(checks["host_policy"])
+    host_outcome = _passed() if policy_reason is None else _refused(_reason(policy_reason))
     egress_reason = host_egress_reason(normalized.host)
-    checks["egress"] = None if egress_reason is None else _reason(egress_reason)
-    states["egress"] = _state(checks["egress"])
-    if policy_reason is None and checks["egress"] is None:
-        return AdmitResponse(
-            admitted=True,
-            classification=None,
-            canonical_url=normalized,
-            checks=checks,
-            check_states=states,
-        )
-    return _refuse(checks, states, canonical=normalized)
+    egress_outcome = _passed() if egress_reason is None else _refused(_reason(egress_reason))
+    return host_outcome, egress_outcome
+
+
+async def _judge(
+    payload: AdmitRequest,
+    *,
+    settings: CrawlerSettings | None,
+    policy: HostPolicy,
+    load_robots: _RobotsLoader | None = None,
+    robot_check: bool | None = None,
+) -> tuple[AdmitResponse, dict[str, _Outcome]]:
+    """Judge one URL once, returning both the wire response and typed check outcomes."""
+    check_robots = payload.check_robots if robot_check is None else robot_check
+    normalized, raw_reason = admit_with_reason(payload.url, policy=policy)
+    outcomes = _outcomes()
+    if normalized is None:
+        reason = _reason(raw_reason or "invalid_url")
+        slot = _slot_for(reason)
+        refused = _CHECK_KEYS.index(slot)
+        for key in _CHECK_KEYS[:refused]:
+            outcomes[key] = _passed()
+        outcomes[slot] = _refused(reason)
+        return _response_from(outcomes, canonical=None), outcomes
+    outcomes["url"] = _passed()
+    outcomes["host_policy"], outcomes["egress"] = _host_egress_outcomes(normalized, policy=policy)
+    if not check_robots or any(outcome.kind is _OutcomeKind.refused for outcome in outcomes.values()):
+        return _response_from(outcomes, canonical=normalized), outcomes
+    loader = _loader_for(load_robots)
+    timeout_seconds = int(getattr(settings, "default_timeout_seconds", DEFAULT_HTTP_TIMEOUT_SECONDS))
+    rules = await loader(normalized, default_http_fetcher, timeout_seconds, policy=policy)
+    outcomes["robots"] = (
+        _passed() if robots_allows(normalized, rules.rules) else _refused(_reason("robots_disallowed"))
+    )
+    return _response_from(outcomes, canonical=normalized, robots_truncated=rules.truncated), outcomes
 
 
 async def admit_url(
@@ -154,38 +204,8 @@ async def admit_url(
 ) -> AdmitResponse:
     """Judge one URL and surface the constructor's own reason as data."""
     policy = HostPolicy.from_settings(settings)
-    normalized, raw_reason = admit_with_reason(payload.url, policy=policy)
-    checks = _blank_checks()
-    states = _blank_states()
-    if normalized is None:
-        reason = raw_reason or "invalid_url"
-        slot = _slot_for(reason)
-        refused = _CHECK_KEYS.index(slot)
-        for key in _CHECK_KEYS[:refused]:
-            states[key] = "pass"
-        checks[slot] = _reason(reason)
-        states[slot] = _state(checks[slot])
-        return _refuse(checks, states, canonical=None)
-    states["url"] = "pass"
-    verdict = _admit_pure(normalized, policy=policy, checks=checks, states=states)
-    if not verdict.admitted or not payload.check_robots:
-        return verdict
-    loader = load_robots_rules if load_robots is None else load_robots
-    timeout_seconds = int(getattr(settings, "default_timeout_seconds", DEFAULT_HTTP_TIMEOUT_SECONDS))
-    rules = await loader(normalized, default_http_fetcher, timeout_seconds, policy=policy)
-    if not robots_allows(normalized, rules.rules):
-        checks["robots"] = _reason("robots_disallowed")
-        states["robots"] = _state(checks["robots"])
-        return _refuse(checks, states, canonical=normalized, robots_truncated=rules.truncated)
-    states["robots"] = "pass"
-    return AdmitResponse(
-        admitted=True,
-        classification=None,
-        canonical_url=normalized,
-        checks=checks,
-        check_states=states,
-        robots_truncated=rules.truncated,
-    )
+    response, _outcomes = await _judge(payload, settings=settings, policy=policy, load_robots=load_robots)
+    return response
 
 
 def _row(
@@ -199,21 +219,21 @@ def _row(
     return ExplainCheck(check=name, verdict=verdict, detail=detail, io=io)
 
 
-def _state_check(name: ExplainCheckName, state: str, detail_pass: str) -> ExplainCheck:
-    if state == "pass":
+def _outcome_check(name: ExplainCheckName, outcome: _Outcome, detail_pass: str) -> ExplainCheck:
+    if outcome.kind is _OutcomeKind.passed:
         return _row(name, ExplainCheckVerdict.passed, detail_pass)
-    if state.startswith("refused:"):
-        return _row(name, ExplainCheckVerdict.refused, state.removeprefix("refused:"))
+    if outcome.kind is _OutcomeKind.refused:
+        return _row(name, ExplainCheckVerdict.refused, str(outcome.reason))
     return _row(name, ExplainCheckVerdict.not_run, "not evaluated")
 
 
-def _host_policy_check(verdict: AdmitResponse) -> ExplainCheck:
+def _host_policy_check(outcomes: dict[str, _Outcome]) -> ExplainCheck:
     name = ExplainCheckName.host_policy
     for key in ("host_policy", "egress"):
-        state = verdict.check_states[key]
-        if state.startswith("refused:"):
-            return _row(name, ExplainCheckVerdict.refused, state.removeprefix("refused:"))
-    if verdict.check_states["host_policy"] == "pass" and verdict.check_states["egress"] == "pass":
+        outcome = outcomes[key]
+        if outcome.kind is _OutcomeKind.refused:
+            return _row(name, ExplainCheckVerdict.refused, str(outcome.reason))
+    if all(outcomes[key].kind is _OutcomeKind.passed for key in ("host_policy", "egress")):
         return _row(name, ExplainCheckVerdict.passed, "host allowed")
     return _row(name, ExplainCheckVerdict.not_run, "not evaluated")
 
@@ -236,14 +256,13 @@ def _scope_check(
     return _row(name, ExplainCheckVerdict.refused, "out of scope")
 
 
-def _robots_check(payload: ExplainRequest, verdict: AdmitResponse) -> ExplainCheck:
+def _robots_check(payload: ExplainRequest, outcome: _Outcome) -> ExplainCheck:
     name = ExplainCheckName.robots
-    state = verdict.check_states["robots"]
-    io_ran = payload.check_robots and state != "not_run"
-    if state == "pass":
+    io_ran = payload.check_robots and outcome.kind is not _OutcomeKind.not_run
+    if outcome.kind is _OutcomeKind.passed:
         return _row(name, ExplainCheckVerdict.passed, "allowed by robots.txt", io=True)
-    if state.startswith("refused:"):
-        return _row(name, ExplainCheckVerdict.refused, state.removeprefix("refused:"), io=True)
+    if outcome.kind is _OutcomeKind.refused:
+        return _row(name, ExplainCheckVerdict.refused, str(outcome.reason), io=True)
     detail = "not checked (check_robots=false)" if not payload.check_robots else "not evaluated"
     return _row(name, ExplainCheckVerdict.not_run, detail, io=io_ran)
 
@@ -318,18 +337,17 @@ async def explain_url(
     payload: ExplainRequest,
     *,
     settings: CrawlerSettings | None,
-    load_robots: _RobotsLoader | None = None,
 ) -> ExplainResponse:
     """Explain one prospective URL through the same verdict seam admit_url uses."""
     admit_payload = AdmitRequest(url=payload.url, check_robots=payload.check_robots)
-    verdict = await admit_url(admit_payload, settings=settings, load_robots=load_robots)
     policy = HostPolicy.from_settings(settings)
+    verdict, outcomes = await _judge(admit_payload, settings=settings, policy=policy)
     canonical = verdict.canonical_url
     check_rows = [
-        _state_check(ExplainCheckName.url_admission, verdict.check_states["url"], "url admitted"),
-        _host_policy_check(verdict),
+        _outcome_check(ExplainCheckName.url_admission, outcomes["url"], "url admitted"),
+        _host_policy_check(outcomes),
         _scope_check(payload, canonical, policy),
-        _robots_check(payload, verdict),
+        _robots_check(payload, outcomes["robots"]),
         _capacity_check(payload),
         _row(
             ExplainCheckName.dedupe,

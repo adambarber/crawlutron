@@ -1,4 +1,4 @@
-"""MCP explain_url / explain_run: REST parity, route anchors, running state, parity gate."""
+"""MCP explain_url / explain_run: REST parity, route anchors, metering, bounds, running state."""
 
 from __future__ import annotations
 
@@ -6,12 +6,15 @@ import json
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from pydantic import ValidationError
 
+from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.explain_request import ExplainRequest
 from crawlutron.models.explain_run_request import ExplainRunRequest
 from crawlutron_mcp.handlers import dispatch as tool_dispatch
 from crawlutron_mcp.registry import TOOLS_BY_NAME
 from tests._app_factory import serve_fresh_app
+from tests._explain_fixtures import ADMITTED_URL, install_robots_loader, page_record, seed_job
 
 if TYPE_CHECKING:
     from crawlutron.service.caller_auth import CallerQuotaAdmission
@@ -41,18 +44,25 @@ async def test_tool_registry_anchors_the_rest_routes():
     assert run_route.path == "/v1/explain/{request_id}"
 
 
-async def test_explain_url_matches_rest_exactly():
+async def test_explain_url_success_and_refusal_match_rest_exactly():
     """Kills the MCP door diverging from the REST explain verdict shape."""
-    async with serve_fresh_app() as (app, client):
-        rest = (await client.get("/v1/explain", params={"url": "ftp://example.com/x"})).json()
-        result = await _dispatch(app, "explain_url", ExplainRequest(url="ftp://example.com/x"))
-    assert result.is_error is False, result
-    assert result.structured == rest
+    for url in (ADMITTED_URL, "ftp://example.com/x"):
+        async with serve_fresh_app() as (app, client):
+            rest = (await client.get("/v1/explain", params={"url": url})).json()
+            result = await _dispatch(app, "explain_url", ExplainRequest(url=url))
+        assert result.is_error is False, result
+        assert result.structured == rest
 
 
 async def test_explain_run_returns_rest_parity_and_running_state():
     """Kills a success-only schema or a running crawl answered as an error."""
     async with serve_fresh_app() as (app, client):
+        await seed_job(app.state.job_store, "crawl_parity", [page_record(ADMITTED_URL)])
+        rest = await client.get("/v1/explain/crawl_parity")
+        assert rest.status_code == 200, rest.text
+        result = await _dispatch(app, "explain_run", ExplainRunRequest(request_id="crawl_parity"))
+        assert result.is_error is False, result
+        assert result.structured == rest.json()
         await app.state.job_store.acreate_single_shot("crawl_running", "https://example.com/", {})
         running = await _dispatch(app, "explain_run", ExplainRunRequest(request_id="crawl_running"))
         assert running.is_error is False, running
@@ -63,8 +73,9 @@ async def test_explain_run_returns_rest_parity_and_running_state():
         }
         missing = await client.get("/v1/explain/crawl_missing")
         assert missing.status_code == 404
-        result = await _dispatch(app, "explain_run", ExplainRunRequest(request_id="crawl_missing"))
-    assert result.is_error is True
+        missing_result = await _dispatch(app, "explain_run", ExplainRunRequest(request_id="crawl_missing"))
+    assert missing_result.is_error is True
+    assert missing_result.structured == missing.json()
 
 
 async def test_explain_run_output_schema_declares_running_branch():
@@ -105,10 +116,76 @@ async def test_mcp_explain_url_pure_arm_spends_no_quota(monkeypatch):
     assert structured["would_fetch"] is True
 
 
+async def _dispatch_with_tracker(caller, tracker):
+    return await tool_dispatch(
+        TOOLS_BY_NAME["explain_url"],
+        ExplainRequest(url=ADMITTED_URL, check_robots=True),
+        settings=CrawlerSettings.from_mapping({}),
+        shutdown_event=None,
+        job_store=None,
+        result_store=None,
+        caller=caller,
+        concurrency_tracker=tracker,
+    )
+
+
+async def test_mcp_explain_url_metered_arm_refuses_over_budget(monkeypatch):
+    """Kills the MCP robots arm bypassing the caller and anonymous admission slots."""
+    from crawlutron.models.caller_identity import (
+        DEFAULT_ANONYMOUS_MAX_CONCURRENCY,
+        CallerIdentity,
+    )
+    from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
+    from crawlutron.service.errors import QUOTA_EXCEEDED_MESSAGE
+
+    fetched: list[str] = []
+    install_robots_loader(monkeypatch, fetched)
+    tracker = CallerConcurrencyTracker()
+    keyed = CallerIdentity(caller_id="key_a", authenticated=True, max_concurrency=1)
+    await tracker.reserve("key_a", max_concurrency=1)
+    keyed_result = await _dispatch_with_tracker(keyed, tracker)
+    assert keyed_result.is_error is True, keyed_result
+    assert keyed_result.text == QUOTA_EXCEEDED_MESSAGE
+    assert fetched == []
+    anonymous_tracker = CallerConcurrencyTracker()
+    for _ in range(DEFAULT_ANONYMOUS_MAX_CONCURRENCY):
+        await anonymous_tracker.reserve("", max_concurrency=DEFAULT_ANONYMOUS_MAX_CONCURRENCY)
+    anonymous_result = await _dispatch_with_tracker(None, anonymous_tracker)
+    assert anonymous_result.is_error is True, anonymous_result
+    assert anonymous_result.text == QUOTA_EXCEEDED_MESSAGE
+    assert fetched == []
+
+
+@pytest.mark.parametrize("field", ["max_pages", "occupied_pages"])
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [(0, True), (1999, True), (2000, True), (2001, False), (-1, False), (True, False)],
+)
+async def test_explain_url_page_bounds_match_rest_exactly(field, value, accepted):
+    """Kills REST/MCP divergence at the forecast page bound and boolean coercion."""
+    raw_value = str(value).lower() if isinstance(value, bool) else str(value)
+    async with serve_fresh_app() as (app, client):
+        rest = await client.get("/v1/explain", params={"url": ADMITTED_URL, field: raw_value})
+        try:
+            payload = ExplainRequest(url=ADMITTED_URL, **{field: value})
+            mcp_accepted = True
+        except ValidationError:
+            payload = None
+            mcp_accepted = False
+        assert (rest.status_code == 200) == accepted, rest.text
+        assert mcp_accepted == accepted
+        if payload is not None:
+            result = await _dispatch(app, "explain_url", payload)
+            assert result.is_error is False, result
+            assert result.structured == rest.json()
+        else:
+            assert rest.status_code == 422
+            assert rest.json()["code"] == "validation_error"
+
+
 @pytest.mark.parametrize("tool", ["explain_url", "explain_run"])
 def test_mcp_discovery_lists_explain_tools_and_feature(tool):
     """Kills leaving discovery/capabilities out of sync with the new surface."""
-    from crawlutron.config.settings import CrawlerSettings
     from crawlutron_mcp.server import tools_list_result
     from crawlutron_rest.discovery.capabilities import capabilities_payload
     from crawlutron_rest.discovery.well_known import discovery_payload

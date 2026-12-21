@@ -42,8 +42,17 @@ def _quota_annotations(models_dir: Path) -> Iterator[tuple[str, int, str, ast.ex
 
 
 def _is_quota_count(annotation: ast.expr) -> bool:
-    """Whether an annotation is exactly the ``QuotaCount`` name, not a spelling of it."""
-    return isinstance(annotation, ast.Name) and annotation.id == "QuotaCount"
+    """Whether an annotation is ``QuotaCount``, directly or as an Annotated base."""
+    if isinstance(annotation, ast.Name):
+        return annotation.id == "QuotaCount"
+    if (
+        isinstance(annotation, ast.Subscript)
+        and isinstance(annotation.value, ast.Name)
+        and annotation.value.id == "Annotated"
+    ):
+        items = annotation.slice.elts if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
+        return bool(items) and _is_quota_count(items[0])
+    return False
 
 
 def quota_field_offenders(models_dir: Path = _MODELS_DIR) -> list[str]:

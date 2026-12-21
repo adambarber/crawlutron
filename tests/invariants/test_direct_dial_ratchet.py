@@ -419,7 +419,6 @@ def test_direct_dial_scan_streams_without_retaining_ast_caches() -> None:
     counts = assert_scan_leaves_no_walk_caches(_counts)
     assert sum(counts.values()) == 0, f"direct dials appeared in the streamed scan: {counts}"
 
-
 def test_the_admitted_probe_dialer_states_its_direct_egress_intent() -> None:
     """The documented probe command launches with no settings, so it must opt in.
 

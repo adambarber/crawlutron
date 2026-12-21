@@ -10,7 +10,9 @@ import sqlite3
 from contextlib import closing
 
 from crawlutron.storage.result_store import CrawlSpillStore
+from tests._assertions import wire_results
 from tests._fetcher_factories import crawled_results
+from tests._result_equivalence import response_equivalent_result, response_equivalent_results
 
 
 def _pages():
@@ -57,7 +59,33 @@ async def test_response_equivalent_with_and_without_store(tmp_path):
     store = CrawlSpillStore(tmp_path / "spills.db")
     try:
         spilled = await _crawl(spill_store=store)
-        assert straight["results"] == spilled["results"]
+        assert response_equivalent_results(wire_results(straight)) == response_equivalent_results(
+            wire_results(spilled)
+        )
         assert straight["submitted_count"] == spilled["submitted_count"]
     finally:
         store.close()
+
+
+from crawlutron.models.json_value import JsonValue
+
+
+def test_equivalence_projection_ignores_observation_timing_but_not_data():
+    """Kills wall-clock timing drift and a projection that hides a real data change."""
+    baseline: dict[str, JsonValue] = {
+        "original_url": "https://example.com/a",
+        "text": "body",
+        "diagnostics": {"extraction_ms": 1, "content_metrics": {"visible_text_length": 4}},
+    }
+    later: dict[str, JsonValue] = {
+        "original_url": "https://example.com/a",
+        "text": "body",
+        "diagnostics": {"extraction_ms": 97, "content_metrics": {"visible_text_length": 4}},
+    }
+    changed: dict[str, JsonValue] = {
+        "original_url": "https://example.com/a",
+        "text": "other",
+        "diagnostics": {"extraction_ms": 1, "content_metrics": {"visible_text_length": 5}},
+    }
+    assert response_equivalent_result(baseline) == response_equivalent_result(later)
+    assert response_equivalent_result(baseline) != response_equivalent_result(changed)
