@@ -5,7 +5,7 @@ from __future__ import annotations
 import zipfile
 from collections.abc import Callable
 
-from crawlutron_extract.deadline import OFFICE_DEADLINE_FLAG
+from crawlutron_extract.deadline import OFFICE_DEADLINE_FLAG, deadline_spent, note_deadline
 from crawlutron_extract.limits import ExtractLimits, apply_caps, empty_result
 from crawlutron_extract.office_zip import ZIP_INPUT_DAMAGE, open_zip
 from crawlutron_extract.pdf_inflate import ZLIB_DAMAGE_ERRORS
@@ -13,6 +13,8 @@ from crawlutron_extract.pdf_inflate import ZLIB_DAMAGE_ERRORS
 __all__ = ["frame_office_container", "read_zip_member"]
 
 _ZIPFILE_TYPE = zipfile.ZipFile
+
+type _StopResult = dict[str, object] | None
 
 
 #: Raised internally when a zip member is refused: over a cap, or undecodable
@@ -22,11 +24,7 @@ class _ZipMemberRefused(Exception):
 
 
 def _member_damage() -> dict[int, tuple[type[Exception], ...]]:
-    """Each codec's own damage, keyed by the method zipfile picks per MEMBER.
-
-    bzip2 raises ``OSError`` and lzma ``LZMAError`` (measured over blanked, truncated
-    and header-wiped members); lzma is optional, so its row exists only when importable.
-    """
+    """Each codec's own damage, keyed by the method zipfile picks per MEMBER."""
     damage: dict[int, tuple[type[Exception], ...]] = {
         zipfile.ZIP_STORED: (),
         zipfile.ZIP_DEFLATED: ZLIB_DAMAGE_ERRORS,
@@ -68,13 +66,10 @@ def read_zip_member(
     name: str,
     limits: ExtractLimits,
     budget: dict[str, int],
+    flags: list[str],
     deadline_hit: Callable[[], bool] | None = None,
 ) -> bytes | None:
-    """Read a zip member under per-member/cumulative inflated caps; refuse on damage.
-
-    The fence is the shared input-damage family plus the member's codec row; a
-    programmer fault with no row surfaces instead of being relabelled.
-    """
+    """Read one zip member under caps; None on damage/missing, flag on deadline hit."""
     try:
         info = _zip_info(zf, name)
     except KeyError:
@@ -84,6 +79,7 @@ def read_zip_member(
     if info.flag_bits & _ZIP_ENCRYPTED_FLAGS:
         raise _ZipMemberRefused("corrupt_container")
     if deadline_hit is not None and deadline_hit():
+        note_deadline(flags, OFFICE_DEADLINE_FLAG)
         return None
     damage = ZIP_INPUT_DAMAGE + _ZIP_MEMBER_DAMAGE.get(info.compress_type, ())
     try:
@@ -95,8 +91,23 @@ def read_zip_member(
     if budget["used"] > limits.max_zip_inflated_bytes:
         raise _ZipMemberRefused("zip_inflated_exceeds_cumulative_cap")
     if deadline_hit is not None and deadline_hit():
+        note_deadline(flags, OFFICE_DEADLINE_FLAG)
         return None
     return inflated
+
+
+def _deadline_spent_stop(
+    limits: ExtractLimits,
+    now: Callable[[], float],
+    flags: list[str],
+    container: str,
+    fmt: str,
+) -> _StopResult:
+    """Stop extraction when the deadline is spent; record the flag once."""
+    if deadline_spent(limits, now):
+        note_deadline(flags, OFFICE_DEADLINE_FLAG)
+        return _assemble_extraction("", limits, flags, True, container, fmt)
+    return None
 
 
 def frame_office_container(
@@ -108,50 +119,52 @@ def frame_office_container(
     ],
     container: str,
     fmt: str,
-    deadline_hit: Callable[[], bool],
+    now: Callable[[], float],
 ) -> dict:
-    """Open zip; ``read_members(zf, flags, limits, budget, names)`` returns text or None on DTD.
-
-    Security: entry-count cap, no ``../`` traversal, duplicate-entry last-wins,
-    ratio-bomb refusal, per-member cap, cumulative budget, undecodable member.
-    """
+    """Open zip and run read_members under the deadline; text or None on DTD."""
     resolved = open_zip(content, limits.max_zip_entries).resolved()
     if isinstance(resolved, _ZIPFILE_TYPE):
         zf = resolved
     else:
         return empty_result("corrupt_container", [str(resolved)])
-    if deadline_hit():
-        return _assemble_extraction("", limits, flags, True, container, fmt)
+    stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+    if stopped is not None:
+        return stopped
     try:
         names = _zip_names(zf)
         # Duplicate-entry detection: last entry wins (zipfile default behavior)
         seen: set[str] = set()
         for name in names:
-            if deadline_hit():
-                return _assemble_extraction("", limits, flags, True, container, fmt)
+            stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+            if stopped is not None:
+                return stopped
             if name in seen:
                 flags.append("zip_duplicate_entry")
             seen.add(name)
             # Path-traversal refusal
             if ".." in name.split("/"):
                 return empty_result("corrupt_container", ["zip_traversal_refused"])
-        if deadline_hit():
-            return _assemble_extraction("", limits, flags, True, container, fmt)
-        # Ratio-bomb guard: compressed size vs uncompressed size
-        total_compressed = sum(_zip_info(zf, name).compress_size for name in names)
-        total_uncompressed = sum(_zip_info(zf, name).file_size for name in names)
-        if total_compressed > 0 and total_uncompressed / total_compressed > limits.max_zip_ratio:
-            return empty_result("corrupt_container", ["zip_bomb_refused"])
-        if deadline_hit():
-            return _assemble_extraction("", limits, flags, True, container, fmt)
+        stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+        if stopped is not None:
+            return stopped
+        ratio = _zip_ratio_within(
+            zf, names, limits, lambda: _deadline_spent_stop(limits, now, flags, container, fmt)
+        )
+        if ratio is not None:
+            return ratio
+        stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+        if stopped is not None:
+            return stopped
         budget: dict[str, int] = {"used": 0}
         text = read_members(zf, flags, limits, budget, names)
     except _ZipMemberRefused as refusal:
         return empty_result("corrupt_container", [str(refusal)])
     if text is None:
         return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
-    deadline_hit()
-    return _assemble_extraction(text, limits, flags, OFFICE_DEADLINE_FLAG in flags, container, fmt)
+    spent = deadline_spent(limits, now)
+    if spent:
+        note_deadline(flags, OFFICE_DEADLINE_FLAG)
+    return _assemble_extraction(text, limits, flags, spent, container, fmt)
 
 
 def _assemble_extraction(
@@ -180,3 +193,24 @@ def _assemble_extraction(
         "quality_flags": flags,
         "_quality": quality,
     }
+
+
+def _zip_ratio_within(
+    zf: zipfile.ZipFile,
+    names: list[str],
+    limits: ExtractLimits,
+    deadline_stop: Callable[[], _StopResult],
+) -> _StopResult:
+    """Ratio-bomb guard checkpointed per entry; None within ratio, refusal result otherwise."""
+    total_compressed = 0
+    total_uncompressed = 0
+    for name in names:
+        stopped = deadline_stop()
+        if stopped is not None:
+            return stopped
+        info = _zip_info(zf, name)
+        total_compressed += info.compress_size
+        total_uncompressed += info.file_size
+    if total_compressed > 0 and total_uncompressed / total_compressed > limits.max_zip_ratio:
+        return empty_result("corrupt_container", ["zip_bomb_refused"])
+    return None

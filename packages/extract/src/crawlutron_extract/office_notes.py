@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Callable, Iterator
 
+from crawlutron_extract.deadline import OFFICE_DEADLINE_FLAG, note_deadline
 from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["notes_member_name"]
@@ -17,9 +18,10 @@ _TARGET_ATTR_RE = compile_bounded(r'\bTarget="([^"]+)"')
 def notes_member_name(
     slide_name: str,
     read_member: Callable[[str], bytes | None],
+    flags: list[str],
     deadline_hit: Callable[[], bool] | None = None,
 ) -> str | None:
-    """The slide's notes part via its OPC rels, or the numbered fallback without rels."""
+    """Resolve the slide's notes part via its OPC rels; flag and return None on deadline."""
     rels_path = slide_name.replace("/slides/", "/slides/_rels/") + ".rels"
     rels = read_member(rels_path)
     if rels is None:
@@ -28,6 +30,7 @@ def notes_member_name(
     text = rels.decode("utf-8", errors="replace")
     for relation in match_bounded(_RELATIONSHIP_TAG_RE, text, op="finditer"):
         if deadline_hit is not None and deadline_hit():
+            note_deadline(flags, OFFICE_DEADLINE_FLAG)
             return None
         tag = relation.group(0)
         if not match_bounded(_NOTES_REL_TYPE_RE, tag):

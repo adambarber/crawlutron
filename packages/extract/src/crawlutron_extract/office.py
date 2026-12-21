@@ -149,7 +149,7 @@ def _strip_tags(xml_content: bytes, deadline_hit: Callable[[], bool] | None = No
 def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs) -> str | None:
     """Extract text from DOCX document.xml with paragraph structure and tables."""
     stop = partial(_deadline_hit, limits, flags)
-    xml = read_zip_member(zf, "word/document.xml", limits, budget, stop)
+    xml = read_zip_member(zf, "word/document.xml", limits, budget, flags, stop)
     if xml is None:
         return ""
     if not _check_no_dtd_or_entities(xml, flags):
@@ -254,7 +254,7 @@ def _pptx_read(zf: _Zip, flags: list[str], limits: ExtractLimits, budget: _Bud, 
 
 def _pptx_slide(arc: _Zip, part: str, flags: _Strs, limits: _Lim, budget: _Bud, stop: _Stop) -> _Strs | None:
     """Return one slide's content parts; None on a skip, DTD refusal or deadline stop."""
-    slide_xml = read_zip_member(arc, part, limits, budget, stop)
+    slide_xml = read_zip_member(arc, part, limits, budget, flags, stop)
     if slide_xml is None:
         return None
     if not _check_no_dtd_or_entities(slide_xml, flags):
@@ -266,11 +266,11 @@ def _pptx_slide(arc: _Zip, part: str, flags: _Strs, limits: _Lim, budget: _Bud, 
     if _deadline_hit(limits, flags):
         return None
     notes_name = notes_member_name(
-        part, lambda member: read_zip_member(arc, member, limits, budget, stop), stop
+        part, lambda member: read_zip_member(arc, member, limits, budget, flags, stop), flags, stop
     )
     if _deadline_hit(limits, flags):
         return None
-    notes_xml = read_zip_member(arc, notes_name, limits, budget, stop) if notes_name else None
+    notes_xml = read_zip_member(arc, notes_name, limits, budget, flags, stop) if notes_name else None
     if notes_xml is None and OFFICE_DEADLINE_FLAG in flags:
         return None
     notes_text = ""
@@ -328,7 +328,7 @@ def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int]
 
     # Load shared strings
     shared_strings: list[str] = []
-    sst_xml = read_zip_member(archive, "xl/sharedStrings.xml", limits, budget, stop)
+    sst_xml = read_zip_member(archive, "xl/sharedStrings.xml", limits, budget, flags, stop)
     if sst_xml is None and OFFICE_DEADLINE_FLAG in flags:
         return ""
     if sst_xml is not None:
@@ -343,7 +343,7 @@ def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int]
         if _deadline_hit(limits, flags):
             return " ".join(text_parts)
         if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
-            sheet_xml = read_zip_member(archive, name, limits, budget, stop)
+            sheet_xml = read_zip_member(archive, name, limits, budget, flags, stop)
             if sheet_xml is None:
                 if OFFICE_DEADLINE_FLAG in flags:
                     return " ".join(text_parts)
@@ -380,7 +380,7 @@ def _epub_read(
 ):
     """Extract XHTML text from EPUB spine documents in spine order, excluding nav."""
     stop = partial(_deadline_hit, limits, flags)
-    container_xml = read_zip_member(archive, "META-INF/container.xml", limits, budget, stop)
+    container_xml = read_zip_member(archive, "META-INF/container.xml", limits, budget, flags, stop)
     if container_xml is None:
         return ""
     if not _check_no_dtd_or_entities(container_xml, flags):
@@ -394,7 +394,7 @@ def _epub_read(
         return ""
     opf_path = opf_match.group(1)
     opf_dir = opf_path.rsplit("/", 1)[0] if "/" in opf_path else ""
-    opf_content = read_zip_member(archive, opf_path, limits, budget, stop)
+    opf_content = read_zip_member(archive, opf_path, limits, budget, flags, stop)
     if opf_content is None:
         return ""
     if not _check_no_dtd_or_entities(opf_content, flags):
@@ -448,7 +448,7 @@ def _epub_chapters(arc: _Zip, spine: _Spine, flags: _Strs, limits: _Lim, budget:
         item_path = href
         if not item_path.startswith("/"):
             item_path = opf_dir + "/" + href if opf_dir else href
-        item_content = read_zip_member(arc, item_path.lstrip("/"), limits, budget, stop)
+        item_content = read_zip_member(arc, item_path.lstrip("/"), limits, budget, flags, stop)
         if item_content is None:
             if OFFICE_DEADLINE_FLAG in flags:
                 return text_parts
@@ -476,18 +476,17 @@ def extract_office(
     """
     ctype = content_type.lower()
     flags: list[str] = []
-    stop = partial(_deadline_hit, limits, flags)
     if ctype == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
         return frame_office_container(
-            content, limits, flags, _docx_read, "docx", "wordprocessingml.document", stop
+            content, limits, flags, _docx_read, "docx", "wordprocessingml.document", _now
         )
     if ctype == "application/vnd.openxmlformats-officedocument.presentationml.presentation":
         return frame_office_container(
-            content, limits, flags, _pptx_read, "pptx", "presentationml.presentation", stop
+            content, limits, flags, _pptx_read, "pptx", "presentationml.presentation", _now
         )
     if ctype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
-        return frame_office_container(content, limits, flags, _xlsx_read, "xlsx", "spreadsheetml.sheet", stop)
+        return frame_office_container(content, limits, flags, _xlsx_read, "xlsx", "spreadsheetml.sheet", _now)
     if ctype == "application/epub+zip":
-        return frame_office_container(content, limits, flags, _epub_read, "epub", "epub+zip", stop)
+        return frame_office_container(content, limits, flags, _epub_read, "epub", "epub+zip", _now)
     # .doc legacy binary and other unrecognized containers.
     return empty_result("unsupported_container", ["format_refused"])

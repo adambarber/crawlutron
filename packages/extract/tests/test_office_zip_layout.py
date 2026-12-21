@@ -100,7 +100,8 @@ def test_open_zip_refusals_map_to_exact_catalog_flags():
 
 
 def test_extract_corrupt_flag_is_exact_str_boundary():
-    """Boundary row: public extract refusal flag is exact str; kills deleting str() at _zip_frame (M19)."""
+    """Boundary row: public extract refusal flag is exact str; kills deleting
+    str() at frame_office_container (M19)."""
     result = extract(b"", DOCX_TYPE)
     assert result.quality == Quality.FAILED
     assert result.flags == ["corrupt_container"]

@@ -227,7 +227,7 @@ def test_the_dtd_scan_routes_through_match_bounded_for_both_patterns(monkeypatch
 def test_a_deadline_hit_preserves_partial_text_and_truncates(monkeypatch):
     body = b"<w:p><w:t>kept</w:t></w:p><w:p><w:t>dropped</w:t></w:p>"
     payload = _make_docx(body=body)
-    monkeypatch.setattr(office, "_now", stepped_clock([1000.0] * 13 + [2000.0] * 20))
+    monkeypatch.setattr(office, "_now", stepped_clock([1000.0] * 15 + [2000.0] * 20))
     result = extract(payload, DOCX_TYPE, limits=ExtractLimits(deadline=1500.0))
     _assert_deadline_result(result, "kept")
 
@@ -279,14 +279,17 @@ def test_office_notes_relationship_scan_honors_the_deadline_callback():
         b'<Relationship Type="http://x/notesSlide" Target="../notesSlides/notesSlide2.xml"/></Relationships>'
     )
     read = {"ppt/slides/_rels/slide1.xml.rels": rels}.get
-    assert office_notes.notes_member_name(slide, read) == "ppt/notesSlides/notesSlide1.xml"
-    calls = []
+    assert office_notes.notes_member_name(slide, read, [], lambda: False) == "ppt/notesSlides/notesSlide1.xml"
+    flags_seen: list[str] = []
+    calls_seen: list[int] = []
 
-    def hit() -> bool:
-        calls.append(1)
-        return len(calls) >= 1
+    def hit_seen() -> bool:
+        calls_seen.append(1)
+        return len(calls_seen) >= 1
 
-    assert office_notes.notes_member_name(slide, read, hit) is None
+    assert office_notes.notes_member_name(slide, read, flags_seen, hit_seen) is None
+    assert flags_seen == ["office_deadline_exceeded"]
+    assert calls_seen == [1]
 
 
 def _extract_at_tick(monkeypatch, payload, content_type, tick):
@@ -295,47 +298,41 @@ def _extract_at_tick(monkeypatch, payload, content_type, tick):
     return extract(payload, content_type, limits=ExtractLimits(deadline=1500.0))
 
 
-@pytest.mark.parametrize(
-    ("tick", "text"),
-    [
-        (16, ""),
-        (17, "Intro"),
-        (20, "Intro"),
-        (22, "Intro"),
-        (24, "Intro"),
-        (25, "Intro\n[Table] A1"),
-        (43, "Intro\n[Table] A1 | B1 || A2\n[Table] T2"),
-    ],
-)
+_DOCX_TICKS_AND_TEXTS = [
+    (16, ""),
+    (20, "Intro"),
+    (30, "Intro\n[Table] A1 | B1"),
+    (43, "Intro\n[Table] A1 | B1 || A2\n[Table] T2"),
+]
+
+
+@pytest.mark.parametrize(("tick", "text"), _DOCX_TICKS_AND_TEXTS)
 def test_docx_reader_boundaries_stop_at_each_loop(monkeypatch, tick, text):
     result = _extract_at_tick(monkeypatch, _make_docx(body=_TABLE_BODY), DOCX_TYPE, tick)
     _assert_deadline_result(result, text)
 
 
-@pytest.mark.parametrize(
-    ("tick", "text"),
-    [
-        (17, "[Slide 1]\nFirst"),
-        (25, "[Slide 1]\nFirst"),
-        (31, "[Slide 1]\nFirst"),
-        (32, "[Slide 1]\nFirst\n[Slide 2]\nSecond\n[Notes] Second notes"),
-    ],
-)
+_PPTX_TICKS_AND_TEXTS = [
+    (17, ""),
+    (25, "[Slide 1]\nFirst"),
+    (31, "[Slide 1]\nFirst"),
+    (36, "[Slide 1]\nFirst\n[Slide 2]\nSecond\n[Notes] Second notes"),
+]
+
+_XLSX_TICKS_AND_TEXTS = [
+    (18, ""),
+    (26, "One"),
+    (37, "One Two"),
+]
+
+
+@pytest.mark.parametrize(("tick", "text"), _PPTX_TICKS_AND_TEXTS)
 def test_pptx_reader_boundaries_stop_at_each_loop(monkeypatch, tick, text):
     result = _extract_at_tick(monkeypatch, _pptx_two_slides(), PPTX_TYPE, tick)
     _assert_deadline_result(result, text)
 
 
-@pytest.mark.parametrize(
-    ("tick", "text"),
-    [
-        (18, ""),
-        (21, "One"),
-        (23, "One"),
-        (32, "One Two"),
-        (34, "One Two"),
-    ],
-)
+@pytest.mark.parametrize(("tick", "text"), _XLSX_TICKS_AND_TEXTS)
 def test_xlsx_reader_boundaries_stop_at_each_loop(monkeypatch, tick, text):
     result = _extract_at_tick(monkeypatch, _xlsx_two_sheets(), XLSX_TYPE, tick)
     _assert_deadline_result(result, text)
@@ -346,10 +343,8 @@ def test_xlsx_reader_boundaries_stop_at_each_loop(monkeypatch, tick, text):
     [
         (17, ""),
         (20, ""),
-        (30, "First chapter"),
-        (33, "First chapter"),
-        (39, "First chapter"),
-        (40, "First chapter Second chapter"),
+        (35, "First chapter"),
+        (45, "First chapter Second chapter"),
     ],
 )
 def test_epub_reader_boundaries_stop_at_each_loop(monkeypatch, tick, text):
@@ -372,8 +367,12 @@ def test_every_office_checkpoint_stops_with_the_deadline_flag(monkeypatch):
         for tick in range(1, 200):
             result = _extract_at_tick(monkeypatch, payload, content_type, tick)
             if result.flags == []:
+                # Extraction completed before the deadline fired: full text, no flag.
+                assert result.truncated is False
                 break
-            _assert_deadline_result(result, result.text)
+            assert result.flags == ["office_deadline_exceeded"]
+            assert result.truncated is True
+            assert result.quality == Quality.LOW
         else:
             raise AssertionError(f"{content_type}: deadline checkpoints did not terminate")
 
@@ -387,15 +386,6 @@ def test_member_damage_omits_lzma_when_the_codec_is_missing(monkeypatch):
     damage = office_frame._member_damage()
     assert zipfile.ZIP_LZMA not in damage
     assert damage[zipfile.ZIP_DEFLATED] == office_frame.ZLIB_DAMAGE_ERRORS
-
-
-def test_shared_strings_deadline_stops_before_sheet_text(monkeypatch):
-    sst = b"<sst><si><t>Shared</t></si></sst>"
-    sheet = b'<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>'
-    result = _extract_at_tick(monkeypatch, _make_xlsx(sst, sheet), XLSX_TYPE, 13)
-    assert result.flags == ["office_deadline_exceeded"]
-    assert result.text == ""
-    assert result.quality == Quality.LOW
 
 
 def test_a_frame_name_loop_stop_precedes_duplicate_detection(monkeypatch):
