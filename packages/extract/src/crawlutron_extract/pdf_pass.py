@@ -14,6 +14,7 @@ from pdfminer.layout import LAParams, LTChar
 from pdfminer.pdfinterp import PDFResourceManager
 from pdfminer.pdfpage import PDFPage
 
+from crawlutron_extract.deadline import PDF_DEADLINE_FLAG, deadline_spent, note_deadline
 from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
 from crawlutron_extract.pdf_interpreter import DeadlineInterpreter, DeadlineStop
@@ -54,22 +55,18 @@ _PAGE_CAP_FLAG = "pdf_pages_capped"
 #: Flag emitted when one page's tier-2 character walk hits max_pdf_page_chars.
 _PAGE_CHARS_CAP_FLAG = "pdf_page_chars_capped"
 
-#: Flag emitted when the document deadline stopped the sweep before its bounds did.
-_DEADLINE_FLAG = "pdf_deadline_exceeded"
-
 #: Monotonic clock seam: tests pin it, production reads the real clock.
 _now = time.monotonic
 
 
 def _deadline_spent(limits) -> bool:
     """True once the document's deadline has passed; no deadline never spends."""
-    return limits.deadline is not None and _now() >= limits.deadline
+    return deadline_spent(limits, _now)
 
 
 def _note_deadline(flags: list[str]) -> None:
-    """Record the deadline stop once, whichever tier or loop observed it."""
-    if _DEADLINE_FLAG not in flags:
-        flags.append(_DEADLINE_FLAG)
+    """Record the PDF deadline stop once, whichever tier or loop observed it."""
+    note_deadline(flags, PDF_DEADLINE_FLAG)
 
 
 def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str], bool]:
@@ -131,7 +128,7 @@ def _try_tier2(
     elif tier_truncated:
         truncated = True
         # The rescue kept no text, but its caps still cut work short: disclose each.
-        for flag in (_PAGE_CAP_FLAG, _DEADLINE_FLAG):
+        for flag in (_PAGE_CAP_FLAG, PDF_DEADLINE_FLAG):
             if flag in tier_flags and flag not in flags:
                 flags.append(flag)
     return text, quality, flags, truncated, tier2_used
@@ -387,7 +384,7 @@ def _tier2_extract(content: bytes, limits) -> tuple[str, str, list[str], list, b
         for flag, fired in (
             (_PAGE_CAP_FLAG, pages_truncated),
             (_PAGE_CHARS_CAP_FLAG, chars_capped),
-            (_DEADLINE_FLAG, deadline_hit),
+            (PDF_DEADLINE_FLAG, deadline_hit),
         )
         if fired
     ]

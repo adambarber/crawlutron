@@ -213,12 +213,16 @@ PDF page ceiling, refused frames, and refused containers. A limit that does not 
 a given path is inert on that path.
 
 `deadline` (default `None`) is the one time-shaped field, not a size cap: a monotonic
-instant past which the PDF sweep and the tier-2 walk stop, flagged
-`pdf_deadline_exceeded`. Tier 2 checks it before document open, between pages, and
-before each pdfminer operator on a page; one operator or layout pass can still overrun
-its deadline inside a worker thread, which the offloop document door bounds by
-abandoning that thread after releasing the slot (refusing new admissions while it is
-alive). The offloop document door fills the deadline from the slot's budget; the
+instant past which a document sweep stops, flagged `pdf_deadline_exceeded` for the PDF
+sweep and `office_deadline_exceeded` for DOCX/XLSX/PPTX/EPUB containers. PDF tier 2
+checks it before document open, between pages, and before each pdfminer operator on a
+page; office checks it around zip preflight, member reads, span scans, DTD scans,
+tag-strip passes and each reader loop (paragraphs, tables, rows, cells, slides, notes,
+sheets, shared strings, manifest, spine and chapters), preserving partial text and
+marking the result truncated with low quality. One operator, layout pass or bounded
+zip preflight can still overrun its deadline; the offloop document door bounds that
+worker thread by abandoning it after releasing the slot (refusing new admissions while
+it is alive). The offloop document door fills the deadline from the slot's budget; the
 table below lists the size caps.
 
 | Limit | Default | Meaning |
@@ -307,6 +311,7 @@ emitted but undocumented and a documented flag nobody emits each red the gate).
 | `markdown_capped` | `markdown` hit `max_markdown_chars`, or a schema `MARKDOWN` field hit that cap/value budget |
 | `metadata_capped` | a surfaced metadata attribute hit `max_attr_chars`, or JSON-LD hit `max_text_chars` and was dropped |
 | `nested_table_flattened` | a nested table was flattened into the enclosing cell |
+| `office_deadline_exceeded` | the document deadline stopped the office container sweep; output is truncated |
 | `pdf_deadline_exceeded` | the document deadline stopped the PDF sweep; output is truncated |
 | `pdf_encoding_partial` | the tier-1 sweep could not recover the full encoding |
 | `pdf_inflated_exceeds_cumulative_cap` | a PDF stream would pass `max_pdf_inflated_bytes` |

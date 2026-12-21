@@ -156,6 +156,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/extract/src/crawlutron_extract/office_zip.py": (2, 1),
     # #2093: notes_member_name resolves a slide's notes part through its OPC relationship.
     "packages/extract/src/crawlutron_extract/office_notes.py": (1, 1),
+    "packages/extract/src/crawlutron_extract/deadline.py": (4, 2),
+    "packages/extract/src/crawlutron_extract/office_frame.py": (2, 2),
     # #2419: is_html_content_type is the one HTML content-type predicate shared by
     # extraction dispatch and metadata carrying.
     "packages/extract/src/crawlutron_extract/_extract.py": (3, 2),

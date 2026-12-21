@@ -14,7 +14,11 @@ _NOTES_REL_TYPE_RE = compile_bounded(r'\bType="[^"]*/notesSlide"')
 _TARGET_ATTR_RE = compile_bounded(r'\bTarget="([^"]+)"')
 
 
-def notes_member_name(slide_name: str, read_member: Callable[[str], bytes | None]) -> str | None:
+def notes_member_name(
+    slide_name: str,
+    read_member: Callable[[str], bytes | None],
+    deadline_hit: Callable[[], bool] | None = None,
+) -> str | None:
     """The slide's notes part via its OPC rels, or the numbered fallback without rels."""
     rels_path = slide_name.replace("/slides/", "/slides/_rels/") + ".rels"
     rels = read_member(rels_path)
@@ -22,7 +26,10 @@ def notes_member_name(slide_name: str, read_member: Callable[[str], bytes | None
         stem = slide_name.removeprefix("ppt/slides/slide").removesuffix(".xml")
         return f"ppt/notesSlides/notesSlide{stem}.xml"
     text = rels.decode("utf-8", errors="replace")
-    for tag in match_bounded(_RELATIONSHIP_TAG_RE, text, op="findall"):
+    for relation in match_bounded(_RELATIONSHIP_TAG_RE, text, op="finditer"):
+        if deadline_hit is not None and deadline_hit():
+            return None
+        tag = relation.group(0)
         if not match_bounded(_NOTES_REL_TYPE_RE, tag):
             continue
         target = match_bounded(_TARGET_ATTR_RE, tag)

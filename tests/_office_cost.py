@@ -25,8 +25,8 @@ class YieldLedger:
     def wrap(self, scan: Scan) -> Scan:
         """A scan that records one unit per span the original yields."""
 
-        def counted(text: str, tag: str, *, word_bounded: bool = False) -> Iterator[Span]:
-            for span in scan(text, tag, word_bounded=word_bounded):
+        def counted(text: str, tag: str, **kwargs: object) -> Iterator[Span]:
+            for span in scan(text, tag, **kwargs):
                 self.count += 1
                 yield span
 
