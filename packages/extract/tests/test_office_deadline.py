@@ -209,6 +209,8 @@ def test_an_epub_chapter_dtd_payload_is_refused():
 
 
 def test_the_dtd_scan_routes_through_match_bounded_for_both_patterns(monkeypatch):
+    """Seam: spy office.match_bounded while public extract refuses DOCTYPE and ENTITY.
+    Kills replacing the bounded door with an unbounded search in the DTD scan."""
     seen = []
     real = office.match_bounded
 
@@ -217,11 +219,14 @@ def test_the_dtd_scan_routes_through_match_bounded_for_both_patterns(monkeypatch
         return real(pattern, *args, **kwargs)
 
     monkeypatch.setattr(office, "match_bounded", spy)
-    assert office._has_dtd_or_entities(b"<!DOCTYPE x>") is True
-    assert seen == [office._DOCTYPE_RE]
-    seen.clear()
-    assert office._has_dtd_or_entities(b"<!ENTITY e 'x'>") is True
-    assert office._ENTITY_DECL_RE in seen
+    doctype = extract(_make_docx(body=b"<!DOCTYPE foo><w:document/>"), DOCX_TYPE)
+    assert doctype.flags == ["xml_dtd_refused"]
+    assert doctype.quality == Quality.FAILED
+    assert len(seen) == 1
+    entity = extract(_make_docx(body=b"<!ENTITY e 'x'><w:document/>"), DOCX_TYPE)
+    assert entity.flags == ["xml_dtd_refused"]
+    assert entity.quality == Quality.FAILED
+    assert len(seen) == 3
 
 
 def test_a_deadline_hit_preserves_partial_text_and_truncates(monkeypatch):
@@ -237,29 +242,30 @@ def test_the_deadline_flag_is_reported_once(monkeypatch):
     assert result.flags.count("office_deadline_exceeded") == 1
 
 
-def test_strip_tags_stops_between_substitutions_returning_empty():
+@pytest.mark.parametrize(
+    ("content", "stop_after"),
+    [
+        (b'<?xml version="1.0"?><p>hello</p>', 2),
+        (b"<p>hello</p>", 5),
+    ],
+    ids=["between-substitutions", "after-last-substitution"],
+)
+def test_strip_tags_stops_on_the_callback_at_each_boundary(content, stop_after):
+    """Seam: _strip_tags callback true on call N.
+    Kills dropping the pre-substitution or post-loop check that returns empty."""
     calls = []
 
     def hit() -> bool:
         calls.append(1)
-        return len(calls) >= 2
+        return len(calls) >= stop_after
 
-    assert office._strip_tags(b'<?xml version="1.0"?><p>hello</p>', hit) == ""
-    assert len(calls) == 2
-
-
-def test_strip_tags_stops_after_the_last_substitution():
-    calls = []
-
-    def hit() -> bool:
-        calls.append(1)
-        return len(calls) >= 5
-
-    assert office._strip_tags(b"<p>hello</p>", hit) == ""
-    assert len(calls) == 5
+    assert office._strip_tags(content, hit) == ""
+    assert len(calls) == stop_after
 
 
 def test_complete_spans_stops_between_spans_through_the_callback():
+    """Seam: _complete_spans callback stops before yielding the second span.
+    Kills dropping the per-span pre-check in the bounded span walk."""
     seen = office._complete_spans("<w:p>a</w:p><w:p>b</w:p>", "w:p", deadline_hit=lambda: False)
     assert [span for _start, _end, span in seen] == ["<w:p>a</w:p>", "<w:p>b</w:p>"]
     calls = []
@@ -316,7 +322,7 @@ _PPTX_TICKS_AND_TEXTS = [
     (17, ""),
     (25, "[Slide 1]\nFirst"),
     (31, "[Slide 1]\nFirst"),
-    (36, "[Slide 1]\nFirst\n[Slide 2]\nSecond\n[Notes] Second notes"),
+    (38, "[Slide 1]\nFirst\n[Slide 2]\nSecond\n[Notes] Second notes"),
 ]
 
 _XLSX_TICKS_AND_TEXTS = [
@@ -330,6 +336,23 @@ _XLSX_TICKS_AND_TEXTS = [
 def test_pptx_reader_boundaries_stop_at_each_loop(monkeypatch, tick, text):
     result = _extract_at_tick(monkeypatch, _pptx_two_slides(), PPTX_TYPE, tick)
     _assert_deadline_result(result, text)
+
+
+def test_pptx_notes_read_deadline_discards_partial_slide(monkeypatch):
+    """Controlled seam: read_zip_member marks the clock spent on slide 2 notes read.
+    Kills removing the post-slide stop (M24) that discards the partial slide."""
+    state = {"spent": False}
+    real = office.read_zip_member
+
+    def mark_notes(zf, name, *args, **kwargs):
+        if name.endswith("notesSlide2.xml"):
+            state["spent"] = True
+        return real(zf, name, *args, **kwargs)
+
+    monkeypatch.setattr(office, "read_zip_member", mark_notes)
+    monkeypatch.setattr(office, "_now", lambda: 2000.0 if state["spent"] else 1000.0)
+    result = extract(_pptx_two_slides(), PPTX_TYPE, limits=ExtractLimits(deadline=1500.0))
+    _assert_deadline_result(result, "[Slide 1]\nFirst")
 
 
 @pytest.mark.parametrize(("tick", "text"), _XLSX_TICKS_AND_TEXTS)
@@ -378,6 +401,8 @@ def test_every_office_checkpoint_stops_with_the_deadline_flag(monkeypatch):
 
 
 def test_member_damage_omits_lzma_when_the_codec_is_missing(monkeypatch):
+    """Seam: sys.modules lzma blocked while probing member codec damage.
+    Kills dropping the ImportError guard in _member_damage."""
     import sys
 
     from crawlutron_extract import office_frame

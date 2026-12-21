@@ -1700,7 +1700,6 @@ graph LR
     js_endpoints --> safe_regex
     links --> _html_common
     links --> limits
-    office --> deadline
     office --> limits
     office --> office_frame
     office --> office_notes

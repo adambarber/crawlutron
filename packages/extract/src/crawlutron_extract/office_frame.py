@@ -14,7 +14,26 @@ __all__ = ["frame_office_container", "read_zip_member"]
 
 _ZIPFILE_TYPE = zipfile.ZipFile
 
+type _Stop = Callable[[], bool]
 type _StopResult = dict[str, object] | None
+
+
+class _DeadlineStop:
+    """One deadline stop owner: sticky stop boolean and once-recorded flag."""
+
+    def __init__(self, limits: ExtractLimits, now: Callable[[], float], flags: list[str], flag: str) -> None:
+        self._limits = limits
+        self._now = now
+        self._flags = flags
+        self._flag = flag
+        self.tripped = False
+
+    def __call__(self) -> bool:
+        """Check the deadline until tripped; record the flag on the first trip."""
+        if not self.tripped and deadline_spent(self._limits, self._now):
+            self.tripped = True
+            note_deadline(self._flags, self._flag)
+        return self.tripped
 
 
 #: Raised internally when a zip member is refused: over a cap, or undecodable
@@ -97,15 +116,14 @@ def read_zip_member(
 
 
 def _deadline_spent_stop(
+    stop: _Stop,
     limits: ExtractLimits,
-    now: Callable[[], float],
     flags: list[str],
     container: str,
     fmt: str,
 ) -> _StopResult:
-    """Stop extraction when the deadline is spent; record the flag once."""
-    if deadline_spent(limits, now):
-        note_deadline(flags, OFFICE_DEADLINE_FLAG)
+    """Stop extraction when the deadline owner trips; record the flag once."""
+    if stop():
         return _assemble_extraction("", limits, flags, True, container, fmt)
     return None
 
@@ -115,19 +133,20 @@ def frame_office_container(
     limits: ExtractLimits,
     flags: list[str],
     read_members: Callable[
-        [zipfile.ZipFile, list[str], ExtractLimits, dict[str, int], list[str]], str | None
+        [zipfile.ZipFile, list[str], ExtractLimits, dict[str, int], list[str], _Stop], str | None
     ],
     container: str,
     fmt: str,
     now: Callable[[], float],
 ) -> dict:
-    """Open zip and run read_members under the deadline; text or None on DTD."""
+    """Open zip and run read_members under one deadline owner; text or None on DTD."""
     resolved = open_zip(content, limits.max_zip_entries).resolved()
     if isinstance(resolved, _ZIPFILE_TYPE):
         zf = resolved
     else:
         return empty_result("corrupt_container", [str(resolved)])
-    stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+    stop = _DeadlineStop(limits, now, flags, OFFICE_DEADLINE_FLAG)
+    stopped = _deadline_spent_stop(stop, limits, flags, container, fmt)
     if stopped is not None:
         return stopped
     try:
@@ -135,7 +154,7 @@ def frame_office_container(
         # Duplicate-entry detection: last entry wins (zipfile default behavior)
         seen: set[str] = set()
         for name in names:
-            stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+            stopped = _deadline_spent_stop(stop, limits, flags, container, fmt)
             if stopped is not None:
                 return stopped
             if name in seen:
@@ -144,26 +163,24 @@ def frame_office_container(
             # Path-traversal refusal
             if ".." in name.split("/"):
                 return empty_result("corrupt_container", ["zip_traversal_refused"])
-        stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+        stopped = _deadline_spent_stop(stop, limits, flags, container, fmt)
         if stopped is not None:
             return stopped
         ratio = _zip_ratio_within(
-            zf, names, limits, lambda: _deadline_spent_stop(limits, now, flags, container, fmt)
+            zf, names, limits, lambda: _deadline_spent_stop(stop, limits, flags, container, fmt)
         )
         if ratio is not None:
             return ratio
-        stopped = _deadline_spent_stop(limits, now, flags, container, fmt)
+        stopped = _deadline_spent_stop(stop, limits, flags, container, fmt)
         if stopped is not None:
             return stopped
         budget: dict[str, int] = {"used": 0}
-        text = read_members(zf, flags, limits, budget, names)
+        text = read_members(zf, flags, limits, budget, names, stop)
     except _ZipMemberRefused as refusal:
         return empty_result("corrupt_container", [str(refusal)])
     if text is None:
         return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
-    spent = deadline_spent(limits, now)
-    if spent:
-        note_deadline(flags, OFFICE_DEADLINE_FLAG)
+    spent = stop()
     return _assemble_extraction(text, limits, flags, spent, container, fmt)
 
 

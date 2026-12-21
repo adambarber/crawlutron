@@ -8,9 +8,7 @@ from __future__ import annotations
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from functools import partial
 
-from crawlutron_extract.deadline import OFFICE_DEADLINE_FLAG, deadline_spent, note_deadline
 from crawlutron_extract.limits import ExtractLimits, empty_result
 from crawlutron_extract.office_frame import frame_office_container, read_zip_member
 from crawlutron_extract.office_notes import notes_member_name
@@ -76,14 +74,6 @@ _TAG_RE = compile_bounded(r"<[^<>]*>")
 _now = time.monotonic
 
 
-def _deadline_hit(limits: ExtractLimits, flags: list[str]) -> bool:
-    """Check the deadline and note the office flag once when it is spent."""
-    if deadline_spent(limits, _now):
-        note_deadline(flags, OFFICE_DEADLINE_FLAG)
-        return True
-    return False
-
-
 def _complete_spans(
     text: str,
     tag: str,
@@ -146,28 +136,27 @@ def _strip_tags(xml_content: bytes, deadline_hit: Callable[[], bool] | None = No
     return " ".join(text.split())
 
 
-def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs) -> str | None:
+def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs, stop: _Stop) -> str | None:
     """Extract text from DOCX document.xml with paragraph structure and tables."""
-    stop = partial(_deadline_hit, limits, flags)
     xml = read_zip_member(zf, "word/document.xml", limits, budget, flags, stop)
     if xml is None:
         return ""
     if not _check_no_dtd_or_entities(xml, flags):
         return None
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
     xml_str = xml.decode("utf-8", errors="replace")
     # The table sweep owns every paragraph inside a w:tbl: a cell's w:p is table
     # content, so the body sweep below must skip the spans the table sweep reads.
     table_spans = []
     for start, end, _span in _complete_spans(xml_str, "w:tbl", deadline_hit=stop):
-        if _deadline_hit(limits, flags):
+        if stop():
             return ""
         table_spans.append((start, end))
     parts: list[str] = []
     table_cursor = 0
     for para_start, _para_end, para_xml in _complete_spans(xml_str, "w:p", deadline_hit=stop):
-        if _deadline_hit(limits, flags):
+        if stop():
             return "\n".join(parts)
         # Spans and paragraphs both advance, so one cursor tests membership: O(P + T),
         # where a per-paragraph scan of every span was O(P x T).
@@ -182,23 +171,23 @@ def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs)
         pstyle_match = match_bounded(_WT_PSTYLE_RE, para_xml)
         style = pstyle_match.group(1) if pstyle_match else ""
         parts.append(_HEADING_PREFIXES.get(style, "") + para_text)
-    if _deadline_hit(limits, flags):
+    if stop():
         return "\n".join(parts)
-    return "\n".join(_docx_tables(xml_str, limits, flags, stop, parts))
+    return "\n".join(_docx_tables(xml_str, stop, parts))
 
 
-def _docx_tables(xml: str, limits: _Lim, flags: _Strs, stop: _Stop, parts: _Strs) -> _Strs:
+def _docx_tables(xml: str, stop: _Stop, parts: _Strs) -> _Strs:
     """Extract DOCX tables into ``parts``; return the partial list on a deadline."""
     for _tbl_start, _tbl_end, tbl_xml in _complete_spans(xml, "w:tbl", deadline_hit=stop):
-        if _deadline_hit(limits, flags):
+        if stop():
             return parts
         table_rows: list[str] = []
         for _tr_start, _tr_end, tr_xml in _complete_spans(tbl_xml, "w:tr", deadline_hit=stop):
-            if _deadline_hit(limits, flags):
+            if stop():
                 return parts
             cell_texts: list[str] = []
             for _tc_start, _tc_end, tc_xml in _complete_spans(tr_xml, "w:tc", deadline_hit=stop):
-                if _deadline_hit(limits, flags):
+                if stop():
                     return parts
                 tc_texts = match_bounded(_WT_TEXT_RE, tc_xml, op="findall")
                 cell_texts.append(" ".join(tc_texts))
@@ -209,38 +198,34 @@ def _docx_tables(xml: str, limits: _Lim, flags: _Strs, stop: _Stop, parts: _Strs
     return parts
 
 
-def _notes_text(notes_xml: bytes, limits: ExtractLimits, flags: list[str]) -> str:
+def _notes_text(notes_xml: bytes, stop: _Stop) -> str:
     """Strip a notes slide to its text, dropping slide-number placeholder shapes."""
-    stop = partial(_deadline_hit, limits, flags)
     text = notes_xml.decode("utf-8", errors="replace")
     kept: list[str] = []
     cursor = 0
     for start, end, span in _complete_spans(text, "p:sp", deadline_hit=stop):
-        if _deadline_hit(limits, flags):
-            return ""
         if match_bounded(_SLD_NUM_PH_RE, span.split("<p:txBody", 1)[0]):
             kept.append(text[cursor:start])
             cursor = end
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
     kept.append(text[cursor:])
     return _strip_tags("".join(kept).encode("utf-8"), stop)
 
 
-def _pptx_read(zf: _Zip, flags: list[str], limits: ExtractLimits, budget: _Bud, entries: _Strs):
+def _pptx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, entries: _Strs, stop: _Stop) -> str | None:
     """Extract text from every slide, with slide boundaries and speaker notes."""
-    stop = partial(_deadline_hit, limits, flags)
     text_parts: list[str] = []
     slide_num = 0
     for name in entries:
-        if _deadline_hit(limits, flags):
+        if stop():
             return "\n".join(text_parts)
         if not (name.startswith("ppt/slides/slide") and name.endswith(".xml")):
             continue
         if not name.removeprefix("ppt/slides/slide").removesuffix(".xml").isdigit():
             continue
         parts = _pptx_slide(zf, name, flags, limits, budget, stop)
-        if OFFICE_DEADLINE_FLAG in flags:
+        if stop():
             return "\n".join(text_parts)
         if parts is None and "xml_dtd_refused" in flags:
             return None
@@ -259,28 +244,26 @@ def _pptx_slide(arc: _Zip, part: str, flags: _Strs, limits: _Lim, budget: _Bud, 
         return None
     if not _check_no_dtd_or_entities(slide_xml, flags):
         return None
-    if _deadline_hit(limits, flags):
+    if stop():
         return None
     slide_text = slide_xml.decode("utf-8", errors="replace")
     slide_text_content = " ".join(match_bounded(_DRAWING_TEXT_RE, slide_text, op="findall"))
-    if _deadline_hit(limits, flags):
+    if stop():
         return None
     notes_name = notes_member_name(
         part, lambda member: read_zip_member(arc, member, limits, budget, flags, stop), flags, stop
     )
-    if _deadline_hit(limits, flags):
+    if stop():
         return None
     notes_xml = read_zip_member(arc, notes_name, limits, budget, flags, stop) if notes_name else None
-    if notes_xml is None and OFFICE_DEADLINE_FLAG in flags:
-        return None
     notes_text = ""
     if notes_xml:
         if not _check_no_dtd_or_entities(notes_xml, flags):
             return None
-        if _deadline_hit(limits, flags):
+        if stop():
             return None
-        notes_text = _notes_text(notes_xml, limits, flags).strip()
-        if _deadline_hit(limits, flags):
+        notes_text = _notes_text(notes_xml, stop).strip()
+        if stop():
             return None
     parts: list[str] = []
     if slide_text_content:
@@ -294,23 +277,22 @@ def _cell_values(
     body: str,
     cell_type: str,
     shared_strings: list[str],
-    limits: ExtractLimits,
-    flags: list[str],
+    stop: _Stop,
 ) -> list[str]:
     """One cell's text; only t="s" resolves <v> against the shared table."""
-    if _deadline_hit(limits, flags):
+    if stop():
         return []
     raw_values = match_bounded(_XLSX_V_RE, body, op="findall")
-    if _deadline_hit(limits, flags):
+    if stop():
         return []
     if cell_type != "s":
         inline = match_bounded(_CELL_TEXT_RE, body, op="findall")
-        if _deadline_hit(limits, flags):
+        if stop():
             return []
         return inline if inline else raw_values
     values: list[str] = []
     for raw in raw_values:
-        if _deadline_hit(limits, flags):
+        if stop():
             return values
         try:
             index = int(raw)
@@ -321,50 +303,45 @@ def _cell_values(
     return values
 
 
-def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int], names: _Strs):
+def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int], names: _Strs, stop: _Stop):
     """Extract text from every worksheet, using shared strings for cached values."""
-    stop = partial(_deadline_hit, limits, flags)
     text_parts: list[str] = []
 
     # Load shared strings
     shared_strings: list[str] = []
     sst_xml = read_zip_member(archive, "xl/sharedStrings.xml", limits, budget, flags, stop)
-    if sst_xml is None and OFFICE_DEADLINE_FLAG in flags:
-        return ""
     if sst_xml is not None:
         if not _check_no_dtd_or_entities(sst_xml, flags):
             return None
-        if _deadline_hit(limits, flags):
+        if stop():
             return ""
         sst_text = sst_xml.decode("utf-8", errors="replace")
         shared_strings = match_bounded(_SST_TEXT_RE, sst_text, op="findall")
 
     for name in names:
-        if _deadline_hit(limits, flags):
+        if stop():
             return " ".join(text_parts)
         if name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
             sheet_xml = read_zip_member(archive, name, limits, budget, flags, stop)
             if sheet_xml is None:
-                if OFFICE_DEADLINE_FLAG in flags:
-                    return " ".join(text_parts)
                 continue
             if not _check_no_dtd_or_entities(sheet_xml, flags):
                 return None
-            if _deadline_hit(limits, flags):
+            if stop():
                 return " ".join(text_parts)
             sheet_text = sheet_xml.decode("utf-8", errors="replace")
             cell_values: list[str] = []
             for _cell_start, _cell_end, cell_span in _complete_spans(
                 sheet_text, "c", word_bounded=True, deadline_hit=stop
             ):
-                if _deadline_hit(limits, flags):
+                if stop():
                     break
                 head_end = cell_span.index(">")
                 match = match_bounded(_CELL_TYPE_RE, cell_span[:head_end])
                 cell_type = match.group(1) if match else ""
                 body = cell_span[head_end + 1 : len(cell_span) - len("</c>")]
-                cell_values.extend(_cell_values(body, cell_type, shared_strings, limits, flags))
-                if _deadline_hit(limits, flags):
+                cell_values.extend(_cell_values(body, cell_type, shared_strings, stop))
+                if stop():
                     break
             if cell_values:
                 text_parts.append(" ".join(cell_values))
@@ -377,20 +354,20 @@ def _epub_read(
     limits: ExtractLimits,
     budget: _Bud,
     entries: _Strs,
+    stop: _Stop,
 ):
     """Extract XHTML text from EPUB spine documents in spine order, excluding nav."""
-    stop = partial(_deadline_hit, limits, flags)
     container_xml = read_zip_member(archive, "META-INF/container.xml", limits, budget, flags, stop)
     if container_xml is None:
         return ""
     if not _check_no_dtd_or_entities(container_xml, flags):
         return None
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
     opf_match = match_bounded(_OPF_ROOTFILE_RE, container_xml.decode("utf-8", errors="replace"))
     if not opf_match:
         return ""
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
     opf_path = opf_match.group(1)
     opf_dir = opf_path.rsplit("/", 1)[0] if "/" in opf_path else ""
@@ -399,20 +376,20 @@ def _epub_read(
         return ""
     if not _check_no_dtd_or_entities(opf_content, flags):
         return None
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
     opf_text = opf_content.decode("utf-8", errors="replace")
 
     # Parse spine order
     spine_items = match_bounded(_SPINE_ITEMREF_RE, opf_text, op="findall")
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
 
     # Parse manifest to get href for each id, flagging nav documents to skip.
     manifest: dict[str, str] = {}
     nav_ids: set[str] = set()
     for manifest_match in match_bounded(_MANIFEST_ITEM_RE, opf_text, op="finditer"):
-        if _deadline_hit(limits, flags):
+        if stop():
             return ""
         tag = manifest_match.group(0)
         id_match = match_bounded(_ID_ATTR_RE, tag)
@@ -422,22 +399,23 @@ def _epub_read(
         manifest[id_match.group(1)] = href_match.group(1)
         if 'properties="nav"' in tag or "properties='nav'" in tag:
             nav_ids.add(id_match.group(1))
-    if _deadline_hit(limits, flags):
+    if stop():
         return ""
     spine = (spine_items, manifest, nav_ids, opf_dir)
-    chapters = _epub_chapters(archive, spine, flags, limits, budget)
+    chapters = _epub_chapters(archive, spine, flags, limits, budget, stop)
     if chapters is None:
         return None
     return " ".join(chapters)
 
 
-def _epub_chapters(arc: _Zip, spine: _Spine, flags: _Strs, limits: _Lim, budget: _Bud) -> _Strs | None:
+def _epub_chapters(
+    arc: _Zip, spine: _Spine, flags: _Strs, limits: _Lim, budget: _Bud, stop: _Stop
+) -> _Strs | None:
     """Return chapter texts in spine order; None on a DTD refusal."""
     spine_items, manifest, nav_ids, opf_dir = spine
-    stop = partial(_deadline_hit, limits, flags)
     text_parts: list[str] = []
     for item_id in spine_items:
-        if _deadline_hit(limits, flags):
+        if stop():
             return text_parts
         if item_id in nav_ids:
             # The navigation document is structure, not content: skip it.
@@ -450,15 +428,13 @@ def _epub_chapters(arc: _Zip, spine: _Spine, flags: _Strs, limits: _Lim, budget:
             item_path = opf_dir + "/" + href if opf_dir else href
         item_content = read_zip_member(arc, item_path.lstrip("/"), limits, budget, flags, stop)
         if item_content is None:
-            if OFFICE_DEADLINE_FLAG in flags:
-                return text_parts
             continue
         if not _check_no_dtd_or_entities(item_content, flags):
             return None
-        if _deadline_hit(limits, flags):
+        if stop():
             return text_parts
         item_text = _strip_tags(item_content, stop)
-        if _deadline_hit(limits, flags):
+        if stop():
             return text_parts
         text_parts.append(item_text)
     return text_parts
