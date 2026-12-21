@@ -11,13 +11,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from crawlutron.models.policy_manifest import rule_for_refusal
 from crawlutron.storage.job_store import JobStatus
-from crawlutron.vocabulary.taxonomy import (
-    PRE_DISPATCH_CLASSIFICATIONS,
-    CrawlClassification,
-    status_for_classification,
-)
+from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_rest.api.crawl_router import router as crawl_router
 from tests._app_factory import serve_fresh_app
 from tests._async_harnesses import issue_key
@@ -172,57 +167,79 @@ async def test_retrospective_admission_refusal_from_diagnostics_only():
     assert body["pages"][0]["extraction_ms"] == 0
 
 
-def expected_pre_dispatch_classifications() -> frozenset[CrawlClassification]:
-    """Independent derivation: pre-dispatch means disallowed/skipped status or the stalled member."""
-    names: set[str] = {
-        member.value
-        for member in CrawlClassification
-        if status_for_classification(member.value) in {"disallowed", "skipped"}
-    }
-    names.add("admission_stalled")
-    return frozenset(CrawlClassification(name) for name in names)
+#: Literal expected projection for every stored classification: classification ->
+#: (stored_status, admitted, rule). Independent of the production lookup tables.
+_ADMISSION_TABLE: dict[str, tuple[str, bool, str | None]] = {
+    "rendered": ("success", True, None),
+    "captcha_detected": ("blocked", True, None),
+    "bot_challenge_detected": ("blocked", True, None),
+    "access_denied": ("blocked", True, None),
+    "login_required": ("blocked", True, None),
+    "paywall_detected": ("blocked", True, None),
+    "rate_limited": ("blocked", True, None),
+    "cookie_consent_required": ("blocked", True, None),
+    "javascript_required": ("blocked", True, None),
+    "unsupported_browser": ("blocked", True, None),
+    "geolocation_blocked": ("blocked", True, None),
+    "waf_challenge_detected": ("blocked", True, None),
+    "not_found": ("failed", True, None),
+    "site_error": ("failed", True, None),
+    "gone": ("failed", True, None),
+    "binary_no_text": ("failed", True, None),
+    "robots_disallowed": ("skipped", False, "robots.disallow"),
+    "navigation_timeout": ("retry_exhausted", True, None),
+    "browser_crash": ("failed", True, None),
+    "network_error": ("failed", True, None),
+    "connection_error": ("failed", True, None),
+    "http_status_error": ("failed", True, None),
+    "url_budget_exceeded": ("failed", True, None),
+    "browser_pool_exhausted": ("failed", True, None),
+    "circuit_breaker_open": ("failed", True, None),
+    "admission_stalled": ("failed", False, "admission.stalled"),
+    "payload_too_large": ("failed", True, None),
+    "too_many_redirects": ("failed", True, None),
+    "http_error": ("failed", True, None),
+    "value_error": ("failed", True, None),
+    "tls_error": ("failed", True, None),
+    "dns_error": ("failed", True, None),
+    "invalid_url": ("disallowed", False, "evidence_incomplete"),
+    "unsupported_scheme": ("disallowed", False, "evidence_incomplete"),
+    "private_network_target": ("disallowed", False, "evidence_incomplete"),
+    "host_denied": ("disallowed", False, "hosts.denied"),
+    "host_not_allowed": ("disallowed", False, "hosts.allowed"),
+    "userinfo_refused": ("disallowed", False, "evidence_incomplete"),
+    "unknown_error": ("failed", True, None),
+    "not_modified": ("success", True, None),
+}
 
 
-def test_pre_dispatch_classifications_are_exactly_derived():
-    """Kills replacing the derived set with a hand list or empty set."""
-    assert PRE_DISPATCH_CLASSIFICATIONS == expected_pre_dispatch_classifications()
+def test_classification_expectation_table_covers_the_taxonomy():
+    """Kills a literal classification table missing or inventing a taxonomy member."""
+    assert set(_ADMISSION_TABLE) == {member.value for member in CrawlClassification}
+    assert len(_ADMISSION_TABLE) == 40
 
 
-def _expected_admission_rule(classification: CrawlClassification) -> str:
-    """Independent rule expectation for one stored classification.
-
-    stalled -> admission.stalled, robots -> robots.disallow, else refusal rule.
-    """
-    if classification is CrawlClassification.admission_stalled:
-        return "admission.stalled"
-    if classification is CrawlClassification.robots_disallowed:
-        return "robots.disallow"
-    return str(rule_for_refusal(classification.value))
-
-
-@pytest.mark.parametrize("classification", sorted(CrawlClassification, key=str))
-async def test_every_stored_classification_has_exact_admission_projection(
-    classification: CrawlClassification,
-):
-    """Kills fabricating admitted=true for pre-dispatch pages or misclassifying stored classifications."""
-    expected_pre_dispatch = expected_pre_dispatch_classifications()
-    expected_admitted = classification not in expected_pre_dispatch
-    expected_rule = None if expected_admitted else _expected_admission_rule(classification)
-    status = status_for_classification(classification.value)
-    page = page_record(
-        "https://example.com/predispatch",
-        classification=classification.value,
-        status=status,
-    )
-    page["diagnostics"] = {"extraction_ms": 0}
+async def test_every_stored_classification_has_exact_admission_projection():
+    """Kills fabricating admitted=true for pre-dispatch pages or misclassifying stored rows."""
     async with serve_fresh_app() as (app, client):
-        await seed_job(app.state.job_store, f"crawl_{classification.value}", [page])
-        body = await get_json(client, f"/v1/explain/crawl_{classification.value}")
-    assert body["pages"][0]["admission"] == {
-        "admitted": expected_admitted,
-        "classification": None if expected_admitted else classification.value,
-        "rule": expected_rule,
-    }
+        for classification, (status, _admitted, _rule) in _ADMISSION_TABLE.items():
+            page = page_record(
+                "https://example.com/predispatch",
+                classification=classification,
+                status=status,
+            )
+            page["diagnostics"] = {"extraction_ms": 0}
+            await seed_job(app.state.job_store, f"crawl_{classification}", [page])
+        for classification, (status, admitted, rule) in _ADMISSION_TABLE.items():
+            body = await get_json(client, f"/v1/explain/crawl_{classification}")
+            projected = body["pages"][0]
+            assert projected["status"] == status, classification
+            assert projected["classification"] == classification, classification
+            assert projected["admission"] == {
+                "admitted": admitted,
+                "classification": None if admitted else classification,
+                "rule": rule,
+            }, classification
 
 
 async def test_truncated_manifest_and_legacy_null_still_refuse_admission_stalled():

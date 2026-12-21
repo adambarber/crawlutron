@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Callable
 
 import httpx
@@ -14,24 +13,16 @@ from crawlutron_sdk import (
     CrawlutronClientSync,
     CrawlutronNotFoundError,
 )
+from tests._sdk_call_matrix import (
+    ASYNC_CALLS,
+    SYNC_CALLS,
+    public_methods,
+    run_async_case,
+    run_sync_case,
+)
+from tests._sdk_call_matrix import EXPLAIN_BODY as _EXPLAIN_BODY
+from tests._sdk_call_matrix import RUN_BODY as _RUN_BODY
 
-_EXPLAIN_BODY = {
-    "url": "https://example.com/a",
-    "canonical_url": "https://example.com/a",
-    "would_fetch": True,
-    "refusal": None,
-    "checks": [],
-    "strategy_forecast": {},
-}
-_RUN_BODY = {
-    "request_id": "a/b",
-    "total_pages": 2,
-    "offset": 1,
-    "limit": 2,
-    "next_offset": None,
-    "pages": [],
-    "caps": {"recorded": False},
-}
 _PENDING_BODY = {
     "code": "pending",
     "message": "Job crawl_running is still pending",
@@ -119,12 +110,13 @@ async def test_async_explain_emits_url_and_opt_in_and_parses_response():
     try:
         response = await client.explain("https://example.com/a")
         sync_client = client.sync()
+        assert type(sync_client) is CrawlutronClientSync
+        assert sync_client.explain("https://example.com/a") == response
     finally:
         await client.aclose()
         sync_client.close()
     assert response.url == "https://example.com/a"
     assert response.would_fetch is True
-    assert sync_client is not None
 
 
 def test_sync_explain_run_quotes_request_id_and_pages():
@@ -207,41 +199,20 @@ async def test_explain_run_maps_202_and_404_to_exact_typed_errors(
     assert error.status_code == expected_status
 
 
-_CALLED_ATTRIBUTES_CACHE: frozenset[str] | None = None
+@pytest.mark.asyncio
+async def test_async_public_sdk_methods_match_declared_call_matrix():
+    """Kills a public method escaping the declared call matrix or drifting on the wire."""
+    public = public_methods(CrawlutronClient)
+    assert {"explain", "explain_run", "health"} <= public, "public roster derivation went blind"
+    assert set(ASYNC_CALLS) == public
+    for method in sorted(public):
+        await run_async_case(method, ASYNC_CALLS[method])
 
 
-def _public_sdk_methods() -> dict[str, frozenset[str]]:
-    return {
-        cls.__name__: frozenset(name for name in dir(cls) if not name.startswith("_"))
-        for cls in (CrawlutronClient, CrawlutronClientSync)
-    }
-
-
-def _test_attribute_calls() -> frozenset[str]:
-    """Attributes called on client receivers; avoids counting unrelated object.attr calls."""
-    global _CALLED_ATTRIBUTES_CACHE
-    if _CALLED_ATTRIBUTES_CACHE is not None:
-        return _CALLED_ATTRIBUTES_CACHE
-    from tests._walk_primitives import discovered_files
-    from tests.chokepoint_paths import TESTS_DIR
-    from tests.chokepoint_walks import canonical_tree, nodes_of
-
-    names: set[str] = set()
-    for path in discovered_files(TESTS_DIR, "*.py"):
-        for node in nodes_of(canonical_tree(path)):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                receiver = node.func.value
-                receiver_id = receiver.id if isinstance(receiver, ast.Name) else None
-                if receiver_id in {"client", "sync_client", "sync_handle"}:
-                    names.add(node.func.attr)
-    _CALLED_ATTRIBUTES_CACHE = frozenset(names)
-    return _CALLED_ATTRIBUTES_CACHE
-
-
-def test_every_public_sdk_method_is_exercised_by_tests():
-    """Derives the client method roster from public surface so new methods cannot escape."""
-    roster = {name: methods for name, methods in _public_sdk_methods().items()}
-    assert all(methods for methods in roster.values()), "the public roster derivation went blind"
-    called = _test_attribute_calls()
-    missing = {name: sorted(methods - called) for name, methods in roster.items() if methods - called}
-    assert not missing, f"public SDK methods never called by tests: {missing}"
+def test_sync_public_sdk_methods_match_declared_call_matrix():
+    """Kills a sync public method escaping the declared call matrix or drifting on the wire."""
+    public = public_methods(CrawlutronClientSync)
+    assert {"explain", "explain_run", "health"} <= public, "public roster derivation went blind"
+    assert set(SYNC_CALLS) == public
+    for method in sorted(public):
+        run_sync_case(method, SYNC_CALLS[method])

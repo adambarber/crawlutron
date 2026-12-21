@@ -219,12 +219,11 @@ def _row(
     return ExplainCheck(check=name, verdict=verdict, detail=detail, io=io)
 
 
-def _outcome_check(name: ExplainCheckName, outcome: _Outcome, detail_pass: str) -> ExplainCheck:
+def _url_check(outcome: _Outcome) -> ExplainCheck:
+    """The url-admission row: the url check always ran, pass or refuse."""
     if outcome.kind is _OutcomeKind.passed:
-        return _row(name, ExplainCheckVerdict.passed, detail_pass)
-    if outcome.kind is _OutcomeKind.refused:
-        return _row(name, ExplainCheckVerdict.refused, str(outcome.reason))
-    return _row(name, ExplainCheckVerdict.not_run, "not evaluated")
+        return _row(ExplainCheckName.url_admission, ExplainCheckVerdict.passed, "url admitted")
+    return _row(ExplainCheckName.url_admission, ExplainCheckVerdict.refused, str(outcome.reason))
 
 
 def _host_policy_check(outcomes: dict[str, _Outcome]) -> ExplainCheck:
@@ -284,8 +283,6 @@ def _forecast(checks: dict[ExplainCheckName, ExplainCheck]) -> StrategyForecast:
             return ForecastVerdict.allow
         if verdict is ExplainCheckVerdict.refused:
             return ForecastVerdict.refuse
-        if verdict is ExplainCheckVerdict.unknown:
-            return ForecastVerdict.unknown
         return ForecastVerdict.not_run
 
     robots_verdict = checks[ExplainCheckName.robots].verdict
@@ -344,7 +341,7 @@ async def explain_url(
     verdict, outcomes = await _judge(admit_payload, settings=settings, policy=policy)
     canonical = verdict.canonical_url
     check_rows = [
-        _outcome_check(ExplainCheckName.url_admission, outcomes["url"], "url admitted"),
+        _url_check(outcomes["url"]),
         _host_policy_check(outcomes),
         _scope_check(payload, canonical, policy),
         _robots_check(payload, outcomes["robots"]),

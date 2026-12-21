@@ -6,11 +6,8 @@ from typing import cast
 
 import pytest
 
-from crawlutron.vocabulary.limits import (
-    DEFAULT_HTTP_TIMEOUT_SECONDS,
-    MAX_DISCOVERED_LINKS,
-    MAX_EXPLAIN_FORECAST_PAGES,
-)
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.vocabulary.limits import DEFAULT_HTTP_TIMEOUT_SECONDS, MAX_DISCOVERED_LINKS
 from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.host_policy import HostPolicy
 from tests._app_factory import serve_fresh_app
@@ -94,6 +91,61 @@ async def test_refusal_matches_admit_verdict_and_carries_retryable(url, classifi
     }
     assert explained["refusal"]["classification"] == admitted["classification"]
     assert explained["strategy_forecast"]["url_admission"] == "refuse"
+
+
+async def test_scope_refusal_when_scope_host_is_policy_denied(tmp_path):
+    """Kills letting a policy-denied scope host escape as a 500 or pass the scope check."""
+    settings = CrawlerSettings.from_mapping(
+        {
+            "CRAWLUTRON_DENIED_HOSTS": "blocked.test",
+            "CRAWLUTRON_CACHE_DIR": str(tmp_path),
+            "CRAWLUTRON_LOG_FILE": str(tmp_path / "crawlutron.log"),
+        }
+    )
+    async with serve_fresh_app(settings=settings) as (_, client):
+        body = await get_json(
+            client,
+            "/v1/explain",
+            {"url": "https://example.com/keep/page", "scope": "https://blocked.test/"},
+        )
+    assert body["would_fetch"] is False
+    assert body["refusal"] == {"classification": "scope_disallowed", "retryable": False}
+    checks = {c["check"]: c for c in body["checks"]}
+    assert checks["scope"]["verdict"] == "refused"
+    assert checks["scope"]["detail"] == "out of scope"
+    assert checks["url_admission"]["verdict"] == "pass"
+    assert checks["host_policy"] == {
+        "check": "host_policy",
+        "verdict": "pass",
+        "detail": "host allowed",
+        "io": False,
+    }
+    assert body["strategy_forecast"] == {
+        "url_admission": "allow",
+        "host_policy": "allow",
+        "scope": "refuse",
+        "robots": "unknown",
+        "capacity": "allow",
+        "dedupe": "unknown",
+    }
+
+
+async def test_invalid_url_forecast_marks_unrun_dimensions_not_run():
+    """Kills collapsing not_run forecast dimensions into unknown or allow."""
+    async with serve_fresh_app() as (_, client):
+        body = await get_json(client, "/v1/explain", {"url": "https:///no-host"})
+    assert body["strategy_forecast"] == {
+        "url_admission": "refuse",
+        "host_policy": "not_run",
+        "scope": "not_run",
+        "robots": "unknown",
+        "capacity": "allow",
+        "dedupe": "unknown",
+    }
+    verdicts = {check["check"]: check for check in body["checks"]}
+    assert verdicts["url_admission"]["verdict"] == "refused"
+    assert verdicts["host_policy"]["verdict"] == "not_run"
+    assert verdicts["scope"]["verdict"] == "not_run"
 
 
 async def test_scope_refusal_comes_from_scope_allows():
@@ -235,11 +287,6 @@ def test_rest_and_model_share_the_forecast_page_bound():
     schema = ExplainRequest.model_json_schema()["properties"]
     assert schema["max_pages"]["maximum"] == MAX_DISCOVERED_LINKS
     assert schema["occupied_pages"]["maximum"] == MAX_DISCOVERED_LINKS
-
-
-def test_forecast_page_bound_couples_to_discovery_limit():
-    """Kills letting the explain forecast cap drift from the crawl discovery cap."""
-    assert MAX_EXPLAIN_FORECAST_PAGES == MAX_DISCOVERED_LINKS
 
 
 @pytest.mark.parametrize(

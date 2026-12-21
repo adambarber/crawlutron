@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -11,10 +12,14 @@ from pydantic import ValidationError
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.explain_request import ExplainRequest
 from crawlutron.models.explain_run_request import ExplainRunRequest
+from crawlutron.models.json_value import JsonValue
+from crawlutron_mcp.handlers import DoorBinding, DoorKind
 from crawlutron_mcp.handlers import dispatch as tool_dispatch
 from crawlutron_mcp.registry import TOOLS_BY_NAME
+from crawlutron_mcp.server import handle_mcp_request
 from tests._app_factory import serve_fresh_app
 from tests._explain_fixtures import ADMITTED_URL, install_robots_loader, page_record, seed_job
+from tests.mcp._tool_calls import META, PROTOCOL
 
 if TYPE_CHECKING:
     from crawlutron.service.caller_auth import CallerQuotaAdmission
@@ -31,6 +36,34 @@ async def _dispatch(app, name: str, payload, **door):
         caller=None,
         **door,
     )
+
+
+async def _raw_mcp_call(app, name: str, arguments: dict[str, JsonValue]):
+    """One raw JSON-RPC tools/call through the public MCP request door."""
+    body: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments, "_meta": META},
+    }
+    settings = app.state.crawler_settings
+    job_store = app.state.job_store
+    result_store = getattr(app.state, "result_store", None)
+    status, payload = await handle_mcp_request(
+        body,
+        protocol_version_header=PROTOCOL,
+        method_header="tools/call",
+        name_header=name,
+        settings=settings,
+        shutdown_event=None,
+        job_store=job_store,
+        result_store=result_store,
+    )
+    assert status == 200
+    assert isinstance(payload, dict)
+    result = payload["result"]
+    assert isinstance(result, dict)
+    return result
 
 
 async def test_tool_registry_anchors_the_rest_routes():
@@ -183,11 +216,108 @@ async def test_explain_url_page_bounds_match_rest_exactly(field, value, accepted
             assert rest.json()["code"] == "validation_error"
 
 
+def _assert_both_doors_refused(rest, result, error_text: str) -> None:
+    assert rest.status_code == 422, rest.text
+    assert rest.json()["code"] == "validation_error"
+    assert result["isError"] is True
+    assert result["content"] == [{"type": "text", "text": error_text}]
+    assert "structuredContent" not in result
+
+
+_SCOPE_ERROR_TEXT = {
+    "": "scope: Value error, scope must not be empty: omit it for an unscoped forecast",
+    "not://bad": "scope: Value error, scope must be an absolute http(s) URL: unsupported_scheme",
+    "ftp://example.com/": ("scope: Value error, scope must be an absolute http(s) URL: unsupported_scheme"),
+}
+
+
 @pytest.mark.parametrize("scope", ["", "not://bad", "ftp://example.com/"])
 async def test_explain_url_scope_boundaries_match_rest_exactly(scope):
-    """Kills MCP accepting an empty or malformed scope that REST rejects."""
-    with pytest.raises(ValidationError):
-        ExplainRequest(url=ADMITTED_URL, scope=scope)
+    """Kills MCP accepting an empty or malformed scope that REST rejects (exact errors)."""
+    async with serve_fresh_app() as (app, client):
+        rest = await client.get("/v1/explain", params={"url": ADMITTED_URL, "scope": scope})
+        result = await _raw_mcp_call(app, "explain_url", {"url": ADMITTED_URL, "scope": scope})
+    _assert_both_doors_refused(rest, result, _SCOPE_ERROR_TEXT[scope])
+
+
+async def test_explain_url_valid_scope_parity_matches_rest_exactly():
+    """Kills a valid scope being accepted by one door and refused or shifted by the other."""
+    url = "https://example.com/keep/page"
+    scope = "https://example.com/keep/"
+    async with serve_fresh_app() as (app, client):
+        rest = await client.get("/v1/explain", params={"url": url, "scope": scope})
+        result = await _raw_mcp_call(app, "explain_url", {"url": url, "scope": scope})
+    assert rest.status_code == 200, rest.text
+    body = rest.json()
+    assert {check["check"]: check["verdict"] for check in body["checks"]}["scope"] == "pass"
+    assert result["isError"] is False
+    assert result["structuredContent"] == body
+
+
+async def test_explain_run_door_without_core_refuses():
+    """Kills a core-less explain_run binding failing late instead of the declared ValueError."""
+    coreless = replace(TOOLS_BY_NAME["explain_run"], door=DoorBinding(kind=DoorKind.explain_run))
+    with pytest.raises(ValueError) as caught:
+        await tool_dispatch(
+            coreless,
+            ExplainRunRequest(request_id="x"),
+            settings=None,
+            shutdown_event=None,
+            job_store=None,
+            result_store=None,
+            caller=None,
+        )
+    assert str(caught.value) == "an explain_run door declares its core"
+
+
+@pytest.mark.parametrize(("limit", "offset"), [(1, 0), (100, 0)], ids=["lower", "upper"])
+async def test_explain_run_bounds_valid_mcp_rest_parity(limit, offset):
+    """Kills an accepted ExplainRunRequest bound diverging between REST and MCP."""
+    request_id = f"crawl_parity_{limit}_{offset}"
+    async with serve_fresh_app() as (app, client):
+        await seed_job(app.state.job_store, request_id, [page_record(ADMITTED_URL)])
+        rest = await client.get(f"/v1/explain/{request_id}", params={"limit": limit, "offset": offset})
+        result = await _raw_mcp_call(
+            app,
+            "explain_run",
+            {"request_id": request_id, "limit": limit, "offset": offset},
+        )
+    assert rest.status_code == 200, rest.text
+    assert result["isError"] is False
+    assert result["structuredContent"] == rest.json()
+
+
+@pytest.mark.parametrize(
+    ("limit", "offset", "error_text"),
+    [
+        (0, 0, "limit: Input should be greater than or equal to 1"),
+        (101, 0, "limit: Input should be less than or equal to 100"),
+        (
+            0,
+            -1,
+            "limit: Input should be greater than or equal to 1; "
+            "offset: Input should be greater than or equal to 0",
+        ),
+        (True, 0, "limit: Value error, must be a number, not a boolean, got True"),
+        (
+            0,
+            True,
+            "limit: Input should be greater than or equal to 1; "
+            "offset: Value error, must be a number, not a boolean, got True",
+        ),
+    ],
+    ids=["limit-zero", "limit-over", "offset-negative", "limit-bool", "offset-bool"],
+)
+async def test_explain_run_bounds_refused_mcp_rest_parity(limit, offset, error_text):
+    """Kills an out-of-bounds ExplainRunRequest bound diverging between REST and MCP."""
+    async with serve_fresh_app() as (app, client):
+        rest = await client.get("/v1/explain/crawl_boundary", params={"limit": limit, "offset": offset})
+        result = await _raw_mcp_call(
+            app,
+            "explain_run",
+            {"request_id": "crawl_boundary", "limit": limit, "offset": offset},
+        )
+    _assert_both_doors_refused(rest, result, error_text)
 
 
 @pytest.mark.parametrize("tool", ["explain_url", "explain_run"])

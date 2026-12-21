@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager, contextmanager
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 
 from crawlutron_sdk import CrawlutronClient, CrawlutronClientSync
 from crawlutron_sdk.errors import CrawlutronTransportError
+from tests._clocks import stalled_loop_clock
 from tests.sdk.deadline_harness import DeadlineHarness
 
 _REFUSAL = "crawl abc did not reach a terminal state"
@@ -271,6 +273,33 @@ class TestAsyncDeadlineBinding:
 
         assert not isinstance(error, TimeoutError)
         assert "within 0.01s" in str(error)
+
+    @pytest.mark.asyncio
+    async def test_async_poll_timer_expiry_maps_to_timeout_refusal(self, monkeypatch):
+        """Kills a raw TimeoutError escaping the async poll timer or chaining a cause."""
+        stalled_loop_clock(monkeypatch, jump=50.0, arm_below=26.0)
+        harness = DeadlineHarness()
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            harness._record_request(request, cost=0.0)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            return httpx.Response(
+                202,
+                json={"status": "accepted", "request_id": "abc", "status_url": "/v1/crawl/abc"},
+            )
+
+        client = _async_client(harness, handler)
+        try:
+            with pytest.raises(CrawlutronTransportError) as caught:
+                await client.wait_for("abc", max_wait=1.0, poll_interval=0.1)
+        finally:
+            await client.aclose()
+        assert type(caught.value) is CrawlutronTransportError
+        assert str(caught.value) == "crawl abc did not reach a terminal state within 1.0s"
+        assert caught.value.__cause__ is None
+        assert harness.requested_sleeps == []
+        assert harness.requested_timeouts == [pytest.approx(1.0)]
 
     @pytest.mark.asyncio
     async def test_async_retry_after_beyond_budget_is_clamped_and_not_resent(self):

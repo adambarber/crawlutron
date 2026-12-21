@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, cast, get_args
 from urllib.parse import urlsplit
 
@@ -124,8 +123,7 @@ def _extraction_ms(diagnostics: dict[str, JsonValue]) -> int | None:
     value = diagnostics.get("extraction_ms")
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if not math.isfinite(value):
-        return None
+    # parse_stored_json rejects non-finite stored numbers and dump_json writes with allow_nan=False.
     return int(value)
 
 

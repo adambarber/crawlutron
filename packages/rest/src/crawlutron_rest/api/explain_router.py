@@ -132,10 +132,7 @@ async def explain_run(
     offset: Annotated[int, Query(ge=0, description="Pages to skip before this page.")] = 0,
 ) -> RunResponse:
     """Project one stored crawl through the owner-scoped retrospective core."""
-    try:
-        payload = RunRequest(request_id=request_id, limit=limit, offset=offset)
-    except ValueError as error:
-        raise validation_http_error(error) from error
+    payload = RunRequest(request_id=request_id, limit=limit, offset=offset)
     try:
         return await explain_run_record(payload, job_store, result_store, caller_id=caller.caller_id)
     except CrawlPendingError as error:
