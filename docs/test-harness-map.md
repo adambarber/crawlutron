@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **236** support modules in **19** directories.
+The tree holds **240** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -92,6 +92,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_office_cost` | Counted-work instrument for the office scan bounds. |
 | `_office_zip_harnesses` | Synthetic zip preflight payloads and extract assertion helpers for office_zip tests. |
 | `_overlap_probe` | Concurrency observation as one capability, not per-test machinery: the hand-rolled racy form is replaced by arrival/departure accounting and a deterministic rendezvous; a sequential regression fails on a bounded wait -- a failure, never a… |
+| `_pin_helpers` | Shared helpers for pin freshness and bump tests. |
 | `_policy_factories` | Crawl-policy defaults, and the one way a test should admit discovered links. |
 | `_policy_file_cases` | Shared policy-file fixture text and writer for the policy-file tests. |
 | `_policy_harnesses` | An app over the crawl and policy routers with stores the test owns. |
@@ -177,6 +178,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_egress_health` | Named states for the egress topology, decided without Docker and without a clock (#2285). |
 | `_egress_lock` | One egress stack at a time: the lock path, the wait, and the refusal that names the holder. |
 | `_egress_mounts` | Bind-mount directories for the egress test stack: scratch-hosted and container-writable. |
+| `_release_doc_claims` | Derived workflow and script facts for the release rehearsal-spec claims. |
 
 ## tests/cli/
 
@@ -275,6 +277,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_fake_run` | A subprocess double that records release-script command construction. |
 | `_image_health_doubles` | Shared doubles for the release image health-wait tests. |
 | `_install_graph_doubles` | Run doubles and report fixtures shared by the install-graph wait suites. |
+| `_pin_tree` | Shared release-manifest tree fixtures for the pin and metadata renderer tests. |
 | `_recorded_runner` | A recording subprocess double shared by the release script test suites. |
 | `_scratch_repo` | Real scratch git repositories for release roster tests, never the live tree. |
 | `_script_loader` | Load release entrypoints as modules for behavioral tests. |

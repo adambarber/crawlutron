@@ -142,8 +142,12 @@ def _toml_string(value: str) -> str:
 
 
 def _parse_toml(text: str, label: str) -> dict[str, object]:
-    """Parse TOML text; the lexer already refused invalid spelling upstream."""
-    return {str(key): value for key, value in tomllib.loads(text).items()}
+    """Parse TOML text; refuse semantic errors as a labelled plain ValueError."""
+    try:
+        loaded = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"{label}: not valid TOML: {error}") from error
+    return {str(key): value for key, value in loaded.items()}
 
 
 def _root_metadata(root: Path) -> RootMetadata:

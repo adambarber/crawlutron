@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import runpy
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from tests.release._pin_tree import (
     root_manifest,
     write_tree,
 )
+from utils.paths import file_bytes
 
 
 def _fresh(root: Path, *, pin: str = ">=0.6.0", security_line: str = "0.6") -> Path:
@@ -37,6 +39,61 @@ def _refusal(root: Path, expected: str) -> ValueError:
         render_release_pins.check(root)
     assert str(raised.value) == expected
     return raised.value
+
+
+_SEMANTIC_INVALID_BASE = CLASSIFIER_BLOCK + 'dependencies = ["sample-extract>=0.6.0"]\n' + URLS_BLOCK
+
+
+def _tree_bytes(root: Path) -> dict[str, bytes]:
+    names = (
+        "pyproject.toml",
+        "packages/core/pyproject.toml",
+        "packages/extract/pyproject.toml",
+        "SECURITY.md",
+    )
+    return {name: file_bytes(root / name) for name in names if (root / name).exists()}
+
+
+@pytest.mark.parametrize(
+    ("tail", "tomllib_message"),
+    [
+        ("[tool.demo]\nkeep = 1\nkeep = 2\n", "Cannot overwrite a value (at line 14, column 9)"),
+        (
+            "[tool.demo]\nkeep = 1\n[tool.demo]\nother = 2\n",
+            "Cannot declare ('tool', 'demo') twice (at line 14, column 11)",
+        ),
+        (
+            "[tool.demo]\nmeta = { a = 1, a = 2 }\n",
+            "Duplicate inline table key 'a' (at line 13, column 22)",
+        ),
+        (
+            "[tool.demo]\nmeta.a = 1\nmeta = { b = 2 }\n",
+            "Cannot overwrite a value (at line 14, column 17)",
+        ),
+    ],
+    ids=[
+        "duplicate-non-owned-key",
+        "duplicate-table-header",
+        "duplicate-inline-table-key",
+        "dotted-conflict",
+    ],
+)
+def test_semantic_invalid_toml_is_labelled_plain_value_error(
+    tmp_path: Path, tail: str, tomllib_message: str
+) -> None:
+    """Kills mutant M-TOML-WRAPPER: leaking tomllib.TOMLDecodeError on semantic errors."""
+    root = _fresh(tmp_path)
+    _write_core(root, _SEMANTIC_INVALID_BASE + tail)
+    expected = f"packages/core/pyproject.toml: not valid TOML: {tomllib_message}"
+    before = _tree_bytes(root)
+    for call in (render_release_pins.check, render_release_pins.render):
+        with pytest.raises(ValueError) as raised:
+            call(root)
+        error = raised.value
+        assert type(error) is ValueError
+        assert str(error) == expected
+        assert type(error.__cause__) is tomllib.TOMLDecodeError
+        assert _tree_bytes(root) == before
 
 
 def test_release_and_config_json_shape_errors_are_labelled(tmp_path: Path) -> None:
@@ -176,7 +233,7 @@ def test_line_ending_backslash_requirement_literal_is_labelled_refusal(tmp_path:
 
 
 def test_space_separated_datetime_in_member_is_a_labelled_plain_value_error(tmp_path: Path) -> None:
-    """Kills mutant: leaking a TomlLexError instead of a labelled plain ValueError."""
+    """Kills mutant: leaking a TomlLexError or TOMLDecodeError instead of a labelled ValueError."""
     root = _fresh(tmp_path)
     _write_core(
         root,

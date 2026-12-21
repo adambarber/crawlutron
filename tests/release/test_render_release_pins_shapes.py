@@ -94,17 +94,6 @@ def test_inline_or_dotted_only_project_fails_closed_named(tmp_path: Path, text: 
     assert str(raised.value) == expected
 
 
-def test_invalid_toml_is_plain_value_error_with_label_prefix(tmp_path: Path) -> None:
-    """Kills mutant: leaking tomllib.TOMLDecodeError or a lexer error before parse."""
-    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
-    _member(tmp_path, '[project]\nname = "unterminated\n')
-    with pytest.raises(ValueError) as raised:
-        render_release_pins.check(tmp_path)
-    assert type(raised.value) is ValueError
-    text = str(raised.value)
-    assert text.startswith("packages/core/pyproject.toml: not valid TOML:")
-
-
 def test_scalar_dependencies_refused_as_not_a_toml_array(tmp_path: Path) -> None:
     """Kills mutant: scalar project.dependencies accepted instead of a TOML array."""
     write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
@@ -482,6 +471,11 @@ def _shape(
             ),
             "project.urls",
         ),
+        (_shape(tail="[project.'classifiers'.sub]\nDocs = \"test\"\n"), "project.classifiers.sub"),
+        (_shape(tail="[project.'dependencies'.sub]\nName = \"test\"\n"), "project.dependencies.sub"),
+        (_shape(tail="[project.'urls'.sub]\nDocs = \"https://old.invalid\"\n"), "project.urls.sub"),
+        (_shape(classifiers="classifiers = {}\n"), "project.classifiers"),
+        (_shape(dependencies="dependencies = {}\n"), "project.dependencies"),
     ],
 )
 def test_unsupported_owned_metadata_spellings_are_refused_without_writes(
