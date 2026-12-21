@@ -67,6 +67,7 @@ class TestCapabilitiesPayload:
             "form_discovery",
             "conditional_fetch",
             "per_request_trace",
+            "provenance",
             "policy_suggestions",
             "watches",
             "delta_crawl",

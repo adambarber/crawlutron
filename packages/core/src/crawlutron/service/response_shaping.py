@@ -17,6 +17,7 @@ from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.crawl_status import CrawlStatus
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.models.policy_manifest import PolicyDecisionLog, PolicyManifest
+from crawlutron.models.provenance_block import ProvenanceBlock
 from crawlutron.models.result_record import AnyResult, ProducerEnvelope, RenderEnvelope
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
@@ -173,7 +174,7 @@ def _shape_all[ResultT: AnyResult](
     shaped: list[UnifiedCrawlResult] = []
     for item in results:
         try:
-            shaped.append(adapt(item))
+            shaped_result = adapt(item)
         except Exception as error:
             # Log loudly: a bare except used to swallow this, degrade the item to
             # site_error, and leave no trace of which shape failed or why.
@@ -181,7 +182,10 @@ def _shape_all[ResultT: AnyResult](
                 "response shaping failed for one item; degrading it to a terminal failure",
                 extra={TRACEBACK: redact_traceback(error)},
             )
-            shaped.append(failed_unified_result(item))
+            shaped_result = failed_unified_result(item)
+        shaped.append(
+            shaped_result.model_copy(update={"provenance": ProvenanceBlock.from_result(shaped_result)})
+        )
     return shaped
 
 

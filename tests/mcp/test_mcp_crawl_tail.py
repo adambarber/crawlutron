@@ -111,6 +111,24 @@ async def test_mcp_crawl_threads_policy_chunking_into_the_shared_tail(job_store,
     assert row["chunks_next_offset"] is None
 
 
+async def test_mcp_crawl_carries_the_same_provenance_block_as_the_shared_tail(
+    job_store, result_store, monkeypatch
+):
+    """MCP crawl rows include the shared envelope's provenance; kills an MCP-only drop."""
+    result = await _mcp_crawl(
+        job_store,
+        result_store,
+        monkeypatch,
+        results=[engine_result("http://example.com/", "rendered", markdown="# Title\nbody\n")],
+    )
+    row = _only_result_row(result)
+    provenance = row["provenance"]
+    assert isinstance(provenance, dict)
+    assert provenance["schema_version"] == "1"
+    assert provenance["ua_token"] == "crawlutron"
+    assert provenance["extracted_content_sha256"] is not None
+
+
 async def test_mcp_crawl_without_policy_chunking_leaves_chunk_tail_null(job_store, result_store, monkeypatch):
     """Default MCP crawl serializes the chunk tail as null, matching every other door."""
     result = await _mcp_crawl(

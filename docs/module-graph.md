@@ -300,6 +300,9 @@ graph LR
     models_policy_suggestions_request --> pydantic
     models_policy_suggestions_response --> models_host_policy_suggestion
     models_policy_suggestions_response --> pydantic
+    models_provenance_block --> models_crawl_strategy
+    models_provenance_block --> vocabulary_identity
+    models_provenance_block --> pydantic
     models_quota_count --> pydantic
     models_readiness_response --> pydantic
     models_render_options --> models_browser_profile_record
@@ -360,6 +363,7 @@ graph LR
     models_unified_crawl_result --> models_discovered_link_response
     models_unified_crawl_result --> models_json_value
     models_unified_crawl_result --> models_page_metadata_response
+    models_unified_crawl_result --> models_provenance_block
     models_unified_crawl_result --> models_strategy_attempt
     models_unified_crawl_result --> vocabulary_taxonomy
     models_unified_crawl_result --> pydantic
@@ -846,6 +850,7 @@ graph LR
     service_response_shaping --> models_crawl_status
     service_response_shaping --> models_discovered_link
     service_response_shaping --> models_policy_manifest
+    service_response_shaping --> models_provenance_block
     service_response_shaping --> models_result_record
     service_response_shaping --> models_unified_crawl_response
     service_response_shaping --> models_unified_crawl_result

@@ -120,8 +120,8 @@ Values increment after crawl/render calls.
 - `supported_extractions` = `[full, document]`
 - `supported_classifications` equals the live `CrawlClassification` enum (see §7).
 - `default_limits` present (timeout_seconds=30, max_retries=2, max_discovered_links=250, etc.).
-- `features` object present with `recursive_frontier=true`, `captcha_solving=false`, `proxy_rotation=false`, `identity_rotation=false`, `credential_injection=false`, `headed_browser=true`, `pdf_extraction=true`, etc.
-- `output_fields`, `openapi_url=/openapi.json`, `swagger_ui_url=/docs`.
+- `features` object present with `recursive_frontier=true`, `provenance=true`, `captcha_solving=false`, `proxy_rotation=false`, `identity_rotation=false`, `credential_injection=false`, `headed_browser=true`, `pdf_extraction=true`, etc.
+- `output_fields` (including `provenance`), `openapi_url=/openapi.json`, `swagger_ui_url=/docs`.
 
 ### TC-HINTS-01 — Agent hints
 `GET /v1/agent-hints` → `200`. Body has `strategies` (4), `extractions` (2), `guidance`, `example_policies`.
@@ -144,7 +144,9 @@ Response: `UnifiedCrawlResponse` with `results[]` of `UnifiedCrawlResult`:
 `normalized_url`, `final_url`, `status`, `classification`, `selected_strategy`,
 `attempted_strategies[]`, `markdown`, `metadata`, `html`, `text`, `quality_score`,
 `classification_evidence[]`, `http_status`, `headers`, `content_type`, `extraction_method`,
-`diagnostics{}`, `discovered_link_count`, `discovered_links_truncated`, `discovered_links[]`,
+`diagnostics{}`, `provenance{}` (unsigned per-result provenance block: `schema_version`,
+`strategy`, `ua_token`, robots fields, raw/extracted content sha256 hashes),
+`discovered_link_count`, `discovered_links_truncated`, `discovered_links[]`,
 `next_page_url`, `chunks[]` (when `policy.chunking` requested and markdown exists),
 `chunks_truncated`, `chunks_next_offset` (nullable tail; `chunks_truncated` reports the cap and
 `chunks_next_offset` is the code-point resume offset emitted for a future resume knob, not yet

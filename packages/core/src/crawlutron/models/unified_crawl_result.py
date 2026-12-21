@@ -13,6 +13,7 @@ from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron.models.discovered_link_response import DiscoveredLinkResponse
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.page_metadata_response import PageMetadataResponse
+from crawlutron.models.provenance_block import ProvenanceBlock
 from crawlutron.models.strategy_attempt import StrategyAttempt
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from safe_url.normalized_url import NormalizedUrl
@@ -134,5 +135,12 @@ class UnifiedCrawlResult(BaseModel):
             description="Code-point start offset into markdown where the next chunk page begins "
             "when chunks_truncated is true; emitted for a future resume knob and not yet accepted "
             "on any request field; null otherwise.",
+        ),
+    ] = None
+    provenance: Annotated[
+        ProvenanceBlock | None,
+        Field(
+            description="Unsigned per-result provenance evidence derived from this result's existing fields; "
+            "null when the result was not shaped through the response shaping seam.",
         ),
     ] = None

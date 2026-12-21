@@ -45,6 +45,7 @@ OUTPUT_FIELDS = [
     "delta_evidence",
     "chunks",
     "diagnostics",
+    "provenance",
     "error",
 ]
 
@@ -97,6 +98,8 @@ def _feature_flag_fields() -> dict[str, bool]:
         # The stored crawl record's diagnostic spine, read over existing
         # data: attempts and classification evidence without page bodies.
         "per_request_trace": True,
+        # Unsigned per-result provenance block derived from existing result fields.
+        "provenance": True,
         # Candidate host rules proposed from recorded evidence, for a person
         # to review. Nothing here applies a rule.
         "policy_suggestions": True,

@@ -183,6 +183,9 @@ Persist these fields downstream for auditability and policy review:
   `chunks_truncated` is true; emitted for a future resume knob and not yet accepted on any request
   field; null otherwise)
 - `error`
+- `provenance` (unsigned per-result provenance block derived from existing result fields:
+  schema version, selected strategy, user-agent token, allowlisted robots diagnostics, and
+  sha256 hashes of delivered raw/extracted content)
 - `policy_manifest` (bounded rule-level policy decisions recorded during the crawl)
 - `validators` (origin `etag` / `last_modified`; feed back via
   `CrawlRequest.validators` keyed by URL with `if_none_match` / `if_modified_since`
