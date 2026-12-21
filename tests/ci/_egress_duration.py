@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from math import inf, isfinite
+from math import isfinite
 
 
 class DeadlineDerivationError(AssertionError):
@@ -47,10 +47,7 @@ def _duration_component(ch: str, take: Callable[[], str | None], reason: str) ->
     number = "".join(whole_digits)
     if fraction_digits:
         number = f"{number}.{''.join(fraction_digits)}"
-    try:
-        seconds = float(number) * _UNIT_SECONDS[unit]
-    except (OverflowError, ValueError):
-        seconds = inf
+    seconds = float(number) * _UNIT_SECONDS[unit]
     if not isfinite(seconds):
         raise DeadlineDerivationError(reason)
     return seconds, leftover

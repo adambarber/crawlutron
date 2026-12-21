@@ -139,3 +139,13 @@ def test_git_branch_matches_a_bare_pattern_at_root_nested_and_deep(tmp_path: Pat
         "nested/notes.txt",
         "notes.txt",
     ]
+
+
+def test_git_branch_keeps_slash_patterns_rooted_while_slashless_matches_any_depth(
+    tmp_path: Path,
+) -> None:
+    """Kills git-pathspec-always-translate mutant: slash patterns stay rooted, bare names translate."""
+    root = _tracked_repo(tmp_path / "repo", ("scripts/tool", "nested/scripts/tool"))
+    assert _relative(root, discovered_files(root, "scripts/**")) == ["scripts/tool"]
+    assert _relative(root, discovered_files(root, "**/scripts/tool")) == ["nested/scripts/tool"]
+    assert _relative(root, discovered_files(root, "tool")) == ["nested/scripts/tool", "scripts/tool"]
