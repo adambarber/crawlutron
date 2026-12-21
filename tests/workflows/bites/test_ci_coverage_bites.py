@@ -276,7 +276,7 @@ _OWN_DIFF_BITES = (
     (
         ci_coverage_own_diff,
         _move_own_diff_before("scripts.coverage_gate"),
-        "does not run after scripts.coverage_floor_gate",
+        "does not run after scripts.coverage_gate",
     ),
     (
         ci_coverage_own_diff,

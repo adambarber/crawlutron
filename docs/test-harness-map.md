@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **257** support modules in **19** directories.
+The tree holds **258** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -95,6 +95,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_loop_liveness` | A liveness probe shared by the event-loop discipline tests. |
 | `_manifest_contract` | Manifest and dependency derivation helpers moved out of _ci_contract.py to hold the file-size gate. |
 | `_map_render_helpers` | Shared test-client helper for the map/render quota doors. |
+| `_marker_scope_harness` | Shared subprocess collection harness for directory marker scope contracts. |
 | `_mask_oracle` | The pre-rewrite ``masked_text`` algorithm, frozen as an oracle: verbatim from ``packages/core/src/crawlutron/console.py`` at ``40be4e3bd``, so the one-pass version is proven against the shipped behaviour rather than a re-derivation. |
 | `_mcp_wire_helpers` | MCP wire-shape helpers shared by the MCP test suites. |
 | `_member_manifest` | Strict typed projection of a workspace member manifest. |

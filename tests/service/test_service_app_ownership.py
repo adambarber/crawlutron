@@ -16,7 +16,7 @@ import yaml
 from tests._manifest_contract import console_scripts
 from tests._walk_primitives import discovered_files, import_roots, workspace_project
 from tests.chokepoint_paths import REPO_ROOT
-from utils.paths import hatch_wheel_target
+from utils.hatch_wheel import hatch_wheel_target
 
 SERVICE_APP = "crawlutron-api"
 SCRIPT = "crawlutron-service"

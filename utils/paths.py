@@ -15,6 +15,7 @@ from types import MappingProxyType, ModuleType
 from typing import TYPE_CHECKING
 
 from utils.git import run_git
+from utils.hatch_wheel import hatch_wheel_target
 
 if TYPE_CHECKING:
     SCAN_ROOTS: tuple[str, ...]
@@ -168,18 +169,6 @@ def package_roots(base: pathlib.Path = REPO_ROOT) -> tuple[str, ...]:
     if members is not None:
         return _member_package_roots(base, members)
     return tuple(root for root in python_bearing_roots(base) if (base / root).is_dir())
-
-
-def hatch_wheel_target(manifest: Mapping[str, object]) -> Mapping[str, object] | None:
-    """The ``[tool.hatch.build.targets.wheel]`` table from a parsed manifest, or None."""
-    node: object = manifest
-    for key in ("tool", "hatch", "build", "targets", "wheel"):
-        if not isinstance(node, Mapping):
-            return None
-        node = node.get(key)
-        if node is None:
-            return None
-    return node if isinstance(node, Mapping) else None
 
 
 def _member_import_packages(base: pathlib.Path, member: str) -> tuple[str, ...]:
