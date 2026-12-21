@@ -25,7 +25,7 @@ def ci_coverage_needs(workflow: Workflow, job: Job) -> Iterator[Finding]:
     needs = job.needs
     if set(needs) != {"changes", "battery", "real-pbkdf2", "test-browser"}:
         yield Finding(
-            RuleId.CI_COVERAGE_NEEDS.value,
+            RuleId.CI_COVERAGE_NEEDS,
             workflow.stem,
             job.key,
             job.line,
@@ -38,7 +38,7 @@ def ci_coverage_if_always(workflow: Workflow, job: Job) -> Iterator[Finding]:
         return
     if str(job.if_ or "") != "${{ always() }}":
         yield Finding(
-            RuleId.CI_COVERAGE_IF_ALWAYS.value,
+            RuleId.CI_COVERAGE_IF_ALWAYS,
             workflow.stem,
             job.key,
             job.line,
@@ -62,7 +62,7 @@ def ci_coverage_download_artifacts(workflow: Workflow, job: Job) -> Iterator[Fin
     ):
         if required not in declared:
             yield Finding(
-                RuleId.CI_COVERAGE_DOWNLOAD_ARTIFACTS.value,
+                RuleId.CI_COVERAGE_DOWNLOAD_ARTIFACTS,
                 workflow.stem,
                 job.key,
                 job.line,
@@ -77,7 +77,7 @@ def ci_coverage_upload_hidden(workflow: Workflow, job: Job) -> Iterator[Finding]
     hidden = [s for s in uploads if str(s.with_.get("path", "")) == ".coverage*"]
     if not any(str(s.with_.get("include-hidden-files")) in ("True", "true") for s in hidden):
         yield Finding(
-            RuleId.CI_COVERAGE_UPLOAD_HIDDEN.value,
+            RuleId.CI_COVERAGE_UPLOAD_HIDDEN,
             workflow.stem,
             job.key,
             job.line,
@@ -95,7 +95,7 @@ def ci_coverage_junit_upload(workflow: Workflow, job: Job) -> Iterator[Finding]:
     ]
     if not junit:
         yield Finding(
-            RuleId.CI_COVERAGE_JUNIT_UPLOAD.value,
+            RuleId.CI_COVERAGE_JUNIT_UPLOAD,
             workflow.stem,
             job.key,
             job.line,
@@ -111,7 +111,7 @@ def ci_coverage_distinct_junit_paths(workflow: Workflow, job: Job) -> Iterator[F
     paths = {str(s.with_.get("path", ".")) for s in junit_downloads}
     if len(paths) != len(junit_downloads):
         yield Finding(
-            RuleId.CI_COVERAGE_DISTINCT_JUNIT_PATHS.value,
+            RuleId.CI_COVERAGE_DISTINCT_JUNIT_PATHS,
             workflow.stem,
             job.key,
             job.line,
@@ -129,7 +129,7 @@ def ci_coverage_uploads_coverage_xml(workflow: Workflow, job: Job) -> Iterator[F
     ]
     if not uploads:
         yield Finding(
-            RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML.value,
+            RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML,
             workflow.stem,
             job.key,
             job.line,
@@ -143,7 +143,7 @@ def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Findin
     artifacts = [step for step in job.steps if step.uses and "upload-artifact" in step.uses]
     if len(artifacts) != 1:
         yield Finding(
-            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT,
             workflow.stem,
             job.key,
             job.line,
@@ -152,7 +152,7 @@ def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Findin
         return
     if str(artifacts[0].if_ or "") != "${{ !cancelled() }}":
         yield Finding(
-            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT,
             workflow.stem,
             job.key,
             artifacts[0].line,
@@ -163,7 +163,7 @@ def ci_coverage_single_artifact(workflow: Workflow, job: Job) -> Iterator[Findin
     name = str(upload.with_.get("name", ""))
     if name != "coverage-report" or not str(upload.with_.get("path", "")).startswith("coverage_reports/"):
         yield Finding(
-            RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+            RuleId.CI_COVERAGE_SINGLE_ARTIFACT,
             workflow.stem,
             job.key,
             upload.line,
@@ -237,7 +237,7 @@ def _positions(argvs: list[list[str]], module: str, *, word: str | None = None) 
 
 def _finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
     return Finding(
-        RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+        RuleId.CI_COVERAGE_FLOORS_ENFORCED,
         workflow.stem,
         job.key,
         line,
@@ -318,7 +318,7 @@ _OWN_DIFF_RUN = '.venv/bin/python -m scripts.coverage_own_diff --base "$BASE_SHA
 
 def _own_diff_finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
     return Finding(
-        RuleId.CI_COVERAGE_OWN_DIFF.value,
+        RuleId.CI_COVERAGE_OWN_DIFF,
         workflow.stem,
         job.key,
         line,
@@ -406,7 +406,7 @@ def ci_coverage_checkout_history(workflow: Workflow, job: Job) -> Iterator[Findi
     ]
     if len(checkouts) != 1:
         yield Finding(
-            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            RuleId.CI_COVERAGE_FETCH_DEPTH,
             workflow.stem,
             job.key,
             job.line,
@@ -417,7 +417,7 @@ def ci_coverage_checkout_history(workflow: Workflow, job: Job) -> Iterator[Findi
     index, checkout = checkouts[0]
     if not _zero_fetch_depth(checkout.with_.get("fetch-depth")):
         yield Finding(
-            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            RuleId.CI_COVERAGE_FETCH_DEPTH,
             workflow.stem,
             job.key,
             checkout.line,
@@ -426,7 +426,7 @@ def ci_coverage_checkout_history(workflow: Workflow, job: Job) -> Iterator[Findi
     own_diff = _positions(argvs, _OWN_DIFF_MODULE)
     if own_diff and index > min(item[0] for item in own_diff):
         yield Finding(
-            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            RuleId.CI_COVERAGE_FETCH_DEPTH,
             workflow.stem,
             job.key,
             checkout.line,

@@ -61,7 +61,7 @@ from tests.workflows._workflow_rules import (
 
 @dataclass(frozen=True)
 class Rule:
-    name: str
+    name: RuleId
     scope: Scope
     rationale: str
     check: Callable[[Workflow, Job], Iterator[Finding]]
@@ -71,7 +71,7 @@ def needs_resolve(workflow: Workflow, job: Job) -> Iterator[Finding]:
     for need in job.needs:
         if need not in workflow.jobs:
             yield Finding(
-                "needs-resolve",
+                RuleId.NEEDS_RESOLVE,
                 workflow.stem,
                 job.key,
                 job.line,
@@ -83,7 +83,7 @@ def no_event_splicing_in_run(workflow: Workflow, job: Job) -> Iterator[Finding]:
     for step in job.steps:
         if step.event_spliced:
             yield Finding(
-                "no-event-splicing-in-run",
+                RuleId.NO_EVENT_SPLICING,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -101,7 +101,7 @@ def no_bare_pytest(workflow: Workflow, job: Job) -> Iterator[Finding]:
             if not _invocation_is_direct_pytest(invocation.text):
                 continue
             yield Finding(
-                "no-bare-pytest",
+                RuleId.NO_BARE_PYTEST,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -133,7 +133,7 @@ def no_pip_install(workflow: Workflow, job: Job) -> Iterator[Finding]:
             workflow.stem, job.key, step.name, RuleId.NO_PIP_INSTALL
         ):
             yield Finding(
-                "no-pip-install",
+                RuleId.NO_PIP_INSTALL,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -145,7 +145,7 @@ def no_heredoc(workflow: Workflow, job: Job) -> Iterator[Finding]:
     for step in job.steps:
         if step.command_facts.heredoc:
             yield Finding(
-                "no-heredoc",
+                RuleId.NO_HEREDOC,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -157,7 +157,7 @@ def unique_step_ids(workflow: Workflow, job: Job) -> Iterator[Finding]:
     ids = [step.id for step in job.steps if step.id]
     if len(ids) != len(set(ids)):
         yield Finding(
-            "unique-step-ids",
+            RuleId.UNIQUE_STEP_IDS,
             workflow.stem,
             job.key,
             job.line,
@@ -172,7 +172,7 @@ def uses_tests_door(workflow: Workflow, job: Job) -> Iterator[Finding]:
     calls_door = any(step.uses and "run-tests" in str(step.uses) for step in job.steps)
     if not calls_door:
         yield Finding(
-            "tests-use-door",
+            RuleId.TESTS_USE_DOOR,
             workflow.stem,
             job.key,
             job.line,
@@ -206,7 +206,7 @@ def no_silent_uploads(workflow: Workflow, job: Job) -> Iterator[Finding]:
     for step in job.steps:
         if step.with_.get("fail_ci_if_error") is False and not _is_pinned_codecov(step):
             yield Finding(
-                "no-silent-uploads",
+                RuleId.SILENT_UPLOADS,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -214,7 +214,7 @@ def no_silent_uploads(workflow: Workflow, job: Job) -> Iterator[Finding]:
             )
         if step.with_.get("if-no-files-found") == "warn" or step.with_.get("if_no_files_found") == "warn":
             yield Finding(
-                "no-silent-uploads",
+                RuleId.SILENT_UPLOADS,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -224,7 +224,7 @@ def no_silent_uploads(workflow: Workflow, job: Job) -> Iterator[Finding]:
             guard = str(step.if_) if step.if_ is not None else ""
             if "changes.outputs.browser" in guard:
                 yield Finding(
-                    "no-silent-uploads",
+                    RuleId.SILENT_UPLOADS,
                     workflow.stem,
                     job.key,
                     step.line,
@@ -247,7 +247,7 @@ def door_no_if(workflow: Workflow, job: Job) -> Iterator[Finding]:
         if step.uses and "run-tests" in str(step.uses):
             if step.if_ is not None:
                 yield Finding(
-                    "door-no-if",
+                    RuleId.DOOR_NO_IF,
                     workflow.stem,
                     job.key,
                     step.line,
@@ -257,201 +257,201 @@ def door_no_if(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 JOB_RULES = (
-    Rule("needs-resolve", Scope.ALL, "a needs edge to a missing job never becomes green", needs_resolve),
+    Rule(RuleId.NEEDS_RESOLVE, Scope.ALL, "a needs edge to a missing job never becomes green", needs_resolve),
     Rule(
-        "no-event-splicing-in-run",
+        RuleId.NO_EVENT_SPLICING,
         Scope.WITH_STEPS,
         "event text must reach a script only through env",
         no_event_splicing_in_run,
     ),
-    Rule("no-bare-pytest", Scope.WITH_STEPS, "one default suite per push", no_bare_pytest),
-    Rule("uses-tests-door", Scope.WITH_STEPS, "every pytest job calls the shared door", uses_tests_door),
-    Rule("door-no-if", Scope.WITH_STEPS, "the door step may not carry a step-level if", door_no_if),
-    Rule("no-pip-install", Scope.WITH_STEPS, "the lock freezes the graph", no_pip_install),
-    Rule("no-heredoc", Scope.WITH_STEPS, "a heredoc hides control flow", no_heredoc),
-    Rule("unique-step-ids", Scope.WITH_STEPS, "step outputs are addressed by id", unique_step_ids),
+    Rule(RuleId.NO_BARE_PYTEST, Scope.WITH_STEPS, "one default suite per push", no_bare_pytest),
+    Rule(RuleId.TESTS_USE_DOOR, Scope.WITH_STEPS, "every pytest job calls the shared door", uses_tests_door),
+    Rule(RuleId.DOOR_NO_IF, Scope.WITH_STEPS, "the door step may not carry a step-level if", door_no_if),
+    Rule(RuleId.NO_PIP_INSTALL, Scope.WITH_STEPS, "the lock freezes the graph", no_pip_install),
+    Rule(RuleId.NO_HEREDOC, Scope.WITH_STEPS, "a heredoc hides control flow", no_heredoc),
+    Rule(RuleId.UNIQUE_STEP_IDS, Scope.WITH_STEPS, "step outputs are addressed by id", unique_step_ids),
     Rule(
-        "no-silent-uploads",
+        RuleId.SILENT_UPLOADS,
         Scope.WITH_STEPS,
         "no silent uploads or unguarded artifact consumers",
         no_silent_uploads,
     ),
     Rule(
-        RuleId.CODEQL_SECURITY_EVENTS_WRITE.value,
+        RuleId.CODEQL_SECURITY_EVENTS_WRITE,
         Scope.ALL,
         "codeql analyze job holds security-events:write",
         codeql_security_events_write,
     ),
     Rule(
-        RuleId.CODEQL_REGISTRY_PIN.value,
+        RuleId.CODEQL_REGISTRY_PIN,
         Scope.WITH_STEPS,
         "codeql init/analyze use the registry-pinned SHA",
         codeql_registry_pin,
     ),
     Rule(
-        RuleId.CODEQL_SECURITY_EXTENDED.value,
+        RuleId.CODEQL_SECURITY_EXTENDED,
         Scope.WITH_STEPS,
         "codeql init uses security-extended queries",
         codeql_security_extended,
     ),
     Rule(
-        RuleId.CODEQL_NO_BUILD_STEP.value,
+        RuleId.CODEQL_NO_BUILD_STEP,
         Scope.WITH_STEPS,
         "codeql python job has no build step",
         codeql_no_build_step,
     ),
     Rule(
-        RuleId.CODEQL_SINGLE_SARIF_UPLOAD.value,
+        RuleId.CODEQL_SINGLE_SARIF_UPLOAD,
         Scope.WITH_STEPS,
         "codeql analyze uploads SARIF once, no redundant upload step",
         codeql_single_sarif_upload,
     ),
     Rule(
-        RuleId.NIGHTLY_DOOR_CALL.value,
+        RuleId.NIGHTLY_DOOR_CALL,
         Scope.WITH_STEPS,
         "nightly test job calls the run-tests door",
         nightly_door_call,
     ),
     Rule(
-        RuleId.NIGHTLY_COVERAGE_REPORTS.value,
+        RuleId.NIGHTLY_COVERAGE_REPORTS,
         Scope.WITH_STEPS,
         "nightly runs scripts.coverage_reports",
         nightly_coverage_reports,
     ),
     Rule(
-        RuleId.WEEKLY_LOWEST_DIRECT.value,
+        RuleId.WEEKLY_LOWEST_DIRECT,
         Scope.WITH_STEPS,
         "weekly lowest-direct probe compiles and imports",
         weekly_lowest_direct,
     ),
     Rule(
-        RuleId.CI_SECRET_SCAN_FETCH_DEPTH.value,
+        RuleId.CI_SECRET_SCAN_FETCH_DEPTH,
         Scope.WITH_STEPS,
         "ci secret-scan checks out with fetch-depth 0",
         ci_secret_scan_fetch_depth,
     ),
     Rule(
-        RuleId.CI_DEPENDENCY_REVIEW_CHECKOUT.value,
+        RuleId.CI_DEPENDENCY_REVIEW_CHECKOUT,
         Scope.WITH_STEPS,
         "ci dependency-review checks out the trusted tree",
         ci_dependency_review_checkout,
     ),
     Rule(
-        RuleId.CI_DEPENDENCY_REVIEW_REFS.value,
+        RuleId.CI_DEPENDENCY_REVIEW_REFS,
         Scope.WITH_STEPS,
         "ci dependency-review supplies base/head refs",
         ci_dependency_review_refs,
     ),
     Rule(
-        RuleId.CI_REAL_PBKDF2_DOOR.value,
+        RuleId.CI_REAL_PBKDF2_DOOR,
         Scope.WITH_STEPS,
         "ci real-pbkdf2 job calls the run-tests door with no step-level if",
         ci_real_pbkdf2_door,
     ),
     Rule(
-        RuleId.CI_ACTIONLINT_HOOK.value,
+        RuleId.CI_ACTIONLINT_HOOK,
         Scope.WITH_STEPS,
         "ci actionlint job runs the actionlint hook itself",
         ci_actionlint_hook,
     ),
     Rule(
-        RuleId.CI_BROWSER_FPGEN_MODEL.value,
+        RuleId.CI_BROWSER_FPGEN_MODEL,
         Scope.WITH_STEPS,
         "ci test-browser job installs the pinned fpgen model via the door",
         ci_browser_fpgen_model,
     ),
     Rule(
-        RuleId.CI_BROWSER_MARKER_SELECTION.value,
+        RuleId.CI_BROWSER_MARKER_SELECTION,
         Scope.WITH_STEPS,
         "ci test-browser job runs only the browser marker",
         ci_browser_marker_selection,
     ),
     Rule(
-        RuleId.CI_BYTECODE_COMPILEALL.value,
+        RuleId.CI_BYTECODE_COMPILEALL,
         Scope.WITH_STEPS,
         "ci battery job precompiles bytecode over derived member src roots",
         ci_bytecode_compileall,
     ),
     Rule(
-        RuleId.CI_COVERAGE_NEEDS.value,
+        RuleId.CI_COVERAGE_NEEDS,
         Scope.WITH_STEPS,
         "ci coverage job needs changes, battery, real-pbkdf2, test-browser",
         ci_coverage_needs,
     ),
     Rule(
-        RuleId.CI_COVERAGE_IF_ALWAYS.value,
+        RuleId.CI_COVERAGE_IF_ALWAYS,
         Scope.WITH_STEPS,
         "ci coverage job runs if: always()",
         ci_coverage_if_always,
     ),
     Rule(
-        RuleId.CI_COVERAGE_DOWNLOAD_ARTIFACTS.value,
+        RuleId.CI_COVERAGE_DOWNLOAD_ARTIFACTS,
         Scope.WITH_STEPS,
         "ci coverage job downloads all four coverage artifacts tolerantly",
         ci_coverage_download_artifacts,
     ),
     Rule(
-        RuleId.CI_COVERAGE_UPLOAD_HIDDEN.value,
+        RuleId.CI_COVERAGE_UPLOAD_HIDDEN,
         Scope.WITH_STEPS,
         "ci battery/real-pbkdf2/test-browser upload hidden coverage data",
         ci_coverage_upload_hidden,
     ),
     Rule(
-        RuleId.CI_COVERAGE_JUNIT_UPLOAD.value,
+        RuleId.CI_COVERAGE_JUNIT_UPLOAD,
         Scope.WITH_STEPS,
         "ci battery/real-pbkdf2/test-browser upload junit artifacts",
         ci_coverage_junit_upload,
     ),
     Rule(
-        RuleId.CI_COVERAGE_DISTINCT_JUNIT_PATHS.value,
+        RuleId.CI_COVERAGE_DISTINCT_JUNIT_PATHS,
         Scope.WITH_STEPS,
         "ci coverage job downloads junit artifacts to distinct paths",
         ci_coverage_distinct_junit_paths,
     ),
     Rule(
-        RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML.value,
+        RuleId.CI_COVERAGE_UPLOADS_COVERAGE_XML,
         Scope.WITH_STEPS,
         "ci coverage job uploads coverage_reports/coverage.xml to Codecov",
         ci_coverage_uploads_coverage_xml,
     ),
     Rule(
-        RuleId.CI_COVERAGE_SINGLE_ARTIFACT.value,
+        RuleId.CI_COVERAGE_SINGLE_ARTIFACT,
         Scope.WITH_STEPS,
         "ci coverage job emits exactly one artifact",
         ci_coverage_single_artifact,
     ),
     Rule(
-        RuleId.CI_COVERAGE_FLOORS_ENFORCED.value,
+        RuleId.CI_COVERAGE_FLOORS_ENFORCED,
         Scope.WITH_STEPS,
         "ci coverage job enforces the global and per-package floors",
         ci_coverage_floors_enforced,
     ),
     Rule(
-        RuleId.CI_COVERAGE_OWN_DIFF.value,
+        RuleId.CI_COVERAGE_OWN_DIFF,
         Scope.WITH_STEPS,
         "ci coverage job enforces own-code diff coverage with the PR base env",
         ci_coverage_own_diff,
     ),
     Rule(
-        RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+        RuleId.CI_COVERAGE_FETCH_DEPTH,
         Scope.WITH_STEPS,
         "ci coverage checkout fetches full history with fetch-depth 0 before own-diff",
         ci_coverage_checkout_history,
     ),
     Rule(
-        RuleId.CI_GATE_JOBS_START_FROM_PREPARE.value,
+        RuleId.CI_GATE_JOBS_START_FROM_PREPARE,
         Scope.WITH_STEPS,
         "ci gate jobs start from $/.github/actions/prepare",
         ci_gate_jobs_start_from_prepare,
     ),
     Rule(
-        RuleId.PUBLISH_NO_CACHE_RESTORE.value,
+        RuleId.PUBLISH_NO_CACHE_RESTORE,
         Scope.WITH_STEPS,
         "publish doors and their builders restore no cache",
         publish_no_cache_restore,
     ),
     Rule(
-        RuleId.PUBLISH_TRUSTED_ONLY.value,
+        RuleId.PUBLISH_TRUSTED_ONLY,
         Scope.WITH_STEPS,
         "publish jobs authenticate with trusted publishing only",
         publish_trusted_only,

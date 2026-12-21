@@ -99,7 +99,7 @@ def ci_secret_scan_fetch_depth(workflow: Workflow, job: Job) -> Iterator[Finding
     checkouts = _checkout_steps(job)
     if len(checkouts) != 1:
         yield Finding(
-            RuleId.CI_SECRET_SCAN_FETCH_DEPTH.value,
+            RuleId.CI_SECRET_SCAN_FETCH_DEPTH,
             workflow.stem,
             job.key,
             job.line,
@@ -108,7 +108,7 @@ def ci_secret_scan_fetch_depth(workflow: Workflow, job: Job) -> Iterator[Finding
         return
     if _fetch_depth(checkouts[0]) != "0":
         yield Finding(
-            RuleId.CI_SECRET_SCAN_FETCH_DEPTH.value,
+            RuleId.CI_SECRET_SCAN_FETCH_DEPTH,
             workflow.stem,
             job.key,
             checkouts[0].line,
@@ -122,7 +122,7 @@ def ci_dependency_review_checkout(workflow: Workflow, job: Job) -> Iterator[Find
     checkouts = _checkout_steps(job)
     if len(checkouts) != 1:
         yield Finding(
-            RuleId.CI_DEPENDENCY_REVIEW_CHECKOUT.value,
+            RuleId.CI_DEPENDENCY_REVIEW_CHECKOUT,
             workflow.stem,
             job.key,
             job.line,
@@ -140,7 +140,7 @@ def ci_dependency_review_refs(workflow: Workflow, job: Job) -> Iterator[Finding]
             head_ref = str(step.with_.get("head-ref", ""))
             if "github.event.before" not in base_ref:
                 yield Finding(
-                    RuleId.CI_DEPENDENCY_REVIEW_REFS.value,
+                    RuleId.CI_DEPENDENCY_REVIEW_REFS,
                     workflow.stem,
                     job.key,
                     step.line,
@@ -148,7 +148,7 @@ def ci_dependency_review_refs(workflow: Workflow, job: Job) -> Iterator[Finding]
                 )
             if "github.sha" not in head_ref:
                 yield Finding(
-                    RuleId.CI_DEPENDENCY_REVIEW_REFS.value,
+                    RuleId.CI_DEPENDENCY_REVIEW_REFS,
                     workflow.stem,
                     job.key,
                     step.line,
@@ -156,7 +156,7 @@ def ci_dependency_review_refs(workflow: Workflow, job: Job) -> Iterator[Finding]
                 )
             return
     yield Finding(
-        RuleId.CI_DEPENDENCY_REVIEW_REFS.value,
+        RuleId.CI_DEPENDENCY_REVIEW_REFS,
         workflow.stem,
         job.key,
         job.line,
@@ -167,7 +167,7 @@ def ci_dependency_review_refs(workflow: Workflow, job: Job) -> Iterator[Finding]
 def _pbkdf2_finding(workflow: Workflow, job: Job, line: int, message: str) -> Finding:
     """One finding under the real-pbkdf2 rule, prefixed with file:line."""
     return Finding(
-        RuleId.CI_REAL_PBKDF2_DOOR.value,
+        RuleId.CI_REAL_PBKDF2_DOOR,
         workflow.stem,
         job.key,
         line,
@@ -297,7 +297,7 @@ def ci_actionlint_hook(workflow: Workflow, job: Job) -> Iterator[Finding]:
         step.run and ".venv/bin/pre-commit run actionlint --all-files" in step.run for step in job.steps
     ):
         yield Finding(
-            RuleId.CI_ACTIONLINT_HOOK.value,
+            RuleId.CI_ACTIONLINT_HOOK,
             workflow.stem,
             job.key,
             job.line,
@@ -315,7 +315,7 @@ def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
     action = _door_action_path(str(door.uses))
     if action is None:
         yield Finding(
-            RuleId.CI_BROWSER_FPGEN_MODEL.value,
+            RuleId.CI_BROWSER_FPGEN_MODEL,
             workflow.stem,
             job.key,
             door.line,
@@ -324,7 +324,7 @@ def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
         return
     if not _installs_fpgen(action):
         yield Finding(
-            RuleId.CI_BROWSER_FPGEN_MODEL.value,
+            RuleId.CI_BROWSER_FPGEN_MODEL,
             workflow.stem,
             job.key,
             job.line,
@@ -338,7 +338,7 @@ def ci_browser_marker_selection(workflow: Workflow, job: Job) -> Iterator[Findin
     doors = _run_tests_doors(job)
     if len(doors) != 1:
         yield Finding(
-            RuleId.CI_BROWSER_MARKER_SELECTION.value,
+            RuleId.CI_BROWSER_MARKER_SELECTION,
             workflow.stem,
             job.key,
             job.line,
@@ -350,7 +350,7 @@ def ci_browser_marker_selection(workflow: Workflow, job: Job) -> Iterator[Findin
     marker = str(door.with_.get("marker", ""))
     if marker != "browser":
         yield Finding(
-            RuleId.CI_BROWSER_MARKER_SELECTION.value,
+            RuleId.CI_BROWSER_MARKER_SELECTION,
             workflow.stem,
             job.key,
             door.line,
@@ -359,7 +359,7 @@ def ci_browser_marker_selection(workflow: Workflow, job: Job) -> Iterator[Findin
         )
     if str(door.with_.get("browser", "")).lower() != "true":
         yield Finding(
-            RuleId.CI_BROWSER_MARKER_SELECTION.value,
+            RuleId.CI_BROWSER_MARKER_SELECTION,
             workflow.stem,
             job.key,
             door.line,
@@ -373,7 +373,7 @@ def ci_bytecode_compileall(workflow: Workflow, job: Job) -> Iterator[Finding]:
     runs = " ".join(str(step.run or "") for step in job.steps)
     if "compileall" not in runs:
         yield Finding(
-            RuleId.CI_BYTECODE_COMPILEALL.value,
+            RuleId.CI_BYTECODE_COMPILEALL,
             workflow.stem,
             job.key,
             job.line,
@@ -382,7 +382,7 @@ def ci_bytecode_compileall(workflow: Workflow, job: Job) -> Iterator[Finding]:
         return
     if "packages/*/src" not in runs:
         yield Finding(
-            RuleId.CI_BYTECODE_COMPILEALL.value,
+            RuleId.CI_BYTECODE_COMPILEALL,
             workflow.stem,
             job.key,
             job.line,
@@ -390,7 +390,7 @@ def ci_bytecode_compileall(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
     if "tests" not in runs or "scripts" not in runs:
         yield Finding(
-            RuleId.CI_BYTECODE_COMPILEALL.value,
+            RuleId.CI_BYTECODE_COMPILEALL,
             workflow.stem,
             job.key,
             job.line,
@@ -403,7 +403,7 @@ def ci_packaging_read_only(workflow: Workflow) -> Iterator[Finding]:
         return
     if dict(workflow.permissions) != {"contents": "read"}:
         yield Finding(
-            RuleId.CI_PACKAGING_READ_ONLY.value,
+            RuleId.CI_PACKAGING_READ_ONLY,
             workflow.stem,
             "",
             1,
@@ -416,7 +416,7 @@ def ci_packaging_read_only(workflow: Workflow) -> Iterator[Finding]:
             for banned in ("pypi-publish", "twine upload", "docker push", "push: true"):
                 if banned in uses or banned in run:
                     yield Finding(
-                        RuleId.CI_PACKAGING_READ_ONLY.value,
+                        RuleId.CI_PACKAGING_READ_ONLY,
                         workflow.stem,
                         job.key,
                         step.line,
@@ -436,7 +436,7 @@ def ci_gate_jobs_start_from_prepare(workflow: Workflow, job: Job) -> Iterator[Fi
     )
     if not uses_prepare:
         yield Finding(
-            RuleId.CI_GATE_JOBS_START_FROM_PREPARE.value,
+            RuleId.CI_GATE_JOBS_START_FROM_PREPARE,
             workflow.stem,
             job.key,
             job.line,
@@ -449,7 +449,7 @@ def ci_security_permissions(workflow: Workflow) -> Iterator[Finding]:
         return
     if dict(workflow.permissions) != {"contents": "read", "pull-requests": "read"}:
         yield Finding(
-            RuleId.CI_SECURITY_PERMISSIONS.value,
+            RuleId.CI_SECURITY_PERMISSIONS,
             workflow.stem,
             "",
             1,
@@ -473,7 +473,7 @@ def ci_release_gated_on_ci(workflow: Workflow) -> Iterator[Finding]:
     for name, job in jobs.items():
         if name not in gated and name != "released":
             yield Finding(
-                RuleId.CI_RELEASE_GATED_ON_CI.value,
+                RuleId.CI_RELEASE_GATED_ON_CI,
                 workflow.stem,
                 name,
                 job.line,

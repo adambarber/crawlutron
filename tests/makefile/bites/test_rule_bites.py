@@ -57,6 +57,11 @@ def _broken_workflow(broken_job: Job) -> Workflow:
     return base.model_copy(update={"jobs": jobs})
 
 
+def _required_findings(job: Job):
+    broken = _broken_workflow(job)
+    return list(ci_required_aggregate(broken, broken.jobs["required"]))
+
+
 MAKEFILE = parse_makefile(MAKEFILE_PATH)
 LINT = next(target for target in MAKEFILE.targets if target.name == "lint")
 
@@ -95,7 +100,7 @@ def test_a_makefile_rule_names_the_injected_violation(
     target = next(t for t in broken_target.targets if t.name == LINT.name)
     findings = list(rule_fn(MAKEFILE, target))
     assert findings, f"rule {rule_id} did not flag the injected violation"
-    assert findings[0].rule == rule_id
+    assert findings[0].rule is rule_id
     assert findings[0].target == LINT.name
     assert MAKEFILE_PATH.name in findings[0].message
 
@@ -128,14 +133,13 @@ def test_ci_required_aggregate_names_the_injected_violation(mutation, expected_h
     broken = _broken_workflow(mutation(_required_job()))
     findings = list(ci_required_aggregate(broken, broken.jobs["required"]))
     assert findings, f"ci-required-aggregate did not flag the {expected_hint} evasion"
-    assert findings[0].rule == RuleId.CI_REQUIRED_AGGREGATE
+    assert findings[0].rule is RuleId.CI_REQUIRED_AGGREGATE
 
 
 def test_ci_required_aggregate_refuses_a_deleted_if() -> None:
-    broken = _broken_workflow(_required_job().model_copy(update={"if_": None}))
-    findings = list(ci_required_aggregate(broken, broken.jobs["required"]))
+    findings = _required_findings(_required_job().model_copy(update={"if_": None}))
     assert findings, "ci-required-aggregate did not flag the deleted if:"
-    assert findings[0].rule == RuleId.CI_REQUIRED_AGGREGATE
+    assert findings[0].rule is RuleId.CI_REQUIRED_AGGREGATE
     assert findings[0].target == "required"
     assert f"{WORKFLOW_PATH.name}:" in findings[0].message
 
@@ -165,6 +169,7 @@ def test_every_target_rule_has_a_bite() -> None:
         RuleId.MAKEFILE_HOOK_IDS_RESOLVE,
         RuleId.MAKEFILE_NO_GATE_RESTATED,
     }
+    assert all(type(rule.name) is RuleId for rule in TARGET_RULES)
 
 
 def test_jscpd_single_hook_passes_on_the_live_config() -> None:
@@ -177,12 +182,16 @@ def test_jscpd_single_hook_rejects_a_second_quoted_jscpd_hook() -> None:
 
     findings = list(jscpd_single_hook(QUOTED_SECOND_JSCPD_HOOK))
     assert findings
-    assert findings[0].rule == RuleId.JSCPD_SINGLE_HOOK
+    assert findings[0].rule is RuleId.JSCPD_SINGLE_HOOK
     assert "jscpd" in findings[0].message
 
 
-def test_every_ci_rule_has_a_bite() -> None:
-    assert ci_required_aggregate.__name__.replace("_", "-") == "ci-required-aggregate"
+def test_ci_required_aggregate_reports_the_typed_rule_id() -> None:
+    """Mutant: passing the plain str RuleId.value erases the enum identity."""
+    findings = _required_findings(_required_job().model_copy(update={"if_": None}))
+    assert findings
+    assert all(type(finding.rule) is RuleId for finding in findings)
+    assert all(finding.rule is RuleId.CI_REQUIRED_AGGREGATE for finding in findings)
 
 
 @pytest.mark.parametrize(
@@ -227,7 +236,7 @@ def test_no_gate_restated_flags_every_gate_tool_token_walk(command: str) -> None
     target = next(t for t in broken.targets if t.name == LINT.name)
     findings = list(no_gate_restated(broken, target))
     assert len(findings) == 1
-    assert findings[0].rule == RuleId.MAKEFILE_NO_GATE_RESTATED
+    assert findings[0].rule is RuleId.MAKEFILE_NO_GATE_RESTATED
     assert str(LINT.line) in findings[0].message
 
 

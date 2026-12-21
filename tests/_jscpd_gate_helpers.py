@@ -14,8 +14,13 @@ from tests._support._jscpd_report_types import JscpdDuplicate, JscpdLocation
 
 
 def stub_resolver_probe(monkeypatch) -> None:
-    """Accept the resolver's venv preprobe; these stubs model the scan, not resolution."""
+    """Accept the resolver's tool lookup and venv preprobe; these stubs model the scan, not resolution."""
     monkeypatch.setattr(ex, "_probe", lambda candidate: True)
+    monkeypatch.setattr(
+        res,
+        "require_repo_tool",
+        lambda service_root, name: str(service_root / ".venv" / "bin" / name),
+    )
 
 
 def answer_version_preprobe(command: list[str]) -> object | None:

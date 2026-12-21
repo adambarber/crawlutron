@@ -83,7 +83,7 @@ class Scope(Enum):
 
 @dataclass(frozen=True)
 class Rule:
-    name: str
+    name: RuleId
     scope: Scope
     rationale: str
     check: Callable[[Makefile, Target], Iterator[Finding]]

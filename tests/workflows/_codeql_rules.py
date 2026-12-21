@@ -39,7 +39,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
     on = workflow.on_
     if trigger_branches(on, "pull_request") != ["main"]:
         yield Finding(
-            RuleId.CODEQL_TRIGGERS.value,
+            RuleId.CODEQL_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -47,7 +47,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
         )
     if trigger_branches(on, "push") != ["main"]:
         yield Finding(
-            RuleId.CODEQL_TRIGGERS.value,
+            RuleId.CODEQL_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -55,7 +55,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
         )
     if schedule_crons(on) != ["0 2 * * 1"]:
         yield Finding(
-            RuleId.CODEQL_TRIGGERS.value,
+            RuleId.CODEQL_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -67,7 +67,7 @@ def codeql_triggers(workflow: Workflow) -> Iterator[Finding]:
 def codeql_security_events_write(workflow: Workflow, job: Job) -> Iterator[Finding]:
     if job.permissions.get(PermissionScope.SECURITY_EVENTS) != "write":
         yield Finding(
-            RuleId.CODEQL_SECURITY_EVENTS_WRITE.value,
+            RuleId.CODEQL_SECURITY_EVENTS_WRITE,
             workflow.stem,
             job.key,
             job.line,
@@ -87,7 +87,7 @@ def codeql_registry_pin(workflow: Workflow, job: Job) -> Iterator[Finding]:
                 found[action] = uses.split("@", 1)[1]
     if set(found) != {"init", "analyze"}:
         yield Finding(
-            RuleId.CODEQL_REGISTRY_PIN.value,
+            RuleId.CODEQL_REGISTRY_PIN,
             workflow.stem,
             job.key,
             job.line,
@@ -97,7 +97,7 @@ def codeql_registry_pin(workflow: Workflow, job: Job) -> Iterator[Finding]:
     for action, sha in found.items():
         if sha != pin:
             yield Finding(
-                RuleId.CODEQL_REGISTRY_PIN.value,
+                RuleId.CODEQL_REGISTRY_PIN,
                 workflow.stem,
                 job.key,
                 job.line,
@@ -113,7 +113,7 @@ def codeql_security_extended(workflow: Workflow, job: Job) -> Iterator[Finding]:
             queries = step.with_.get("queries")
             if queries != "security-extended":
                 yield Finding(
-                    RuleId.CODEQL_SECURITY_EXTENDED.value,
+                    RuleId.CODEQL_SECURITY_EXTENDED,
                     workflow.stem,
                     job.key,
                     step.line,
@@ -121,7 +121,7 @@ def codeql_security_extended(workflow: Workflow, job: Job) -> Iterator[Finding]:
                 )
             return
     yield Finding(
-        RuleId.CODEQL_SECURITY_EXTENDED.value,
+        RuleId.CODEQL_SECURITY_EXTENDED,
         workflow.stem,
         job.key,
         job.line,
@@ -136,7 +136,7 @@ def codeql_no_build_step(workflow: Workflow, job: Job) -> Iterator[Finding]:
         uses = step.uses or ""
         if "build" in run.lower() or "codeql-action/autobuild" in uses:
             yield Finding(
-                RuleId.CODEQL_NO_BUILD_STEP.value,
+                RuleId.CODEQL_NO_BUILD_STEP,
                 workflow.stem,
                 job.key,
                 step.line,
@@ -149,7 +149,7 @@ def codeql_single_sarif_upload(workflow: Workflow, job: Job) -> Iterator[Finding
     upload_steps = [step for step in job.steps if "codeql-action/upload-sarif" in (step.uses or "")]
     if upload_steps:
         yield Finding(
-            RuleId.CODEQL_SINGLE_SARIF_UPLOAD.value,
+            RuleId.CODEQL_SINGLE_SARIF_UPLOAD,
             workflow.stem,
             job.key,
             job.line,
@@ -157,7 +157,7 @@ def codeql_single_sarif_upload(workflow: Workflow, job: Job) -> Iterator[Finding
         )
     if not any("codeql-action/analyze" in (step.uses or "") for step in job.steps):
         yield Finding(
-            RuleId.CODEQL_SINGLE_SARIF_UPLOAD.value,
+            RuleId.CODEQL_SINGLE_SARIF_UPLOAD,
             workflow.stem,
             job.key,
             job.line,

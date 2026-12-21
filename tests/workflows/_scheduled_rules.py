@@ -26,7 +26,7 @@ def nightly_triggers(workflow: Workflow) -> Iterator[Finding]:
     on = workflow.on_
     if schedule_crons(on) != ["0 3 * * *"]:
         yield Finding(
-            RuleId.NIGHTLY_TRIGGERS.value,
+            RuleId.NIGHTLY_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -34,7 +34,7 @@ def nightly_triggers(workflow: Workflow) -> Iterator[Finding]:
         )
     if "workflow_dispatch" not in on:
         yield Finding(
-            RuleId.NIGHTLY_TRIGGERS.value,
+            RuleId.NIGHTLY_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -47,7 +47,7 @@ def nightly_name(workflow: Workflow) -> Iterator[Finding]:
         return
     if "nightly" not in (workflow.name or "").lower():
         yield Finding(
-            RuleId.NIGHTLY_NAME.value,
+            RuleId.NIGHTLY_NAME,
             workflow.stem,
             "",
             1,
@@ -61,7 +61,7 @@ def nightly_concurrency(workflow: Workflow) -> Iterator[Finding]:
     concurrency = workflow.concurrency
     if concurrency is None:
         yield Finding(
-            RuleId.NIGHTLY_CONCURRENCY.value,
+            RuleId.NIGHTLY_CONCURRENCY,
             workflow.stem,
             "",
             1,
@@ -70,7 +70,7 @@ def nightly_concurrency(workflow: Workflow) -> Iterator[Finding]:
         return
     if not isinstance(concurrency, dict):
         yield Finding(
-            RuleId.NIGHTLY_CONCURRENCY.value,
+            RuleId.NIGHTLY_CONCURRENCY,
             workflow.stem,
             "",
             1,
@@ -79,7 +79,7 @@ def nightly_concurrency(workflow: Workflow) -> Iterator[Finding]:
         return
     if "github.event_name" not in str(concurrency.get("group", "")):
         yield Finding(
-            RuleId.NIGHTLY_CONCURRENCY.value,
+            RuleId.NIGHTLY_CONCURRENCY,
             workflow.stem,
             "",
             1,
@@ -87,7 +87,7 @@ def nightly_concurrency(workflow: Workflow) -> Iterator[Finding]:
         )
     if str(concurrency.get("cancel-in-progress", "")) != "${{ github.event_name == 'workflow_dispatch' }}":
         yield Finding(
-            RuleId.NIGHTLY_CONCURRENCY.value,
+            RuleId.NIGHTLY_CONCURRENCY,
             workflow.stem,
             "",
             1,
@@ -100,7 +100,7 @@ def nightly_door_call(workflow: Workflow, job: Job) -> Iterator[Finding]:
         return
     if not any(step.uses and "run-tests" in step.uses for step in job.steps):
         yield Finding(
-            RuleId.NIGHTLY_DOOR_CALL.value,
+            RuleId.NIGHTLY_DOOR_CALL,
             workflow.stem,
             job.key,
             job.line,
@@ -114,7 +114,7 @@ def nightly_coverage_reports(workflow: Workflow, job: Job) -> Iterator[Finding]:
     reports = any(step.run and "scripts.coverage_reports" in step.run for step in job.steps)
     if job.key == "coverage" and not reports:
         yield Finding(
-            RuleId.NIGHTLY_COVERAGE_REPORTS.value,
+            RuleId.NIGHTLY_COVERAGE_REPORTS,
             workflow.stem,
             job.key,
             job.line,
@@ -122,7 +122,7 @@ def nightly_coverage_reports(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
     if job.key == "test" and reports:
         yield Finding(
-            RuleId.NIGHTLY_COVERAGE_REPORTS.value,
+            RuleId.NIGHTLY_COVERAGE_REPORTS,
             workflow.stem,
             job.key,
             job.line,
@@ -163,7 +163,7 @@ def weekly_triggers(workflow: Workflow) -> Iterator[Finding]:
     on = workflow.on_
     if schedule_crons(on) != ["0 4 * * 0"]:
         yield Finding(
-            RuleId.WEEKLY_TRIGGERS.value,
+            RuleId.WEEKLY_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -171,7 +171,7 @@ def weekly_triggers(workflow: Workflow) -> Iterator[Finding]:
         )
     if "workflow_dispatch" not in on:
         yield Finding(
-            RuleId.WEEKLY_TRIGGERS.value,
+            RuleId.WEEKLY_TRIGGERS,
             workflow.stem,
             "",
             1,
@@ -196,7 +196,7 @@ def weekly_lowest_direct(workflow: Workflow, job: Job) -> Iterator[Finding]:
             has_import_check = True
     if not has_compile:
         yield Finding(
-            RuleId.WEEKLY_LOWEST_DIRECT.value,
+            RuleId.WEEKLY_LOWEST_DIRECT,
             workflow.stem,
             job.key,
             job.line,
@@ -204,7 +204,7 @@ def weekly_lowest_direct(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
     if not has_clean_venv:
         yield Finding(
-            RuleId.WEEKLY_LOWEST_DIRECT.value,
+            RuleId.WEEKLY_LOWEST_DIRECT,
             workflow.stem,
             job.key,
             job.line,
@@ -212,7 +212,7 @@ def weekly_lowest_direct(workflow: Workflow, job: Job) -> Iterator[Finding]:
         )
     if not has_import_check:
         yield Finding(
-            RuleId.WEEKLY_LOWEST_DIRECT.value,
+            RuleId.WEEKLY_LOWEST_DIRECT,
             workflow.stem,
             job.key,
             job.line,

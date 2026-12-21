@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts import _jscpd_pair_resolution as res
+from scripts import executables as ex
 from scripts import jscpd_gate as gate
 from tests._jscpd_gate_helpers import _args_for, _clone_tree, _duplicate, _stub_report
 
@@ -54,6 +55,21 @@ def test_import_only_pair_prints_exact_lines_and_no_stderr(
     )
     assert captured.out.splitlines() == [detail, *declared, summary]
     assert captured.err == ""
+
+
+def test_the_scan_stub_never_resolves_jscpd_from_ambient_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Mutant: dropping the res.require_repo_tool stub sends resolution to PATH and crashes."""
+    imports = _five_import_lines()
+    duplicate = _clone_tree(tmp_path, monkeypatch, imports, imports)
+    commands = _stub_report(monkeypatch, [duplicate])
+    monkeypatch.setattr(ex.shutil, "which", lambda name: None)
+    assert gate._run(_args_for()) == 0
+    assert commands[0][0] == str(tmp_path / ".venv" / "bin" / "jscpd")
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "1 import-only pair exempted (5 lines)" in captured.out
 
 
 def _classify_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str, *, end: int = 3) -> bool:

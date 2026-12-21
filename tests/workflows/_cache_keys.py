@@ -12,7 +12,7 @@ from tests._ci_contract import workflow_files
 from tests.workflows._admission import admit_or_none
 from tests.workflows._model import WORKFLOW_DIR, parse_document
 from tests.workflows._names import ExpressionText
-from tests.workflows._policy import Finding
+from tests.workflows._policy import Finding, RuleId
 
 CACHE_ENDPOINTS = ("actions/cache@", "actions/cache/restore@", "actions/cache/save@")
 _EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
@@ -89,7 +89,7 @@ def find_unrendered_cache_keys() -> Iterator[Finding]:
                     admitted = CacheKey.admit_or_none({"key": value, "line": line, "source": path.name})
                     if admitted is None:
                         yield Finding(
-                            "cache-key-admission",
+                            RuleId.CACHE_KEY_ADMISSION,
                             path.stem,
                             "",
                             line,
@@ -99,7 +99,7 @@ def find_unrendered_cache_keys() -> Iterator[Finding]:
                     rendered = _EXPRESSION.sub(_RENDERED, admitted.key)
                     if "{{" in rendered or "}}" in rendered:
                         yield Finding(
-                            "cache-key-render",
+                            RuleId.CACHE_KEY_RENDER,
                             path.stem,
                             "",
                             line,

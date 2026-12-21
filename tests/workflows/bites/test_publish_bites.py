@@ -42,7 +42,7 @@ def _job(key: str, line: int, steps: tuple[Step, ...], *needs: str) -> Job:
 
 def _assert_named(findings: list[Finding], line: int) -> None:
     assert findings
-    assert findings[0].rule == RuleId.PUBLISH_NO_CACHE_RESTORE.value
+    assert findings[0].rule is RuleId.PUBLISH_NO_CACHE_RESTORE
     assert "release.yml" in findings[0].message
     assert str(line) in findings[0].message
 

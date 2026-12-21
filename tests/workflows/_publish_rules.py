@@ -21,7 +21,7 @@ def _publish_step(job: Job) -> Step | None:
 
 def _finding(workflow: Workflow, job: Job, step: Step, detail: str) -> Finding:
     return Finding(
-        RuleId.PUBLISH_TRUSTED_ONLY.value,
+        RuleId.PUBLISH_TRUSTED_ONLY,
         workflow.stem,
         job.key,
         step.line,
@@ -111,7 +111,7 @@ def publish_no_cache_restore(workflow: Workflow, job: Job) -> Iterator[Finding]:
     for step in job.steps:
         if _restores_cache(step):
             yield Finding(
-                RuleId.PUBLISH_NO_CACHE_RESTORE.value,
+                RuleId.PUBLISH_NO_CACHE_RESTORE,
                 workflow.stem,
                 job.key,
                 step.line,

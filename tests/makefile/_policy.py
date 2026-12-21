@@ -19,7 +19,7 @@ class RuleId(StrEnum):
 
 @dataclass(frozen=True)
 class Finding:
-    rule: str
+    rule: RuleId
     target: str
     line: int
     message: str

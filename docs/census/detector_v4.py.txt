@@ -1,0 +1,1009 @@
+"""Tightened base-pair census detector: binding-aware shared owners and typed oracles."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import difflib
+import io
+import json
+import sys
+import tempfile
+import textwrap
+import tokenize
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+SKIP_DIRS = frozenset(
+    {
+        "__pycache__",
+        ".venv",
+        ".git",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hardstand",
+        "node_modules",
+    }
+)
+SKIP_TOKENS = frozenset(
+    {
+        tokenize.COMMENT,
+        tokenize.NL,
+        tokenize.NEWLINE,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.ENCODING,
+        tokenize.ENDMARKER,
+    }
+)
+TYPED_MODEL_BASES = frozenset(
+    {
+        "Enum",
+        "StrEnum",
+        "IntEnum",
+        "NamedTuple",
+        "TypedDict",
+        "BaseModel",
+        "dataclass",
+        "Protocol",
+    }
+)
+
+
+def norm_tokens(text: str) -> list[str]:
+    out: list[str] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type in SKIP_TOKENS:
+                continue
+            if tok.type == tokenize.NAME:
+                out.append(tok.string)
+            elif tok.type in (tokenize.NUMBER, tokenize.STRING):
+                out.append("LIT")
+            else:
+                out.append(tok.string)
+    except Exception:
+        pass
+    return out
+
+
+def loose_tokens(text: str) -> list[str]:
+    """Identifier/literal-insensitive tokens for cosmetic-rename detection."""
+    out: list[str] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type in SKIP_TOKENS:
+                continue
+            if tok.type == tokenize.NAME:
+                out.append("ID")
+            elif tok.type in (tokenize.NUMBER, tokenize.STRING):
+                out.append("LIT")
+            else:
+                out.append(tok.string)
+    except Exception:
+        pass
+    return out
+
+
+def coverage(base: list[str], target: list[str]) -> float:
+    if not base or not target:
+        return 0.0
+    matcher = difflib.SequenceMatcher(a=base, b=target, autojunk=False)
+    return sum(block.size for block in matcher.get_matching_blocks() if block.size > 0) / len(base)
+
+
+def parse_text(path: Path) -> tuple[ast.Module, list[str]] | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+        return ast.parse(text), text.splitlines()
+    except Exception:
+        return None
+
+
+def collect_defs(tree: ast.Module) -> dict[str, ast.AST]:
+    found: dict[str, ast.AST] = {}
+
+    def walk(node: ast.AST, chain: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                qual = ".".join(chain + [child.name])
+                found.setdefault(qual, child)
+                walk(child, chain + [child.name])
+            else:
+                walk(child, chain)
+
+    walk(tree, [])
+    return found
+
+
+def enclosing(defs: dict[str, ast.AST], line: int) -> str | None:
+    best: tuple[int, str] | None = None
+    for qual, node in defs.items():
+        lo = node.lineno
+        hi = node.end_lineno or lo
+        if lo <= line <= hi:
+            span = hi - lo
+            if best is None or span < best[0]:
+                best = (span, qual)
+    return best[1] if best else None
+
+
+def overlapping(defs: dict[str, ast.AST], lo: int, hi: int) -> list[str]:
+    out = [
+        qual
+        for qual, node in defs.items()
+        if node.lineno <= hi and (node.end_lineno or node.lineno) >= lo
+    ]
+    return sorted(out, key=lambda qual: (defs[qual].lineno, qual))
+
+
+def segment(lines: list[str], node: ast.AST) -> str:
+    return "\n".join(lines[node.lineno - 1 : (node.end_lineno or node.lineno)])
+
+
+def _node_span(node: ast.AST) -> tuple[int, int]:
+    line = node.lineno
+    decorators = getattr(node, "decorator_list", ())
+    if decorators:
+        line = min([line, *(decorator.lineno for decorator in decorators)])
+    return (line, node.end_lineno or node.lineno)
+
+
+def _module_name(relative: Path) -> str:
+    parts = relative.parts
+    if len(parts) >= 4 and parts[0] in {"packages", "apps"} and parts[2] == "src":
+        tail = parts[3:]
+    else:
+        tail = parts
+    text = ".".join(tail)
+    if text.endswith(".py"):
+        text = text[:-3]
+    if text.endswith(".__init__"):
+        text = text[: -len(".__init__")]
+    return text
+
+
+def _is_typed_model(node: ast.ClassDef) -> bool:
+    for base in node.bases:
+        if isinstance(base, ast.Name) and base.id in TYPED_MODEL_BASES:
+            return True
+        if isinstance(base, ast.Attribute) and base.attr in TYPED_MODEL_BASES:
+            return True
+    for decorator in node.decorator_list:
+        if isinstance(decorator, ast.Name) and decorator.id in TYPED_MODEL_BASES:
+            return True
+        if isinstance(decorator, ast.Attribute) and decorator.attr in TYPED_MODEL_BASES:
+            return True
+    if any(isinstance(item, ast.AnnAssign) for item in node.body):
+        return True
+    return False
+
+
+def _dotted(expr: ast.AST) -> list[str] | None:
+    if isinstance(expr, ast.Name):
+        return [expr.id]
+    if isinstance(expr, ast.Attribute):
+        prefix = _dotted(expr.value)
+        return None if prefix is None else [*prefix, expr.attr]
+    return None
+
+
+@dataclass(frozen=True)
+class Binding:
+    kind: str
+    module: str | None
+    symbol: str | None = None
+
+
+def _collect_imports(nodes: list[ast.stmt], bindings: dict[str, Binding], index: TreeIndex) -> None:
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    bindings[alias.asname] = Binding("module", alias.name)
+                else:
+                    root = alias.name.split(".")[0]
+                    bindings[root] = Binding("module", root)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                candidate = f"{base}.{alias.name}" if base else alias.name
+                if candidate in index.module_to_path:
+                    bindings[local] = Binding("module", candidate)
+                else:
+                    bindings[local] = Binding("symbol", base or None, alias.name)
+
+
+def _direct_imports(body: list[ast.stmt]) -> list[ast.stmt]:
+    found: list[ast.stmt] = []
+    for stmt in body:
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            found.append(stmt)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        else:
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, ast.stmt) and not isinstance(
+                    child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
+                    found.extend(_direct_imports([child]))
+    return found
+
+
+def _call_resolution(
+    expr: ast.AST, bindings: dict[str, Binding], index: TreeIndex
+) -> tuple[str, str] | None:
+    parts = _dotted(expr)
+    if not parts:
+        return None
+    binding = bindings.get(parts[0])
+    if binding is None:
+        return None
+    if binding.kind == "symbol":
+        if len(parts) == 1 and binding.module and binding.symbol:
+            return index.canonical_target(binding.module, binding.symbol)
+        if len(parts) == 2 and binding.module and binding.symbol:
+            return index.canonical_target(binding.module, f"{binding.symbol}.{parts[1]}")
+        return None
+    if not binding.module:
+        return None
+    if len(parts) == 1:
+        return None
+    candidate_parts = binding.module.split(".") + parts[1:]
+    for cut in range(len(candidate_parts) - 1, 0, -1):
+        module = ".".join(candidate_parts[:cut])
+        if module in index.module_to_path:
+            if len(candidate_parts) - cut != 1:
+                return None
+            return index.canonical_target(module, candidate_parts[cut])
+    return None
+
+
+@dataclass
+class CallSite:
+    module: str
+    line: int
+    target: tuple[str, str]
+    enclosing_top: str | None
+    kind: str = "ref"
+
+
+@dataclass
+class TreeIndex:
+    root: Path
+    path_to_module: dict[Path, str] = field(default_factory=dict)
+    module_to_path: dict[str, Path] = field(default_factory=dict)
+    parsed: dict[Path, tuple[ast.Module, list[str]]] = field(default_factory=dict)
+    defs: dict[str, dict[str, ast.AST]] = field(default_factory=dict)
+    typed_models: dict[str, set[str]] = field(default_factory=dict)
+    top_symbols: dict[str, set[str]] = field(default_factory=dict)
+    import_symbols: dict[str, dict[str, tuple[str, str]]] = field(default_factory=dict)
+    calls: list[CallSite] = field(default_factory=list)
+    adopters: dict[tuple[str, str], set[tuple[str, int]]] = field(default_factory=dict)
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.path_to_module = {}
+        self.module_to_path = {}
+        self.parsed = {}
+        self.defs = {}
+        self.typed_models = {}
+        self.top_symbols = {}
+        self.import_symbols = {}
+        self.calls = []
+        self.adopters = {}
+        for path in sorted(root.rglob("*.py")):
+            relative = path.relative_to(root)
+            if any(part in SKIP_DIRS for part in relative.parts):
+                continue
+            module = _module_name(relative)
+            self.path_to_module[path] = module
+            self.module_to_path[module] = path
+        for module, path in self.module_to_path.items():
+            self._index_module(module, path)
+        self._index_calls()
+
+    def _index_module(self, module: str, path: Path) -> None:
+        parsed = parse_text(path)
+        if parsed is None:
+            return
+        tree, lines = parsed
+        self.parsed[path] = parsed
+        defs = collect_defs(tree)
+        self.defs[module] = defs
+        typed: set[str] = set()
+        symbols: set[str] = set()
+        for stmt in tree.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                symbols.add(stmt.name)
+            elif isinstance(stmt, ast.ClassDef):
+                symbols.add(stmt.name)
+                if _is_typed_model(stmt):
+                    typed.add(stmt.name)
+            elif isinstance(stmt, ast.Assign):
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        symbols.add(target.id)
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                symbols.add(stmt.target.id)
+        self.top_symbols[module] = symbols
+        self.typed_models[module] = typed
+        imports_map: dict[str, tuple[str, str]] = {}
+        for stmt in _direct_imports(tree.body):
+            if isinstance(stmt, ast.ImportFrom):
+                base = stmt.module or ""
+                for alias in stmt.names:
+                    if alias.name == "*":
+                        continue
+                    local = alias.asname or alias.name
+                    candidate = f"{base}.{alias.name}" if base else alias.name
+                    if candidate not in self.module_to_path:
+                        imports_map[local] = (base or "", alias.name)
+        self.import_symbols[module] = imports_map
+
+    def canonical_target(self, module: str, symbol: str) -> tuple[str, str]:
+        seen: set[tuple[str, str]] = set()
+        while symbol not in self.top_symbols.get(module, set()):
+            if (module, symbol) in seen:
+                break
+            seen.add((module, symbol))
+            origin = self.import_symbols.get(module, {}).get(symbol)
+            if origin is None:
+                break
+            module, symbol = origin
+        return (module, symbol)
+
+    def _module_bindings(self, tree: ast.Module, module: str) -> dict[str, Binding]:
+        bindings: dict[str, Binding] = {}
+        for stmt in _direct_imports(tree.body):
+            _collect_imports([stmt], bindings, self)
+        for symbol in self.top_symbols.get(module, set()):
+            bindings.setdefault(symbol, Binding("symbol", module, symbol))
+        return bindings
+
+    def _index_calls(self) -> None:
+        for module, path in self.module_to_path.items():
+            parsed = self.parsed.get(path)
+            if parsed is None:
+                continue
+            tree, _lines = parsed
+            module_bindings = self._module_bindings(tree, module)
+            self._walk_calls(tree, module, module_bindings, None)
+        for site in self.calls:
+            target_mod, target_sym = site.target
+            owner_def = self.defs.get(target_mod, {}).get(target_sym)
+            if isinstance(owner_def, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                owner_range = (owner_def.lineno, owner_def.end_lineno or owner_def.lineno)
+                if site.module == target_mod and owner_range[0] <= site.line <= owner_range[1]:
+                    continue
+            if site.kind != "ref":
+                self.adopters.setdefault(site.target, set()).add((site.module, site.line))
+
+    def _walk_calls(
+        self,
+        node: ast.AST,
+        module: str,
+        bindings: dict[str, Binding],
+        enclosing_top: str | None,
+    ) -> None:
+        if isinstance(node, ast.Call):
+            target = _call_resolution(node.func, bindings, self)
+            if target is not None:
+                self.calls.append(CallSite(module, node.lineno, target, enclosing_top, "call"))
+        elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            target = _call_resolution(node, bindings, self)
+            if target is not None:
+                self.calls.append(CallSite(module, node.lineno, target, enclosing_top, "ref"))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            child_bindings = dict(bindings)
+            child_top = node.name if enclosing_top is None else enclosing_top
+            local_imports = _direct_imports(node.body)
+            _collect_imports(local_imports, child_bindings, self)
+            for argument in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            ):
+                if argument.annotation is None:
+                    continue
+                target = _call_resolution(argument.annotation, bindings, self)
+                if target is not None:
+                    child_bindings[argument.arg] = Binding("symbol", target[0], target[1])
+            for decorator in node.decorator_list:
+                if isinstance(decorator, ast.Call):
+                    continue
+                target = _call_resolution(decorator, child_bindings, self)
+                if target is not None:
+                    self.calls.append(CallSite(module, decorator.lineno, target, child_top, "call"))
+            self._walk_calls_children(node, module, child_bindings, child_top)
+            return
+        if isinstance(node, ast.ClassDef):
+            child_bindings = dict(bindings)
+            child_top = node.name if enclosing_top is None else enclosing_top
+            for base in node.bases:
+                target = _call_resolution(base, child_bindings, self)
+                if target is not None:
+                    self.calls.append(CallSite(module, base.lineno, target, child_top, "call"))
+            self._walk_calls_children(node, module, child_bindings, child_top)
+            return
+        self._walk_calls_children(node, module, bindings, enclosing_top)
+
+    def _walk_calls_children(
+        self,
+        node: ast.AST,
+        module: str,
+        bindings: dict[str, Binding],
+        enclosing_top: str | None,
+    ) -> None:
+        for child in ast.iter_child_nodes(node):
+            self._walk_calls(child, module, bindings, enclosing_top)
+
+    def calls_in_lines(self, module: str, ranges: list[tuple[int, int]]) -> list[CallSite]:
+        return [
+            site
+            for site in self.calls
+            if site.module == module
+            and any(lo <= site.line <= hi for lo, hi in ranges)
+        ]
+
+    def call_sites_in_node(self, module: str, node: ast.AST) -> list[CallSite]:
+        return self.calls_in_lines(module, [(node.lineno, node.end_lineno or node.lineno)])
+
+    def owner_defined(self, target: tuple[str, str]) -> bool:
+        module, symbol = target
+        return symbol in self.top_symbols.get(module, set()) or symbol in self.defs.get(module, {})
+
+    def adopter_count(self, target: tuple[str, str]) -> int:
+        return len(self.adopters.get(target, set()))
+
+
+def _fragment_imports(text: str) -> bool:
+    try:
+        tree = ast.parse(textwrap.dedent(text))
+    except SyntaxError:
+        return False
+    return bool(tree.body) and all(isinstance(node, (ast.Import, ast.ImportFrom)) for node in tree.body)
+
+
+def _import_names(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                names.add(f"{node.module}.{alias.name}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                names.add(alias.name)
+    return names
+
+
+def _typed_oracle_models(
+    index: TreeIndex,
+    module: str,
+    scope_lines: list[tuple[int, int]],
+    file_tree: ast.Module,
+) -> set[str]:
+    models: set[str] = set()
+    defs = index.defs.get(module, {})
+    for qual, node in defs.items():
+        if isinstance(node, ast.ClassDef) and _is_typed_model(node):
+            if any(lo <= node.lineno <= hi for lo, hi in scope_lines):
+                models.add(f"{module}.{qual}")
+    for site in index.calls_in_lines(module, scope_lines):
+        target_mod, target_sym = site.target
+        if target_sym in index.typed_models.get(target_mod, set()):
+            models.add(f"{target_mod}.{target_sym}")
+    return models
+
+
+def analyse_pair(
+    pair: dict[str, Any],
+    base_root: Path,
+    index: TreeIndex,
+    ledger: dict[int, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    p1, p2 = pair["p1"], pair["p2"]
+    b1, b2 = pair["b1"], pair["b2"]
+    result: dict[str, Any] = {"i": pair.get("i"), "p1": p1, "p2": p2, "b1": b1, "b2": b2}
+    base_sides: list[dict[str, Any]] = []
+    for path, loc in ((p1, b1), (p2, b2)):
+        parsed = parse_text(base_root / path)
+        if parsed is None:
+            base_sides.append({"path": path, "loc": loc, "parsed": None})
+            continue
+        tree, lines = parsed
+        defs = collect_defs(tree)
+        frag = "\n".join(lines[loc[0] - 1 : loc[1]])
+        base_sides.append(
+            {
+                "path": path,
+                "loc": loc,
+                "parsed": True,
+                "tree": tree,
+                "lines": lines,
+                "defs": defs,
+                "frag": frag,
+                "frag_tokens": norm_tokens(frag),
+                "overlaps": overlapping(defs, loc[0], loc[1]),
+                "is_imports": _fragment_imports(frag),
+            }
+        )
+    if all(side.get("parsed") is not None and side["is_imports"] for side in base_sides):
+        ok = True
+        for side in base_sides:
+            head = parse_text(index.root / side["path"])
+            if head is None:
+                ok = False
+                break
+            base_imports = _import_names(ast.parse(textwrap.dedent(side["frag"])))
+            if not base_imports <= _import_names(head[0]):
+                ok = False
+                break
+        if ok:
+            result["verdict"] = "QUIET"
+            result["classification"] = "IMPORT_ONLY"
+            result["reason"] = "IMPORT_STRUCTURED: base import names survive in both head files"
+        else:
+            result["verdict"] = "QUIET"
+            result["classification"] = "DELETED_OR_MOVED"
+            result["reason"] = "IMPORT_STRUCTURED: base import block moved or removed on one side"
+        return result
+
+    side_reports: list[dict[str, Any]] = []
+    for idx, side in enumerate(base_sides):
+        if side.get("parsed") is None:
+            side_reports.append({"kind": "DELETED_OR_MOVED", "reason": "base unreadable"})
+            continue
+        head_path = index.root / side["path"]
+        if not head_path.is_file():
+            side_reports.append({"kind": "DELETED_OR_MOVED", "reason": "file missing"})
+            continue
+        parsed = index.parsed.get(head_path)
+        if parsed is None:
+            side_reports.append({"kind": "RED", "reason": "head file unparseable"})
+            continue
+        head_tree, head_lines = parsed
+        head_defs = index.defs.get(index.path_to_module[head_path], {})
+        module = index.path_to_module[head_path]
+        base_defs = side["defs"]
+        overlaps = side["overlaps"]
+        changed: list[str] = []
+        unchanged: list[str] = []
+        missing: list[str] = []
+        high_similarity: list[str] = []
+        for qual in overlaps:
+            if qual not in head_defs:
+                missing.append(qual)
+                base_node = base_defs[qual]
+                base_body = loose_tokens(segment(side["lines"], base_node))
+                for head_qual, head_node in head_defs.items():
+                    if head_qual == qual or "." in head_qual or head_qual in base_defs:
+                        continue
+                    if coverage(base_body, loose_tokens(segment(head_lines, head_node))) >= 0.90:
+                        high_similarity.append(head_qual)
+                continue
+            base_node = base_defs[qual]
+            head_node = head_defs[qual]
+            if norm_tokens(segment(side["lines"], base_node)) == norm_tokens(
+                segment(head_lines, head_node)
+            ):
+                unchanged.append(qual)
+            else:
+                changed.append(qual)
+        new_top_defs = [
+            qual
+            for qual in head_defs
+            if "." not in qual and qual not in base_defs
+        ]
+        module_level = not overlaps
+        if module_level:
+            base_tokens = norm_tokens(side["frag"])
+            head_tokens = norm_tokens("\n".join(head_lines))
+            module_changed = not _contains_contiguous(head_tokens, base_tokens)
+        else:
+            module_changed = False
+        scope_defs = [head_defs[qual] for qual in (*unchanged, *changed, *new_top_defs) if qual in head_defs]
+        scope_lines = [_node_span(node) for node in scope_defs]
+        if module_level:
+            scope_lines = [(1, len(head_lines))]
+        call_sites = index.calls_in_lines(module, scope_lines)
+        same_pair_module = p1 == p2
+        qualifying_owners: set[tuple[str, str]] = set()
+        for site in call_sites:
+            if site.kind == "ref":
+                continue
+            target = site.target
+            if not index.owner_defined(target):
+                continue
+            if index.adopter_count(target) < 2:
+                continue
+            owner_module = target[0]
+            adopter_modules = {mod for mod, _line in index.adopters.get(target, set())}
+            if owner_module == module and not same_pair_module and len(adopter_modules) < 2:
+                continue
+            qualifying_owners.add(target)
+        owner_candidates = set(unchanged) | set(changed) | set(new_top_defs)
+        defines_owner = {
+            (module, qual.split(".")[-1])
+            for qual in owner_candidates
+            if index.owner_defined((module, qual.split(".")[-1]))
+            and index.adopter_count((module, qual.split(".")[-1])) >= 2
+        }
+        typed_models = _typed_oracle_models(index, module, scope_lines, head_tree)
+        thin_wrapper = False
+        changed_nodes = [head_defs[qual] for qual in changed if qual in head_defs]
+        for node in changed_nodes:
+            call = _thin_wrapper_target(node)
+            if call is None:
+                continue
+            for site in index.call_sites_in_node(module, call if isinstance(call, ast.AST) else node):
+                if site.kind == "ref":
+                    continue
+                target = site.target
+                if target[1] in index.typed_models.get(target[0], set()):
+                    continue
+                if index.owner_defined(target) and index.adopter_count(target) < 2:
+                    thin_wrapper = True
+                    break
+            if thin_wrapper:
+                break
+        if thin_wrapper:
+            side_reports.append(
+                {
+                    "kind": "RED",
+                    "reason": "COSMETIC single-caller wrapper around an unqualified owner",
+                }
+            )
+            continue
+        side_changed = bool(changed or missing or new_top_defs) or module_changed
+        if qualifying_owners:
+            side_reports.append(
+                {
+                    "kind": "ADOPTER",
+                    "owners": qualifying_owners,
+                    "defined_owners": defines_owner,
+                    "reason": f"references shared owner(s) {sorted(qualifying_owners)}",
+                }
+            )
+            continue
+        if defines_owner:
+            side_reports.append(
+                {
+                    "kind": "OWNER_DEF",
+                    "owners": defines_owner,
+                    "reason": f"defines shared owner(s) {sorted(defines_owner)}",
+                }
+            )
+            continue
+        if typed_models:
+            side_reports.append(
+                {
+                    "kind": "TYPED_ORACLE",
+                    "models": typed_models,
+                    "reason": f"uses typed oracle model(s) {sorted(typed_models)}",
+                }
+            )
+            continue
+        if high_similarity:
+            side_reports.append(
+                {
+                    "kind": "RED",
+                    "reason": f"COSMETIC rename/move wrapper-like def matches {sorted(set(high_similarity))}",
+                }
+            )
+            continue
+        if missing and changed and any("." in qual for qual in missing):
+            relocated = any(
+                site.kind != "ref" and site.target[0] != module and index.owner_defined(site.target)
+                for site in call_sites
+            )
+            if relocated:
+                side_reports.append(
+                    {
+                        "kind": "DELETED_OR_MOVED",
+                        "reason": "base body relocated into a shared-module helper",
+                    }
+                )
+                continue
+        if missing and not changed:
+            side_reports.append({"kind": "DELETED_OR_MOVED", "reason": f"base defs deleted: {missing}"})
+            continue
+        if not side_changed:
+            side_reports.append({"kind": "UNCHANGED", "reason": "base code unchanged"})
+            continue
+        side_reports.append(
+            {
+                "kind": "RED",
+                "reason": "changed without a shared owner reference or typed oracle"
+                f" (changed={changed}, missing={missing}, new={new_top_defs})",
+            }
+        )
+
+    kinds = [report["kind"] for report in side_reports]
+    if "RED" in kinds:
+        result["verdict"] = "RED"
+        result["classification"] = "RESIDUAL_TOKEN_HIDER"
+        result["reason"] = "; ".join(f"side{i + 1} {r['reason']}" for i, r in enumerate(side_reports))
+        return result
+    if any(kind == "UNCHANGED" for kind in kinds):
+        result["verdict"] = "RED"
+        result["classification"] = "OWNER_ADOPTION_GAP"
+        result["reason"] = "; ".join(f"side{i + 1} {r['reason']}" for i, r in enumerate(side_reports))
+        return result
+    typed = [set(report.get("models", set())) for report in side_reports]
+    adopter_sets = [
+        set(report.get("owners", set())) for report in side_reports if report["kind"] == "ADOPTER"
+    ]
+    owner_sets = [
+        set(report.get("owners", set())) for report in side_reports if report["kind"] == "OWNER_DEF"
+    ]
+    if "ADOPTER" in kinds:
+        result["verdict"] = "QUIET"
+        result["classification"] = (
+            "INDEPENDENT_ORACLE"
+            if all(kind == "TYPED_ORACLE" for kind in kinds if kind != "ADOPTER") and "TYPED_ORACLE" in kinds
+            else "STRUCTURAL_OWNER"
+        )
+        result["reason"] = "; ".join(report["reason"] for report in side_reports)
+        return result
+    if kinds and all(kind == "TYPED_ORACLE" for kind in kinds):
+        if typed[0] and typed[1] and (typed[0] - typed[1]) and (typed[1] - typed[0]):
+            result["verdict"] = "QUIET"
+            result["classification"] = "INDEPENDENT_ORACLE"
+            result["reason"] = "; ".join(report["reason"] for report in side_reports)
+            return result
+    if kinds and all(kind == "OWNER_DEF" for kind in kinds):
+        result["verdict"] = "QUIET"
+        result["classification"] = "STRUCTURAL_OWNER"
+        result["reason"] = "; ".join(report["reason"] for report in side_reports)
+        return result
+    if "DELETED_OR_MOVED" in kinds and all(
+        kind in {"DELETED_OR_MOVED", "TYPED_ORACLE", "OWNER_DEF"} for kind in kinds
+    ):
+        result["verdict"] = "QUIET"
+        result["classification"] = (
+            "INDEPENDENT_ORACLE" if "TYPED_ORACLE" in kinds else "DELETED_OR_MOVED"
+        )
+        result["reason"] = "; ".join(report["reason"] for report in side_reports)
+        return result
+    result["verdict"] = "RED"
+    result["classification"] = "OWNER_ADOPTION_GAP"
+    result["reason"] = "; ".join(f"side{i + 1} {report['reason']}" for i, report in enumerate(side_reports))
+    return result
+
+
+def apply_ledger_override(
+    result: dict[str, Any], override: dict[str, Any] | None
+) -> dict[str, Any]:
+    if override is None:
+        return result
+    category = override.get("category")
+    if category not in {"INDEPENDENT_ORACLE", "DELETED_OR_MOVED"}:
+        return result
+    reason = str(override.get("reason") or override.get("owner") or "")
+    if result["verdict"] == "RED":
+        blocked = "single-caller wrapper" in result["reason"] or "COSMETIC rename/move" in result["reason"]
+        if blocked:
+            return result
+        result["verdict"] = "QUIET"
+        result["classification"] = category
+        result["reason"] = f"LEDGER {category}: {reason}; detector: {result['reason']}"
+        return result
+    if result["classification"] != category:
+        result["classification"] = category
+        result["reason"] = f"{result['reason']} [ledger: {reason}]"
+    return result
+
+
+def _contains_contiguous(haystack: list[str], needle: list[str]) -> bool:
+    if not needle:
+        return True
+    width = len(needle)
+    for start in range(0, len(haystack) - width + 1):
+        if haystack[start : start + width] == needle:
+            return True
+    return False
+
+
+def _thin_wrapper_target(node: ast.AST) -> ast.AST | None:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+    body = list(node.body)
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]
+    if len(body) != 1 or not isinstance(body[0], ast.Return):
+        return None
+    value = body[0].value
+    if isinstance(value, ast.Call):
+        return value
+    return None
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _pair(p1: str, p2: str, b1: list[int], b2: list[int]) -> dict[str, Any]:
+    return {"p1": p1, "p2": p2, "b1": b1, "b2": b2}
+
+
+def self_test() -> None:
+    base_func = 'def value() -> int:\n    return 1\n'
+    cases: list[tuple[str, dict[str, str], dict[str, str], str, str | None]] = []
+    # 1 one-caller wrapper RED
+    cases.append(
+        (
+            "one-caller-wrapper",
+            {"p1.py": base_func, "p2.py": base_func, "shared.py": "def owner():\n    return 2\n"},
+            {
+                "p1.py": "from shared import owner\n\ndef _wrap():\n    return owner()\n\ndef value():\n    return _wrap()\n",
+                "p2.py": "def other():\n    return 9\n",
+                "shared.py": "def owner():\n    return 2\n",
+            },
+            "RED",
+            None,
+        )
+    )
+    # 2 docstring/name-only RED
+    cases.append(
+        (
+            "docstring-only",
+            {"p1.py": base_func, "p2.py": base_func},
+            {
+                "p1.py": 'def value() -> int:\n    """Changed docstring."""\n    return 1\n',
+                "p2.py": 'def value() -> int:\n    """Another docstring."""\n    return 1\n',
+            },
+            "RED",
+            None,
+        )
+    )
+    cases.append(
+        (
+            "name-only",
+            {"p1.py": base_func, "p2.py": base_func},
+            {
+                "p1.py": 'def renamed() -> int:\n    return 1\n',
+                "p2.py": 'def renamed() -> int:\n    return 1\n',
+            },
+            "RED",
+            None,
+        )
+    )
+    # 3 new import only RED
+    cases.append(
+        (
+            "new-import-only",
+            {"p1.py": base_func, "p2.py": base_func, "shared.py": "def owner():\n    return 2\n"},
+            {
+                "p1.py": "from shared import owner\n\n" + base_func,
+                "p2.py": "from shared import owner\n\n" + base_func,
+                "shared.py": "def owner():\n    return 2\n",
+            },
+            "RED",
+            None,
+        )
+    )
+    # 4 two callers only one pair side RED
+    cases.append(
+        (
+            "one-side-only",
+            {"p1.py": base_func, "p2.py": base_func, "shared.py": "def owner():\n    return 2\n"},
+            {
+                "p1.py": "from shared import owner\n\ndef value():\n    return owner()\n",
+                "p2.py": "def value():\n    return 3\n",
+                "shared.py": "def owner():\n    return 2\n",
+                "other.py": "from shared import owner\n\ndef caller():\n    return owner()\n",
+            },
+            "RED",
+            None,
+        )
+    )
+    # 5 both sides call third-file owner QUIET
+    cases.append(
+        (
+            "both-sides-adopt",
+            {"p1.py": base_func, "p2.py": base_func, "shared.py": "def owner():\n    return 2\n"},
+            {
+                "p1.py": "from shared import owner\n\ndef value():\n    return owner()\n",
+                "p2.py": "from shared import owner\n\ndef value():\n    return owner()\n",
+                "shared.py": "def owner():\n    return 2\n",
+            },
+            "QUIET",
+            "STRUCTURAL_OWNER",
+        )
+    )
+    # 6 distinct typed models QUIET / INDEPENDENT_ORACLE
+    cases.append(
+        (
+            "distinct-typed-oracles",
+            {"p1.py": base_func, "p2.py": base_func},
+            {
+                "p1.py": (
+                    "from dataclasses import dataclass\n\n"
+                    "@dataclass\nclass ModelA:\n    count: int\n\n"
+                    "def value():\n    return ModelA(1)\n"
+                ),
+                "p2.py": (
+                    "from dataclasses import dataclass\n\n"
+                    "@dataclass\nclass ModelB:\n    label: str\n\n"
+                    "def value():\n    return ModelB('x')\n"
+                ),
+            },
+            "QUIET",
+            "INDEPENDENT_ORACLE",
+        )
+    )
+    failures = 0
+    for name, base_files, head_files, want_verdict, want_class in cases:
+        with tempfile.TemporaryDirectory(prefix=f"det-v4-{name}-") as scratch:
+            root = Path(scratch)
+            base_root = root / "base"
+            head_root = root / "head"
+            for relative, text in base_files.items():
+                _write(base_root / relative, text)
+            for relative, text in head_files.items():
+                _write(head_root / relative, text)
+            index = TreeIndex(head_root)
+            pair = _pair("p1.py", "p2.py", [1, 2], [1, 2])
+            result = analyse_pair(pair, base_root, index)
+            ok = result["verdict"] == want_verdict and (
+                want_class is None or result["classification"] == want_class
+            )
+            print(
+                f"SELFTEST {'OK' if ok else 'FAIL'} {name}: verdict={result['verdict']} "
+                f"classification={result['classification']} reason={result['reason']}"
+            )
+            if not ok:
+                failures += 1
+    if failures:
+        raise SystemExit(f"self-test failures: {failures}")
+    print("SELFTEST ALL OK")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base", type=Path)
+    parser.add_argument("--target", type=Path)
+    parser.add_argument("--rows", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--ledger", type=Path)
+    parser.add_argument("--self-test", action="store_true")
+    ns = parser.parse_args()
+    if ns.self_test:
+        self_test()
+        return
+    if not (ns.base and ns.target and ns.rows and ns.out):
+        raise SystemExit("--base --target --rows --out are required")
+    pairs = json.loads(ns.rows.read_text())
+    index = TreeIndex(ns.target)
+    ledger: dict[int, dict[str, Any]] = {}
+    if ns.ledger is not None:
+        for line in ns.ledger.read_text().splitlines():
+            if line.strip():
+                entry = json.loads(line)
+                ledger[int(entry["i"])] = entry
+    results = []
+    for i, pair in enumerate(pairs):
+        item = dict(pair)
+        item["i"] = i
+        result = analyse_pair(item, ns.base, index)
+        results.append(apply_ledger_override(result, ledger.get(i)))
+    ns.out.write_text("\n".join(json.dumps(row) for row in results) + "\n", encoding="utf-8")
+    counts = Counter(row["verdict"] for row in results)
+    print(f"target {ns.target} verdicts {dict(counts)}")
+    class_counts = Counter(row["classification"] for row in results)
+    print(f"classifications {dict(class_counts)}")
+    for row in results:
+        if row["verdict"] == "RED":
+            print(f"RED {row['i']} {row['reason']}")
+
+
+if __name__ == "__main__":
+    main()

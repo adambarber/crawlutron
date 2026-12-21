@@ -12,7 +12,6 @@ from crawlutron.vocabulary.extraction import EXTRACTION_DESCRIPTIONS
 from tests.chokepoint_walks import numbered_lines
 from tests.invariants import _doc_source_scans as scans
 
-_BACKTICK = re.compile(r"`[^`\n]*`")
 _REMOVED_LIBS = ("markitdown", "markdownify")
 _DELETED_METHOD = "trafilatura"
 #: The value as a whole word: ``dom`` and ``(dom``, never ``html_dom`` or ``dom_text``.
@@ -30,12 +29,44 @@ def _removed_from_lock() -> tuple[str, ...]:
     return tuple(name for name in _REMOVED_LIBS if f'name = "{name}"' in lock)
 
 
+def _strip_backtick_spans(text: str) -> str:
+    """The text with each backticked span removed, matching a raw line scan."""
+    kept: list[str] = []
+    cursor = 0
+    while True:
+        start = text.find("`", cursor)
+        if start < 0:
+            kept.append(text[cursor:])
+            return "".join(kept)
+        end = text.find("`", start + 1)
+        if end < 0:
+            kept.append(text[cursor:])
+            return "".join(kept)
+        kept.append(text[cursor:start])
+        cursor = end + 1
+
+
+def _words(text: str) -> set[str]:
+    """Lower-case word tokens where underscore counts as a word character."""
+    words: set[str] = set()
+    current: list[str] = []
+    for char in text:
+        if char.isalnum() or char == "_":
+            current.append(char.lower())
+        elif current:
+            words.add("".join(current))
+            current = []
+    if current:
+        words.add("".join(current))
+    return words
+
+
 def _stale_extraction_offenders(text: str, document: str) -> list[str]:
     return [
         f"{document}:{number}: names removed extraction library {name!r}"
         for number, raw in numbered_lines(text)
         for name in _REMOVED_LIBS
-        if re.search(rf"\b{name}\b", _BACKTICK.sub("", raw).lower())
+        if name in _words(_strip_backtick_spans(raw))
     ]
 
 

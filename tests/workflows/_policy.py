@@ -44,7 +44,7 @@ _REFUSALS = frozenset(
 
 @dataclass(frozen=True)
 class Finding:
-    rule: str
+    rule: RuleId
     workflow: str
     job: str
     line: int
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 
 def workflow_finding(rule: RuleId, workflow: Workflow, message: str, *, line: int = 1) -> Finding:
     """A workflow-level finding whose message carries the workflow path."""
-    return Finding(rule.value, workflow.stem, "", line, f"{workflow.path}: {message}")
+    return Finding(rule, workflow.stem, "", line, f"{workflow.path}: {message}")
 
 
 class Scope(Enum):
@@ -121,6 +121,8 @@ class RuleId(StrEnum):
     CI_COVERAGE_FETCH_DEPTH = "ci-coverage-checkout-history"
     PUBLISH_NO_CACHE_RESTORE = "publish-no-cache-restore"
     PUBLISH_TRUSTED_ONLY = "publish-trusted-only"
+    CACHE_KEY_ADMISSION = "cache-key-admission"
+    CACHE_KEY_RENDER = "cache-key-render"
 
 
 class Waiver(AdmittedModel):
@@ -196,6 +198,8 @@ CEILINGS: Mapping[RuleId, int] = MappingProxyType(
         RuleId.CI_COVERAGE_FETCH_DEPTH: 0,
         RuleId.PUBLISH_NO_CACHE_RESTORE: 0,
         RuleId.PUBLISH_TRUSTED_ONLY: 0,
+        RuleId.CACHE_KEY_ADMISSION: 0,
+        RuleId.CACHE_KEY_RENDER: 0,
     }
 )
 

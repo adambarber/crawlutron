@@ -8,6 +8,7 @@ import pytest
 
 from tests.workflows._cache_keys import CACHE_ENDPOINTS, find_unrendered_cache_keys
 from tests.workflows._model import Job, Step, workflow
+from tests.workflows._policy import RuleId
 from tests.workflows._rules import (
     ci_actionlint_hook,
     ci_browser_fpgen_model,
@@ -277,7 +278,7 @@ def test_release_gating_names_a_publish_job_detached_from_ci() -> None:
     )
     findings = list(ci_release_gated_on_ci(broken))
     assert findings
-    assert all(item.rule == "ci-release-gated-on-ci" for item in findings)
+    assert all(item.rule is RuleId.CI_RELEASE_GATED_ON_CI for item in findings)
     assert "publish-build" in {item.job for item in findings}
     assert all(release.path.name in item.message for item in findings)
 
@@ -289,6 +290,7 @@ def test_the_old_missing_dollar_cache_key_is_named_at_its_line(tmp_path, monkeyp
     monkeypatch.setattr("tests.workflows._cache_keys.cache_documents", lambda: (ghost,))
     findings = list(find_unrendered_cache_keys())
     assert any(item.line == expected and ghost.name in item.message for item in findings), findings
+    assert all(item.rule is RuleId.CACHE_KEY_ADMISSION for item in findings)
 
 
 _COMPOSITE_WITHOUT_FPGEN = "runs:\n  using: composite\n  steps:\n    - run: echo ready\n"
@@ -305,7 +307,7 @@ def test_a_door_action_without_the_fpgen_install_is_named(tmp_path, monkeypatch)
     monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: action)
     findings = list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
     assert findings
-    assert findings[0].rule == "ci-browser-fpgen-model"
+    assert findings[0].rule is RuleId.CI_BROWSER_FPGEN_MODEL
     assert "action.yml" in findings[0].message
 
 
@@ -348,6 +350,7 @@ def test_an_unrendered_key_is_refused_on_every_cache_endpoint(tmp_path, monkeypa
     monkeypatch.setattr("tests.workflows._cache_keys.cache_documents", lambda: (ghost,))
     findings = list(find_unrendered_cache_keys())
     assert any("malformed cache expression in key" in f.message for f in findings), findings
+    assert all(item.rule is RuleId.CACHE_KEY_ADMISSION for item in findings)
 
 
 @pytest.mark.parametrize("endpoint", _CACHE_ENDPOINTS_PINNED)

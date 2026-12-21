@@ -25,7 +25,7 @@ from tests.workflows._scheduled_rules import (
 
 @dataclass(frozen=True)
 class WorkflowRule:
-    name: str
+    name: RuleId
     rationale: str
     check: Callable[[Workflow], Iterator[Finding]]
 
@@ -33,7 +33,7 @@ class WorkflowRule:
 def declares_permissions(workflow: Workflow) -> Iterator[Finding]:
     if not workflow.permissions:
         yield Finding(
-            "declares-permissions",
+            RuleId.DECLARES_PERMISSIONS,
             workflow.stem,
             "",
             1,
@@ -43,57 +43,55 @@ def declares_permissions(workflow: Workflow) -> Iterator[Finding]:
 
 def has_trigger(workflow: Workflow) -> Iterator[Finding]:
     if not workflow.on_:
-        yield Finding("has-trigger", workflow.stem, "", 1, f"{workflow.path}: no trigger declared")
+        yield Finding(RuleId.HAS_TRIGGER, workflow.stem, "", 1, f"{workflow.path}: no trigger declared")
 
 
 WORKFLOW_RULES = (
-    WorkflowRule("declares-permissions", "a missing block means write-all", declares_permissions),
-    WorkflowRule("has-trigger", "a workflow with no trigger is dead surface", has_trigger),
+    WorkflowRule(RuleId.DECLARES_PERMISSIONS, "a missing block means write-all", declares_permissions),
+    WorkflowRule(RuleId.HAS_TRIGGER, "a workflow with no trigger is dead surface", has_trigger),
     WorkflowRule(
-        RuleId.CODEQL_TRIGGERS.value,
+        RuleId.CODEQL_TRIGGERS,
         "codeql triggers on PR main, push main, and weekly cron",
         codeql_triggers,
     ),
     WorkflowRule(
-        RuleId.NIGHTLY_TRIGGERS.value,
+        RuleId.NIGHTLY_TRIGGERS,
         "nightly triggers on daily schedule and workflow_dispatch",
         nightly_triggers,
     ),
+    WorkflowRule(RuleId.NIGHTLY_NAME, "nightly workflow name identifies the nightly plane", nightly_name),
     WorkflowRule(
-        RuleId.NIGHTLY_NAME.value, "nightly workflow name identifies the nightly plane", nightly_name
-    ),
-    WorkflowRule(
-        RuleId.NIGHTLY_CONCURRENCY.value,
+        RuleId.NIGHTLY_CONCURRENCY,
         "nightly declares concurrency with cancel-in-progress",
         nightly_concurrency,
     ),
     WorkflowRule(
-        RuleId.WEEKLY_TRIGGERS.value,
+        RuleId.WEEKLY_TRIGGERS,
         "weekly triggers on weekly schedule and workflow_dispatch",
         weekly_triggers,
     ),
     WorkflowRule(
-        RuleId.NIGHTLY_ARTIFACTS.value,
+        RuleId.NIGHTLY_ARTIFACTS,
         "nightly uploads coverage, junit and egress diagnostics artifacts across jobs",
         nightly_artifacts,
     ),
     WorkflowRule(
-        RuleId.WEEKLY_ARTIFACTS.value,
+        RuleId.WEEKLY_ARTIFACTS,
         "weekly uploads mutation and resolution artifacts across jobs",
         weekly_artifacts,
     ),
     WorkflowRule(
-        RuleId.CI_PACKAGING_READ_ONLY.value,
+        RuleId.CI_PACKAGING_READ_ONLY,
         "packaging workflow declares only contents: read and publishes nothing",
         ci_packaging_read_only,
     ),
     WorkflowRule(
-        RuleId.CI_SECURITY_PERMISSIONS.value,
+        RuleId.CI_SECURITY_PERMISSIONS,
         "ci.yml declares exactly contents:read and pull-requests:read",
         ci_security_permissions,
     ),
     WorkflowRule(
-        RuleId.CI_RELEASE_GATED_ON_CI.value,
+        RuleId.CI_RELEASE_GATED_ON_CI,
         "every release job but the roster is downstream of the ci gate",
         ci_release_gated_on_ci,
     ),

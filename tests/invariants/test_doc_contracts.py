@@ -33,6 +33,26 @@ _BACKTICKED_PATH = re.compile(
 _BACKTICKED_REPO_DOCUMENT = re.compile(r"^[\w][\w-]*\.md$")
 
 
+def _backtick_spans(text: str) -> list[str]:
+    """Every non-empty backticked span on one line, in order."""
+    spans: list[str] = []
+    for line in text.splitlines():
+        cursor = 0
+        while True:
+            start = line.find("`", cursor)
+            if start < 0:
+                break
+            end = line.find("`", start + 1)
+            if end < 0:
+                break
+            if end > start + 1:
+                spans.append(line[start + 1 : end])
+                cursor = end + 1
+            else:
+                cursor = start + 1
+    return spans
+
+
 def _is_tree_path_claim(candidate: str) -> bool:
     """Whether a backticked span claims something exists in this repository.
 
@@ -61,7 +81,7 @@ def _broken_doc_reference_offenders(
         return [f"git tracks nothing under {root}, so no path claim can be checked"]
     offenders: list[str] = []
     for name in _live_documents() if documents is None else documents:
-        for span in re.findall(r"`([^`\n]+)`", read_tracked_text(root, name)):
+        for span in _backtick_spans(read_tracked_text(root, name)):
             candidate = span.strip()
             if not candidate:
                 # Double backticks (``word``) leave whitespace captures.

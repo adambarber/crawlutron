@@ -1,0 +1,4 @@
+{"i": 159, "category": "INDEPENDENT_ORACLE", "reason": "independent exact-order 14-dialect table restored (P1-2)"}
+{"i": 188, "category": "INDEPENDENT_ORACLE", "reason": "unrelated detectors (skip/excludes keyword paths vs ast.Tuple node-type members); no shared owner"}
+{"i": 211, "category": "DELETED_OR_MOVED", "reason": "duplicated fixture copy collapsed into _copy_support_tree on one side and an explicit relative-path gate on the other"}
+{"i": 212, "category": "DELETED_OR_MOVED", "reason": "duplicated fixture copy collapsed into _copy_support_tree on one side and an explicit relative-path gate on the other"}

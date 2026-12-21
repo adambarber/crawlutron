@@ -241,15 +241,18 @@ def test_sidecar_admission_is_path_exact() -> None:
     ]
 
 
-def test_exemption_is_by_relative_path_not_basename() -> None:
-    """A decoy named egress_proxy.py still fires; only the exact home is quiet."""
-    source = "client = httpx.AsyncClient()\n"
+def _assert_decoy_fires_home_quiet(source: str) -> None:
     decoy = REPO_ROOT / "tests" / "decoys" / "egress_proxy.py"
     assert _direct_dial_offenders(parsed_source(source, filename=str(decoy)), decoy) == [
         "tests/decoys/egress_proxy.py:1 " + _MARKER
     ]
     home = REPO_ROOT / "packages" / "core" / "src" / "crawlutron" / "transport" / "egress_proxy.py"
     assert _direct_dial_offenders(parsed_source(source, filename=str(home)), home) == []
+
+
+def test_exemption_is_by_relative_path_not_basename() -> None:
+    """A decoy named egress_proxy.py still fires; only the exact home is quiet."""
+    _assert_decoy_fires_home_quiet("client = httpx.AsyncClient()\n")
 
 
 def test_raw_socket_ops_fire_outside_proxy_home() -> None:
@@ -382,12 +385,7 @@ def test_requests_and_aiohttp_calls_fire() -> None:
 
 def test_decoy_named_egress_proxy_still_fires_for_socket_ops() -> None:
     """A decoy named egress_proxy.py still fires; only the exact home is quiet."""
-    decoy = REPO_ROOT / "tests" / "decoys" / "egress_proxy.py"
-    assert _direct_dial_offenders(parsed_source("socket.socket()\n", filename=str(decoy)), decoy) == [
-        "tests/decoys/egress_proxy.py:1 " + _MARKER
-    ]
-    home = REPO_ROOT / "packages" / "core" / "src" / "crawlutron" / "transport" / "egress_proxy.py"
-    assert _direct_dial_offenders(parsed_source("socket.socket()\n", filename=str(home)), home) == []
+    _assert_decoy_fires_home_quiet("socket.socket()\n")
 
 
 #: The documented manual probe dials an arbitrary site with no configured proxy.

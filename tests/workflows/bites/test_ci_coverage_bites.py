@@ -437,7 +437,7 @@ def test_coverage_checkout_history_findings_name_exact_lines_and_messages() -> N
     depth = list(ci_coverage_checkout_history(live, _set_checkout_fetch_depth("1")))
     assert [(item.rule, item.line, item.message) for item in depth] == [
         (
-            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            RuleId.CI_COVERAGE_FETCH_DEPTH,
             checkout.line,
             f"{path}:{checkout.line}: coverage checkout fetch-depth must be 0 for own-diff",
         )
@@ -445,7 +445,7 @@ def test_coverage_checkout_history_findings_name_exact_lines_and_messages() -> N
     missing = list(ci_coverage_checkout_history(live, _without_coverage_checkout()))
     assert [(item.rule, item.line, item.message) for item in missing] == [
         (
-            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            RuleId.CI_COVERAGE_FETCH_DEPTH,
             live.jobs["coverage"].line,
             f"{path}:{live.jobs['coverage'].line}: coverage must check out exactly once "
             "with fetch-depth 0 for own-diff",
@@ -456,7 +456,7 @@ def test_coverage_checkout_history_findings_name_exact_lines_and_messages() -> N
     moved = list(ci_coverage_checkout_history(live, _coverage_checkout_after_own_diff()))
     assert [(item.rule, item.line, item.message) for item in moved] == [
         (
-            RuleId.CI_COVERAGE_FETCH_DEPTH.value,
+            RuleId.CI_COVERAGE_FETCH_DEPTH,
             checkout.line,
             f"{path}:{checkout.line}: coverage checkout fetch-depth 0 must precede scripts.coverage_own_diff",
         )
