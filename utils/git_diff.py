@@ -47,6 +47,14 @@ class DiffParseError(ValueError):
     """A unified diff stream could not be parsed unambiguously."""
 
 
+def decode_diff_output(raw: bytes) -> str:
+    """Decode git's byte output strictly, refusing non-UTF-8 as a parse failure."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise DiffParseError(f"invalid UTF-8 in git diff: {error}") from error
+
+
 class _ParseState(enum.Enum):
     """Whether the parser is reading file headers or hunk body lines."""
 
@@ -57,7 +65,7 @@ class _ParseState(enum.Enum):
 _SRC_PREFIX = "a/"
 _DST_PREFIX = "b/"
 _DEV_NULL = "/dev/null"
-_NO_NEWLINE = "\\ No newline"
+_NO_NEWLINE = "\\ No newline at end of file"
 _ASCII_DIGITS = "0123456789"
 _CONTENT_MARKERS = (" ", "+", "-")
 _QUOTE = '"'
@@ -97,7 +105,7 @@ class _HunkBuilder:
 
     def consume(self, line: str) -> None:
         """Consume one hunk line, refusing overruns and unrecognized markers."""
-        if line.startswith(_NO_NEWLINE):
+        if line == _NO_NEWLINE:
             return
         marker = line[:1]
         text = line[1:]
@@ -162,6 +170,11 @@ def _parse_hunk_header(line: str) -> tuple[int, int, int, int]:
         new_count, index = _read_number(line, index + 1, error)
     if line[index : index + 3] != " @@":
         raise DiffParseError(error)
+    remainder = line[index + 3 :]
+    if remainder and not remainder.startswith(" "):
+        raise DiffParseError(error)
+    if old_count == 0 and new_count == 0:
+        raise DiffParseError(error)
     return old_start, old_count, new_start, new_count
 
 
@@ -207,12 +220,14 @@ def _decode_quoted(raw: str) -> str:
 
 
 def _decode_path(raw: str, prefix: str) -> str | None:
-    """Decode one ---/+++ path, stripping one trailing tab and the side prefix."""
-    text = raw[:-1] if raw.endswith("\t") else raw
-    decoded = _decode_quoted(text) if text.startswith(_QUOTE) else text
+    """Decode one ---/+++ path, stripping one trailing tab only from unquoted paths."""
+    if raw.startswith(_QUOTE):
+        decoded = _decode_quoted(raw)
+    else:
+        decoded = raw[:-1] if raw.endswith("\t") else raw
     if decoded == _DEV_NULL:
         return None
-    if not decoded.startswith(prefix):
+    if decoded == prefix or not decoded.startswith(prefix):
         raise DiffParseError(f"malformed diff path: {raw!r}")
     return decoded[len(prefix) :]
 
@@ -237,7 +252,7 @@ def parse_unified_diff(lines: Iterable[str]) -> tuple[DiffFile, ...]:
         hunks = []
 
     for line in lines:
-        if state is _ParseState.IN_HUNK and hunk is not None and hunk.zero() and line.startswith(_NO_NEWLINE):
+        if state is _ParseState.IN_HUNK and hunk is not None and hunk.zero() and line == _NO_NEWLINE:
             continue
         while True:
             if state is _ParseState.IN_HUNK and hunk is not None:

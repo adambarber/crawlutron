@@ -238,29 +238,37 @@ def test_security_oracle_bites_every_block_line_ending(name: str, mutate: Callab
 
 
 _MARKER_DAMAGE = (
-    ("missing-begin", lambda text: text.replace(f"{BEGIN}\r\n", "", 1), "must carry exactly one"),
-    ("missing-end", lambda text: text.replace(f"{END}\r\n", "", 1), "must carry exactly one"),
+    (
+        "missing-begin",
+        lambda text: text.replace(f"{BEGIN}\r\n", "", 1),
+        "SECURITY.md must carry exactly one supported-versions block",
+    ),
+    (
+        "missing-end",
+        lambda text: text.replace(f"{END}\r\n", "", 1),
+        "SECURITY.md must carry exactly one supported-versions block",
+    ),
     (
         "duplicate-begin",
         lambda text: text.replace(f"{BEGIN}\r\n", f"{BEGIN}\r\n{BEGIN}\r\n", 1),
-        "must carry exactly one",
+        "SECURITY.md must carry exactly one supported-versions block",
     ),
     (
         "duplicate-end",
         lambda text: text.replace(f"{END}\r\n", f"{END}\r\n{END}\r\n", 1),
-        "must carry exactly one",
+        "SECURITY.md must carry exactly one supported-versions block",
     ),
     (
         "extra-marker",
         lambda text: text.replace(
             "| Version | Supported     |\r\n", f"{BEGIN}\r\n| Version | Supported     |\r\n", 1
         ),
-        "must carry exactly one",
+        "SECURITY.md must carry exactly one supported-versions block",
     ),
     (
         "reversed",
         lambda text: f"{END}\r\n{BEGIN}\r\n",
-        "ends before it begins",
+        "SECURITY.md supported-versions block ends before it begins",
     ),
 )
 
@@ -275,7 +283,7 @@ def test_security_oracle_refuses_damaged_marker_shapes(
 ) -> None:
     """Kills mutant: an oracle accepting missing, extra, duplicate or reversed markers."""
     del name
-    assert message in _oracle_refusal(mutate)
+    assert _oracle_refusal(mutate) == message
 
 
 def test_security_oracle_accepts_a_byte_identical_rendered_block() -> None:

@@ -111,7 +111,7 @@ def resolve_annotated_tag_tree(dependency: str, version: str) -> tuple[str, str,
         ref_object is None
         or ref_object.get("type") != "tag"
         or not isinstance(tag_object, str)
-        or not SHA.fullmatch(tag_object)
+        or not is_commit_sha(tag_object)
     ):
         return None
     tag = gh_json(f"repos/{dependency}/git/tags/{tag_object}")
@@ -123,7 +123,7 @@ def resolve_annotated_tag_tree(dependency: str, version: str) -> tuple[str, str,
         tag_object_payload is None
         or tag_object_payload.get("type") != "commit"
         or not isinstance(commit, str)
-        or not SHA.fullmatch(commit)
+        or not is_commit_sha(commit)
     ):
         return None
     commit_payload = gh_json(f"repos/{dependency}/commits/{commit}")
@@ -132,7 +132,7 @@ def resolve_annotated_tag_tree(dependency: str, version: str) -> tuple[str, str,
     commit_object = _object(commit_payload, "commit")
     tree_object = _object(commit_object, "tree") if commit_object else None
     tree = tree_object.get("sha") if tree_object else None
-    if not isinstance(tree, str) or not SHA.fullmatch(tree):
+    if not isinstance(tree, str) or not is_commit_sha(tree):
         return None
     return tag_object, commit, tree
 

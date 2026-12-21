@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 
@@ -42,15 +45,24 @@ class _PeelSpy:
         return self.commits.get((dependency, version))
 
 
-@pytest.fixture
-def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "versions.toml"
-    path.write_text(
+def _registry_text() -> str:
+    return (
         "[actions]\n"
         f'"owner/stale" = {{ version = "1.0.0", sha = "{_SHA_A}" }}\n'
         f'"owner/current" = {{ version = "2.0.0", sha = "{_SHA_B}" }}\n'
+        "\n[buildkit]\n"
+        'version = "v1.0.0"\n'
+        f'tag_object = "{_SHA_A}"\n'
+        f'commit = "{_SHA_A}"\n'
+        f'tree = "{_SHA_A}"\n'
         "\n[outdated_waivers]\n"
     )
+
+
+@pytest.fixture
+def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "versions.toml"
+    path.write_text(_registry_text(), encoding="utf-8")
     monkeypatch.setattr(pv, "REGISTRY_PATH", path)
     return path
 
@@ -68,7 +80,7 @@ def test_latest_stable_tag_ignores_prereleases_and_non_version_tags() -> None:
 
 
 def test_a_stale_pin_is_named_with_file_line_and_both_versions(registry: Path) -> None:
-    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     errors = pv.outdated_pins(lambda dependency: latest[dependency])
     assert len(errors) == 1
     assert "versions.toml:2" in errors[0]
@@ -77,7 +89,7 @@ def test_a_stale_pin_is_named_with_file_line_and_both_versions(registry: Path) -
 
 
 def test_current_pins_produce_no_errors(registry: Path) -> None:
-    latest = {"owner/stale": "1.0.0", "owner/current": "2.0.0"}
+    latest = {"owner/stale": "1.0.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     assert pv.outdated_pins(lambda dependency: latest[dependency]) == []
 
 
@@ -87,7 +99,7 @@ def test_a_waiver_suppresses_a_known_hold(registry: Path) -> None:
             "[outdated_waivers]\n", '[outdated_waivers]\n"owner/stale" = "intentional hold"\n'
         )
     )
-    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+    latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     assert pv.outdated_pins(lambda dependency: latest[dependency]) == []
 
 
@@ -103,7 +115,7 @@ def test_an_unregistered_waiver_is_refused(registry: Path) -> None:
 
 def test_an_unknown_latest_version_fails_closed(registry: Path) -> None:
     errors = pv.outdated_pins(lambda _dependency: None)
-    assert len(errors) == 2
+    assert len(errors) == 3
     assert all("cannot determine latest" in error for error in errors)
 
 
@@ -122,13 +134,7 @@ def bump_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
     registry = tmp_path / ".github" / "versions.toml"
-    registry.write_text(
-        "[actions]\n"
-        f'"owner/stale" = {{ version = "1.0.0", sha = "{_SHA_A}" }}\n'
-        f'"owner/current" = {{ version = "2.0.0", sha = "{_SHA_B}" }}\n'
-        "\n[outdated_waivers]\n",
-        encoding="utf-8",
-    )
+    registry.write_text(_registry_text(), encoding="utf-8")
     stale = f"      - uses: owner/stale@{_SHA_A} # v1.0.0\n"
     current = f"      - uses: owner/current@{_SHA_B} # v2.0.0\n"
     (workflows / "ci.yml").write_text("steps:\n" + stale + current, encoding="utf-8")
@@ -157,7 +163,7 @@ def _disk_vendor() -> Callable[[], list[str]]:
     return vendor
 
 
-_STALE_LATEST = {"owner/stale": "1.1.0", "owner/current": "2.0.0"}
+_STALE_LATEST = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
 
 
 def _bump(
@@ -213,6 +219,7 @@ def test_bump_rewrites_registry_and_every_site_with_exact_calls(
     assert latest.calls == [
         ("owner/current",),
         ("owner/stale",),
+        ("moby/buildkit",),
         ("owner/current",),
         ("owner/stale",),
     ]
@@ -230,14 +237,14 @@ def test_bump_self_verifies_after_writing(bump_tree: Path) -> None:
 def test_bump_leaves_waived_dependency_untouched_with_exact_calls(bump_tree: Path) -> None:
     """Kills mutant: querying or pelling a waived dependency."""
     _add_waiver(bump_tree, '"owner/stale" = "hold"')
-    latest = _LatestSpy({"owner/stale": "1.1.0", "owner/current": "2.1.0"})
+    latest = _LatestSpy({"owner/stale": "1.1.0", "owner/current": "2.1.0", "moby/buildkit": "1.0.0"})
     peel = _PeelSpy({("owner/current", "2.1.0"): _NEW_SHA_C})
     assert _bump(latest=latest, peel=peel) == []
     assert pv.load_registry()["owner/stale"] == ("1.0.0", _SHA_A)
     assert pv.load_registry()["owner/current"] == ("2.1.0", _NEW_SHA_C)
     ci = (bump_tree / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert f"owner/stale@{_SHA_A} # v1.0.0" in ci
-    assert latest.calls == [("owner/current",), ("owner/current",)]
+    assert latest.calls == [("owner/current",), ("moby/buildkit",), ("owner/current",)]
     assert peel.calls == [("owner/current", "2.1.0")]
 
 
@@ -265,8 +272,7 @@ def test_unregistered_waiver_errors_without_writes_and_exact_calls(bump_tree: Pa
     _add_waiver(bump_tree, '"owner/ghost" = "why"')
     registry = bump_tree / ".github" / "versions.toml"
     before = registry.read_text(encoding="utf-8")
-    latest = _LatestSpy(dict(_STALE_LATEST))
-    peel = _PeelSpy({("owner/stale", "1.1.0"): _NEW_SHA})
+    latest, peel = _stale_spies()
     errors = _bump(latest=latest, peel=peel)
     assert any("unregistered waiver" in error for error in errors)
     assert registry.read_text(encoding="utf-8") == before
@@ -287,86 +293,19 @@ def test_dry_run_mutates_nothing_with_exact_calls(
     _assert_stale_bump_calls(latest, peel)
 
 
-def test_main_accepts_bump_with_dry_run_and_exact_spies(
-    bump_tree: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Kills mutant: main wiring the wrong latest/peel callables into bump."""
-    latest, peel = _stale_spies()
-    monkeypatch.setattr(pv, "latest_version", latest)
-    monkeypatch.setattr(pv, "peel_to_commit", peel)
-    assert pv.main(["bump", "--dry-run"]) == 0
-    _assert_stale_bump_calls(latest, peel)
-
-
-_MOVED_TAG_ERROR = f"versions.toml: owner/stale v1.0.0 peels to {_NEW_SHA}, registry says {_SHA_A}"
-_REFRESH_CALLS = [("owner/current", "2.0.0"), ("owner/stale", "1.0.0")]
-
-
-def _refresh(monkeypatch: pytest.MonkeyPatch, peel: _PeelSpy) -> list[str]:
-    """Run refresh_registry with gh present and the peel spy at the seam."""
-    monkeypatch.setattr(pv.shutil, "which", lambda _name: "/usr/bin/gh")
-    monkeypatch.setattr(pv, "peel_to_commit", peel)
-    return pv.refresh_registry()
-
-
-def _moved_tag_errors(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], _PeelSpy]:
-    """Refresh errors when owner/stale's upstream tag moved to a new commit."""
-    peel = _PeelSpy({("owner/stale", "1.0.0"): _NEW_SHA, ("owner/current", "2.0.0"): _SHA_B})
-    return _refresh(monkeypatch, peel), peel
-
-
-def test_refresh_verifies_every_pin_and_prints_the_exact_quiet_line(
-    registry: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Kills mutant: refresh skipping the registry or altering the quiet success line."""
-    peel = _PeelSpy({("owner/stale", "1.0.0"): _SHA_A, ("owner/current", "2.0.0"): _SHA_B})
-    assert _refresh(monkeypatch, peel) == []
-    assert peel.calls == _REFRESH_CALLS
-    assert pv.main(["refresh"]) == 0
-    assert capsys.readouterr().out == "registry verified upstream: 2 dependencies\n"
-    assert peel.calls == _REFRESH_CALLS * 2
-
-
-def test_refresh_names_dependency_version_peel_and_registry_sha_for_a_moved_tag(
-    registry: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Kills mutant: dropping dependency, version, peel result or registry SHA from the error."""
-    errors, peel = _moved_tag_errors(monkeypatch)
-    assert errors == [_MOVED_TAG_ERROR]
-    assert peel.calls == _REFRESH_CALLS
-
-
-def test_refresh_checks_a_waived_dependency_with_exact_calls(
-    registry: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Kills mutant: skipping an outdated_waivers entry during the upstream peel check."""
-    registry.write_text(
-        read_file_text(registry).replace(
-            "[outdated_waivers]\n", '[outdated_waivers]\n"owner/stale" = "intentional hold"\n'
-        ),
-        encoding="utf-8",
-    )
-    errors, peel = _moved_tag_errors(monkeypatch)
-    assert errors == [_MOVED_TAG_ERROR]
-    assert peel.calls == _REFRESH_CALLS
-
-
-def test_refresh_refuses_a_tag_that_cannot_be_peeled_with_exact_calls(
-    registry: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Kills mutant: treating a failed peel as current instead of reporting cannot peel."""
-    peel = _PeelSpy({("owner/current", "2.0.0"): _SHA_B})
-    assert _refresh(monkeypatch, peel) == ["versions.toml: cannot peel owner/stale v1.0.0"]
-    assert peel.calls == _REFRESH_CALLS
-
-
-def test_refresh_requires_gh_on_path(registry: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Kills mutant: attempting network peels when gh is absent instead of refusing."""
-    peel = _PeelSpy({})
-    monkeypatch.setattr(pv.shutil, "which", lambda _name: None)
-    monkeypatch.setattr(pv, "peel_to_commit", peel)
-    assert pv.refresh_registry() == ["pin-verify refresh requires gh on PATH"]
-    assert peel.calls == []
+def test_bump_never_rewrites_the_buildkit_pin(bump_tree: Path) -> None:
+    """Kills mutant bump-includes-buildkit: a stale buildkit pin is never rewritten or peeled."""
+    registry = bump_tree / ".github" / "versions.toml"
+    before = read_file_text(registry)
+    block = before.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0]
+    latest = _LatestSpy({"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "9.9.9"})
+    peel = _PeelSpy({("owner/stale", "1.1.0"): _NEW_SHA})
+    errors = _bump(latest=latest, peel=peel)
+    assert any("moby/buildkit is outdated" in error for error in errors)
+    assert all("cannot peel" not in error for error in errors)
+    assert all(name != "moby/buildkit" for name, _version in peel.calls)
+    after = read_file_text(registry)
+    assert after.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0] == block
 
 
 def test_bump_refuses_a_registry_entry_not_spelled_as_an_inline_table(bump_tree: Path) -> None:
@@ -384,3 +323,145 @@ def test_bump_refuses_a_registry_entry_not_spelled_as_an_inline_table(bump_tree:
         _bump()
     assert str(raised.value) == "versions.toml: [actions] inline entry 'owner/stale' is missing"
     assert read_file_text(registry) == before
+
+
+_MOVED_TAG_ERROR = f"versions.toml: owner/stale v1.0.0 peels to {_NEW_SHA}, registry says {_SHA_A}"
+
+
+def _install_gh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mapping: dict[str, object]) -> Path:
+    bin_dir = tmp_path / "gh-bin"
+    bin_dir.mkdir(exist_ok=True)
+    log = tmp_path / "gh-routes.log"
+    log.write_text("", encoding="utf-8")
+    lines = [
+        "#!/bin/sh",
+        f"printf '%s\\n' \"$2\" >> {shlex.quote(str(log))}",
+        'case "$2" in',
+    ]
+    for endpoint, payload in mapping.items():
+        rendered = json.dumps(payload)
+        lines.append(f"  {shlex.quote(endpoint)}) printf '%s' {shlex.quote(rendered)} ;;")
+    lines.extend(["  *) printf 'unexpected gh endpoint: %s\\n' \"$2\" >&2; exit 1 ;;", "esac"])
+    executable = bin_dir / "gh"
+    executable.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    return log
+
+
+def _routes(log: Path) -> list[str]:
+    return read_file_text(log).splitlines()
+
+
+def _refresh_mapping(*, stale_sha: str = _SHA_A) -> dict[str, object]:
+    return {
+        "repos/owner/current/git/ref/tags/v2.0.0": {"object": {"type": "commit", "sha": _SHA_B}},
+        f"repos/owner/current/commits/{_SHA_B}": {"sha": _SHA_B},
+        "repos/owner/stale/git/ref/tags/v1.0.0": {"object": {"type": "commit", "sha": stale_sha}},
+        f"repos/owner/stale/commits/{stale_sha}": {"sha": stale_sha},
+        "repos/moby/buildkit/git/ref/tags/v1.0.0": {"object": {"type": "tag", "sha": _SHA_A}},
+        f"repos/moby/buildkit/git/tags/{_SHA_A}": {
+            "tag": "v1.0.0",
+            "object": {"type": "commit", "sha": _SHA_A},
+        },
+        f"repos/moby/buildkit/commits/{_SHA_A}": {
+            "sha": _SHA_A,
+            "commit": {"tree": {"sha": _SHA_A}},
+        },
+    }
+
+
+def _refresh_endpoints(*, stale_sha: str = _SHA_A) -> list[str]:
+    return [
+        "repos/owner/current/git/ref/tags/v2.0.0",
+        f"repos/owner/current/commits/{_SHA_B}",
+        "repos/owner/stale/git/ref/tags/v1.0.0",
+        f"repos/owner/stale/commits/{stale_sha}",
+        "repos/moby/buildkit/git/ref/tags/v1.0.0",
+        f"repos/moby/buildkit/git/tags/{_SHA_A}",
+        f"repos/moby/buildkit/commits/{_SHA_A}",
+    ]
+
+
+def test_refresh_verifies_every_pin_and_prints_the_exact_quiet_line(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills mutant: refresh skipping the registry or altering the quiet success line."""
+    log = _install_gh(monkeypatch, tmp_path, _refresh_mapping())
+    assert pv.refresh_registry() == []
+    assert _routes(log) == _refresh_endpoints()
+    assert pv.main(["refresh"]) == 0
+    assert capsys.readouterr().out == "registry verified upstream: 2 dependencies, buildkit v1.0.0\n"
+    assert _routes(log) == _refresh_endpoints() * 2
+
+
+def _assert_moved_tag_refresh(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    log = _install_gh(monkeypatch, tmp_path, _refresh_mapping(stale_sha=_NEW_SHA))
+    assert pv.refresh_registry() == [_MOVED_TAG_ERROR]
+    assert _routes(log) == _refresh_endpoints(stale_sha=_NEW_SHA)
+
+
+def test_refresh_names_dependency_version_peel_and_registry_sha_for_a_moved_tag(
+    registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant: dropping dependency, version, peel result or registry SHA from the error."""
+    _assert_moved_tag_refresh(monkeypatch, tmp_path)
+
+
+def test_refresh_checks_a_waived_dependency_with_exact_calls(
+    registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant: skipping an outdated_waivers entry during the upstream peel check."""
+    registry.write_text(
+        read_file_text(registry).replace(
+            "[outdated_waivers]\n", '[outdated_waivers]\n"owner/stale" = "intentional hold"\n'
+        ),
+        encoding="utf-8",
+    )
+    _assert_moved_tag_refresh(monkeypatch, tmp_path)
+
+
+def test_refresh_refuses_a_tag_that_cannot_be_peeled_without_a_commit_route(
+    registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills mutant: treating a failed peel as current instead of reporting cannot peel."""
+    mapping = _refresh_mapping()
+    mapping["repos/owner/stale/git/ref/tags/v1.0.0"] = None
+    log = _install_gh(monkeypatch, tmp_path, mapping)
+    assert pv.refresh_registry() == ["versions.toml: cannot peel owner/stale v1.0.0"]
+    assert _routes(log) == _refresh_endpoints()[:3] + _refresh_endpoints()[4:]
+
+
+def test_refresh_requires_gh_on_path(registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills mutant: attempting network peels when gh is absent instead of refusing."""
+    log = _install_gh(monkeypatch, tmp_path, {})
+    monkeypatch.setenv("PATH", "")
+    assert pv.refresh_registry() == ["pin-verify refresh requires gh on PATH"]
+    assert _routes(log) == []
+
+
+def test_main_bump_dry_run_reads_latest_and_peel_through_the_real_gh_route(
+    bump_tree: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Kills mutant: main wiring the wrong latest/peel callables into bump."""
+    mapping: dict[str, object] = {
+        "repos/owner/current/tags?per_page=100": [{"name": "v2.0.0"}],
+        "repos/owner/stale/tags?per_page=100": [{"name": "v1.1.0"}, {"name": "v1.0.0"}],
+        "repos/owner/stale/git/ref/tags/v1.1.0": {"object": {"type": "commit", "sha": _NEW_SHA}},
+        f"repos/owner/stale/commits/{_NEW_SHA}": {"sha": _NEW_SHA},
+    }
+    log = _install_gh(monkeypatch, tmp_path, mapping)
+    assert pv.main(["bump", "--dry-run"]) == 0
+    assert _routes(log) == [
+        "repos/owner/current/tags?per_page=100",
+        "repos/owner/stale/tags?per_page=100",
+        "repos/owner/stale/git/ref/tags/v1.1.0",
+        f"repos/owner/stale/commits/{_NEW_SHA}",
+    ]
+    assert capsys.readouterr().out.splitlines()[-1] == "pins would be current after bump: 2 dependencies"

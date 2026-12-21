@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 
 import coverage
 
-from scripts.git_diff import DiffLineKind, DiffParseError, parse_unified_diff
+from scripts.git_diff import DiffLineKind, DiffParseError, decode_diff_output, parse_unified_diff
 from scripts.git_files import run_git
 from utils.paths import REPO_ROOT, own_code_roots
 
@@ -74,11 +74,14 @@ def _base_commit(base: str, root: Path) -> str | None:
     answer = run_git("merge-base", "HEAD", resolved, root=root)
     if answer is None:
         return None
-    commit = answer.decode("utf-8").strip()
+    try:
+        commit = answer.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return None
     return commit or None
 
 
-def _own_code_diff(base_commit: str, roots: tuple[str, ...], root: Path) -> str | None:
+def _own_code_diff(base_commit: str, roots: tuple[str, ...], root: Path) -> bytes | None:
     answer = run_git(
         "-c",
         "core.quotePath=false",
@@ -95,7 +98,7 @@ def _own_code_diff(base_commit: str, roots: tuple[str, ...], root: Path) -> str 
         *roots,
         root=root,
     )
-    return None if answer is None else answer.decode("utf-8")
+    return answer
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -112,12 +115,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"own-diff coverage: cannot resolve base ref {args.base!r}", file=sys.stderr)
         return 1
     roots = own_code_roots(root)
-    diff_text = _own_code_diff(base_commit, roots, root)
-    if diff_text is None:
+    diff_raw = _own_code_diff(base_commit, roots, root)
+    if diff_raw is None:
         print("own-diff coverage: git diff failed for the own-code roots", file=sys.stderr)
         return 1
     try:
-        changed = changed_lines(diff_text)
+        changed = changed_lines(decode_diff_output(diff_raw))
     except DiffParseError as error:
         print(f"own-diff coverage: malformed git diff: {error}", file=sys.stderr)
         return 1

@@ -45,8 +45,9 @@ def test_rehearsal_spec_states_the_derived_budget_and_triage_contract() -> None:
     assert "Dockerfile heredoc syntax" in text
     assert "exact integer nanoseconds" in text
     assert (
-        "Exit codes: 0 success (smoke passed, pushed, attested); 2 env/version error; "
-        "3 build or smoke failure; 4 push or attestation failure."
+        "Exit codes: 0 success (smoke passed, pushed) or a no-op when `NATIVE_VERSION` is empty; "
+        "2 env/version or output error; 3 build, smoke, SBOM or stage failure; "
+        "4 checkout-tag mismatch, push, manifest or digest-read failure."
     ) in text
     assert " 60 s " not in text and "60s" not in text
 

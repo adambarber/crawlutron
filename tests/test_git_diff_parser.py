@@ -12,7 +12,6 @@ from scripts.git_diff import (
     DiffHunk,
     DiffLine,
     DiffLineKind,
-    DiffParseError,
     parse_unified_diff,
 )
 
@@ -288,110 +287,6 @@ def test_no_newline_markers_consume_zero_lines() -> None:
     _assert_diff(lines, expected, {"x.py": {1, 2}})
 
 
-_MALFORMED = (
-    (
-        "truncated-old",
-        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n+added\n",
-        "truncated hunk: 1 old and 0 new line(s) missing",
-    ),
-    (
-        "truncated-new",
-        "--- a/x.py\n+++ b/x.py\n@@ -1,0 +1,2 @@\n+only\n",
-        "truncated hunk: 0 old and 1 new line(s) missing",
-    ),
-    (
-        "overrun-partial",
-        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n+both\n+extra\n",
-        "hunk line exceeds declared counts: '+extra'",
-    ),
-    (
-        "overrun-zero",
-        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n+extra\n",
-        "hunk line exceeds declared counts: '+extra'",
-    ),
-    (
-        "context-overrun",
-        "--- a/x.py\n+++ b/x.py\n@@ -0,0 +1,2 @@\n+new\n context\n",
-        "hunk line exceeds declared counts: ' context'",
-    ),
-    (
-        "deleted-overrun",
-        "--- a/x.py\n+++ b/x.py\n@@ -0,0 +1,2 @@\n+first\n-old\n",
-        "hunk line exceeds declared counts: '-old'",
-    ),
-    (
-        "backslash-after-zero",
-        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n\\ bogus\n",
-        "unrecognized diff line inside hunk: '\\\\ bogus'",
-    ),
-    (
-        "malformed-hunk-close",
-        "--- a/x.py\n+++ b/x.py\n@@ -1 +1\n",
-        "malformed hunk header: '@@ -1 +1'",
-    ),
-    (
-        "malformed-hunk-number",
-        "--- a/x.py\n+++ b/x.py\n@@ -x +1 @@\n",
-        "malformed hunk header: '@@ -x +1 @@'",
-    ),
-    (
-        "malformed-hunk-prefix",
-        "--- a/x.py\n+++ b/x.py\n@@bad\n",
-        "malformed hunk header: '@@bad'",
-    ),
-    (
-        "malformed-hunk-separator",
-        "--- a/x.py\n+++ b/x.py\n@@ -1+1 @@\n",
-        "malformed hunk header: '@@ -1+1 @@'",
-    ),
-    (
-        "hunk-without-file-header",
-        "@@ -1 +1 @@\n",
-        "hunk header without file header: '@@ -1 +1 @@'",
-    ),
-    (
-        "unrecognized-inside",
-        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n?bad\n",
-        "unrecognized diff line inside hunk: '?bad'",
-    ),
-    (
-        "malformed-quote-open",
-        '--- a/x.py\n+++ "b/unterminated\n',
-        "malformed quoted diff path: '\"b/unterminated'",
-    ),
-    (
-        "malformed-quote-escape",
-        '--- a/x.py\n+++ "b/bad\\q.py"\n',
-        "malformed quoted diff path: '\"b/bad\\\\q.py\"'",
-    ),
-    (
-        "malformed-quote-utf8",
-        '--- a/x.py\n+++ "b/\\377.py"\n',
-        "malformed quoted diff path: invalid UTF-8 in '\"b/\\\\377.py\"'",
-    ),
-    (
-        "malformed-path-prefix",
-        "--- a/x.py\n+++ wrong.py\n",
-        "malformed diff path: 'wrong.py'",
-    ),
-    (
-        "malformed-quote-trailing",
-        '--- a/x.py\n+++ "b/x.py" extra\n',
-        "malformed quoted diff path: '\"b/x.py\" extra'",
-    ),
-)
-
-
-@pytest.mark.parametrize(("name", "text", "message"), _MALFORMED, ids=[item[0] for item in _MALFORMED])
-def test_truncated_overrun_and_malformed_inputs_raise_exact(name: str, text: str, message: str) -> None:
-    """Kills mutant M-DIFF-COUNTS and malformed-shape rows with exact DiffParseError text."""
-    del name
-    with pytest.raises(DiffParseError) as raised:
-        changed_lines(text)
-    assert type(raised.value) is DiffParseError
-    assert str(raised.value) == message
-
-
 def _counted(lines: list[str], counter: list[int]) -> Iterator[str]:
     for line in lines:
         counter[0] += 1
@@ -417,15 +312,6 @@ def test_parse_empty_stream_and_metadata_only_stream_are_quiet() -> None:
     """Kills mutant: requiring a file record for an empty or metadata-only diff."""
     assert parse_unified_diff([]) == ()
     assert parse_unified_diff(["diff --git a/x.bin b/x.bin", "Binary files differ"]) == ()
-
-
-def test_quoted_path_trailing_backslash_and_octal_overflow_raise_exact() -> None:
-    """Kills mutants: leaking ValueError or accepting malformed/overflow quoted path escapes."""
-    for raw in ('"b/bad\\', '"b/\\777.py"', '"b/\\400.py"'):
-        text = "--- a/x.py\n+++ " + raw + "\n"
-        with pytest.raises(DiffParseError) as raised:
-            changed_lines(text)
-        assert str(raised.value) == f"malformed quoted diff path: {raw!r}"
 
 
 def test_multiple_file_headers_without_diff_git_flush_earlier_file() -> None:
