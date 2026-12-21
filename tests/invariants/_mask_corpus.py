@@ -9,7 +9,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import dataclass
 
-from crawlutron.console import masked_text
+from safe_url.text_redaction import mask_text
 
 #: The emitting loop's skeleton: bind at line 4, recopy the line below it.
 _HEAD = "def emit(text, ops):\n    out = text\n    for start, at in ops:\n"
@@ -178,7 +178,7 @@ def shape_rows() -> tuple[ShapeRow, ...]:
 
 #: The sanctioned one-pass shape: the production masking emitter itself, so the
 #: fixture cannot drift away from what the app actually runs.
-ONE_PASS_EMIT = inspect.getsource(masked_text)
+ONE_PASS_EMIT = inspect.getsource(mask_text)
 
 #: An augmented counter is not an alias: ``count += step`` mutates, so a later rebind is no copy.
 QUIET_COUNTERS = """\
