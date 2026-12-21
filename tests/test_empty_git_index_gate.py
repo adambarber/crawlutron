@@ -52,10 +52,10 @@ def test_discovered_files_refuses_an_emptied_index_naming_it(tmp_path: Path) -> 
 
 
 def test_discovered_files_stays_quiet_when_the_pathspec_tracks_nothing(tmp_path: Path) -> None:
-    """Kills the over-broad mutant: a root-only pathspec against a nested match tracks
-    nothing while the index is populated, which is a real empty answer, not a broken index."""
+    """Kills the over-broad mutant: a bare name matching nothing in a populated index is
+    a real empty answer, not a broken index."""
     repo = _repository(tmp_path, {"docs/Dockerfile": "FROM scratch\n"})
-    assert discovered_files(repo, "Dockerfile") == ()
+    assert discovered_files(repo, "Missingfile") == ()
 
 
 def test_discovered_files_returns_empty_quietly_when_nothing_matches(tmp_path: Path) -> None:

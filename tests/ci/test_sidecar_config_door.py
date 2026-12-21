@@ -186,7 +186,11 @@ def _policy_line_numbers(text: str, service: str) -> dict[str, list[int]]:
     return found
 
 
-@pytest.mark.parametrize("compose_path", sorted(_compose_documents()), ids=lambda path: path.name)
+@pytest.mark.parametrize(
+    "compose_path",
+    sorted(_compose_documents()),
+    ids=lambda path: path.relative_to(REPO_ROOT).as_posix(),
+)
 def test_app_and_sidecar_policy_never_drift(compose_path: Path) -> None:
     """Kills the planted-divergent-env mutant: a mismatch names the file and line."""
     import yaml

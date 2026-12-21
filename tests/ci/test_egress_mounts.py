@@ -15,6 +15,8 @@ import yaml
 import tests.ci._egress_mounts as egress_mounts
 from crawlutron.config.file_read import read_bytes
 from scripts.walk_primitives import discovered_files, read_file_text
+from tests._release_git import git_env
+from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.ci._egress_mounts import (
     BIND_MOUNTS,
@@ -421,6 +423,29 @@ def _write_compose_document(path: Path, volumes: Sequence[object]) -> None:
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
 
 
+def _commit_compose_tree(root: Path) -> None:
+    """Make root a git-bearing repo so discovery exercises its git branch."""
+    commands = (
+        ["git", "init", str(root)],
+        ["git", "-C", str(root), "add", "-A"],
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "user.name=test",
+            "commit",
+            "-m",
+            "compose tree",
+        ],
+    )
+    for command in commands:
+        done = run_cmd(command, env=git_env())
+        assert done.returncode == 0, done.stderr
+
+
 _NESTED_COMPLIANT = ["${COMPOSE_LOGS_DIR:-./logs}:/app/logs", "${COMPOSE_CACHE_DIR:-./cache}:/app/cache"]
 _NESTED_VIOLATING = ["./logs:/app/logs", "${COMPOSE_CACHE_DIR:-./cache}:/app/cache"]
 
@@ -446,9 +471,10 @@ _NESTED_VIOLATING = ["./logs:/app/logs", "${COMPOSE_CACHE_DIR:-./cache}:/app/cac
 def test_compose_document_keys_keep_duplicate_basenames_distinct_while_violating(
     tmp_path: Path, root_volumes: list[object], nested_volumes: list[object], expected_error: str
 ) -> None:
-    """Kills duplicate-basename path.name-key mutant: exact relative keys name the offending layer."""
+    """Kills duplicate-basename and git-pathspec-root-only mutants: exact relative keys name the layer."""
     _write_compose_document(tmp_path / "docker-compose.yml", root_volumes)
     _write_compose_document(tmp_path / "nested" / "docker-compose.yml", nested_volumes)
+    _commit_compose_tree(tmp_path)
     documents = _compose_documents(tmp_path)
     assert set(documents) == {"docker-compose.yml", "nested/docker-compose.yml"}
     with pytest.raises(AssertionError) as caught:
@@ -457,9 +483,10 @@ def test_compose_document_keys_keep_duplicate_basenames_distinct_while_violating
 
 
 def test_compose_document_keys_keep_duplicate_basenames_distinct_when_compliant(tmp_path: Path) -> None:
-    """Kills duplicate-basename path.name-key mutant: duplicate nested basename still validates exact keys."""
+    """Kills duplicate-basename and git-pathspec-root-only mutants: exact nested relative keys validate."""
     _write_compose_document(tmp_path / "docker-compose.yml", _NESTED_COMPLIANT)
     _write_compose_document(tmp_path / "nested" / "docker-compose.yml", _NESTED_COMPLIANT)
+    _commit_compose_tree(tmp_path)
     documents = _compose_documents(tmp_path)
     assert set(documents) == {"docker-compose.yml", "nested/docker-compose.yml"}
     expected = frozenset({ContainerTarget.parse("/app/logs"), ContainerTarget.parse("/app/cache")})

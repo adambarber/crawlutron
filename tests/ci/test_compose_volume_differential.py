@@ -13,7 +13,12 @@ import yaml
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.ci._compose_volume_docs import ALIAS_TARGETS
-from tests.ci._egress_mounts import ComposeVolumeError, ContainerTarget, parse_compose_volume
+from tests.ci._egress_mounts import (
+    ComposeVolumeError,
+    ContainerTarget,
+    ShortVolumeBinding,
+    parse_compose_volume,
+)
 
 pytestmark = pytest.mark.slow
 
@@ -128,14 +133,13 @@ def test_compose_rejects_spellings_the_parser_refuses_with_named_errors(
 @pytest.mark.parametrize(
     ("spec", "reason"),
     [
-        ("C:foo:/app/cache", "unknown option '/app/cache'"),
         ("./logs:/app/logs:unknown", "unknown option 'unknown'"),
         ("./logs:/app/logs:ro,", "a trailing empty option"),
         ("./logs:/app/logs:,ro", "an empty option"),
     ],
-    ids=["drive-relative", "unknown-option", "trailing-empty-option", "empty-option"],
+    ids=["unknown-option", "trailing-empty-option", "empty-option"],
 )
-def test_compose_accepts_drive_and_option_spellings_the_parser_strictly_refuses(
+def test_compose_accepts_option_spellings_the_parser_strictly_refuses(
     tmp_path: Path, spec: str, reason: str
 ) -> None:
     """Documents deliberate strict refusals: Compose accepts them, the parser refuses them by name."""
@@ -145,6 +149,31 @@ def test_compose_accepts_drive_and_option_spellings_the_parser_strictly_refuses(
     with pytest.raises(ComposeVolumeError) as caught:
         parse_compose_volume(spec)
     assert str(caught.value) == f"compose volume entry {spec!r} has {reason}"
+
+
+def test_compose_drive_relative_short_forms_divergence_is_pinned(tmp_path: Path) -> None:
+    """Kills drive-relative-alignment-drift mutant: exact Compose targets versus parser fields pinned."""
+    configured = _config_volumes(tmp_path, ["C:foo", "a:b"])
+    assert [(volume["type"], volume.get("source"), volume["target"]) for volume in configured] == [
+        ("volume", None, "C:foo"),
+        ("volume", None, "a:b"),
+    ]
+    for spec, source, target in (("C:foo", "C", "foo"), ("a:b", "a", "b")):
+        binding = parse_compose_volume(spec)
+        assert isinstance(binding, ShortVolumeBinding)
+        assert (binding.source, binding.target.raw) == (source, target)
+
+
+def test_compose_binds_single_letter_drive_relative_source_parser_refuses(tmp_path: Path) -> None:
+    """Kills drive-relative-alignment-drift mutant: exact Compose bind versus named parser refusal."""
+    spec = "C:foo:/app/cache"
+    configured = _config_volumes(tmp_path, [spec])
+    assert configured[0]["type"] == "bind"
+    assert Path(str(configured[0]["source"])) == (tmp_path / "C:foo").resolve()
+    assert configured[0]["target"] == "/app/cache"
+    with pytest.raises(ComposeVolumeError) as caught:
+        parse_compose_volume(spec)
+    assert str(caught.value) == f"compose volume entry {spec!r} has unknown option '/app/cache'"
 
 
 def test_compose_accepts_literal_dollar_targets_the_parser_accepts(tmp_path: Path) -> None:

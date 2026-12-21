@@ -222,12 +222,16 @@ def test_topology_contract_covers_every_discovered_compose_file() -> None:
 
     attached = getattr(test_egress_topology_contract, "pytestmark", ())
     marks = [mark for mark in attached if mark.name == "parametrize"]
-    covered = {path.name for mark in marks for path in mark.args[1]}
-    discovered = {path.name for path in discovered_files(REPO_ROOT, "docker-compose*.yml")}
+    covered = {path.relative_to(REPO_ROOT).as_posix() for mark in marks for path in mark.args[1]}
+    discovered = {
+        path.relative_to(REPO_ROOT).as_posix() for path in discovered_files(REPO_ROOT, "docker-compose*.yml")
+    }
     assert covered == discovered, f"topology gate misses {sorted(discovered - covered)}"
 
 
-@pytest.mark.parametrize("compose_path", _compose_files(), ids=lambda path: path.name)
+@pytest.mark.parametrize(
+    "compose_path", _compose_files(), ids=lambda path: path.relative_to(REPO_ROOT).as_posix()
+)
 def test_egress_topology_contract(compose_path: pathlib.Path) -> None:
     """Each discovered layer independently obeys the default-deny topology."""
     import yaml

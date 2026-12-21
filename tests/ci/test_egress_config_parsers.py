@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from math import isfinite
 from pathlib import Path
 
@@ -135,11 +136,15 @@ def test_bounded_pytest_timeout_missing_file_raises_file_not_found(tmp_path: Pat
         ("1m", 60.0),
         ("1ms", 0.001),
         ("1.5m", 90.0),
+        ("0.3s", 0.3),
+        ("0.7s", 0.7),
+        ("0.001s", 0.001),
+        ("0.0001s", 0.0001),
         ("1h30m15s", 5415.0),
     ],
 )
 def test_compose_durations_parse_to_seconds(text: str, seconds: float) -> None:
-    """Kills seconds-only, unit-order and fraction mutants across the full duration vocabulary."""
+    """Kills seconds-only, unit-order and fraction-float-drift mutants across the duration vocabulary."""
     assert parse_duration(text) == seconds
 
 
@@ -180,6 +185,12 @@ def test_unparsable_duration_overflow_is_refused_with_exact_text(digits: int) ->
     with pytest.raises(DeadlineDerivationError) as caught:
         parse_duration(text)
     assert str(caught.value) == f"unparsable compose duration {text!r}"
+
+
+def test_bounded_pytest_timeout_refuses_digits_past_the_interpreter_limit(tmp_path: Path) -> None:
+    """Kills timeout-valueerror-uncaught mutant: limit+1 digits raise DeadlineDerivationError."""
+    raw = "9" * (sys.get_int_max_str_digits() + 1)
+    assert _timeout_refusal(tmp_path, raw) == f"timeout {raw!r} is not finite"
 
 
 def test_bounded_pytest_timeout_accepts_largest_finite_whole_number(tmp_path: Path) -> None:

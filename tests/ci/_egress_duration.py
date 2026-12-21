@@ -17,19 +17,19 @@ def _duration_component(ch: str, take: Callable[[], str | None], reason: str) ->
     """Seconds and any lookahead character for one digit-led compose duration token."""
     if not "0" <= ch <= "9":
         raise DeadlineDerivationError(reason)
-    whole = ord(ch) - ord("0")
+    whole_digits = [ch]
     following = take()
     while following is not None and "0" <= following <= "9":
-        whole = whole * 10 + ord(following) - ord("0")
+        whole_digits.append(following)
         following = take()
-    fraction, scale, leftover = 0.0, 0.1, None
+    fraction_digits: list[str] = []
+    leftover = None
     if following == ".":
         following = take()
         while following is not None and "0" <= following <= "9":
-            fraction += (ord(following) - ord("0")) * scale
-            scale *= 0.1
+            fraction_digits.append(following)
             following = take()
-        if scale == 0.1:
+        if not fraction_digits:
             raise DeadlineDerivationError(reason)
     unit = following
     if unit in {"n", "u"}:
@@ -44,9 +44,12 @@ def _duration_component(ch: str, take: Callable[[], str | None], reason: str) ->
             leftover = second
     elif unit not in {"s", "h"}:
         raise DeadlineDerivationError(reason)
+    number = "".join(whole_digits)
+    if fraction_digits:
+        number = f"{number}.{''.join(fraction_digits)}"
     try:
-        seconds = (float(whole) + fraction) * _UNIT_SECONDS[unit]
-    except OverflowError:
+        seconds = float(number) * _UNIT_SECONDS[unit]
+    except (OverflowError, ValueError):
         seconds = inf
     if not isfinite(seconds):
         raise DeadlineDerivationError(reason)

@@ -427,7 +427,8 @@ def _parse_long_volume(entry: Mapping[str, object]) -> LongVolumeBinding:
 def parse_compose_volume(entry: object) -> ComposeVolumeBinding:
     """Parse one compose volume entry in short or long syntax before interpolation.
 
-    Stricter than Compose: drive-relative paths, bad options, colons inside interpolation.
+    Stricter than Compose on options and interpolation colons; bare single-letter colon
+    forms parse as source:target where Compose reads an anonymous drive-relative target.
     """
     if isinstance(entry, str):
         return _parse_short_volume(entry)

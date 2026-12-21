@@ -119,6 +119,13 @@ _DISCOVERY_CACHE_BYTES = 0
 _DISCOVERY_CACHE_LOCK = threading.Lock()
 
 
+def _git_pathspec(pattern: str) -> str:
+    """Translate a slashless discovery pattern to a git glob matching at any depth."""
+    if "/" in pattern:
+        return pattern
+    return f":(glob)**/{pattern}"
+
+
 def _discovered_files(
     root: pathlib.Path, pattern: str, *, content: bool
 ) -> tuple[pathlib.Path, ...] | Mapping[pathlib.Path, str]:
@@ -135,7 +142,7 @@ def _discovered_files(
     if not (root / ".git").exists():
         selected = tuple(sorted(keep))
     else:
-        listed = run_git("ls-files", pattern, root=root)
+        listed = run_git("ls-files", _git_pathspec(pattern), root=root)
         if listed is None:
             selected = tuple(sorted(keep))
         else:

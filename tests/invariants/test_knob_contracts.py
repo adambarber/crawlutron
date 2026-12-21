@@ -138,14 +138,14 @@ def _git_tracked_tree(root: pathlib.Path, relative: str = "apps/service/Dockerfi
 
 
 def test_the_image_walk_reads_the_git_branch_at_nested_depth(tmp_path: pathlib.Path) -> None:
-    """The repository's branch is ``git ls-files``, where only the glob spelling sees a nested image.
+    """The repository's branch is ``git ls-files``; slashless patterns translate to a recursive glob.
 
-    ``tmp_path`` carries a real ``.git`` so this is not the filesystem walk: the bare root-only
-    ``"Dockerfile"`` pathspec filters the nested image back out, shrinking the set silently.
+    ``tmp_path`` carries a real ``.git`` so this is not the filesystem walk: the bare name must
+    reach the nested tracked image through the git branch, not shrink the set silently.
     """
     image = _git_tracked_tree(tmp_path)
     assert _image_dockerfiles(tmp_path) == (image,)
-    assert discovered_files(tmp_path, "Dockerfile") == (), "the root-only spelling must find no nested image"
+    assert discovered_files(tmp_path, "Dockerfile") == (image,), "bare name must reach a nested image"
 
 
 def test_the_image_walk_refuses_an_empty_result(tmp_path: pathlib.Path) -> None:

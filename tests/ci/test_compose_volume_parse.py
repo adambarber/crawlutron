@@ -122,6 +122,34 @@ def test_short_env_defaults_keep_top_level_colons_outside_braces(spec: str, sour
     assert parse_compose_volume(spec) == _sb(source, target)
 
 
+@pytest.mark.parametrize(
+    ("spec", "source", "target"),
+    [
+        ("${A:+alt}:/app/logs", "${A:+alt}", "/app/logs"),
+        ("${A:?err}:/app/logs", "${A:?err}", "/app/logs"),
+        ("${A:-${B:+alt}}:/app/logs", "${A:-${B:+alt}}", "/app/logs"),
+        ("${A:-${B:?err}}:/app/logs", "${A:-${B:?err}}", "/app/logs"),
+    ],
+)
+def test_short_colon_operators_accept_plus_question_and_nested_interpolation(
+    spec: str, source: str, target: str
+) -> None:
+    """Kills colon-operator-dash-only mutant: :+ and :? operators accept at top level and nested."""
+    assert parse_compose_volume(spec) == _sb(source, target)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    ["${A:-x:-y}:/app/logs", "${A:-{x:-y}}:/app/logs"],
+    ids=["second-operator-colon", "literal-brace-colon"],
+)
+def test_short_colon_second_operator_and_literal_brace_colon_are_refused(spec: str) -> None:
+    """Kills operator-allowed-not-cleared and literal-brace-operator-allowed mutants: exact refusals."""
+    with pytest.raises(ComposeVolumeError) as caught:
+        parse_compose_volume(spec)
+    assert str(caught.value) == _entry(spec, "a colon inside interpolation")
+
+
 def test_short_nested_interpolation_2000_deep_preserves_default_and_linear_reads() -> None:
     """Kills brace-depth-reset and quadratic-slice spec[index:][0] read mutants on 2000-deep defaults."""
     source = "${A:-" * 2000 + "x" + "}" * 2000

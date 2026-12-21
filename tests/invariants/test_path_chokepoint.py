@@ -356,7 +356,12 @@ def test_discovery_ignores_ambient_git_state(monkeypatch: pytest.MonkeyPatch, tm
         )
         monkeypatch.delenv("GIT_INDEX_FILE")
         monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-a-repo"))
-        assert discovered_files(REPO_ROOT, "pyproject.toml") == (REPO_ROOT / "pyproject.toml",)
+        tracked_pyprojects = run_cmd(
+            [git, "ls-files", ":(glob)**/pyproject.toml"], cwd=REPO_ROOT, env=git_env(), check=True
+        ).stdout.splitlines()
+        assert discovered_files(REPO_ROOT, "pyproject.toml") == tuple(
+            sorted(REPO_ROOT / name for name in tracked_pyprojects)
+        )
     finally:
         clear_discovery_cache()
 
