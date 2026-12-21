@@ -100,6 +100,16 @@ def _wheel_table() -> Mapping[str, object]:
     return wheel
 
 
+def test_hatch_wheel_target_refuses_absent_or_scalar_nodes() -> None:
+    """Only a full mapping chain ending in a wheel table is admitted."""
+    assert hatch_wheel_target({}) is None
+    assert hatch_wheel_target({"tool": []}) is None
+    assert hatch_wheel_target({"tool": {"hatch": {"build": {"targets": {"wheel": "scalar"}}}}}) is None
+    assert hatch_wheel_target(
+        {"tool": {"hatch": {"build": {"targets": {"wheel": {"packages": ["src/x"]}}}}}}
+    ) == {"packages": ["src/x"]}
+
+
 def test_the_service_app_wheel_owns_the_service_script() -> None:
     """`crawlutron-service` is the app's entry point, installed and declared."""
     assert console_scripts(SERVICE_APP).get(SCRIPT) == EXPECTED_TARGET
