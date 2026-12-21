@@ -8,8 +8,8 @@ submitting a change, from prerequisites through a green first commit.
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/). `uv sync --extra dev` builds
   the workspace virtualenv from `uv.lock` and installs the pinned dev toolchain.
 - git and make. `make install` runs the sync and installs the git hooks.
-- Optional: Docker, for the compose/container instructions and the docker-marked
-  egress tests.
+- Optional: Docker, for the compose/container instructions and the slow-marked
+  egress tests that build an image.
 - Optional: Camoufox, for browser-marked tests. After setup, fetch it once with
   `.venv/bin/python -m camoufox fetch`.
 
@@ -72,8 +72,8 @@ repository root, and forwards its arguments to pytest.
 # Fast hermetic suite (the default; browser/slow/real_pbkdf2 deselected).
 ./scripts/run-tests.sh
 
-# One test by node id, with the default addopts dropped so one test does not
-# start xdist workers; pytest still imports and collects the full tree first.
+# One test by node id: -o addopts= drops xdist and marker selection, so pytest
+# collects just that named file instead of the full tree.
 ./scripts/run-tests.sh -o addopts= tests/invariants/test_readme_port_contract.py::test_every_port_a_readme_states_is_the_service_port
 
 # The whole suite, no markers deselected (only honest on a machine with
@@ -84,19 +84,21 @@ repository root, and forwards its arguments to pytest.
 The default run is the fast suite, not the whole suite: it deselects the browser,
 slow and real_pbkdf2 markers. Re-derive the numbers on your own checkout instead of
 trusting a copied count: on this tree `./scripts/run-tests.sh --collect-only -q`
-reports `17336/17363 tests collected (27 deselected)` in about 7 seconds, the
-`-o addopts=` node-id example above finishes in about 1 second because it does not
-start xdist workers, and `./scripts/run-tests.sh` runs the default fast suite in
-about two and a half minutes on an 8-worker machine. Use the node-id loop while
-iterating and one default run before committing.
+reports `17336/17363 tests collected (27 deselected)` in about 7 seconds. The
+`-o addopts=` node-id example scopes collection to the named file: the same
+`--collect-only -q -o addopts= <node-id>` invocation reports `1 test collected in
+0.06s`, and the test run reports `1 passed in 0.54s`, because it also skips xdist
+workers. `./scripts/run-tests.sh` runs the default fast suite in about two and a
+half minutes on an 8-worker machine. Use the node-id loop while iterating and one
+default run before committing.
 
 The suite is hermetic by default: `tests/network_guard.py` fails any test that
 dials a real host, so a test that needs the network must mock it or carry a
 deselected marker. That is also why `-o addopts=` is only honest when the
 machine can host the excluded tests: without Camoufox the browser tests fail on
-the guard (they download a fingerprint model) and without Docker the egress tests
-error on the image build. On a machine without Camoufox, network or Docker, run
-the default suite; CI's dedicated jobs cover the excluded tests.
+the guard (they download a fingerprint model) and without Docker the slow-marked
+egress tests error on the image build. On a machine without Camoufox, network or
+Docker, run the default suite; CI's dedicated jobs cover the excluded tests.
 
 ### Pre-commit hooks
 
@@ -144,7 +146,7 @@ refusal names the law that fired:
 A pull request targets `main`, describes the change and its motivation, links
 related issues with `Closes #N` on its own line, calls out security-sensitive
 paths it touches, and records the commands and test evidence it ran. The release
-flow and release-only checks live in `docs/RELEASE.md`.
+flow and release-only checks live in [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Live End-to-End Verification
 

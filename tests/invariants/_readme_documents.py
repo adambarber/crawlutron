@@ -93,7 +93,7 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
         "CONTRIBUTING.md",
         "./scripts/run-tests.sh -o addopts="
         " tests/invariants/test_readme_port_contract.py::test_every_port_a_readme_states_is_the_service_port",
-        "suite: runs one node id through the full collection",
+        "suite: runs one node id with collection scoped to its file",
     ),
     _Needs(
         "CONTRIBUTING.md",

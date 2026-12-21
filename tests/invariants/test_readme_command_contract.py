@@ -353,16 +353,30 @@ def test_every_declared_row_is_unique_and_states_a_known_need() -> None:
     assert [row for row in _NEEDS_ENVIRONMENT if row.kind not in _NEED_KINDS] == []
 
 
-def test_the_command_document_roster_is_derived_from_tracked_entry_documents() -> None:
-    """Kills M-ROSTER-DROP-CONTRIBUTING: the roster is derived by filename, not hand-listed."""
+def test_the_command_document_roster_is_derived_from_tracked_entry_documents(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Kills M-ROSTER-DROP-CONTRIBUTING: tracked markdown filtered by filename rule."""
     texts = command_document_texts()
-    assert "CONTRIBUTING.md" in texts
-    assert "README.md" in texts
-    assert {path.rsplit("/", 1)[-1] for path in texts} == {"README.md", "CONTRIBUTING.md"}
+    assert {"CONTRIBUTING.md", "README.md", "apps/cli/README.md", "packages/sdk/README.md"} <= set(texts)
     assert "CHANGELOG.md" not in texts
     assert is_command_document("docs/CONTRIBUTING.md")
     assert is_command_document("apps/cli/README.md")
     assert not is_command_document("docs/testing.md")
+    fake = {
+        tmp_path / "docs" / "CONTRIBUTING.md": "nested contributor guide",
+        tmp_path / "README.md": "root readme",
+        tmp_path / "docs" / "testing.md": "design notes",
+        tmp_path / "CHANGELOG.md": "history",
+    }
+    monkeypatch.setattr("tests.invariants._readme_documents.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(
+        "tests.invariants._readme_documents.discovered_files",
+        lambda *_args, **_kwargs: fake,
+    )
+    derived = command_document_texts()
+    assert set(derived) == {"docs/CONTRIBUTING.md", "README.md"}
+    assert derived["docs/CONTRIBUTING.md"] == "nested contributor guide"
 
 
 def test_contributing_declares_suite_and_hook_commands_in_the_needs_table() -> None:
@@ -387,7 +401,7 @@ def test_contributing_declares_suite_and_hook_commands_in_the_needs_table() -> N
 
 
 def test_a_broken_contributing_command_reds_with_its_contributing_line(_scratch: Path) -> None:
-    """Kills M-CONTRIBUTING-UNSCANNED: a bad fenced command in CONTRIBUTING reds with its line."""
+    """Kills M-UNKNOWN-SCRIPT-QUIET and M-ROSTER-DROP-CONTRIBUTING: bad fence reds with line."""
     documents = command_document_texts()
     documents["CONTRIBUTING.md"] = documents["CONTRIBUTING.md"] + "\n```bash\nbogus-tool --flag\n```\n"
     line = documents["CONTRIBUTING.md"].splitlines().index("bogus-tool --flag") + 1
@@ -425,20 +439,40 @@ def test_a_valid_planted_contributing_command_is_quiet(_scratch: Path) -> None:
     assert _offenders(_scratch, documents=documents, declared=()) == []
 
 
-def test_the_gate_distinguishes_usage_refusal_from_crash(
+def test_the_gate_distinguishes_usage_refusal_crash_and_timeout(
     _scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Kills M-VERDICT-CRASH and M-VERDICT-REFUSAL: crash and refusal are distinct verdicts."""
-    monkeypatch.setattr(
-        "tests.invariants.test_readme_command_contract._repo_scripts",
-        lambda: {
-            "tool-refuse": "scripts.commit_citation_gate:main",
-            "tool-crash": "builtins:min",
-        },
+    """Kills M-VERDICT-REFUSAL/CRASH/TIMEOUT: process seam gets exact offender strings."""
+    cases = (
+        (
+            "--refusal-probe-2487",
+            subprocess.CalledProcessError(returncode=2, cmd=["probe"], stderr="usage: probe\n"),
+            "CONTRIBUTING.md:2: usage refusal: usage: probe; expected exit [0]",
+        ),
+        (
+            "--crash-probe-2487",
+            subprocess.CalledProcessError(
+                returncode=1,
+                cmd=["probe"],
+                stderr="Traceback (most recent call last):\nRuntimeError: boom\n",
+            ),
+            "CONTRIBUTING.md:2: crash: Traceback (most recent call last):; expected exit [0]",
+        ),
+        (
+            "--timeout-probe-2487",
+            subprocess.TimeoutExpired(cmd=["probe"], timeout=60),
+            "CONTRIBUTING.md:2: timeout: still running after 60s; expected exit [0]",
+        ),
     )
-    refusal = _offenders(_scratch, documents={"CONTRIBUTING.md": "```sh\ntool-refuse\n```\n"}, declared=())
-    crash = _offenders(_scratch, documents={"CONTRIBUTING.md": "```sh\ntool-crash\n```\n"}, declared=())
-    assert len(refusal) == 1 and refusal[0].startswith("CONTRIBUTING.md:2: usage refusal: usage: "), refusal
-    assert len(crash) == 1 and crash[0].startswith(
-        "CONTRIBUTING.md:2: crash: Traceback (most recent call last):"
-    ), crash
+    for flag, failure, expected in cases:
+
+        def raise_at_process_seam(*_args, _failure: BaseException = failure, **_kwargs) -> None:
+            raise _failure
+
+        monkeypatch.setattr("tests.invariants.test_readme_command_contract.run_cmd", raise_at_process_seam)
+        failures = _offenders(
+            _scratch,
+            documents={"CONTRIBUTING.md": f"```sh\ncrawlutron {flag}\n```\n"},
+            declared=(),
+        )
+        assert failures == [expected], failures
