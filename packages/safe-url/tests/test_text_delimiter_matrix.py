@@ -210,12 +210,22 @@ _KEYS_AMBIG_ROWS = (
     ('prefix "token":"SECRET" next', "prefix [REDACTED]"),
     ('{"token":"SECRET", "page": 2}', "[REDACTED]"),
     ('prefix {"token":"SECRET", "page": 2} next', "prefix [REDACTED] next"),
+    # Quote closes at end of segment (no remaining text)
+    ('"key":"val"', "[REDACTED]"),
+    ('prefix "key":"val" next', "prefix [REDACTED]"),
+    # Mismatched delimiter: ambiguous state path
+    ('prefix "unmatched secret next', "prefix \"unmatched secret next"),
+    ('(unmatched"', "(unmatched\""),
 )
 _KEYS_AMBIG_IDS = (
     "K10-quote-closed-by-separator",
     "K11-quote-closed-by-separator-attached",
     "K12-json-with-gap-inside-quote",
     "K13-json-with-gap-inside-quote-attached",
+    "K15-quote-closes-at-end",
+    "K15b-quote-closes-at-end-attached",
+    "K16-ambiguous-state",
+    "K16b-ambiguous-state-attached",
 )
 
 
