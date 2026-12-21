@@ -146,9 +146,11 @@ async def crawl(
     shutdown_event=Depends(get_shutdown_event),
     token: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER, max_length=MAX_TOKEN_LENGTH)] = None,
 ):
+    loaded = request.app.state.configuration.policy_file
     return await crawl_handler(
         payload,
         settings=settings,
+        policy_file_sha256=None if loaded is None else loaded.sha256,
         job_store=job_store,
         result_store=result_store,
         spill_store=spill_store,

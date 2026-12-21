@@ -11,6 +11,7 @@ import sys
 import time
 
 from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.policy_file import PolicyFileRefusal, load_policy_file, resolve_policy_path
 from crawlutron.console import SafeArgumentParser
 from crawlutron.deployment import run_up
 from crawlutron.deployment_audit import audit_report
@@ -38,8 +39,8 @@ from .output import (
     client_failure_exit,
     echo_status,
     parse_body,
-    redacted_line,
     report_bufferless_sink,
+    report_diagnostic,
     report_line,
     write_bytes,
 )
@@ -100,6 +101,11 @@ def _crawl_url_argument(token: str) -> str:
 def _crawl_args() -> argparse.ArgumentParser:
     parser = SafeArgumentParser(prog="crawlutron")
     parser.add_argument("url", type=_crawl_url_argument, help="URL to crawl (http(s)://host or host.tld).")
+    parser.add_argument(
+        "--policy",
+        metavar="PATH",
+        help="TOML policy file to assert against the server's loaded policy sha256.",
+    )
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
     _add_strategy_extraction_args(parser)
@@ -255,9 +261,9 @@ def _handle_status(code: int, response: ServiceBody) -> int:
     return echo_status(code, response.body)
 
 
-def _internal_error(exc: Exception) -> bytes:
+def _internal_error(exc: Exception) -> str:
     """One report line naming an unexpected failure, its URLs redacted, never a traceback."""
-    return redacted_line(f"crawlutron: internal error: {type(exc).__name__}: {exc}")
+    return f"crawlutron: internal error: {type(exc).__name__}: {exc}"
 
 
 def _parsed_body(body: bytes) -> object | None:
@@ -362,8 +368,16 @@ def run_crawl(
 
     refusal = flag_refusal(args)
     if refusal is not None:
-        report_line(f"crawlutron: {refusal}".encode("utf-8", errors="backslashreplace"))
+        report_diagnostic(f"crawlutron: {refusal}")
         return EXIT_USAGE
+    policy_file = None
+    policy_path = resolve_policy_path(args.policy)
+    if policy_path is not None:
+        try:
+            policy_file = load_policy_file(policy_path)
+        except PolicyFileRefusal as policy_refusal:
+            report_diagnostic(f"crawlutron: {policy_refusal}")
+            return EXIT_USAGE
     target = resolve_target(args)
     if isinstance(target, int):
         return target
@@ -371,6 +385,11 @@ def run_crawl(
     payload = _build_payload(args)
     try:
         with opened_client(client, base_url=base_url, api_key=api_key, factory=CrawlClient) as active:
+            if policy_file is not None:
+                mismatch = active.prove_contract().policy_file_refusal(policy_file)
+                if mismatch is not None:
+                    report_diagnostic(f"crawlutron: {mismatch}")
+                    return EXIT_PROTOCOL
             payload = async_door_payload(args, payload)
             response = active.crawl(payload)
             if args.wait and response.status_code == 202:
@@ -392,7 +411,7 @@ def run_crawl(
     except Exception as exc:
         # The boundary reports one redacted line: an uncaught crash must never
         # borrow EXIT_PARTIAL, which means the service reported partial results.
-        report_line(_internal_error(exc))
+        report_diagnostic(_internal_error(exc))
         return _EXIT_INTERNAL
 
 
@@ -448,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return EXIT_SIGINT
         except Exception as exc:
-            report_line(_internal_error(exc))
+            report_diagnostic(_internal_error(exc))
             return _EXIT_INTERNAL
         return EXIT_SUCCESS if report["verdict"] == "PASS" else _EXIT_AUDIT_FAILED
     if head.startswith("-") or looks_like_url(head):
@@ -457,9 +476,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_crawl(argv)
     advice = url_advice(head)
     if advice is not None:
-        report_line(f"crawlutron: {advice}".encode())
+        report_diagnostic(f"crawlutron: {advice}")
         return EXIT_USAGE
-    report_line(usage_error(head).encode("utf-8"))
+    report_diagnostic(usage_error(head))
     return EXIT_USAGE
 
 

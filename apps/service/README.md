@@ -31,12 +31,14 @@ exists for local runs.
 | Flag | Default comes from | Effect |
 | --- | --- | --- |
 | `--host` | `CRAWLUTRON_HOST`, default `127.0.0.1` | Bind interface. |
-| `--policy PATH` | `CRAWLUTRON_POLICY_FILE`, unset | TOML policy file; the flag is published to `CRAWLUTRON_POLICY_FILE` for forked workers. A refusal exits `2` before serving. |
+| `--policy PATH` | `CRAWLUTRON_POLICY_FILE`, unset | TOML policy file; surrounding whitespace is trimmed and the flag is published to `CRAWLUTRON_POLICY_FILE` for forked workers (a blank flag leaves the environment/default unchanged). A refusal exits `2` before serving. |
 | `--port` | `SERVICE_PORT`, `8765` | Listen port, local runs only. |
 | `--workers N` | `CRAWLUTRON_WORKERS`, default `1` | Worker processes to serve. |
 | `--log-level` | `CRAWLUTRON_LOG_LEVEL`, default `info` | Log level for uvicorn and the service; the flag is published to `CRAWLUTRON_LOG_LEVEL`. |
 | `--log-config PATH` | the image's `/app/uvicorn-log-config.json` | JSON logging configuration; absent outside the image, so a plain checkout uses uvicorn's own. |
 | `--reload` | off | Hot reload for development. |
+
+The loaded policy file's SHA-256 is recorded at startup and advertised as `policy_file_sha256` on `/.well-known/crawler-service`, `/v1/capabilities`, and crawl response envelopes only when a policy file is loaded; the key is omitted otherwise so environment-only deployments keep their bytes. Startup records are emitted only after the JSON sink is configured, with paths redacted.
 
 `--workers` is published back into `CRAWLUTRON_WORKERS` before any pool is sized. Each
 forked worker re-imports the app and rebuilds its own settings, so the environment is the

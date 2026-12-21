@@ -26,7 +26,11 @@ async def render_rejection(error: ValueError) -> DomainError:
     return ValidationRefusal("validation_error", str(error), status=400)
 
 
-async def render(payload: RenderRequest, settings: CrawlerSettings) -> UnifiedCrawlResponse:
+async def render(
+    payload: RenderRequest,
+    settings: CrawlerSettings,
+    policy_file_sha256: str | None = None,
+) -> UnifiedCrawlResponse:
     """Render ``payload`` URLs with the pooled browser worker.
 
     Readiness and caller admission live at the door; refusals propagate as ``ValueError``.
@@ -41,6 +45,7 @@ async def render(payload: RenderRequest, settings: CrawlerSettings) -> UnifiedCr
             payload,
             settings=settings,
             worker=pooled_worker,
+            policy_file_sha256=policy_file_sha256,
         )
     except BrowserPoolExhaustedError as error:
         _logger.warning("render_request_pool_exhausted", extra={"error": str(error)})

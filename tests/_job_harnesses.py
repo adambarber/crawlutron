@@ -123,7 +123,10 @@ def scripted_engine(monkeypatch, target, scripted: ScriptedExecute) -> None:
     """Swap ``target``'s execute_crawl for a scripted stand-in: the shared
     engine seam both delta door tests patch (HTTP door and MCP tool)."""
 
-    async def _execute(payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None):
+    async def _execute(
+        payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        del url_pairs, spill_store, policy_file_sha256
         return await scripted(payload_dict, settings=settings, shutdown_event=shutdown_event)
 
     monkeypatch.setattr(target, "execute_crawl", _execute)

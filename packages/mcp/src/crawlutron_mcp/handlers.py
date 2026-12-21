@@ -109,6 +109,8 @@ class DoorEnv(Protocol):
     def caller_auth(self) -> CallerQuotaAdmission | None: ...
     @property
     def container(self) -> EffectContainer | None: ...
+    @property
+    def policy_file_sha256(self) -> str | None: ...
 
 
 class _DoorKwargs(TypedDict, total=False):
@@ -123,6 +125,7 @@ class _DoorKwargs(TypedDict, total=False):
     caller: NotRequired[CallerIdentity | None]
     caller_auth: NotRequired[CallerQuotaAdmission | None]
     container: NotRequired[EffectContainer | None]
+    policy_file_sha256: NotRequired[str | None]
 
 
 @dataclass(frozen=True)
@@ -138,6 +141,7 @@ class _ToolDoor:
     caller: CallerIdentity | None = None
     caller_auth: CallerQuotaAdmission | None = None
     container: EffectContainer | None = None
+    policy_file_sha256: str | None = None
 
 
 async def _admit_tool(
@@ -174,13 +178,16 @@ async def _crawled(
     caller_id: str,
     result_store,
     container: EffectContainer | None = None,
+    policy_file_sha256: str | None = None,
 ):
     """Run the crawl under ``container.fetch``, then answer through the shared tail."""
     _crawl_started = time.monotonic()
     timeout_seconds = float(payload.policy.limits.timeout_seconds) if settings is not None else 30.0
 
     async def _crawl_op() -> ProducerEnvelope:
-        return await execute_crawl(payload, settings=settings, shutdown_event=shutdown_event)
+        return await execute_crawl(
+            payload, settings=settings, shutdown_event=shutdown_event, policy_file_sha256=policy_file_sha256
+        )
 
     result = await container_effect(
         container,
@@ -214,6 +221,7 @@ async def _guarded_crawl(
     result_store=None,
     caller_auth=None,
     container: EffectContainer | None = None,
+    policy_file_sha256: str | None = None,
 ) -> ToolResult:
     """Delivery refusal, caller admission, then the crawl, in one place."""
     pages = payload.policy.limits.max_pages
@@ -233,6 +241,7 @@ async def _guarded_crawl(
                     caller_for(caller).caller_id,
                     result_store,
                     container=container,
+                    policy_file_sha256=policy_file_sha256,
                 ),
                 projection,
             )
@@ -303,6 +312,7 @@ async def _crawl_door(payload: BaseModel, door: DoorEnv, projection: CrawlProjec
         result_store=door.result_store,
         caller_auth=door.caller_auth,
         container=door.container,
+        policy_file_sha256=door.policy_file_sha256,
     )
 
 
@@ -321,7 +331,9 @@ async def _render_door(payload: BaseModel, door: DoorEnv) -> ToolResult:
     )
 
     async def _render_op():
-        return await render_endpoint_handler(render_payload, settings=settings)
+        return await render_endpoint_handler(
+            render_payload, settings=settings, policy_file_sha256=door.policy_file_sha256
+        )
 
     async with _port(door).bound_render_cookie_namespace(caller_for(door.caller)):
         return await _admit_tool(

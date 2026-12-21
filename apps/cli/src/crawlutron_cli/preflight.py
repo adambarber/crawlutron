@@ -15,7 +15,7 @@ from crawlutron.service.error_rendering import mask_urls_for_display
 
 from .client import CrawlClient
 from .exits import EXIT_USAGE
-from .output import redacted_line, report_line
+from .output import report_diagnostic
 
 __all__ = [
     "add_auth_args",
@@ -68,6 +68,17 @@ def flag_refusal(args: argparse.Namespace) -> str | None:
             "invalid --webhook: expected a non-empty URL "
             "(for example --webhook https://example.com/hook); omit it for no delivery"
         )
+    policy = getattr(args, "policy", None)
+    if policy is not None and not policy.strip():
+        return (
+            "invalid --policy: expected a path to a TOML policy file "
+            "(for example --policy policy.toml); omit it for no assertion"
+        )
+    if policy is not None and not _is_utf8(policy):
+        return (
+            "invalid --policy: expected valid UTF-8 path text "
+            "(for example --policy policy.toml); omit it for no assertion"
+        )
     return None
 
 
@@ -112,7 +123,7 @@ def resolve_target(args: argparse.Namespace) -> tuple[str | None, str] | int:
     base_url = resolve_base_url(DEFAULT_BASE_URL, args.base_url)
     base_refusal = base_url_refusal(base_url)
     if base_refusal is not None:
-        report_line(redacted_line(base_refusal))
+        report_diagnostic(base_refusal)
         return EXIT_USAGE
     return api_key, base_url
 

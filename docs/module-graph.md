@@ -63,6 +63,7 @@ graph LR
     config_policy_file --> config_env_reader_keys
     config_policy_file --> config_file_read
     config_policy_file --> config_settings_shapes
+    config_policy_file --> console
     config_policy_file --> models_crawl_policy
     config_policy_file --> vocabulary_limits
     config_pool_sizing --> runtime_pressure_sizing
@@ -81,10 +82,9 @@ graph LR
     config_settings --> vocabulary_search_providers
     config_settings --> url_redaction
     config_settings_cache --> config_env
-    config_settings_cache --> config_env_census
     config_settings_cache --> config_policy_file
     config_settings_cache --> config_settings
-    config_settings_cache --> url_redaction
+    config_settings_cache --> console
     config_settings_retention --> config_env
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
@@ -102,6 +102,7 @@ graph LR
     deployment_audit --> config_env_reader_keys
     deployment_audit --> config_policy_file
     deployment_audit --> config_settings_cache
+    deployment_audit --> console
     deployment_audit --> safety_json_safe
     deployment_audit --> transport_decompression
     deployment_audit --> vocabulary_limits
@@ -155,6 +156,7 @@ graph LR
     models_capabilities_response --> models_crawl_strategy
     models_capabilities_response --> models_crawl_timing
     models_capabilities_response --> models_crawl_timing_record
+    models_capabilities_response --> models_discovery_response
     models_capabilities_response --> models_mcp_capabilities
     models_capabilities_response --> models_mcp_capabilities_record
     models_capabilities_response --> models_search_capabilities
@@ -352,6 +354,7 @@ graph LR
     models_trace_response --> models_page_trace
     models_trace_response --> models_policy_manifest
     models_trace_response --> pydantic
+    models_unified_crawl_response --> models_discovery_response
     models_unified_crawl_response --> models_policy_manifest
     models_unified_crawl_response --> models_unified_crawl_result
     models_unified_crawl_response --> pydantic
@@ -533,6 +536,7 @@ graph LR
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
     runtime_capacity_sensing --> runtime_process_state
     runtime_capacity_sensing --> sensing_cgroup_sense
+    runtime_logging_config --> console
     runtime_logging_config --> safety_json_safe
     runtime_logging_config --> vocabulary_log_levels
     runtime_logging_config --> secret_name_opinion
@@ -1606,6 +1610,7 @@ graph LR
     sensing_pressure_probes --> sensing_cgroup_sense
     task_scope --> values
     crawlutron_cli___main__ --> config_env_census
+    crawlutron_cli___main__ --> config_policy_file
     crawlutron_cli___main__ --> console
     crawlutron_cli___main__ --> deployment
     crawlutron_cli___main__ --> deployment_audit
@@ -1619,6 +1624,8 @@ graph LR
     crawlutron_cli_client --> crawlutron_sdk_errors
     crawlutron_cli_client --> wire
     crawlutron_cli_client --> httpx
+    contract --> config_policy_file
+    contract --> console
     contract --> discovery_links
     contract --> models_crawl_extraction_method
     contract --> models_json_value
@@ -1976,6 +1983,7 @@ graph LR
     api_identity_router --> api_caller_auth
     api_identity_router --> api_dependencies
     api_identity_router --> api_route_layer
+    api_identity_router --> fastapi
     api_jobs_router --> models_error_response
     api_jobs_router --> models_job_control_request
     api_jobs_router --> models_job_create_request
@@ -2088,6 +2096,11 @@ graph LR
     api_watch_router --> api_route_layer
     api_watch_router --> fastapi
     api_watch_router --> host_policy
+    app_logging --> config_settings
+    app_logging --> config_settings_cache
+    app_logging --> runtime_logging_config
+    app_logging --> vocabulary_identity
+    app_logging --> vocabulary_limits
     bind_posture --> vocabulary_identity
     bind_posture --> address_class
     bind_posture --> host_policy
@@ -2103,6 +2116,7 @@ graph LR
     discovery_agent_hints --> registry
     discovery_agent_hints --> api_route_layer
     discovery_agent_hints --> fastapi
+    discovery_capabilities --> config_policy_file
     discovery_capabilities --> config_settings
     discovery_capabilities --> discovery_links
     discovery_capabilities --> models_auth_capabilities_record
@@ -2110,6 +2124,7 @@ graph LR
     discovery_capabilities --> models_crawl_extraction_method
     discovery_capabilities --> models_crawl_strategy
     discovery_capabilities --> models_crawl_timing_record
+    discovery_capabilities --> models_discovery_response
     discovery_capabilities --> models_mcp_capabilities_record
     discovery_capabilities --> models_search_capabilities_record
     discovery_capabilities --> models_service_identity
@@ -2128,6 +2143,7 @@ graph LR
     discovery_recommended_surface --> api_router_identity
     discovery_recommended_surface --> api_router_registry
     discovery_recommended_surface --> fastapi
+    discovery_well_known --> config_policy_file
     discovery_well_known --> config_settings
     discovery_well_known --> discovery_links
     discovery_well_known --> models_discovery_response
@@ -2136,6 +2152,7 @@ graph LR
     discovery_well_known --> api_route_layer
     discovery_well_known --> discovery_recommended
     discovery_well_known --> fastapi
+    main --> config_policy_file
     main --> config_settings
     main --> config_settings_cache
     main --> orchestration_resource_governor
@@ -2159,7 +2176,6 @@ graph LR
     main --> transport_cookie_jar
     main --> transport_http_client_pool
     main --> vocabulary_identity
-    main --> vocabulary_limits
     main --> api_anonymous_meter_middleware
     main --> api_exceptions
     main --> api_exempt_route_boot
@@ -2170,11 +2186,13 @@ graph LR
     main --> api_router_registry
     main --> api_security_headers
     main --> api_throttle
+    main --> app_logging
     main --> bind_posture
     main --> discovery_agent_hints
     main --> discovery_capabilities
     main --> discovery_health
     main --> discovery_well_known
+    main --> openapi_tags
     main --> sweep_lifecycle
     main --> fastapi
     main --> starlette

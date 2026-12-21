@@ -11,18 +11,21 @@ import inspect
 from crawlutron.config.env import get_env_text
 from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX, RECOGNIZED_ENV_NAMES
 from crawlutron.config.policy_file import (
+    PolicyFile,
     PolicyFileRefusal,
     accepted_field_names,
     load_policy_file,
     process_hatches,
     refused_field_homes,
+    resolve_policy_path,
 )
-from crawlutron.config.settings_cache import settings_from_environment
+from crawlutron.config.settings_cache import configuration_from_policy
+from crawlutron.console import diagnostic_text
 from crawlutron.safety.json_safe import redacted_projection
 from crawlutron.transport.decompression import decompress_body
 from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES, MAX_CONTENT_LENGTH_BYTES
 from safe_url.host_policy import HostPolicy, allow_private_targets
-from safe_url.url_redaction import redact_urls_in_text, redacted_marker
+from safe_url.url_redaction import redacted_marker
 
 _INVARIANT_SSRF = "tests/transport/test_ssrf.py::TestSSRFProtection::test_admission_blocks_private_targets"
 _INVARIANT_HOST_POLICY = (
@@ -75,9 +78,9 @@ def _hatches() -> dict[str, str]:
 
 
 def _masked_value(value: object) -> object:
-    """Recursively mask URL credentials in a projected settings value."""
+    """Recursively redact diagnostics in a projected settings value."""
     if isinstance(value, str):
-        return redact_urls_in_text(value)
+        return diagnostic_text(value)
     if isinstance(value, (list, tuple)):
         return [_masked_value(item) for item in value]
     return value
@@ -88,47 +91,48 @@ def _project_settings(settings: object) -> dict[str, object]:
     return {name: _masked_value(value) for name, value in redacted_projection(settings).items()}
 
 
-def _policy_info() -> dict[str, object]:
-    """The configured policy file's path and digest, or a structured refusal."""
+def _policy_info() -> tuple[dict[str, object], PolicyFile | None]:
+    """The configured policy file's path and digest (loaded once), or a structured refusal."""
     raw = get_env_text("CRAWLUTRON_POLICY_FILE")
-    if raw is None or not raw.strip():
-        return {"status": "unset", "path": None, "sha256": None}
-    target = raw.strip()
+    target = resolve_policy_path(raw)
+    if target is None:
+        return {"status": "unset", "path": None, "sha256": None}, None
     try:
         loaded = load_policy_file(target)
     except PolicyFileRefusal as refusal:
         return {
             "status": "refused",
-            "path": redact_urls_in_text(target),
+            "path": diagnostic_text(str(refusal.path or target)),
             "reason": refusal.reason,
             "key_path": refusal.key_path,
             "accepted": list(refusal.accepted),
             "nearest": refusal.nearest,
             "example": refusal.example,
-            "detail": redact_urls_in_text(str(refusal)),
-        }
+            "detail": diagnostic_text(str(refusal)),
+        }, None
     return {
         "status": "loaded",
-        "path": str(loaded.path),
+        "path": diagnostic_text(str(loaded.path)),
         "sha256": loaded.sha256,
         "schema_version": loaded.schema_version,
-    }
+    }, loaded
 
 
 def _resolve_configuration(
     policy: dict[str, object],
+    loaded: PolicyFile | None,
 ) -> tuple[object | None, HostPolicy | None, str | None, str | None]:
-    """Resolve settings and host policy through production doors, or a named refusal."""
+    """Resolve settings and host policy from the one loaded policy file, or a named refusal."""
     if policy["status"] == "refused":
         return None, None, None, None
     try:
-        settings = settings_from_environment()
+        settings = configuration_from_policy(loaded).settings
     except ValueError as error:
-        return None, None, redact_urls_in_text(f"settings_invalid: {error}"), None
+        return None, None, diagnostic_text(f"settings_invalid: {error}"), None
     try:
         host_policy = HostPolicy.from_settings(settings)
     except ValueError as error:
-        detail = redact_urls_in_text(f"settings_invalid: {error}")
+        detail = diagnostic_text(f"settings_invalid: {error}")
         return None, None, detail, "host_policy"
     return settings, host_policy, None, None
 
@@ -320,10 +324,10 @@ def audit_report() -> dict[str, object]:
         "names": roster_names,
         "hatches": hatches,
     }
-    policy = _policy_info()
+    policy, loaded = _policy_info()
     allow_private = allow_private_targets()
     hatch_env = hatches.get("allow_private_targets", _SSRF_KNOB)
-    settings, host_policy, settings_error, failed_check = _resolve_configuration(policy)
+    settings, host_policy, settings_error, failed_check = _resolve_configuration(policy, loaded)
     projection = None if settings is None else _project_settings(settings)
     checks: list[dict[str, object]] = [
         _ssrf_check(allow_private, hatch_env),

@@ -24,6 +24,7 @@ from crawlutron.config.settings_shapes import (
     RetentionFields,
     SearchFields,
 )
+from crawlutron.console import diagnostic_text
 from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION
 from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
 
@@ -64,12 +65,16 @@ class _RefusalMeta(NamedTuple):
 
 
 class PolicyFileRefusal(ValueError):
-    """One named refusal carrying the key path, accepted set, nearest spelling and example."""
+    """One named refusal carrying the path, key path, accepted set, nearest spelling and example."""
 
-    def __init__(self, reason: str, detail: str, meta: _RefusalMeta | None = None) -> None:
-        super().__init__(f"{reason}: {detail}")
+    def __init__(
+        self, reason: str, detail: str, meta: _RefusalMeta | None = None, *, path: str | None = None
+    ) -> None:
+        rendered = f"{reason}: {detail}" if path is None else f"{reason}: {path}: {detail}"
+        super().__init__(diagnostic_text(rendered))
         resolved = _RefusalMeta() if meta is None else meta
         self.reason = reason
+        self.path = path
         self.key_path = resolved.key_path
         self.accepted = resolved.accepted
         self.nearest = resolved.nearest
@@ -180,6 +185,14 @@ def refused_field_homes() -> dict[str, str]:
     return {name: _env_name(name) for name in sorted(_SETTINGS_FIELDS - _ACCEPTED_FIELDS)}
 
 
+def resolve_policy_path(raw: str | None) -> str | None:
+    """The configured policy path: None/blank is unset, any other value is stripped."""
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    return stripped or None
+
+
 def _refusal(
     reason: str,
     path: pathlib.Path,
@@ -190,9 +203,9 @@ def _refusal(
     nearest: str | None = None,
     example: str = "",
 ) -> PolicyFileRefusal:
-    """Build one refusal with the path prefix and its structured attributes."""
+    """Build one refusal with the path field and its structured attributes."""
     meta = _RefusalMeta(key_path=key_path, accepted=accepted, nearest=nearest, example=example)
-    return PolicyFileRefusal(reason, f"{path}: {detail}", meta)
+    return PolicyFileRefusal(reason, detail, meta, path=str(path))
 
 
 def _unknown_refusal(

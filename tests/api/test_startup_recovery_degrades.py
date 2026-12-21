@@ -12,22 +12,12 @@ from crawlutron.service import job_recovery
 from crawlutron.service.job_recovery import recover_and_start_pending_jobs, recover_at_startup
 from crawlutron.storage.safe_db import StorageError
 from tests._app_factory import wired_app
+from tests._log_sink import RecordingHandler
 from tests._policy_factories import job_store as make_job_store
 
 
 def _never_start(*_args: object, **_kwargs: object) -> asyncio.Task[None]:
     raise AssertionError("an empty table has nothing to start")
-
-
-class _ErrorRecords(logging.Handler):
-    """A private record sink: no other test can cap or redirect this logger."""
-
-    def __init__(self) -> None:
-        super().__init__(level=logging.ERROR)
-        self.records: list[logging.LogRecord] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.records.append(record)
 
 
 async def test_a_recovery_failure_boots_the_service_degraded(monkeypatch, tmp_path):
@@ -38,7 +28,7 @@ async def test_a_recovery_failure_boots_the_service_degraded(monkeypatch, tmp_pa
 
     monkeypatch.setattr(job_recovery, "recover_and_start_pending_jobs", _boom)
     app = wired_app(monkeypatch, tmp_path)
-    sink = _ErrorRecords()
+    sink = RecordingHandler(logging.ERROR)
     logger = logging.getLogger("crawlutron.service.job_recovery")
     previous_level = logger.level
     logger.setLevel(logging.ERROR)

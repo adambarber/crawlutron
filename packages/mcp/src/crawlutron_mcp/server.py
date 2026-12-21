@@ -389,9 +389,9 @@ async def handle_mcp_request(
     caller=None,
     caller_auth=None,
     container=None,
+    policy_file_sha256: str | None = None,
 ) -> tuple[int, JsonValue | None]:
-    """Process one JSON-RPC message; returns ``(http_status, payload_or_None)``.
-
+    """Process one JSON-RPC message, returning ``(http_status, payload_or_None)``.
     A ``None`` payload means the request was accepted as a notification (202).
     """
     rejection = _envelope_rejection(body)
@@ -407,14 +407,7 @@ async def handle_mcp_request(
     if params is None:
         return 400, error_response(request_id, INVALID_PARAMS, "Params must be an object")
     try:
-        _validate_transport(
-            request_id,
-            method,
-            params,
-            protocol_version_header,
-            method_header,
-            name_header,
-        )
+        _validate_transport(request_id, method, params, protocol_version_header, method_header, name_header)
         return await _dispatch_method(
             request_id,
             method,
@@ -428,6 +421,7 @@ async def handle_mcp_request(
             result_store=result_store,
             caller=caller,
             caller_auth=caller_auth,
+            policy_file_sha256=policy_file_sha256,
         )
     except ProtocolValidationError as error:
         return error.status_code, error.payload

@@ -12,6 +12,11 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from crawlutron_sdk.generated_taxonomies import WatchOutcome
 from crawlutron_sdk.numeric import _refuse_boolean_numeric
 
+_PolicyFileSha = Annotated[
+    str | None,
+    Field(exclude_if=lambda v: v is None, description="Loaded policy file SHA-256."),
+]
+
 #: Wire bounds mirrored from the service models. The SDK must not import the service,
 #: so the numbers are restated here and held in lockstep by the constraint-parity gate.
 _MAX_URLS_PER_REQUEST = 500
@@ -89,6 +94,7 @@ class CrawlResponse(BaseModel):
     request_id: str
     submitted_count: int
     policy_schema_version: str
+    policy_file_sha256: _PolicyFileSha = None
     success: bool
     results: list[dict[str, object]] = Field(default_factory=list)
     delta_summary: Annotated[
@@ -361,6 +367,7 @@ class CapabilitiesResponse(BaseModel):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: _PolicyFileSha = None
     supported_strategies: list[str] = Field(default_factory=list)
     supported_extractions: list[str] = Field(default_factory=list)
     supported_classifications: list[str] = Field(default_factory=list)

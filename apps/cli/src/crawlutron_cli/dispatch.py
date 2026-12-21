@@ -8,7 +8,7 @@ from __future__ import annotations
 from difflib import get_close_matches
 from urllib.parse import ParseResult, urlparse
 
-from crawlutron.console import masked_text
+from crawlutron.console import diagnostic_text
 
 __all__ = [
     "SUBCOMMANDS",
@@ -73,7 +73,7 @@ def _refusal(token: str, reason: str) -> ValueError:
 
     The quote is faithful except for authority userinfo: a query or fragment stays.
     """
-    return ValueError(f"not a crawl URL: {masked_text(token)!r}; {reason}")
+    return ValueError(f"not a crawl URL: {diagnostic_text(token)!r}; {reason}")
 
 
 def _checked_hostname(parsed: ParseResult, token: str) -> str:
@@ -124,7 +124,7 @@ def usage_error(token: str) -> str:
     """One stderr line: the refusal, the closest command or the valid list."""
     neighbor = closest_command(token)
     valid = ", ".join(SUBCOMMANDS)
-    shown = masked_text(token)
+    shown = diagnostic_text(token)
     if neighbor is not None:
         return f"crawlutron: unknown command {shown!r}; did you mean '{neighbor}'? valid commands: {valid}"
     return f"crawlutron: unknown command {shown!r}; valid commands: {valid}"

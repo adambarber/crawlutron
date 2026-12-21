@@ -121,7 +121,7 @@ CLI_EXCLUDED_ROUTES: tuple[tuple[str, str], ...] = (
 #: CLI flags consumed client-side (polling, output shaping, auth transport);
 #: they are not wire knobs and need no facade mirror.
 CLI_CLIENT_ONLY_FLAGS: frozenset[str] = frozenset(
-    {"key", "base_url", "trace", "pretty", "exit_on", "wait", "poll_interval"}
+    {"key", "base_url", "policy", "trace", "pretty", "exit_on", "wait", "poll_interval"}
 )
 
 #: Dict-typed bodies whose reach is proven at the route boundary: the body is

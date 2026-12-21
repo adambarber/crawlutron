@@ -6,46 +6,93 @@ Production composition installs the real store; a test installs its article.
 from __future__ import annotations
 
 import logging
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from crawlutron.config import policy_file
 from crawlutron.config.env import get_env_text
-from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.policy_file import PolicyFile
 from crawlutron.config.settings import CrawlerSettings, setting_field_keys
-from safe_url.url_redaction import redact_urls_in_text
+from crawlutron.console import diagnostic_text
+
+_logger = logging.getLogger(__name__)
+
+
+class PolicyFileOverride(NamedTuple):
+    """One file value that outranks a differing environment value."""
+
+    env_name: str
+    file_value: str
+
+
+class ConfigurationSnapshot(NamedTuple):
+    """Settings parsed from the environment, the policy file merged in, and its overrides."""
+
+    settings: CrawlerSettings
+    policy_file: PolicyFile | None
+    overrides: tuple[PolicyFileOverride, ...] = ()
 
 
 class SettingsProvider(Protocol):
-    """What ``get_cached_settings`` reads: a store that parses the environment on demand."""
+    """What ``get_cached_configuration`` reads: the coherent settings snapshot."""
 
-    def get(self) -> CrawlerSettings:
-        """Return settings for this process."""
+    def configuration(self) -> ConfigurationSnapshot:
+        """Return the configuration snapshot for this process."""
         ...
 
 
-def settings_from_environment() -> CrawlerSettings:
-    """Read settings from the environment and an optional policy file, file winning by name."""
-    raw_path = get_env_text("CRAWLUTRON_POLICY_FILE")
-    if raw_path is None or not raw_path.strip():
-        return CrawlerSettings.from_mapping()
-    policy = policy_file.load_policy_file(raw_path.strip())
-    warn_unknown_env_names()
+def _configured_policy_file() -> PolicyFile | None:
+    """Load the policy file named by CRAWLUTRON_POLICY_FILE, or None when unset/blank."""
+    target = policy_file.resolve_policy_path(get_env_text("CRAWLUTRON_POLICY_FILE"))
+    if target is None:
+        return None
+    return policy_file.load_policy_file(target)
+
+
+def configuration_from_policy(loaded: PolicyFile | None) -> ConfigurationSnapshot:
+    """Build the coherent snapshot for an already-loaded policy file, emitting nothing."""
+    if loaded is None:
+        return ConfigurationSnapshot(CrawlerSettings.from_mapping(), None, ())
     merged = {name: value for name in setting_field_keys() if (value := get_env_text(name)) is not None}
-    for env_name, value in policy.mapping.items():
+    overrides: list[PolicyFileOverride] = []
+    for env_name, value in loaded.mapping.items():
         if env_name in merged and not _same_setting_value(merged[env_name], value):
-            logging.getLogger(__name__).warning(
-                "policy_file_override for %s: %s sets %s=%r, overriding the environment",
-                env_name,
-                policy.path,
-                env_name,
-                value,
-                extra={
-                    "env_name": redact_urls_in_text(env_name),
-                    "policy_file": redact_urls_in_text(str(policy.path)),
-                },
-            )
+            overrides.append(PolicyFileOverride(env_name, value))
         merged[env_name] = value
-    return CrawlerSettings.from_mapping(merged)
+    settings = CrawlerSettings.from_mapping(merged)
+    return ConfigurationSnapshot(settings, loaded, tuple(overrides))
+
+
+def load_configuration() -> ConfigurationSnapshot:
+    """Read settings from the environment and an optional policy file, emitting no logs."""
+    return configuration_from_policy(_configured_policy_file())
+
+
+def emit_configuration_logs(snapshot: ConfigurationSnapshot) -> None:
+    """Emit the snapshot's override records then its loaded record, paths redacted."""
+    loaded = snapshot.policy_file
+    if loaded is None:
+        return
+    shown_path = diagnostic_text(str(loaded.path))
+    for override in snapshot.overrides:
+        _logger.warning(
+            "policy_file_override for %s: %s sets %s=%r, overriding the environment",
+            override.env_name,
+            shown_path,
+            override.env_name,
+            override.file_value,
+            extra={
+                "env_name": diagnostic_text(override.env_name),
+                "policy_file": diagnostic_text(str(loaded.path)),
+            },
+        )
+    _logger.info(
+        "policy_file_loaded",
+        extra={
+            "policy_file": diagnostic_text(str(loaded.path)),
+            "policy_schema_version": loaded.schema_version,
+            "policy_file_sha256": loaded.sha256,
+        },
+    )
 
 
 def _same_setting_value(env_value: str, file_value: str) -> bool:
@@ -56,16 +103,20 @@ def _same_setting_value(env_value: str, file_value: str) -> bool:
 class SettingsStore:
     """The production article: one parse of the environment, memoized for the process."""
 
-    __slots__ = ("_value",)
+    __slots__ = ("_snapshot",)
 
     def __init__(self) -> None:
-        self._value: CrawlerSettings | None = None
+        self._snapshot: ConfigurationSnapshot | None = None
+
+    def configuration(self) -> ConfigurationSnapshot:
+        """Parse once; every later read returns the same coherent snapshot."""
+        if self._snapshot is None:
+            self._snapshot = load_configuration()
+        return self._snapshot
 
     def get(self) -> CrawlerSettings:
         """Parse once; every later read returns the same settings object."""
-        if self._value is None:
-            self._value = settings_from_environment()
-        return self._value
+        return self.configuration().settings
 
 
 _STORE: SettingsProvider
@@ -78,9 +129,14 @@ def install_settings_store(store: SettingsProvider) -> None:
     _STORE = store
 
 
+def get_cached_configuration() -> ConfigurationSnapshot:
+    """Return the configuration snapshot for this process, as the installed store provides it."""
+    return _STORE.configuration()
+
+
 def get_cached_settings() -> CrawlerSettings:
     """Return the settings for this process, as the installed store provides them."""
-    return _STORE.get()
+    return get_cached_configuration().settings
 
 
 # Production composition: the process-wide store is injected here, not assigned inline.

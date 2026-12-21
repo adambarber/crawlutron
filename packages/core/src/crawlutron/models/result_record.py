@@ -31,6 +31,7 @@ class ProducerEnvelope(TypedDict):
     submitted_count: int
     policy_schema_version: str
     results: Sequence[EngineCrawlResult]
+    policy_file_sha256: NotRequired[str | None]
     webhook_url: NotRequired[str]
     delivery_failures: NotRequired[list[int]]
     policy_manifest: NotRequired[PolicyManifest]
@@ -46,6 +47,7 @@ class RenderEnvelope(TypedDict):
     submitted_count: int
     policy_schema_version: str
     results: Sequence[CrawlResult]
+    policy_file_sha256: NotRequired[str | None]
     policy_manifest: NotRequired[PolicyManifest]
 
 

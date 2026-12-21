@@ -49,8 +49,11 @@ class _DisconnectedRequest(Request):
 def _install_execute_crawl(monkeypatch, op: Callable[[], Awaitable[object]]) -> None:
     """Drive the REST seam: preserve execute_crawl's signature and await one op."""
 
-    async def _execute(payload, *, settings, shutdown_event, url_pairs=None, spill_store=None):
-        _ = payload, settings, shutdown_event, url_pairs, spill_store
+    async def _execute(
+        payload, *, settings, shutdown_event, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        del payload, settings, shutdown_event
+        del url_pairs, spill_store, policy_file_sha256
         return await op()
 
     monkeypatch.setattr(crawl_endpoint, "execute_crawl", _execute)

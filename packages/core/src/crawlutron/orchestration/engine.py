@@ -233,6 +233,7 @@ async def crawl_request(
     spill_store: CrawlSpillStore | None = None,
     fetch_and_decode: FetchAndDecode | None = None,
     resource_gate: ResourceGate | None = None,
+    policy_file_sha256: str | None = None,
 ) -> ProducerEnvelope:
     """One typed crawl through every entry point. ``payload`` is a model; a wire
     mapping is validated once to it here (the seam's single coercion), so every
@@ -267,6 +268,7 @@ async def crawl_request(
             webhook_url=webhook_url,
             spill_store=spill,
             dependencies=_pipeline_dependencies(fetch_and_decode, resource_gate),
+            policy_file_sha256=policy_file_sha256,
         )
         return await run_crawl_request(state)
     finally:

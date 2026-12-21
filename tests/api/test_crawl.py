@@ -359,8 +359,16 @@ class TestJobApi(_AsgiEndpointTests):
         # request-body idle window (30s) would not arm the 26s clock ceiling.
         stalled_loop_clock(monkeypatch, jump=50.0, arm_below=26.0)
 
-        async def _hanging_crawl(payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None):
-            _ = payload_dict, settings, shutdown_event, url_pairs, spill_store
+        async def _hanging_crawl(
+            payload_dict,
+            *,
+            settings,
+            shutdown_event,
+            url_pairs=None,
+            spill_store=None,
+            policy_file_sha256=None,
+        ):
+            _ = payload_dict, settings, shutdown_event, url_pairs, spill_store, policy_file_sha256
             await asyncio.Event().wait()
 
         monkeypatch.setattr(crawl_endpoint, "execute_crawl", _hanging_crawl)

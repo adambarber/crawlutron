@@ -430,9 +430,8 @@ DECLARED_SURFACE_RATCHET = {
     # #2322: the local usage-door checks before dialing, one public helper each.
     # #732: add shared auth args, target resolve, and owned-client dial helpers.
     "apps/cli/src/crawlutron_cli/preflight.py": (7, 7),
-    # #2080: the discovery contract -- the bootstrap path, the typed refusal, the
-    # derived route value, the documented fallback, and prove_contract, its one door.
-    "apps/cli/src/crawlutron_cli/contract.py": (6, 1),
+    # #2080: the discovery contract; #733 adds PolicyFileAdvertisement and policy_file_refusal.
+    "apps/cli/src/crawlutron_cli/contract.py": (7, 2),
     "apps/cli/src/crawlutron_cli/client.py": (3, 1),
     "apps/cli/src/crawlutron_cli/body.py": (5, 1),
     # #732: report line, redaction, status echo, parse, and failure handling shared by CLI doors.
@@ -448,7 +447,7 @@ DECLARED_SURFACE_RATCHET = {
     "apps/mcp/src/crawlutron_mcp_app/__main__.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/http_transport.py": (1, 1),
     "apps/mcp/src/crawlutron_mcp_app/server.py": (2, 2),
-    # #1003: the one console door -- the parser builder, the flag dataclass, and the
-    # caller-side ladder; #2079/#2080 add the safe parser, the mask and the strip.
-    "packages/core/src/crawlutron/console.py": (8, 7),
+    # #1003: one console door -- parser, flag, ladder; #2079/#2080 safe parser/mask/strip;
+    # #733 adds diagnostic_text, the one diagnostic composition (mask then URL redaction).
+    "packages/core/src/crawlutron/console.py": (9, 8),
 }

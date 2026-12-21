@@ -13,10 +13,11 @@ import sys
 import traceback
 from datetime import UTC, datetime
 
+from crawlutron.console import diagnostic_text
 from crawlutron.safety.json_safe import dump_json, json_default
 from crawlutron.vocabulary.log_levels import sink_level
 from safe_url.secret_name_opinion import NameSink, is_secret_name
-from safe_url.url_redaction import redact_urls_in_text, redacted_marker
+from safe_url.url_redaction import redacted_marker
 
 _RESERVED_LOGRECORD_ATTRS = {
     "name",
@@ -71,7 +72,7 @@ def redact_traceback(exc: BaseException) -> str:
     non-project handler renders verbatim, so the credential must never be in it.
     """
     text = "".join(traceback.format_exception(exc))
-    return "\n".join(redact_urls_in_text(line) for line in text.split("\n"))
+    return "\n".join(diagnostic_text(line) for line in text.split("\n"))
 
 
 def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
@@ -81,7 +82,7 @@ def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
     A value the shared serializer cannot render becomes ``<unrenderable>``, never a crash.
     """
     if isinstance(value, str):
-        return redact_urls_in_text(value)
+        return diagnostic_text(value)
     if isinstance(value, float) and not math.isfinite(value):
         return _NONFINITE_MARKER
     if isinstance(value, _JSON_PRIMITIVES):
@@ -104,7 +105,7 @@ def _redact_extra(value: object, depth: int, seen: frozenset[int]) -> object:
     if isinstance(value, BaseException):
         # The log door reports what happened, so the text is kept; the wire door in
         # ``json_default`` publishes the type alone, and this is the one door that reads it.
-        return redact_urls_in_text(f"{type(value).__name__}: {value}")
+        return diagnostic_text(f"{type(value).__name__}: {value}")
     try:
         rendered = json_default(value)
     except Exception:
@@ -122,13 +123,13 @@ class _JsonFormatter(logging.Formatter):
             "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
-            "message": redact_urls_in_text(record.getMessage()),
+            "message": diagnostic_text(record.getMessage()),
         }
         if record.exc_info:
             # The same URL door the rest of the codebase logs through, applied per line
             # so traceback structure (file:line, exception type) survives.
             payload["exception"] = "\n".join(
-                redact_urls_in_text(line) for line in self.formatException(record.exc_info).split("\n")
+                diagnostic_text(line) for line in self.formatException(record.exc_info).split("\n")
             )
         # Extras reach the one chokepoint below, never a per-extra probe.
         for key, value in record.__dict__.items():
