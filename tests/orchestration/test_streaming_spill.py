@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 
+from crawlutron.models.json_value import JsonValue
 from crawlutron.storage.result_store import CrawlSpillStore
 from tests._assertions import wire_results
 from tests._fetcher_factories import crawled_results
@@ -65,9 +66,6 @@ async def test_response_equivalent_with_and_without_store(tmp_path):
         assert straight["submitted_count"] == spilled["submitted_count"]
     finally:
         store.close()
-
-
-from crawlutron.models.json_value import JsonValue
 
 
 def test_equivalence_projection_ignores_observation_timing_but_not_data():

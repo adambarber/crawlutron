@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
-from crawlutron.vocabulary.limits import MAX_EXPLAIN_FORECAST_PAGES
+from crawlutron.vocabulary.limits import (
+    DEFAULT_HTTP_TIMEOUT_SECONDS,
+    MAX_DISCOVERED_LINKS,
+    MAX_EXPLAIN_FORECAST_PAGES,
+)
 from crawlutron.vocabulary.taxonomy import is_transient_classification
+from safe_url.host_policy import HostPolicy
 from tests._app_factory import serve_fresh_app
 from tests._app_harnesses import mount_concurrency_tracker
 from tests._async_harnesses import issue_key
@@ -18,6 +25,17 @@ from tests._explain_fixtures import (
 )
 from tests._hostile_url_matrix import HOSTILE_URLS
 from tests._quota_harness import service_client
+
+
+async def _robots_prospective_body(
+    monkeypatch, rules: tuple[tuple[bool, str], ...]
+) -> tuple[list[tuple[str, int, object]], dict[str, object]]:
+    """Run the prospective explain door with a recording robots loader; return calls and body."""
+    calls: list[tuple[str, int, object]] = []
+    install_robots_loader(monkeypatch, calls, rules=rules)
+    async with serve_fresh_app() as (_, client):
+        body = await get_json(client, "/v1/explain", {"url": ADMITTED_URL, "check_robots": True})
+    return calls, body
 
 
 async def test_admitted_url_explains_every_check_and_forecast():
@@ -119,21 +137,28 @@ async def test_capacity_refusal_comes_from_remaining_page_capacity():
 
 async def test_robots_opt_in_runs_shared_loader_and_marks_io(monkeypatch):
     """Kills always running robots, or hiding that the robots check performed I/O."""
-    from crawlutron.admission import explain_core
-    from crawlutron.transport.robots import load_robots_rules
-
-    assert explain_core.load_robots_rules is load_robots_rules
-    calls: list[str] = []
-    install_robots_loader(monkeypatch, calls, rules=((False, "/"),))
-    async with serve_fresh_app() as (_, client):
-        body = await get_json(client, "/v1/explain", {"url": ADMITTED_URL, "check_robots": True})
-    assert calls == [ADMITTED_URL]
+    calls, body = await _robots_prospective_body(monkeypatch, rules=((False, "/"),))
+    assert calls == [(ADMITTED_URL, DEFAULT_HTTP_TIMEOUT_SECONDS, HostPolicy.unrestricted())]
     assert body["would_fetch"] is False
     assert body["refusal"] == {"classification": "robots_disallowed", "retryable": False}
-    robots_check = {c["check"]: c for c in body["checks"]}["robots"]
+    robots_check = {c["check"]: c for c in cast(list[dict[str, object]], body["checks"])}["robots"]
     assert robots_check["verdict"] == "refused"
     assert robots_check["io"] is True
-    assert body["strategy_forecast"]["robots"] == "refuse"
+    assert cast(dict[str, object], body["strategy_forecast"])["robots"] == "refuse"
+
+
+async def test_robots_allowed_positive_row_passes_and_marks_io(monkeypatch):
+    """Kills refusing an allowed robots page or hiding that the robots check performed I/O."""
+    calls, body = await _robots_prospective_body(monkeypatch, rules=((True, "/"),))
+    assert len(calls) == 1
+    assert calls[0] == (ADMITTED_URL, DEFAULT_HTTP_TIMEOUT_SECONDS, HostPolicy.unrestricted())
+    assert body["would_fetch"] is True
+    assert body["refusal"] is None
+    robots_check = {c["check"]: c for c in cast(list[dict[str, object]], body["checks"])}["robots"]
+    assert robots_check["verdict"] == "pass"
+    assert robots_check["io"] is True
+    assert robots_check["detail"] == "allowed by robots.txt"
+    assert cast(dict[str, object], body["strategy_forecast"])["robots"] == "allow"
 
 
 async def test_robots_opt_out_does_nothing(monkeypatch):
@@ -174,7 +199,7 @@ async def test_hostile_urls_never_raise_and_match_admit(url):
 
 async def test_robots_arm_is_metered_in_rest_and_pure_arm_is_free(tmp_path, monkeypatch):
     """Kills skipping the admission slot when check_robots=true or spending it when false."""
-    fetched: list[str] = []
+    fetched: list[tuple[str, int, object]] = []
     install_robots_loader(monkeypatch, fetched)
     async with service_client(tmp_path, routers=EXPLAIN_SERVICE_ROUTERS, with_results=True) as (
         client,
@@ -208,9 +233,13 @@ def test_rest_and_model_share_the_forecast_page_bound():
     from crawlutron.models.explain_request import ExplainRequest
 
     schema = ExplainRequest.model_json_schema()["properties"]
-    assert schema["max_pages"]["maximum"] == MAX_EXPLAIN_FORECAST_PAGES
-    assert schema["occupied_pages"]["maximum"] == MAX_EXPLAIN_FORECAST_PAGES
-    assert MAX_EXPLAIN_FORECAST_PAGES == 2000
+    assert schema["max_pages"]["maximum"] == MAX_DISCOVERED_LINKS
+    assert schema["occupied_pages"]["maximum"] == MAX_DISCOVERED_LINKS
+
+
+def test_forecast_page_bound_couples_to_discovery_limit():
+    """Kills letting the explain forecast cap drift from the crawl discovery cap."""
+    assert MAX_EXPLAIN_FORECAST_PAGES == MAX_DISCOVERED_LINKS
 
 
 @pytest.mark.parametrize(
@@ -229,3 +258,12 @@ async def test_forecast_page_boundaries_are_exact_in_rest(value, status):
     if status == 422:
         assert max_response.json()["code"] == "validation_error"
         assert occupied_response.json()["code"] == "validation_error"
+
+
+@pytest.mark.parametrize(("scope", "status"), [("", 422), ("not://bad", 422), ("ftp://example.com/", 422)])
+async def test_scope_boundaries_refuse_empty_and_malformed(scope, status):
+    """Kills accepting an empty or malformed scope instead of 422."""
+    async with serve_fresh_app() as (_, client):
+        response = await client.get("/v1/explain", params={"url": ADMITTED_URL, "scope": scope})
+    assert response.status_code == status, response.text
+    assert response.json()["code"] == "validation_error"

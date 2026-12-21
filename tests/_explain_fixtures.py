@@ -2,14 +2,29 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.vocabulary.robots import RobotsSource
 from crawlutron_rest.api.explain_router import router as explain_router
 from crawlutron_rest.api.keys_router import router as keys_router
 from crawlutron_rest.api.mcp_router import router as mcp_router
+from tests._api_harnesses import isolated_client
 
 ADMITTED_URL = "https://example.com/a"
 EXPLAIN_SERVICE_ROUTERS = {"explain": explain_router, "keys": keys_router, "mcp": mcp_router}
+
+
+@asynccontextmanager
+async def _explain_isolated(tmp_path):
+    """Serve an isolated explain router with job/result stores and keys."""
+    async with isolated_client(tmp_path, routers={"explain": explain_router}) as (
+        client,
+        job_store,
+        result_store,
+        _keys,
+    ):
+        yield client, job_store, result_store
 
 
 async def get_json(client, path: str, params: dict[str, object] | None = None):
@@ -26,13 +41,17 @@ async def explain_and_admit(client, url: str):
     return response, admitted
 
 
-def install_robots_loader(monkeypatch, fetched: list[str], rules: tuple[tuple[bool, str], ...] = ()) -> None:
-    """Install one recording robots loader returning the supplied rules."""
+def install_robots_loader(
+    monkeypatch,
+    fetched: list[tuple[str, int, object]],
+    rules: tuple[tuple[bool, str], ...] = (),
+) -> None:
+    """Install one recording robots loader returning the supplied rules and recording exact loader args."""
     from crawlutron.admission import explain_core
     from crawlutron.transport import robots as robots_transport
 
     async def _rules_loader(target, fetcher, timeout_seconds, *, fetch_and_decode=None, policy=None):
-        fetched.append(target.raw)
+        fetched.append((target.raw, timeout_seconds, policy))
         return robots_transport.RobotsRules(list(rules), [], None, RobotsSource.policy)
 
     monkeypatch.setattr(explain_core, "load_robots_rules", _rules_loader)

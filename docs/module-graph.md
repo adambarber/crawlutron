@@ -37,6 +37,18 @@ graph LR
     admission_credentials --> safety_header_values
     admission_credentials --> host_policy
     admission_credentials --> normalized_url
+    admission_explain_core --> admission_admission_links
+    admission_explain_core --> models_admit_request
+    admission_explain_core --> models_admit_response
+    admission_explain_core --> models_explain_request
+    admission_explain_core --> models_explain_response
+    admission_explain_core --> transport_fetchers
+    admission_explain_core --> transport_robots
+    admission_explain_core --> vocabulary_limits
+    admission_explain_core --> vocabulary_taxonomy
+    admission_explain_core --> host_policy
+    admission_explain_core --> normalized_url
+    admission_explain_core --> scope_match
     admission_occupied --> normalized_url
     admission_payload_helpers --> admission_policy
     admission_payload_helpers --> models_crawl_request
@@ -241,6 +253,23 @@ graph LR
     models_error_response --> models_json_value
     models_error_response --> pydantic
     models_example_policy --> models_json_value
+    models_explain_request --> models_quota_count
+    models_explain_request --> vocabulary_limits
+    models_explain_request --> pydantic
+    models_explain_request --> host_policy
+    models_explain_request --> normalized_url
+    models_explain_response --> models_admit_response
+    models_explain_response --> pydantic
+    models_explain_run_request --> models_numeric_knob
+    models_explain_run_request --> vocabulary_limits
+    models_explain_run_request --> pydantic
+    models_explain_run_response --> models_admit_response
+    models_explain_run_response --> models_crawl_status
+    models_explain_run_response --> models_crawl_strategy
+    models_explain_run_response --> models_policy_manifest
+    models_explain_run_response --> vocabulary_taxonomy
+    models_explain_run_response --> pydantic
+    models_explain_run_response --> address_class
     models_extracted_page --> models_crawl_status
     models_extracted_page --> vocabulary_taxonomy
     models_extracted_page --> pydantic
@@ -598,13 +627,12 @@ graph LR
     search_providers_html --> search_providers
     search_providers_html --> lxml
     search_providers_html --> host_policy
+    service__admit_gate --> admission_explain_core
     service__admit_gate --> service_admit_endpoint
+    service_admit_endpoint --> admission_explain_core
     service_admit_endpoint --> models_admit_request
     service_admit_endpoint --> models_admit_response
-    service_admit_endpoint --> transport_fetchers
     service_admit_endpoint --> transport_robots
-    service_admit_endpoint --> host_policy
-    service_admit_endpoint --> normalized_url
     service_async_crawl_publication --> models_json_value
     service_async_crawl_publication --> models_webhook_target
     service_async_crawl_publication --> service_effects
@@ -680,6 +708,18 @@ graph LR
     service_error_rendering --> url_redaction
     service_errors --> models_json_value
     service_errors --> storage_spill_store
+    service_explain_run --> models_admit_response
+    service_explain_run --> models_crawl_status
+    service_explain_run --> models_explain_run_request
+    service_explain_run --> models_explain_run_response
+    service_explain_run --> models_json_value
+    service_explain_run --> models_policy_manifest
+    service_explain_run --> models_strategy_attempt
+    service_explain_run --> service_crawl_endpoint_cores
+    service_explain_run --> storage_job_store_collections
+    service_explain_run --> vocabulary_taxonomy
+    service_explain_run --> pydantic
+    service_explain_run --> address_class
     service_job_batch --> admission_admission
     service_job_batch --> admission_admission_links
     service_job_batch --> admission_occupied
@@ -1004,13 +1044,11 @@ graph LR
     storage_job_store --> storage_sqlite_store
     storage_job_store --> host_policy
     storage_job_store --> normalized_url
-    storage_job_store --> url_redaction
     storage_job_store_accumulators --> models_json_value
     storage_job_store_accumulators --> safety_json_safe
     storage_job_store_accumulators --> storage_safe_db
     storage_job_store_accumulators --> storage_sqlite_store
     storage_job_store_accumulators --> host_policy
-    storage_job_store_accumulators --> url_redaction
     storage_job_store_admission --> models_quota_count
     storage_job_store_admission --> storage_quota_terms
     storage_job_store_append --> safety_json_safe
@@ -1032,6 +1070,7 @@ graph LR
     storage_job_store_read --> models_json_value
     storage_job_store_read --> models_policy_manifest
     storage_job_store_read --> safety_json_safe
+    storage_job_store_read --> storage_safe_db
     storage_job_store_read --> normalized_url
     storage_job_store_read --> url_redaction
     storage_job_store_reap --> storage_job_store_accumulators
@@ -1757,9 +1796,14 @@ graph LR
     constants --> vocabulary_identity
     crawl_shaping --> models_crawl_and_extract_response
     crawl_shaping --> models_extracted_page
+    explain_doors --> models_caller_identity
+    explain_doors --> models_explain_request
+    explain_doors --> models_explain_run_request
+    explain_doors --> service__admit_gate
+    explain_doors --> service_caller_auth
+    explain_doors --> tool_results
     handlers --> config_settings
     handlers --> models_caller_identity
-    handlers --> models_crawl_pending
     handlers --> models_policy_suggestions_response
     handlers --> models_result_record
     handlers --> search_endpoint
@@ -1779,7 +1823,7 @@ graph LR
     handlers --> storage_watch_store
     handlers --> transport_browser_pool
     handlers --> crawl_shaping
-    handlers --> running_state
+    handlers --> explain_doors
     handlers --> tool_results
     handlers --> pydantic
     protocol --> models_json_value
@@ -1789,6 +1833,10 @@ graph LR
     registry --> models_crawl_and_extract_response
     registry --> models_crawl_request
     registry --> models_crawl_result_request
+    registry --> models_explain_request
+    registry --> models_explain_response
+    registry --> models_explain_run_request
+    registry --> models_explain_run_response
     registry --> models_job_control_tool_request
     registry --> models_job_create_request
     registry --> models_job_create_response
@@ -1814,6 +1862,7 @@ graph LR
     registry --> models_watch_list_response
     registry --> models_watch_state
     registry --> service_crawl_endpoint_cores
+    registry --> service_explain_run
     registry --> service_job_cores
     registry --> service_policy_suggestions
     registry --> service_watch_cores
@@ -1832,11 +1881,14 @@ graph LR
     crawlutron_mcp_server --> registry
     crawlutron_mcp_server --> tool_results
     crawlutron_mcp_server --> pydantic
+    tool_results --> models_caller_identity
+    tool_results --> models_crawl_pending
     tool_results --> models_json_value
     tool_results --> safety_json_safe
     tool_results --> service_error_rendering
     tool_results --> service_errors
     tool_results --> constants
+    tool_results --> running_state
     tool_results --> pydantic
     crawlutron_mcp_transport --> models_json_value
     crawlutron_mcp_transport --> url_redaction
@@ -1964,6 +2016,23 @@ graph LR
     api_exceptions --> starlette
     api_exempt_route_boot --> api_route_layer
     api_exempt_route_boot --> api_route_walk
+    api_explain_router --> admission_explain_core
+    api_explain_router --> models_crawl_pending
+    api_explain_router --> models_error_response
+    api_explain_router --> models_explain_request
+    api_explain_router --> models_explain_response
+    api_explain_router --> models_explain_run_request
+    api_explain_router --> models_explain_run_response
+    api_explain_router --> models_json_value
+    api_explain_router --> service__admit_gate
+    api_explain_router --> service_explain_run
+    api_explain_router --> vocabulary_limits
+    api_explain_router --> api__depends_singletons
+    api_explain_router --> api_caller_auth
+    api_explain_router --> api_dependencies
+    api_explain_router --> api_exceptions
+    api_explain_router --> api_route_layer
+    api_explain_router --> fastapi
     api_identity_router --> models_error_response
     api_identity_router --> models_map_request
     api_identity_router --> models_render_request

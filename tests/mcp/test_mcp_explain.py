@@ -138,7 +138,7 @@ async def test_mcp_explain_url_metered_arm_refuses_over_budget(monkeypatch):
     from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
     from crawlutron.service.errors import QUOTA_EXCEEDED_MESSAGE
 
-    fetched: list[str] = []
+    fetched: list[tuple[str, int, object]] = []
     install_robots_loader(monkeypatch, fetched)
     tracker = CallerConcurrencyTracker()
     keyed = CallerIdentity(caller_id="key_a", authenticated=True, max_concurrency=1)
@@ -181,6 +181,13 @@ async def test_explain_url_page_bounds_match_rest_exactly(field, value, accepted
         else:
             assert rest.status_code == 422
             assert rest.json()["code"] == "validation_error"
+
+
+@pytest.mark.parametrize("scope", ["", "not://bad", "ftp://example.com/"])
+async def test_explain_url_scope_boundaries_match_rest_exactly(scope):
+    """Kills MCP accepting an empty or malformed scope that REST rejects."""
+    with pytest.raises(ValidationError):
+        ExplainRequest(url=ADMITTED_URL, scope=scope)
 
 
 @pytest.mark.parametrize("tool", ["explain_url", "explain_run"])

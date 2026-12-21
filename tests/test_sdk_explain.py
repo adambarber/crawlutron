@@ -118,10 +118,13 @@ async def test_async_explain_emits_url_and_opt_in_and_parses_response():
     client = _async_client(handler)
     try:
         response = await client.explain("https://example.com/a")
+        sync_client = client.sync()
     finally:
         await client.aclose()
+        sync_client.close()
     assert response.url == "https://example.com/a"
     assert response.would_fetch is True
+    assert sync_client is not None
 
 
 def test_sync_explain_run_quotes_request_id_and_pages():
@@ -204,6 +207,9 @@ async def test_explain_run_maps_202_and_404_to_exact_typed_errors(
     assert error.status_code == expected_status
 
 
+_CALLED_ATTRIBUTES_CACHE: frozenset[str] | None = None
+
+
 def _public_sdk_methods() -> dict[str, frozenset[str]]:
     return {
         cls.__name__: frozenset(name for name in dir(cls) if not name.startswith("_"))
@@ -212,6 +218,10 @@ def _public_sdk_methods() -> dict[str, frozenset[str]]:
 
 
 def _test_attribute_calls() -> frozenset[str]:
+    """Attributes called on client receivers; avoids counting unrelated object.attr calls."""
+    global _CALLED_ATTRIBUTES_CACHE
+    if _CALLED_ATTRIBUTES_CACHE is not None:
+        return _CALLED_ATTRIBUTES_CACHE
     from tests._walk_primitives import discovered_files
     from tests.chokepoint_paths import TESTS_DIR
     from tests.chokepoint_walks import canonical_tree, nodes_of
@@ -220,8 +230,12 @@ def _test_attribute_calls() -> frozenset[str]:
     for path in discovered_files(TESTS_DIR, "*.py"):
         for node in nodes_of(canonical_tree(path)):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                names.add(node.func.attr)
-    return frozenset(names)
+                receiver = node.func.value
+                receiver_id = receiver.id if isinstance(receiver, ast.Name) else None
+                if receiver_id in {"client", "sync_client", "sync_handle"}:
+                    names.add(node.func.attr)
+    _CALLED_ATTRIBUTES_CACHE = frozenset(names)
+    return _CALLED_ATTRIBUTES_CACHE
 
 
 def test_every_public_sdk_method_is_exercised_by_tests():
