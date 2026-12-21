@@ -196,6 +196,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #920/#1670: the bounded inflate door (PdfInflatedRefused + inflate_bounded);
     # ZLIB_DAMAGE_ERRORS lends the codec's damage types so office never imports zlib.
     "packages/extract/src/crawlutron_extract/pdf_inflate.py": (3, 1),
+    "packages/core/src/crawlutron/storage/archive_sink.py": (3, 2),
 }
 
 # Former #215 exemptions: their __all__ deliberately does not enumerate every public

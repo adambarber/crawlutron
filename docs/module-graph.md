@@ -959,6 +959,8 @@ graph LR
     storage_admin_audit_store --> storage_safe_db
     storage_admin_audit_store --> pydantic
     storage_admin_audit_store --> url_redaction
+    storage_archive_sink --> storage_migrations_manifest
+    storage_archive_sink --> storage_safe_db
     storage_at_rest --> storage_safe_db
     storage_caller_key_store --> models_caller_key
     storage_caller_key_store --> models_issued_key

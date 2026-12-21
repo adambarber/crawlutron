@@ -322,6 +322,16 @@ CRAWL_SPILLS_SCHEMA = TableSchema(
     indexes=(IndexSchema("crawl_spills_created_at", ("created_at",)),),
 )
 
+# Durable archive payloads sit apart from temporary staging/result tables; slice one declares the shape.
+CRAWL_ARCHIVE_PAYLOADS_SCHEMA = TableSchema(
+    name="crawl_archive_payloads",
+    columns=(
+        ColumnSchema("archive_id", "TEXT", False, None, 1),
+        ColumnSchema("seq", "INTEGER", False, None, 2),
+        ColumnSchema("payload", "BLOB", True, None),
+    ),
+)
+
 CURRENT_SCHEMAS = {
     StoreSchema.CRAWL_JOBS: CRAWL_JOBS_SCHEMA,
     StoreSchema.RESULTS: RESULTS_SCHEMA,
