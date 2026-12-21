@@ -18,7 +18,9 @@ from scripts.toml_document import (
     TextSpan,
     TomlArray,
     TomlDocument,
+    TomlInlineTable,
     TomlKeyValue,
+    TomlStatement,
     TomlTableHeader,
     TomlValue,
     apply_edits,
@@ -140,12 +142,8 @@ def _toml_string(value: str) -> str:
 
 
 def _parse_toml(text: str, label: str) -> dict[str, object]:
-    """Parse TOML text, turning decode errors into a named plain ValueError."""
-    try:
-        loaded = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"{label}: not valid TOML: {error}") from error
-    return {str(key): value for key, value in loaded.items()}
+    """Parse TOML text; the lexer already refused invalid spelling upstream."""
+    return {str(key): value for key, value in tomllib.loads(text).items()}
 
 
 def _root_metadata(root: Path) -> RootMetadata:
@@ -191,35 +189,74 @@ def _urls_block(urls: dict[str, str], newline: str) -> str:
     return "".join(lines)
 
 
-def _reject_nested_tables(document: TomlDocument, owned: KeyPath, label: str) -> None:
-    """Refuse nested table headers under an owned TOML table."""
-    nested = [
-        statement
-        for statement in document.statements
-        if isinstance(statement, TomlTableHeader)
-        and statement.path != owned
-        and statement.path.starts_with(owned)
-    ]
-    if nested:
-        raise ValueError(
-            f"{label}: unsupported TOML spelling for owned metadata: "
-            f"{path_label(owned)} cannot contain nested table {path_label(nested[0].path)}"
-        )
+def _inline_declarations(
+    entries: tuple[TomlKeyValue, ...], parent: KeyPath
+) -> tuple[tuple[KeyPath, TomlValue], ...]:
+    """Every key path and value an inline table declares below ``parent``."""
+    found: list[tuple[KeyPath, TomlValue]] = []
+    for entry in entries:
+        path = parent.child(*entry.path.segments)
+        found.append((path, entry.value))
+        if isinstance(entry.value, TomlInlineTable):
+            found.extend(_inline_declarations(entry.value.entries, path))
+    return tuple(found)
+
+
+def _unsupported_owned_child(owned: KeyPath, statement: TomlStatement, exact_count: int) -> KeyPath | None:
+    """The nested declaration path making one statement an unsupported owned spelling."""
+    if not statement.path.starts_with(owned):
+        return None
+    path = statement.path
+    if isinstance(statement, TomlTableHeader):
+        if owned == _URLS and path == owned and not statement.array and exact_count == 1:
+            return None
+        return path
+    if path != owned:
+        direct = owned == _URLS and len(path.segments) == len(owned.segments) + 1
+        if direct and not isinstance(statement.value, TomlInlineTable):
+            return None
+        return path
+    if exact_count > 1:
+        return path
+    if not isinstance(statement.value, TomlInlineTable):
+        return None
+    nested = _inline_declarations(statement.value.entries, path)
+    if owned != _URLS:
+        return nested[0][0] if nested else path
+    for entry_path, value in nested:
+        if len(entry_path.segments) != len(owned.segments) + 1 or isinstance(value, TomlInlineTable):
+            return entry_path
+    return None
+
+
+def _reject_unsupported_owned(document: TomlDocument, owned: KeyPath, label: str) -> None:
+    """Refuse nested table declarations under owned metadata with an exact refusal."""
+    exact_count = sum(1 for statement in document.statements if statement.path == owned)
+    for statement in document.statements:
+        child = _unsupported_owned_child(owned, statement, exact_count)
+        if child is not None:
+            raise ValueError(
+                f"{label}: unsupported TOML spelling for owned metadata: "
+                f"{path_label(owned)} cannot contain nested table {path_label(child)}"
+            )
 
 
 def _metadata_edits(
     document: TomlDocument,
-    parsed: dict[str, object],
+    original: str,
     metadata: RootMetadata,
     label: str,
 ) -> list[TextEdit]:
     """Plan classifiers and [project.urls] edits against one parsed member document."""
+    _reject_unsupported_owned(document, _CLASSIFIERS, label)
+    _reject_unsupported_owned(document, _URLS, label)
     headers = [
         statement
         for statement in document.statements
         if isinstance(statement, TomlTableHeader) and statement.path == _PROJECT and not statement.array
     ]
     if not headers:
+        parsed = _parse_toml(original, label)
         if not isinstance(parsed.get("project"), dict):
             raise ValueError(f"{label}: manifest declares no [project] table")
         raise ValueError(
@@ -227,8 +264,6 @@ def _metadata_edits(
         )
     header = headers[0]
     newline = document.line_ending.text
-    _reject_nested_tables(document, _CLASSIFIERS, label)
-    _reject_nested_tables(document, _URLS, label)
     classifier_kvs = document.find(_CLASSIFIERS)
     block = _classifier_block(metadata.classifiers, newline)
     if classifier_kvs:
@@ -236,20 +271,17 @@ def _metadata_edits(
     else:
         point = TextSpan(header.line_span.end, header.line_span.end)
         classifier_edit = TextEdit(point, block)
-    return [classifier_edit, *_urls_edits(document, _urls_block(metadata.urls, newline), label)]
+    return [classifier_edit, *_urls_edits(document, _urls_block(metadata.urls, newline))]
 
 
-def _urls_edits(document: TomlDocument, url_block: str, label: str) -> list[TextEdit]:
+def _urls_edits(document: TomlDocument, url_block: str) -> list[TextEdit]:
     """Plan the [project.urls] rewrite."""
-    _reject_nested_tables(document, _URLS, label)
     url_headers = [
         statement
         for statement in document.statements
         if isinstance(statement, TomlTableHeader) and statement.path == _URLS
     ]
     if url_headers:
-        if len(url_headers) != 1 or url_headers[0].array:
-            raise ValueError(f"{label}: unsupported TOML spelling for owned metadata: project.urls repeats")
         return [TextEdit(document.table_region(url_headers[0]), url_block)]
     owned = [statement for statement in document.descendants(_URLS) if isinstance(statement, TomlKeyValue)]
     return document.append_block_edits(url_block, removed=[statement.line_span for statement in owned])
@@ -301,17 +333,18 @@ def _project_dependencies(data: dict[str, object], label: str) -> list[object]:
 
 def _pin_edits(
     document: TomlDocument,
-    parsed: dict[str, object],
+    original: str,
     versions: dict[str, str],
     label: str,
 ) -> list[TextEdit]:
     """Plan internal pin version rewrites paired with project.dependencies item spans."""
-    _reject_nested_tables(document, _DEPENDENCIES, label)
-    dependencies = _project_dependencies(parsed, label)
+    _reject_unsupported_owned(document, _DEPENDENCIES, label)
+    parsed = _parse_toml(original, label)
     kvs = document.find(_DEPENDENCIES)
     if len(kvs) != 1 or not isinstance(kvs[0].value, TomlArray):
         raise ValueError(f"{label}: project.dependencies is not a TOML array statement")
     array = kvs[0].value
+    dependencies = _project_dependencies(parsed, label)
     edits: list[TextEdit] = []
     for dependency, item in zip(dependencies, array.items, strict=True):
         text = str(dependency)
@@ -353,7 +386,6 @@ def _verify_manifest(data: dict[str, object], versions: dict[str, str], label: s
 
 def _render_manifest(
     original: str,
-    parsed: dict[str, object],
     versions: dict[str, str],
     metadata: RootMetadata,
     label: str,
@@ -365,8 +397,8 @@ def _render_manifest(
     document = lex_document(original, label)
     edits: list[TextEdit] = []
     if not is_root:
-        edits.extend(_metadata_edits(document, parsed, metadata, label))
-    edits.extend(_pin_edits(document, parsed, versions, label))
+        edits.extend(_metadata_edits(document, original, metadata, label))
+    edits.extend(_pin_edits(document, original, versions, label))
     text = apply_edits(original, edits, label) if edits else original
     rendered_data = _parse_toml(text, label)
     owned = (_DEPENDENCIES,) if is_root else (_CLASSIFIERS, _URLS, _DEPENDENCIES)
@@ -389,10 +421,8 @@ def rendered_files(root: Path, *, manifest_oracle: Callable[..., None] = assert_
     for path in _manifest_paths(root):
         label = path.relative_to(root).as_posix()
         original = file_bytes(path).decode("utf-8")
-        parsed = _parse_toml(original, label)
         text, found = _render_manifest(
             original,
-            parsed,
             versions,
             metadata,
             label,

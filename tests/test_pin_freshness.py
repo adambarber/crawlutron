@@ -11,6 +11,7 @@ import scripts.pin_verify as pv
 from scripts.walk_primitives import read_file_text
 from tests._ci_contract import REPORTING_JOBS, WORKFLOW_PATH
 from tests._pin_helpers import _NEW_SHA, _SHA_A, _SHA_B, _install_gh, _registry_text, _routes
+from utils.paths import file_bytes
 
 
 @pytest.fixture
@@ -34,12 +35,10 @@ def test_latest_stable_tag_ignores_prereleases_and_non_version_tags() -> None:
 
 
 def test_a_stale_pin_is_named_with_file_line_and_both_versions(registry: Path) -> None:
+    """Kills mutant M-PIN-OUTDATED-MSG: the exact stale refusal names file, line and versions."""
     latest = {"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "1.0.0"}
     errors = pv.outdated_pins(lambda dependency: latest[dependency])
-    assert len(errors) == 1
-    assert "versions.toml:2" in errors[0]
-    assert "owner/stale" in errors[0]
-    assert "1.0.0" in errors[0] and "1.1.0" in errors[0]
+    assert errors == ["versions.toml:2: owner/stale is outdated: registry 1.0.0, latest 1.1.0"]
 
 
 def test_current_pins_produce_no_errors(registry: Path) -> None:
@@ -64,13 +63,17 @@ def test_an_unregistered_waiver_is_refused(registry: Path) -> None:
         )
     )
     errors = pv.outdated_pins(lambda dependency: "1.0.0")
-    assert any("unregistered waiver" in error for error in errors)
+    assert errors == ["versions.toml: unregistered waiver owner/ghost"]
 
 
 def test_an_unknown_latest_version_fails_closed(registry: Path) -> None:
+    """Kills mutant M-PIN-UNKNOWN-LATEST: every unknown latest refusal is named exactly."""
     errors = pv.outdated_pins(lambda _dependency: None)
-    assert len(errors) == 3
-    assert all("cannot determine latest" in error for error in errors)
+    assert errors == [
+        "versions.toml:5: moby/buildkit cannot determine latest stable version",
+        "owner/current: cannot determine latest stable version",
+        "owner/stale: cannot determine latest stable version",
+    ]
 
 
 def test_pinfreshness_is_a_required_pr_job() -> None:
@@ -177,13 +180,17 @@ def test_refresh_requires_gh_on_path(registry: Path, tmp_path: Path, monkeypatch
 
 
 def test_rewrite_sites_unqualified_action_name_hits_value_error_fallback(
-    registry: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    registry: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Kills mutant: unqualified action name raises ValueError, caught at site rewrite."""
+    """Kills mutants M-PIN-REWRITE-BYTES and M-PIN-SITE-BYTES: exact registry and site bytes."""
     monkeypatch.setattr(pv, "ROOT", tmp_path)
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
-    (wf / "ci.yml").write_text(
+    ci = wf / "ci.yml"
+    ci.write_text(
         "steps:\n      - uses: owner/stale@" + _SHA_A + " # v1.0.0\n      - uses: setup-python@v1 # v1.0.0\n",
         encoding="utf-8",
     )
@@ -193,11 +200,17 @@ def test_rewrite_sites_unqualified_action_name_hits_value_error_fallback(
         lambda dep, _ver: _NEW_SHA if dep == "owner/stale" else None,
         vendor=lambda: [],
     )
-    unqualified_errors = [e for e in errors if "unqualified action" in e]
-    assert len(unqualified_errors) == 1
-    assert "setup-python" in unqualified_errors[0]
-    assert pv.load_registry()["owner/stale"] == ("1.1.0", _NEW_SHA)
-    ci = (wf / "ci.yml").read_text(encoding="utf-8")
-    assert "owner/stale@" + _NEW_SHA + " # v1.1.0" in ci
-    assert "setup-python@v1" in ci
-    assert "v1.1.0" in ci
+    assert errors == [
+        ".github/workflows/ci.yml:3: unqualified action 'setup-python'",
+        "versions.toml: dependency owner/current is unused",
+        ".github/action-snapshots/owner/stale/@" + _NEW_SHA + ".json: missing vendored snapshot "
+        "for a live pin; run scripts.vendor_action_snapshots",
+    ]
+    assert file_bytes(registry) == _registry_text().replace(
+        f'version = "1.0.0", sha = "{_SHA_A}"', f'version = "1.1.0", sha = "{_NEW_SHA}"'
+    ).encode("utf-8")
+    assert file_bytes(ci) == (
+        "steps:\n      - uses: owner/stale@" + _NEW_SHA + " # v1.1.0\n"
+        "      - uses: setup-python@v1 # v1.0.0\n"
+    ).encode("utf-8")
+    assert capsys.readouterr().out == (f"owner/stale: v1.0.0@{_SHA_A} -> v1.1.0@{_NEW_SHA}\n")

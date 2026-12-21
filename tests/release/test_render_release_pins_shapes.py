@@ -105,6 +105,22 @@ def test_invalid_toml_is_plain_value_error_with_label_prefix(tmp_path: Path) -> 
     assert text.startswith("packages/core/pyproject.toml: not valid TOML:")
 
 
+def test_scalar_dependencies_refused_as_not_a_toml_array(tmp_path: Path) -> None:
+    """Kills mutant: scalar project.dependencies accepted instead of a TOML array."""
+    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
+    member = tmp_path / "packages/core/pyproject.toml"
+    member.write_text(
+        '[project]\nname = "sample-core"\nversion = "0.6.0"\ndependencies = "not-an-array"\n',
+        encoding="utf-8",
+    )
+    before = {path: file_bytes(path) for path in (tmp_path / "pyproject.toml", member)}
+    expected = "packages/core/pyproject.toml: project.dependencies is not a TOML array statement"
+    with pytest.raises(ValueError) as raised:
+        render_release_pins.check(tmp_path)
+    assert str(raised.value) == expected
+    assert {path: file_bytes(path) for path in before} == before
+
+
 def test_classifiers_line_replacement_replaces_trailing_comment_and_keeps_neighbours(
     tmp_path: Path,
 ) -> None:
@@ -327,7 +343,9 @@ def test_all_manifests_are_validated_before_the_first_write(tmp_path: Path) -> N
     write_tree(tmp_path, pin=">=0.5.0", security_line="0.5")
     _member(tmp_path, '[project]\nname = "broken"\n', path="packages/extract")
     before = _bytes(tmp_path)
-    with pytest.raises(ValueError, match="not valid TOML|project dependencies|manifest declares"):
+    with pytest.raises(
+        ValueError, match="not valid TOML|project dependencies|array statement|manifest declares"
+    ):
         render_release_pins.render(tmp_path)
     assert _bytes(tmp_path) == before
 
@@ -379,81 +397,101 @@ def test_table_region_and_find_contracts_on_member_document() -> None:
     assert text[region.start : region.end] == '[project.urls]\nHomepage = "x"\n'
 
 
-_NESTED_URLS_MEMBER_BASE = (
-    '[project]\nname = "sample-core"\nversion = "0.6.0"\n'
-    f"{CLASSIFIER_BLOCK}"
-    'dependencies = ["sample-extract>=0.6.0"]\n'
-)
+_PROJECT_HEAD = '[project]\nname = "sample-core"\nversion = "0.6.0"\n'
+_DEPENDENCIES = 'dependencies = ["sample-extract>=0.6.0"]\n'
+
+
+def _shape(
+    *,
+    classifiers: str = CLASSIFIER_BLOCK,
+    dependencies: str = _DEPENDENCIES,
+    project_extra: str = "",
+    urls: str = URLS_BLOCK,
+    tail: str = "",
+) -> str:
+    """One member manifest with the supplied owned-metadata spelling in place."""
+    return _PROJECT_HEAD + classifiers + dependencies + project_extra + urls + tail
 
 
 @pytest.mark.parametrize(
-    "member_text",
+    ("member_text", "child"),
     [
-        _NESTED_URLS_MEMBER_BASE + '[project.urls.sub]\nDocs = "https://old.invalid/docs"\n',
-        _NESTED_URLS_MEMBER_BASE
-        + f"{URLS_BLOCK}"
-        + '[project.urls.sub]\nDocs = "https://old.invalid/docs"\n',
-        _NESTED_URLS_MEMBER_BASE + '[[project.urls.sub]]\nDocs = "https://old.invalid/docs"\n',
+        (_shape(tail='[project.classifiers.sub]\nDocs = "test"\n'), "project.classifiers.sub"),
+        (
+            _shape(tail='[project."classifiers".sub]\nDocs = "test"\n'),
+            "project.classifiers.sub",
+        ),
+        (_shape(tail='[project."classifiers"]\nDocs = "test"\n'), "project.classifiers"),
+        (_shape(tail='[project.classifiers]\nDocs = "test"\n'), "project.classifiers"),
+        (_shape(project_extra='classifiers.sub = "x"\n'), "project.classifiers.sub"),
+        (_shape(classifiers='classifiers = { sub = "x" }\n'), "project.classifiers.sub"),
+        (
+            _shape(tail='[[project.classifiers.sub]]\nDocs = "test"\n'),
+            "project.classifiers.sub",
+        ),
+        (_shape(tail='[project.dependencies.sub]\nName = "test"\n'), "project.dependencies.sub"),
+        (
+            _shape(tail='[project."dependencies".sub]\nName = "test"\n'),
+            "project.dependencies.sub",
+        ),
+        (_shape(tail='[project.dependencies]\nName = "test"\n'), "project.dependencies"),
+        (_shape(tail='[project."dependencies"]\nName = "test"\n'), "project.dependencies"),
+        (
+            _shape(project_extra='dependencies.sub = "x"\n'),
+            "project.dependencies.sub",
+        ),
+        (
+            _shape(tail='[[project.dependencies.sub]]\nName = "test"\n'),
+            "project.dependencies.sub",
+        ),
+        (
+            _shape(dependencies='dependencies = { sub = "x" }\n'),
+            "project.dependencies.sub",
+        ),
+        (_shape(tail='[project.urls.sub]\nDocs = "https://old.invalid"\n'), "project.urls.sub"),
+        (_shape(tail='[[project.urls.sub]]\nDocs = "https://old.invalid"\n'), "project.urls.sub"),
+        (_shape(tail='[project."urls".sub]\nDocs = "https://old.invalid"\n'), "project.urls.sub"),
+        (_shape(tail='[project."urls"]\nDocs = "https://old.invalid"\n'), "project.urls"),
+        (
+            _shape(project_extra='urls.sub.Docs = "https://old.invalid"\n'),
+            "project.urls.sub.Docs",
+        ),
+        (
+            _shape(project_extra='urls.sub = { Docs = "https://old.invalid" }\n'),
+            "project.urls.sub",
+        ),
+        (
+            _shape(urls='urls = { sub = { Docs = "https://old.invalid" } }\n'),
+            "project.urls.sub",
+        ),
+        (
+            _shape(urls='[project.urls]\nsub = { Docs = "https://old.invalid" }\n'),
+            "project.urls.sub",
+        ),
+        (
+            _shape(
+                classifiers="",
+                tail='[project.classifiers]\nDocs = "test"\n[project.classifiers]\nMore = "test"\n',
+            ),
+            "project.classifiers",
+        ),
+        (
+            _shape(
+                urls="",
+                tail='[project.urls]\nDocs = "https://old.invalid"\n[project.urls]\nMore = "https://old.invalid"\n',
+            ),
+            "project.urls",
+        ),
     ],
-    ids=["nested-only", "exact-plus-nested", "nested-array-table"],
 )
-def test_nested_urls_table_headers_are_refused_without_writes(tmp_path: Path, member_text: str) -> None:
-    """Kills mutant M-META-NESTED-URLS: nested project.urls table headers must fail closed."""
+def test_unsupported_owned_metadata_spellings_are_refused_without_writes(
+    tmp_path: Path, member_text: str, child: str
+) -> None:
+    """Kills mutants M-OWNED-NOOP, M-OWNED-STARTS and M-OWNED-NOKV across every statement kind."""
     write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
+    owned = ".".join(child.split(".")[:2])
     expected = (
         "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
-        "project.urls cannot contain nested table project.urls.sub"
+        f"{owned} cannot contain nested table {child}"
     )
-    _assert_nested_table_refused(tmp_path, member_text, expected)
-
-
-_NESTED_CLASSIFIERS_MEMBER_BASE = (
-    '[project]\nname = "sample-core"\nversion = "0.6.0"\n'
-    'dependencies = ["sample-extract>=0.6.0"]\n'
-    f"{URLS_BLOCK}"
-)
-
-
-def _nested_table_message(table: str) -> str:
-    """Build the expected refusal message for a nested table header."""
-    return (
-        "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
-        f"project.{table} cannot contain nested table project.{table}.sub"
-    )
-
-
-@pytest.mark.parametrize(
-    "member_text",
-    [
-        _NESTED_CLASSIFIERS_MEMBER_BASE + '[project.classifiers.sub]\nDocs = "test"\n',
-    ],
-    ids=["nested-classifiers-header"],
-)
-def test_nested_classifiers_table_headers_are_refused_without_writes(
-    tmp_path: Path, member_text: str
-) -> None:
-    """Kills mutant: nested project.classifiers table headers must fail closed."""
-    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
-    expected = _nested_table_message("classifiers")
-    _assert_nested_table_refused(tmp_path, member_text, expected)
-
-
-_NESTED_DEPENDENCIES_MEMBER_BASE = (
-    f'[project]\nname = "sample-core"\nversion = "0.6.0"\n{CLASSIFIER_BLOCK}{URLS_BLOCK}'
-)
-
-
-@pytest.mark.parametrize(
-    "member_text",
-    [
-        _NESTED_DEPENDENCIES_MEMBER_BASE + '[project.dependencies.sub]\nName = "test"\n',
-    ],
-    ids=["nested-dependencies-header"],
-)
-def test_nested_dependencies_table_headers_are_refused_without_writes(
-    tmp_path: Path, member_text: str
-) -> None:
-    """Kills mutant: nested project.dependencies table headers must fail closed."""
-    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
-    expected = _nested_table_message("dependencies")
     _assert_nested_table_refused(tmp_path, member_text, expected)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,11 +13,14 @@ import pytest
 
 from scripts import coverage_own_diff
 from scripts.git_files import run_git
+from tests._coverage_contract import run_coverage_probe as _probe
 from tests._coverage_repo import git_output as _git
 from tests._coverage_repo import write_text as _write
 from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
+from utils.paths import file_bytes
 
+_SUCCESS_ONE = "own-diff coverage: 1 touched own-code file(s), 1 changed line(s), 0 uncovered\n"
 _RAW_BYTE_REFUSAL = (
     "own-diff coverage: malformed git diff: invalid UTF-8 in git diff: "
     "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte\n"
@@ -182,3 +186,86 @@ def test_base_repo_sets_hermetic_repo_local_identity_for_commit_tree(tmp_path: P
     tree = _git(root, "rev-parse", f"{base}^{{tree}}").decode().strip()
     commit = _git_bytes(root, "commit-tree", tree, "-p", base, "-m", "identity-probe").decode().strip()
     assert len(commit) == 40
+
+
+def _coverage_repo(base_dir: Path) -> tuple[Path, str]:
+    """A base commit plus one changed own-code line ready for coverage probes."""
+    root, base = _base_repo(base_dir)
+    _write(root / "utils/mod.py", "VALUE = 1\nOTHER = 2\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "head")
+    return root, base
+
+
+def _cli(root: Path, base: str, cwd: Path, coverage_file: str) -> subprocess.CompletedProcess[str]:
+    return run_cmd(
+        [
+            sys.executable,
+            "-m",
+            "scripts.coverage_own_diff",
+            "--root",
+            str(root),
+            "--base",
+            base,
+            "--coverage-file",
+            coverage_file,
+        ],
+        cwd=cwd,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+
+
+def _unchanged(paths: list[Path], before: dict[Path, bytes]) -> None:
+    assert {path: file_bytes(path) for path in paths} == before
+
+
+def test_cli_caller_relative_coverage_file_wins_over_root_same_name(tmp_path: Path) -> None:
+    """Kills mutant M-COV-FILE-REVERT: a relative override anchors at the caller, not root."""
+    root, base = _coverage_repo(tmp_path)
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    caller_data = caller / "same.coverage"
+    root_data = root / "same.coverage"
+    _probe(root, "import utils.mod\n", data_file=caller_data)
+    _probe(root, "pass\n", data_file=root_data)
+    watched = [root / "pyproject.toml", root / "utils/mod.py", root_data, caller_data]
+    before = {path: file_bytes(path) for path in watched}
+    proc = _cli(root, base, caller, "same.coverage")
+    assert proc.returncode == 0
+    assert proc.stdout == _SUCCESS_ONE
+    assert proc.stderr == ""
+    _unchanged(watched, before)
+
+
+def test_cli_caller_relative_missing_coverage_file_refuses_absolute(tmp_path: Path) -> None:
+    """Kills mutant M-COV-FILE-REVERT: a missing caller-relative override names its absolute path."""
+    root, base = _coverage_repo(tmp_path)
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    before = {path: file_bytes(path) for path in (root / "pyproject.toml", root / "utils/mod.py")}
+    proc = _cli(root, base, caller, "absent.coverage")
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert proc.stderr == (
+        f"own-diff coverage: coverage data is missing at {caller.resolve() / 'absent.coverage'}\n"
+    )
+    _unchanged(list(before), before)
+
+
+def test_cli_root_relative_coverage_file_spelling_reads_root_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A relative override from the root cwd resolves to the root file with exact output."""
+    root, base = _coverage_repo(tmp_path)
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    root_data = root / "same.coverage"
+    _probe(root, "import utils.mod\n", data_file=root_data)
+    _probe(root, "pass\n", data_file=caller / "same.coverage")
+    before = {path: file_bytes(path) for path in (root / "pyproject.toml", root_data)}
+    monkeypatch.chdir(root)
+    capsys.readouterr()
+    code = coverage_own_diff.main(["--root", str(root), "--base", base, "--coverage-file", "same.coverage"])
+    captured = capsys.readouterr()
+    assert (code, captured.out, captured.err) == (0, _SUCCESS_ONE, "")
+    _unchanged([root / "pyproject.toml", root_data], before)

@@ -125,14 +125,19 @@ def test_member_metadata_edits_refuse_array_urls_and_table_dependencies(tmp_path
     )
     _refusal(
         root,
-        "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: project.urls repeats",
+        "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
+        "project.urls cannot contain nested table project.urls",
     )
     root = _fresh(tmp_path / "deps")
     _write_core(
         root,
         f'{CLASSIFIER_BLOCK}{URLS_BLOCK}[[project.dependencies]]\nname = "sample-extract"\n',
     )
-    _refusal(root, "packages/core/pyproject.toml: project.dependencies is not a TOML array statement")
+    _refusal(
+        root,
+        "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
+        "project.dependencies cannot contain nested table project.dependencies",
+    )
 
 
 @pytest.mark.parametrize(

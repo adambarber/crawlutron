@@ -118,17 +118,27 @@ def bump_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_bump_rewrites_registry_and_every_site_with_exact_calls(
     bump_tree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Kills mutant: bumping without peeling the exact (dependency, latest) pair."""
+    """Kills mutants M-PIN-REGISTRY-BYTES and M-PIN-SITE-BYTES with exact bytes and output."""
     latest, peel = _stale_spies()
     assert _bump(latest=latest, peel=peel) == []
-    assert pv.load_registry()["owner/stale"] == ("1.1.0", _NEW_SHA)
-    assert pv.load_registry()["owner/current"] == ("2.0.0", _SHA_B)
-    for name in ("ci.yml", "nightly.yml"):
-        text = (bump_tree / ".github" / "workflows" / name).read_text(encoding="utf-8")
-        assert f"owner/stale@{_NEW_SHA} # v1.1.0" in text
-    ci = (bump_tree / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert f"owner/current@{_SHA_B} # v2.0.0" in ci
-    assert "owner/stale" in capsys.readouterr().out
+    registry = bump_tree / ".github" / "versions.toml"
+    assert file_bytes(registry) == _registry_text().replace(
+        f'version = "1.0.0", sha = "{_SHA_A}"', f'version = "1.1.0", sha = "{_NEW_SHA}"'
+    ).encode("utf-8")
+    workflows = bump_tree / ".github" / "workflows"
+    expected_ci = (
+        f"steps:\n      - uses: owner/stale@{_NEW_SHA} # v1.1.0\n"
+        f"      - uses: owner/current@{_SHA_B} # v2.0.0\n"
+    )
+    expected_nightly = f"steps:\n      - uses: owner/stale@{_NEW_SHA} # v1.1.0\n"
+    assert (workflows / "ci.yml").read_text(encoding="utf-8") == expected_ci
+    assert (workflows / "nightly.yml").read_text(encoding="utf-8") == expected_nightly
+    assert file_bytes(workflows / "ci.yml") == expected_ci.encode("utf-8")
+    assert file_bytes(workflows / "nightly.yml") == expected_nightly.encode("utf-8")
+    assert capsys.readouterr().out == (
+        f"owner/stale: v1.0.0@{_SHA_A} -> v1.1.0@{_NEW_SHA}\n"
+        f"pruned orphan snapshot .github/action-snapshots/owner/stale/@{_SHA_A}.json\n"
+    )
     assert latest.calls == [
         ("owner/current",),
         ("owner/stale",),
@@ -147,16 +157,31 @@ def test_bump_self_verifies_after_writing(bump_tree: Path) -> None:
     assert pv.outdated_pins(_LatestSpy(dict(_STALE_LATEST))) == []
 
 
-def test_bump_leaves_waived_dependency_untouched_with_exact_calls(bump_tree: Path) -> None:
-    """Kills mutant: querying or peeling a waived dependency."""
+def test_bump_leaves_waived_dependency_untouched_with_exact_calls(
+    bump_tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutant M-PIN-WAIVED-BYTES: querying, peeling or rewriting a waived dependency."""
     _add_waiver(bump_tree, '"owner/stale" = "hold"')
     latest = _LatestSpy({"owner/stale": "1.1.0", "owner/current": "2.1.0", "moby/buildkit": "1.0.0"})
     peel = _PeelSpy({("owner/current", "2.1.0"): _NEW_SHA_C})
     assert _bump(latest=latest, peel=peel) == []
-    assert pv.load_registry()["owner/stale"] == ("1.0.0", _SHA_A)
-    assert pv.load_registry()["owner/current"] == ("2.1.0", _NEW_SHA_C)
-    ci = (bump_tree / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert f"owner/stale@{_SHA_A} # v1.0.0" in ci
+    waived_registry = bump_tree / ".github" / "versions.toml"
+    assert file_bytes(waived_registry) == (
+        _registry_text()
+        .replace("\n[outdated_waivers]\n", '\n[outdated_waivers]\n"owner/stale" = "hold"\n')
+        .replace(f'version = "2.0.0", sha = "{_SHA_B}"', f'version = "2.1.0", sha = "{_NEW_SHA_C}"')
+    ).encode("utf-8")
+    workflows = bump_tree / ".github" / "workflows"
+    expected_ci = (
+        f"steps:\n      - uses: owner/stale@{_SHA_A} # v1.0.0\n"
+        f"      - uses: owner/current@{_NEW_SHA_C} # v2.1.0\n"
+    )
+    assert (workflows / "ci.yml").read_text(encoding="utf-8") == expected_ci
+    assert file_bytes(workflows / "ci.yml") == expected_ci.encode("utf-8")
+    assert capsys.readouterr().out == (
+        f"owner/current: v2.0.0@{_SHA_B} -> v2.1.0@{_NEW_SHA_C}\n"
+        f"pruned orphan snapshot .github/action-snapshots/owner/current/@{_SHA_B}.json\n"
+    )
     assert latest.calls == [("owner/current",), ("moby/buildkit",), ("owner/current",)]
     assert peel.calls == [("owner/current", "2.1.0")]
 
@@ -170,24 +195,25 @@ def test_bump_peels_the_latest_version_not_the_registry_version(bump_tree: Path)
 
 
 def test_failed_peel_aborts_without_any_write_with_exact_calls(bump_tree: Path) -> None:
-    """Kills mutant: writing registry/sites before every peel resolves."""
+    """Kills mutant M-PIN-PEEL-MESSAGE: writing before peel resolves or changing the refusal."""
     registry, ci, before_registry, before_ci = _snapshot(bump_tree)
     latest = _LatestSpy(dict(_STALE_LATEST))
     peel = _PeelSpy({})
     errors = _bump(latest=latest, peel=peel)
-    assert any("cannot peel" in error for error in errors)
+    assert errors == ["owner/stale: cannot peel v1.1.0 to a commit"]
     assert registry.read_text(encoding="utf-8") == before_registry
     assert ci.read_text(encoding="utf-8") == before_ci
     _assert_stale_bump_calls(latest, peel)
 
 
 def test_unregistered_waiver_errors_without_writes_and_exact_calls(bump_tree: Path) -> None:
+    """Kills mutant M-PIN-WAIVER-MESSAGE: the exact unregistered-waiver refusal and no writes."""
     _add_waiver(bump_tree, '"owner/ghost" = "why"')
     registry = bump_tree / ".github" / "versions.toml"
     before = registry.read_text(encoding="utf-8")
     latest, peel = _stale_spies()
     errors = _bump(latest=latest, peel=peel)
-    assert any("unregistered waiver" in error for error in errors)
+    assert errors == ["versions.toml: unregistered waiver owner/ghost"]
     assert registry.read_text(encoding="utf-8") == before
     assert latest.calls == [("owner/current",), ("owner/stale",)]
     assert peel.calls == []
@@ -196,27 +222,26 @@ def test_unregistered_waiver_errors_without_writes_and_exact_calls(bump_tree: Pa
 def test_dry_run_mutates_nothing_with_exact_calls(
     bump_tree: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Kills mutant: dry-run writing files or peeling a non-outdated dependency."""
+    """Kills mutant M-PIN-DRY-RUN-OUTPUT: dry-run writes files or alters the exact stdout."""
     registry, ci, before_registry, before_ci = _snapshot(bump_tree)
     latest, peel = _stale_spies()
     assert _bump(latest=latest, peel=peel, dry_run=True) == []
     assert registry.read_text(encoding="utf-8") == before_registry
     assert ci.read_text(encoding="utf-8") == before_ci
-    assert "1.1.0" in capsys.readouterr().out
+    assert capsys.readouterr().out == (f"owner/stale: v1.0.0@{_SHA_A} -> v1.1.0@{_NEW_SHA}\n")
     _assert_stale_bump_calls(latest, peel)
 
 
 def test_bump_never_rewrites_the_buildkit_pin(bump_tree: Path) -> None:
-    """Kills mutant bump-includes-buildkit: a stale buildkit pin is never rewritten or peeled."""
+    """Kills mutant M-PIN-BUILDKIT-MESSAGE: buildkit stays byte-identical and is never peeled."""
     registry = bump_tree / ".github" / "versions.toml"
     before = read_file_text(registry)
     block = before.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0]
     latest = _LatestSpy({"owner/stale": "1.1.0", "owner/current": "2.0.0", "moby/buildkit": "9.9.9"})
     peel = _PeelSpy({("owner/stale", "1.1.0"): _NEW_SHA})
     errors = _bump(latest=latest, peel=peel)
-    assert any("moby/buildkit is outdated" in error for error in errors)
-    assert all("cannot peel" not in error for error in errors)
-    assert all(name != "moby/buildkit" for name, _version in peel.calls)
+    assert errors == ["versions.toml:5: moby/buildkit is outdated: registry v1.0.0, latest 9.9.9"]
+    assert peel.calls == [("owner/stale", "1.1.0")]
     after = read_file_text(registry)
     assert after.split("[buildkit]\n", 1)[1].split("\n\n", 1)[0] == block
 
@@ -290,4 +315,7 @@ def test_main_bump_dry_run_reads_latest_and_peel_through_the_real_gh_route(
         "repos/owner/stale/git/ref/tags/v1.1.0",
         f"repos/owner/stale/commits/{_NEW_SHA}",
     ]
-    assert capsys.readouterr().out.splitlines()[-1] == "pins would be current after bump: 2 dependencies"
+    assert capsys.readouterr().out == (
+        f"owner/stale: v1.0.0@{_SHA_A} -> v1.1.0@{_NEW_SHA}\n"
+        "pins would be current after bump: 2 dependencies\n"
+    )
