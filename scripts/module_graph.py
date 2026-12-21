@@ -11,7 +11,7 @@ import ast
 import pathlib
 import sys
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from functools import cache
 
 from scripts.generated_document import checker
