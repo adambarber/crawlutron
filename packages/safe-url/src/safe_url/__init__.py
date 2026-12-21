@@ -31,7 +31,13 @@ from safe_url.safe_regex import (
 )
 from safe_url.scope_match import scope_allows
 from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import is_secret_name, redact_url, redact_urls_in_text, redacted_marker
+from safe_url.url_redaction import (
+    credential_finding,
+    is_secret_name,
+    redact_url,
+    redact_urls_in_text,
+    redacted_marker,
+)
 
 __all__ = [
     "AddressClass",
@@ -52,6 +58,7 @@ __all__ = [
     "compile_bounded",
     "compile_untrusted",
     "configure_egress_context",
+    "credential_finding",
     "default_egress_context",
     "host_egress_reason",
     "host_policy_reason",

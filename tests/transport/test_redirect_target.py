@@ -46,8 +46,7 @@ async def test_the_exhaustion_exception_text_carries_the_redacted_url():
             canonical("http://a.com/feed?api_key=sk-live-9"), {}, 301, "/y", MAX_REDIRECT_HOPS
         )
     detail = _classified_detail(caught.value)
-    assert "sk-live-9" not in detail, detail
-    assert "api_key=[REDACTED]" in detail, detail
+    assert detail == "redirect hop budget exhausted at [REDACTED]"
 
 
 async def test_the_refused_location_exception_text_carries_no_secret():

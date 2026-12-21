@@ -66,8 +66,8 @@ def test_redaction_chokepoint_escapes_every_line_boundary():
 
 def test_a_non_url_identifier_is_masked_never_round_tripped():
     """The log door masks: a caller can hide a URL secret inside an id, so it is not escape-only."""
-    assert redact_urls_in_text("job?token=abc123") == "job?token=[REDACTED]"
-    assert redact_urls_in_text("job//user:pass@host/x") == "job//[REDACTED]@host/x"
+    assert redact_urls_in_text("job?token=abc123") == "[REDACTED]"
+    assert redact_urls_in_text("job//user:pass@host/x") == "[REDACTED]"
     assert redact_urls_in_text("0123456789abcdef0123456789abcdef") == "0123456789abcdef0123456789abcdef"
 
 

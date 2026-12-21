@@ -78,15 +78,35 @@ meant to catch by name.
 
 ## Redaction is part of the contract
 
-`redact_url()` and `redact_urls_in_text()` replace secret query values with
-`redacted_marker()` and keep the rest of the URL readable, so a refusal can be logged
-verbatim:
+`redact_url()` masks a URL component whole with `redacted_marker()` whenever it carries a
+secret-named field or ambiguous encoding; `redact_urls_in_text()` and
+`mask_urls_for_display()` mask any whole token carrying one. One typed URL identity
+(`url_identity.py`), one credential predicate (`credential.py`) and one linear text pass
+(`text_redaction.py`, with lexical spans in `text_spans.py`) feed both projections and
+admission. Quiet input is returned byte-identically: no secret name means no decode, split
+or re-encode (#1989), so `?q=hello%26world`, `?q=100%25` and `?q=%zz` survive verbatim.
+Any percent left after bounded name decoding is ambiguous and fails closed (#2386, #2435).
+An absolute decoded-space path stays byte-identical and is admitted `Accepted`
+(`https://e.test/img/a%20b.png`); an absolute path with a query tail masks the query to
+`https://e.test/a%20b.png?[REDACTED]` and admission refuses `FindingRefusal`
+(`https://e.test/a%20b.png?page=2`). Relative forms `img/a%20b.png` and
+`a%20b.png?page=2` project as `<unparseable-url>`, admission refuses
+`unsupported_scheme`, and both text doors mask them to `[REDACTED]`.
 
 ```python
 from safe_url import redact_url
 
-redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?token=[REDACTED]&a=1'
+redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?[REDACTED]'
+redact_url("https://x.test/p?q=hello%26world")  # 'https://x.test/p?q=hello%26world'
+redact_urls_in_text("see https://x.test/p?token=abc now")  # 'see [REDACTED] now'
 ```
+
+### Named wire residual (base contract, kept raw)
+
+Wire serializers intentionally echo the admitted raw URL in these exact fields and are not
+partially redacted: `original_url`, `normalized_url`, `final_url`, `next_page_url`, extraction
+metadata `url`, and metadata `source_url`. The exact rows live in
+`tests/test_wire_url_raw_residual.py`; every other projection masks through this package.
 
 ## Where it sits
 
@@ -100,9 +120,11 @@ redact_url("https://x.test/p?token=abc&a=1")  # 'https://x.test/p?token=[REDACTE
 ## Install
 
 `crawlutron-safe-url` is a wheel on the workspace's own index; inside this repository
-install the workspace instead of the wheel. Its public surface is `safe_url.__all__` (34
+install the workspace instead of the wheel. Its public surface is `safe_url.__all__` (35
 names: the admission doors, the policy and egress knobs, the bounded-regex guard, the
-redaction helpers, and `AddressClass`), and the package ships `py.typed`.
+redaction helpers including `credential_finding` and `redact_url`, and `AddressClass`), and
+the package ships `py.typed`. `project_url` is a module-level helper of `safe_url.url_redaction`,
+not a package export.
 
 ## License
 

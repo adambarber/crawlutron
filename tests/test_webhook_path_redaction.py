@@ -76,6 +76,29 @@ def test_the_watch_state_row_keeps_the_page_path_and_the_raw_delivery_url():
     assert watch.delivery_url() == DELIVERY_URL_CASES[0][0]
 
 
+def test_watch_state_str_is_its_redacted_repr_exactly():
+    """Kills mutant: WatchState.__str__ falling back to object repr and leaking the row."""
+    watch = WatchState(
+        watch_id="w1",
+        url="https://example.com/watch?key=s3cr3t-v@lue",
+        webhook_url="https://example.com/hook?token=SECRETVALUE",
+        interval_seconds=60,
+        next_check_at=1.0,
+        created_at=0.0,
+        updated_at=0.0,
+    )
+    expected = (
+        "WatchState(watch_id='w1', owner='', url='https://example.com/watch?[REDACTED]',"
+        " webhook_url='https://example.com/[REDACTED]?[REDACTED]', interval_seconds=60,"
+        " status=<WatchStatus.ACTIVE: 'active'>, validators={'etag': None, 'last_modified': None},"
+        " next_check_at=1.0, last_checked_at=None, last_outcome=None, last_changed_at=None,"
+        " consecutive_failures=0, webhook_refusals=0, created_at=0.0, updated_at=0.0)"
+    )
+    assert str(watch) == expected
+    assert str(watch) == repr(watch)
+    assert "SECRETVALUE" not in str(watch) and "s3cr3t" not in str(watch)
+
+
 def test_the_projection_keeps_the_host_and_drops_the_path():
     """The log stays diagnosable: scheme and host survive, the path does not."""
     target = _target("https://hooks.example.com/services/t000/b000/xxxx")

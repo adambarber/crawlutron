@@ -161,7 +161,7 @@ def serialize_response(resp: FetchResponseLike) -> SerializedResponse:
         "status_code": int(resp.status_code),
         "headers": dict(resp.headers),
         "body_b64": _body_b64(resp.body),
-        "final_url": str(resp.final_url),
+        "final_url": resp.final_url.raw,
         "elapsed_ms": int(getattr(resp, "elapsed_ms", 0)),
     }
 

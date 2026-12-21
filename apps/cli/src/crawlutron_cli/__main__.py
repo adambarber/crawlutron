@@ -362,7 +362,7 @@ def run_crawl(
 
     refusal = flag_refusal(args)
     if refusal is not None:
-        report_line(f"crawlutron: {refusal}".encode("utf-8", errors="backslashreplace"))
+        report_line(redacted_line(f"crawlutron: {refusal}"))
         return EXIT_USAGE
     target = resolve_target(args)
     if isinstance(target, int):
@@ -457,9 +457,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_crawl(argv)
     advice = url_advice(head)
     if advice is not None:
-        report_line(f"crawlutron: {advice}".encode())
+        report_line(redacted_line(f"crawlutron: {advice}"))
         return EXIT_USAGE
-    report_line(usage_error(head).encode("utf-8"))
+    report_line(redacted_line(usage_error(head)))
     return EXIT_USAGE
 
 

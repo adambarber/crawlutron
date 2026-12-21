@@ -13,6 +13,8 @@ from hashlib import sha256
 from crawlutron._time import http_date_epoch
 from crawlutron.models.crawl_result import EngineCrawlResult
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 #: Wire spellings of the four verdicts: the single spelling source for
 #: ``UnifiedCrawlResult.delta_classification`` (``str | None`` on the wire).
@@ -66,7 +68,7 @@ class BaselineEntry:
 def _url_key(item: EngineCrawlResult) -> str:
     """The admitted identity to look a result's baseline up under."""
     if item.normalized_url is not None:
-        return str(item.normalized_url)
+        return item.normalized_url.raw
     return item.original_url
 
 
@@ -236,6 +238,11 @@ def _evidence(
     return evidence
 
 
+def _summary_url(raw: str) -> str:
+    """Caller-visible summary form of one URL: pairs masked, fragment kept."""
+    return redact_url(raw, keep_fragment=True, sink=NameSink.CALLER_VISIBLE)
+
+
 def delta_summary_for(
     shaped: list[UnifiedCrawlResult],
     *,
@@ -254,7 +261,8 @@ def delta_summary_for(
     skipped: list[dict[str, str]] = []
     for result in shaped:
         classification = result.delta_classification
-        url = str(result.normalized_url or result.original_url)
+        raw_url = result.normalized_url.raw if result.normalized_url is not None else result.original_url
+        url = _summary_url(raw_url)
         if classification is None:
             evidence = result.delta_evidence or {}
             skipped.append({"url": url, "why": str(evidence.get("why", "classification_unavailable"))})
@@ -263,7 +271,7 @@ def delta_summary_for(
         if classification == UNCHANGED:
             skipped.append({"url": url, "why": str((result.delta_evidence or {}).get("why", "unchanged"))})
     counts[REMOVED] = len(removed_urls)
-    skipped.extend({"url": url, "why": "not_in_admitted_set"} for url in removed_urls)
+    skipped.extend({"url": _summary_url(url), "why": "not_in_admitted_set"} for url in removed_urls)
     summary: dict[str, object] = {
         "considered": len(shaped),
         "new": counts[NEW],

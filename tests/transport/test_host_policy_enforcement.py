@@ -172,19 +172,28 @@ async def test_render_request_never_invokes_worker_for_policy_blocked_host():
     assert calls == []
 
 
-def test_js_endpoint_extraction_filters_private_targets_on_real_discovery_path(monkeypatch):
-    monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
-    policy = host_policy_for("", "")
-    html = "<script>fetch('/api/public'); fetch('http://127.0.0.1/private');</script>"
-
+def _discovery_js_endpoints(html: str, policy) -> list[dict[str, str]]:
     discovered = extract_post_fetch_discovery(
         html,
         canonical("https://allowed.test/page"),
         include_js_endpoints=True,
         host_policy=policy,
     )
+    return discovered["js_endpoints"]
 
-    assert discovered["js_endpoints"] == [{"url": "https://allowed.test/api/public"}]
+
+def test_js_endpoint_extraction_filters_caller_host_policy():
+    """The discovery JS endpoint door applies the caller's host policy, not source policy."""
+    policy = host_policy_for("allowed.test", "blocked.test")
+    html = "<script>fetch('/api/public'); fetch('https://blocked.test/private');</script>"
+    assert _discovery_js_endpoints(html, policy) == [{"url": "https://allowed.test/api/public"}]
+
+
+def test_js_endpoint_extraction_filters_private_targets_on_real_discovery_path(monkeypatch):
+    monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
+    policy = host_policy_for("", "")
+    html = "<script>fetch('/api/public'); fetch('http://127.0.0.1/private');</script>"
+    assert _discovery_js_endpoints(html, policy) == [{"url": "https://allowed.test/api/public"}]
 
 
 async def test_allow_listed_private_target_is_still_refused(monkeypatch):

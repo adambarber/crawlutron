@@ -56,18 +56,17 @@ def test_the_refusal_masks_credentials_in_the_service_address() -> None:
         "http://user:supersecret@evil.example.com",
         "failed calling http://user:supersecret@evil.example.com/x",
     )
-    assert "supersecret" not in str(refusal)
-    assert "supersecret" not in refusal.base_url
-    assert "supersecret" not in refusal.detail
-    assert "[REDACTED]" in str(refusal)
+    assert str(refusal) == (
+        "crawlutron service unreachable at http://[REDACTED]@evil.example.com: failed calling [REDACTED]"
+    )
     assert refusal.base_url == "http://[REDACTED]@evil.example.com"
-    assert refusal.detail == "failed calling http://[REDACTED]@evil.example.com/x"
+    assert refusal.detail == "failed calling [REDACTED]"
 
 
 def test_the_refusal_masks_retry_after_and_every_string_leaf_of_data() -> None:
     """The constructor is the mask boundary: retry_after and nested data strings never leak."""
     secret_url = "http://user:supersecret@evil.example.com/x?token=tok999"
-    masked_url = "http://[REDACTED]@evil.example.com/x?token=[REDACTED]"
+    masked_url = "[REDACTED]"
     refusal = ServiceRefusal(
         "http://service",
         "detail",
@@ -83,9 +82,10 @@ def test_the_refusal_masks_retry_after_and_every_string_leaf_of_data() -> None:
         },
         retry_after=secret_url,
     )
-    assert "supersecret" not in str(refusal)
-    assert "supersecret" not in repr(refusal)
-    assert "tok999" not in str(refusal)
+    assert str(refusal) == (
+        "crawlutron service answered 429 at http://service: retry at [REDACTED] (Retry-After: [REDACTED])"
+    )
+    assert repr(refusal) == "ServiceRefusal('" + str(refusal) + "')"
     assert refusal.retry_after == masked_url
     assert refusal.data == {
         "code": "throttled",

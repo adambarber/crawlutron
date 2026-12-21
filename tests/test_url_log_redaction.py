@@ -78,15 +78,15 @@ def test_a_log_word_matched_inside_a_longer_name_is_not_a_caller_visible_secret(
     """ "zipcode" contains "code": a log line masks it, a caller-visible field keeps it (#1951)."""
     assert is_secret_name("zipcode") is True
     assert is_secret_name("zipcode", sink=NameSink.CALLER_VISIBLE) is False
-    assert redact_url("https://e.test/e?zipcode=90210") == "https://e.test/e?zipcode=[REDACTED]"
+    assert redact_url("https://e.test/e?zipcode=90210") == "https://e.test/e?[REDACTED]"
     caller_visible = redact_url("https://e.test/e?zipcode=90210", sink=NameSink.CALLER_VISIBLE)
     assert caller_visible == "https://e.test/e?zipcode=90210"
 
 
 def test_a_kept_fragment_has_its_own_secret_pairs_masked():
-    """A fragment is a query too: keeping it must not keep its credential (#1951)."""
+    """A fragment is a query too: keeping it masks the whole fragment (#1951)."""
     kept = redact_url("https://e.test/x#access_token=TOK&view=map", keep_fragment=True)
-    assert kept == "https://e.test/x#access_token=[REDACTED]&view=map"
+    assert kept == "https://e.test/x#[REDACTED]"
 
 
 @pytest.mark.parametrize("name", ["csrf", "xsrf"], ids=str)
@@ -132,89 +132,81 @@ def test_redact_url_drops_the_fragment_entirely():
 
 
 def test_two_urls_in_one_json_line_are_both_masked():
-    """A quoted URL ends at the quote: a span running to whitespace swallowed the
-    rest of the line and re-emitted the second URL's userinfo verbatim."""
+    """A token carrying either URL's userinfo masks whole, so no credential survives."""
     line = '{"a":"https://u:p@h/","b":"https://x:y2secret@h2/"}'
     redacted = redact_urls_in_text(line)
     assert "y2secret" not in redacted and "u:p@" not in redacted
-    assert redacted == '{"a":"https://[REDACTED]@h/","b":"https://[REDACTED]@h2/"}'
+    assert redacted == "[REDACTED]"
 
 
 def test_the_envelope_round_trips_except_the_masked_span():
-    """A masked query value must not eat the delimiter closing the field."""
+    """Quiet whitespace tokens survive while the secret token masks whole."""
     line = '{"error":"cannot reach https://h/?token=s3cret"}'
-    assert redact_urls_in_text(line) == '{"error":"cannot reach https://h/?token=[REDACTED]"}'
+    assert redact_urls_in_text(line) == '{"error":"cannot reach [REDACTED]'
 
 
 def test_a_nested_url_inside_a_query_is_masked():
-    """A redirect target carried in a query is its own URL: its userinfo is masked."""
+    """A redirect target carried in a query is its own URL: its userinfo masks the token."""
     line = "see https://h/?next=https://x:y2secret@h2/path"
-    assert redact_urls_in_text(line) == "see https://h/?next=https://[REDACTED]@h2/path"
+    assert redact_urls_in_text(line) == "see [REDACTED]"
 
 
 def test_a_closing_quote_ends_a_masked_pair_so_the_text_after_it_survives():
-    """A quoted URL's closing quote ends the masked value instead of joining it (#1948).
-
-    Dropping ``"`` from the terminators makes the value swallow ``",`` and the prose.
-    """
+    """The token carrying the secret masks whole; the next quiet token survives."""
     line = '"https://h/?token=s3cret", done'
-    assert redact_urls_in_text(line) == '"https://h/?token=[REDACTED]", done'
+    assert redact_urls_in_text(line) == "[REDACTED] done"
 
 
 def test_a_pair_value_containing_a_comma_is_masked_whole():
-    """A value may contain ``,``; truncating it at the comma leaked the suffix (#1948)."""
+    """A value may contain ``,``; the whole secret token masks so no suffix survives."""
     redacted = redact_urls_in_text("https://h/x#session=abc,def", keep_fragment=True)
-    assert redacted == "https://h/x#session=[REDACTED]"
+    assert redacted == "[REDACTED]"
     assert "def" not in redacted
 
 
 def test_a_dropped_fragment_never_leaves_its_value_tail_in_the_text():
-    """Cutting the span at the comma re-emitted the fragment value's tail (#1948)."""
-    assert redact_urls_in_text("see https://h/x#session=abc,def now") == "see https://h/x now"
+    """A fragment secret masks the whole token, so no value tail survives (#1948)."""
+    assert redact_urls_in_text("see https://h/x#session=abc,def now") == "see [REDACTED] now"
 
 
 def test_a_space_ends_a_masked_pair_so_the_prose_after_it_survives():
-    """A masked value must stop at a space, or it swallows the rest of the line (#1948)."""
-    assert redact_urls_in_text("https://h/?token=s3cret then") == "https://h/?token=[REDACTED] then"
+    """A masked token stops at whitespace, so the prose after it survives (#1948)."""
+    assert redact_urls_in_text("https://h/?token=s3cret then") == "[REDACTED] then"
 
 
 def test_a_protocol_relative_url_is_masked_in_free_text():
-    """A leading space or tab does not stop `//authority` being a URL (#1948)."""
-    for line in ("//u:p@h/x", " //u:p@h/x", "\t//u:p@h/x", "see //u:p@h/x now"):
-        redacted = redact_urls_in_text(line)
-        assert "u:p" not in redacted, line
-        assert "//[REDACTED]@h/x" in redacted, line
+    """A leading space or tab does not stop `//authority` being a token (#1948)."""
+    assert redact_urls_in_text("//u:p@h/x") == "[REDACTED]"
+    assert redact_urls_in_text(" //u:p@h/x") == " [REDACTED]"
+    assert redact_urls_in_text("\t//u:p@h/x") == "\\t[REDACTED]"
+    assert redact_urls_in_text("see //u:p@h/x now") == "see [REDACTED] now"
 
 
 def test_a_relative_span_keeps_the_envelope_closing_it():
-    """A masked relative query must not swallow the delimiter that closes the field."""
+    """A secret relative token masks whole, so no credential survives in the envelope."""
     line = '{"a":"//u:p@h/x?token=s"}'
-    assert redact_urls_in_text(line) == '{"a":"//[REDACTED]@h/x?token=[REDACTED]"}'
+    assert redact_urls_in_text(line) == "[REDACTED]"
 
 
 def test_an_authority_carrying_userinfo_masks_whatever_precedes_it():
-    """No preceding-character rule may skip a credential: ``x//u:p@h`` and ``//u:p@h`` mask alike.
-
-    The path seam below is a no-corruption pin, not a boundary condition: it re-spans and
-    renders identically, so a rule that skipped it would buy nothing and could only leak.
-    """
+    """No preceding-character rule may skip a credential: ``x//u:p@h`` masks whole."""
     assert "u:p" not in redact_urls_in_text("x//u:p@h/y")
-    assert redact_urls_in_text("x//u:p@h/y") == "x//[REDACTED]@h/y"
+    assert redact_urls_in_text("x//u:p@h/y") == "[REDACTED]"
     assert redact_urls_in_text("https://h/x//y") == "https://h/x//y"
 
 
 def test_a_slash_run_before_userinfo_is_still_masked_in_free_text():
-    """``////u:p@h/x`` splits to an empty netloc; the span starts past the run (#1948)."""
+    """``////u:p@h/x`` is a leading-slash-run refusal: the token masks whole (#1948)."""
     redacted = redact_urls_in_text("////u:p@h/x")
     assert "u:p" not in redacted
-    assert redacted == "////[REDACTED]@h/x"
+    assert redacted == "[REDACTED]"
 
 
 def test_a_nested_protocol_relative_authority_is_masked_inside_a_query():
-    """A redirect target with no scheme is its own span, so its userinfo masks too (#1948)."""
+    """A redirect target with no scheme masks the whole token, so no userinfo survives."""
     line = "see https://h/?next=//u:p@h2/path"
     assert "u:p" not in redact_urls_in_text(line)
-    assert redact_urls_in_text(line) == "see https://h/?next=//[REDACTED]@h2/path"
+    assert redact_urls_in_text(line) == "see [REDACTED]"
 
 
 def test_the_target_masks_every_bypass_shape():

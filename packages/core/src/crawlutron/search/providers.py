@@ -20,6 +20,8 @@ from crawlutron.transport.transport import FetchRequest
 from crawlutron.vocabulary.search_providers import KEYED_PROVIDERS, KEYLESS_PROVIDER
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
@@ -167,7 +169,9 @@ def normalize_result_url(raw: str, *, policy: HostPolicy) -> str | None:
     a loopback/private result is not a URL a caller can legally crawl.
     """
     normalized = admit_or_none(raw, policy=policy)
-    return str(normalized) if normalized is not None else None
+    if normalized is None:
+        return None
+    return redact_url(normalized.raw, sink=NameSink.CALLER_VISIBLE)
 
 
 def collect_results(

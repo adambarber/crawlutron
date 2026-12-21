@@ -12,7 +12,6 @@ from starlette.requests import Request
 
 from crawlutron.service.errors import QuotaRefusal
 from crawlutron_rest.api.exceptions import error_envelope, http_error
-from tests._host_assert import host_in_text
 from tests._log_sink import records, service_json_sink
 
 
@@ -232,7 +231,7 @@ class TestEnvelopeFromDetail:
         assert "s3cret" not in json.dumps(record)
         assert "exception" not in record, "#1995: no raw exc_info tuple reaches the record"
         assert "Traceback (most recent call last):" in str(record["traceback"])
-        assert host_in_text(str(record["error_detail"]), "example.com")
+        assert record["error_detail"] == "failed GET [REDACTED]"
 
 
 class TestDetailRedactionAndFalsyPayloads:
@@ -250,8 +249,8 @@ class TestDetailRedactionAndFalsyPayloads:
         # Killer mutant: `{key: _wire_value(item)}` -- keys pass through untouched.
         rendered = self._rendered({"https://user:pw@host": 3, "also": "https://user:pw@host/x"})
         assert rendered.details == {
-            "https://[REDACTED]@host": 3,
-            "also": "https://[REDACTED]@host/x",
+            "[REDACTED]": 3,
+            "also": "[REDACTED]",
         }
         assert "pw@" not in json.dumps(rendered.envelope)
 
@@ -277,9 +276,9 @@ class TestDetailRedactionAndFalsyPayloads:
             }
         )
         assert rendered.details == {
-            "https://a.test/x?token=[REDACTED]": "first",
-            "https://a.test/x?token=[REDACTED]#2": "second",
-            "https://a.test/x?token=[REDACTED]#3": "third",
+            "[REDACTED]": "first",
+            "[REDACTED]#2": "second",
+            "[REDACTED]#3": "third",
         }
 
     def test_a_secret_free_payload_is_returned_byte_identical(self):
@@ -294,9 +293,7 @@ class TestDetailRedactionAndFalsyPayloads:
         rendered = self._rendered(
             {"errors": [{"https://a.test/x?token=one": 1, "https://a.test/x?token=two": 2}]}
         )
-        assert rendered.details == {
-            "errors": [{"https://a.test/x?token=[REDACTED]": 1, "https://a.test/x?token=[REDACTED]#2": 2}]
-        }
+        assert rendered.details == {"errors": [{"[REDACTED]": 1, "[REDACTED]#2": 2}]}
 
     def test_a_caller_key_spelling_the_marker_collapses_and_renumbers(self):
         # The display door normalizes a key spelling `[REDACTED]#2` back to the base, so the
@@ -309,16 +306,16 @@ class TestDetailRedactionAndFalsyPayloads:
             }
         )
         assert rendered.details == {
-            "https://a.test/x?token=[REDACTED]": "caller",
-            "https://a.test/x?token=[REDACTED]#2": "first",
-            "https://a.test/x?token=[REDACTED]#3": "second",
+            "[REDACTED]": "caller",
+            "[REDACTED]#2": "first",
+            "[REDACTED]#3": "second",
         }
 
     def test_a_caller_message_keeps_its_controls_and_masks_only_the_url(self):
         # #1995: the wire is caller-visible, so the display door owns it, not the log door.
         # Killer mutant: `redact_urls_in_text` inside `_wire_value`.
         rendered = self._rendered(None, "line one\nline two https://user:pw@host/x")
-        assert rendered.message == "line one\nline two https://[REDACTED]@host/x"
+        assert rendered.message == "line one\nline two [REDACTED]"
 
 
 class TestCrossDoorErrorParity:

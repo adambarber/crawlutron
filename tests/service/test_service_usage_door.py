@@ -102,6 +102,31 @@ def test_a_legal_port_flag_reaches_uvicorn(monkeypatch, port: int) -> None:
     assert recorded["port"] == port
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/nonexistent/p;token=SECRETVAL",
+        "/nonexistent/p%3Btoken%3DSECRETVAL",
+        "/nonexistent/p?token=SECRETVAL",
+        "/nonexistent/p?to%ken=SECRETVAL",
+        "/nonexistent/p?tok&#x65;n=SECRETVAL",
+        "/nonexistent/p?next=%253Ftoken%253DSECRETVAL",
+        "/nonexistent/p/token=SECRETVAL",
+        "/nonexistent/p#token=SECRETVAL",
+    ],
+)
+def test_a_policy_refusal_line_masks_every_hostile_path_form(monkeypatch, capsys, path: str) -> None:
+    """Kills mutant: the service policy-refusal stderr printing raw hostile path bytes."""
+    install_settings_store(SettingsStore())
+    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", path)
+    assert service_main.main([]) == EXIT_USAGE
+    error = capsys.readouterr().err
+    assert error == (
+        "crawlutron-service: policy_file_schema_refusal: [REDACTED] policy files are TOML, "
+        "not extensionless; rename [REDACTED] to [REDACTED]\n"
+    )
+
+
 def test_runtime_from_refuses_an_out_of_range_port() -> None:
     """The runtime contract itself refuses an unbindable port, not only the CLI."""
     with pytest.raises(ValueError, match="between 1 and 65535"):

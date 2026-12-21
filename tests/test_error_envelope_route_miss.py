@@ -86,7 +86,7 @@ def test_warning_path_is_redacted_before_the_record_is_built(caplog):
     with caplog.at_level(logging.WARNING, logger="crawlutron_rest.api.exceptions"):
         asyncio.run(http_exception_handler(request_for(hostile, "GET"), exc))
     (record,) = [r for r in caplog.records if r.message == "non_envelope_http_exception"]
-    assert record.path == "/v1/jobs/https://[REDACTED]@host/x"
+    assert record.path == "[REDACTED]"
 
 
 def test_the_rendered_record_carries_no_credential(tmp_path):
@@ -100,7 +100,7 @@ def test_the_rendered_record_carries_no_credential(tmp_path):
     with service_json_sink(log_file):
         asyncio.run(http_exception_handler(request_for(hostile, "GET"), exc))
     (rendered,) = _warning_records(log_file)
-    assert rendered["path"] == "/v1/jobs/https://[REDACTED]@host/x"
+    assert rendered["path"] == "[REDACTED]"
     assert "pw@" not in json.dumps(rendered)
 
 

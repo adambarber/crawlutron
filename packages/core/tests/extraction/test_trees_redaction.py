@@ -28,9 +28,10 @@ def test_frame_query_credential_is_redacted_from_diagnostics():
     """A frame's src credential never reaches diagnostics; the key stays (#1951)."""
     diagnostics = html_diagnostics('<iframe src="https://example.com/embed?token=TOK"></iframe>', _SOURCE)
     frame = diagnostics["frames"][0]
-    assert frame["url"] == "https://example.com/embed?token=[REDACTED]"
+    assert frame["url"] == "https://example.com/embed?[REDACTED]"
     assert frame["normalized_url"] == frame["url"]
     assert frame["source_url"] == "https://example.test/"
+    assert frame["host"] == "" and frame["is_same_host"] is False
     assert "TOK" not in json.dumps(diagnostics)
 
 
@@ -44,7 +45,7 @@ def test_frame_collector_redacts_its_url():
     """The back-compat collector takes the same door, not a second copy of it (#1951)."""
     collector = FrameCollector(_SOURCE)
     collector.feed('<iframe src="https://example.com/embed?token=TOK"></iframe>')
-    assert collector.frames[0]["url"] == "https://example.com/embed?token=[REDACTED]"
+    assert collector.frames[0]["url"] == "https://example.com/embed?[REDACTED]"
 
 
 def test_frame_collector_redacts_the_source_url_too():
@@ -52,7 +53,7 @@ def test_frame_collector_redacts_the_source_url_too():
     source = NormalizedUrl("https://example.test/?token=TOK", policy=HostPolicy.unrestricted())
     walk = walkable('<iframe src="https://example.com/embed"></iframe>', source)
     assert walk is not None
-    assert frames_from(walk, source)[0]["source_url"] == "https://example.test/?token=[REDACTED]"
+    assert frames_from(walk, source)[0]["source_url"] == "https://example.test/?[REDACTED]"
 
 
 def test_an_untyped_control_named_password_is_dropped_from_diagnostics():
@@ -67,23 +68,20 @@ def test_an_untyped_control_named_password_is_dropped_from_diagnostics():
 def test_a_benign_form_action_keeps_its_values_that_extract_also_reports():
     """Quiet row: zipcode, country_code and promo_code are data at both doors (#1948)."""
     html = (
-        '<form action="https://e.test/go?zipcode=90210&country_code=US&promo_code=SAVE10'
-        '&token=TOK"><input name="q" value="x"></form>'
+        '<form action="https://e.test/go?zipcode=90210&country_code=US&promo_code=SAVE10">'
+        '<input name="q" value="x"></form>'
     )
     diagnostics, extracted = _both_doors(html)
     assert diagnostics["zipcode"] == extracted["zipcode"] == "90210"
     assert diagnostics["country_code"] == extracted["country_code"] == "US"
     assert diagnostics["promo_code"] == extracted["promo_code"] == "SAVE10"
-    assert diagnostics["token"] == extracted["token"] == "[REDACTED]"
 
 
-def test_secret_named_form_action_parameters_stay_masked_at_both_doors():
-    """password and session_id are secrets at either sink, so neither door shows them (#1948)."""
-    html = (
-        '<form action="https://e.test/go?password=hunter2&session_id=SID&zipcode=90210">'
-        '<input name="q" value="x"></form>'
-    )
-    diagnostics, extracted = _both_doors(html)
-    assert diagnostics["password"] == extracted["password"] == "[REDACTED]"
-    assert diagnostics["session_id"] == extracted["session_id"] == "[REDACTED]"
-    assert diagnostics["zipcode"] == extracted["zipcode"] == "90210"
+def test_a_secret_named_form_action_masks_whole_at_each_door():
+    """A secret query masks the whole component in diagnostics and the whole token at extract."""
+    html = '<form action="https://e.test/go?password=hunter2&zipcode=90210"><input name="q" value="x"></form>'
+    diagnostics = html_diagnostics(html, _SOURCE)
+    extracted = extract(html.encode(), "text/html")
+    assert diagnostics["forms"][0]["action"] == "https://e.test/go?[REDACTED]"
+    assert extracted.forms[0]["action"] == "https://e.test/go?[REDACTED]"
+    assert "hunter2" not in json.dumps(diagnostics) and "hunter2" not in json.dumps(extracted.forms)

@@ -84,6 +84,20 @@ class TestCollectResults:
     def test_none_items_iterable_is_empty(self):
         assert _collect(None) == []
 
+    def test_result_urls_are_caller_visible_redacted_exact(self):
+        """Kills mutant: search results returning NormalizedUrl.__str__ raw secrets."""
+        results = _collect(
+            [
+                {"url": "https://example.gov/a?token=SEKRET", "title": "A", "content": "x"},
+                {"url": "https://example.gov/b?page=2", "title": "B", "content": "y"},
+            ]
+        )
+        assert [result.url for result in results] == [
+            "https://example.gov/a?[REDACTED]",
+            "https://example.gov/b?page=2",
+        ]
+        assert "SEKRET" not in " ".join(result.url for result in results)
+
 
 # --- Provider selection -------------------------------------------------------
 
@@ -122,14 +136,21 @@ class TestProviderSelection:
 # --- Endpoint behavior --------------------------------------------------------
 
 
-async def _assert_completion_redacts(async_client, override_settings, fake_provider_http, caplog, query):
-    from tests._assertions import search_completion_record, search_record_text
-    from tests._host_assert import host_in_text
+async def _assert_search_log_masked(
+    async_client, override_settings, fake_provider_http, caplog, query: str
+) -> None:
+    import logging
 
     one_search_result(override_settings, fake_provider_http)
-    rec = await search_completion_record(async_client, caplog, query)
-    assert "s3cret" not in search_record_text(rec)
-    assert host_in_text(rec.query, "example.com")
+    request_body = {"query": query}
+    with caplog.at_level(logging.INFO, logger="crawlutron.search.endpoint"):
+        reply = await async_client.post("/v1/search", json=request_body)
+    assert reply.status_code == 200
+    rec = next(r for r in caplog.records if r.getMessage() == "search_request_completed")
+    seen = " ".join(str(v) for v in vars(rec).values())
+    seen += " " + rec.getMessage() + " " + logging.Formatter().format(rec)
+    assert "s3cret" not in seen
+    assert rec.query == "[REDACTED]"
 
 
 class TestSearchEndpoint:
@@ -150,7 +171,7 @@ class TestSearchEndpoint:
         self, async_client, override_settings, fake_provider_http, caplog
     ):
         """The completion log routes the caller query through the redaction chokepoint (#1392)."""
-        await _assert_completion_redacts(
+        await _assert_search_log_masked(
             async_client, override_settings, fake_provider_http, caplog, "https://example.com/x?token=s3cret"
         )
 
@@ -158,7 +179,7 @@ class TestSearchEndpoint:
         self, async_client, override_settings, fake_provider_http, caplog
     ):
         """A credential carried in the PATH is masked too, not only the query (#1815)."""
-        await _assert_completion_redacts(
+        await _assert_search_log_masked(
             async_client, override_settings, fake_provider_http, caplog, "https://example.com/token/s3cret/x"
         )
 

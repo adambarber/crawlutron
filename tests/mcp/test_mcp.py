@@ -371,7 +371,6 @@ class TestInternalErrorContract:
         traceback and masks the credential before the line is written."""
         import crawlutron_mcp.server as server_mod
         from crawlutron_mcp.server import handle_mcp_request
-        from tests._host_assert import host_in_text
 
         async def boom(*args, **kwargs):
             raise RuntimeError("failed GET https://example.com/x?token=s3cret")
@@ -397,7 +396,7 @@ class TestInternalErrorContract:
         assert "s3cret" not in json.dumps(record)
         assert "Traceback (most recent call last):" in str(record["traceback"])
         assert "exception" not in json.dumps(record), "no raw tuple reaches the sink (#1995)"
-        assert host_in_text(str(record["error_detail"]), "example.com")
+        assert record["error_detail"] == "failed GET [REDACTED]"
 
 
 class TestEnvelopeValidation:

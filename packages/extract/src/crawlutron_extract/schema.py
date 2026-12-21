@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import assert_never
 
-from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.css_match import find_all_any
 from crawlutron_extract.css_select import (
     SelectorChain,
@@ -25,8 +24,9 @@ from crawlutron_extract.url_carrier import (
     DOCUMENT_ATTRIBUTES,
     URL_ATTRIBUTES,
     caller_visible_url,
+    project_reference,
 )
-from safe_url import HostPolicy
+from safe_url import HostPolicy, admit_or_none
 from safe_url.url_redaction import mask_urls_for_display
 
 #: One parsed selector chain, taken from the parser so the two cannot drift.
@@ -78,17 +78,14 @@ class Schema:
 
 
 def _resolve_url(base_url: str | None, href: str, policy: HostPolicy) -> str | None:
-    """Resolve a possibly-relative href against the document base URL, admitted
-    through the host policy before it is returned."""
+    """Classify raw first, resolve only quiet hrefs, and return the visible text."""
     if not href:
         return None
-    if href.startswith(("http://", "https://")):
-        admitted = resolve_or_admit(href, None, policy)
-    elif base_url is None:
+    base = admit_or_none(base_url, policy=policy) if base_url is not None else None
+    outcome = project_reference(href, base=base, policy=policy, keep_fragment=True)
+    if outcome.refusal is not None or outcome.resolved is None:
         return None
-    else:
-        admitted = resolve_or_admit(href, base_url, policy)
-    return admitted._raw if admitted is not None else None
+    return outcome.text
 
 
 def _find_base_href(node: DOMNode) -> str | None:
@@ -210,7 +207,7 @@ def _link_field_value(
     resolved = _resolve_url(base_url, href, policy)
     if resolved is None:
         return None
-    return budget.charge(caller_visible_url(resolved), flag, cap_flags, whole=True)
+    return budget.charge(resolved, flag, cap_flags, whole=True)
 
 
 def _extract_field_value(

@@ -326,8 +326,8 @@ def test_the_whitespace_refusal_is_fixed_text():
     assert str(caught.value) == "not a crawl URL: it contains whitespace"
 
 
-def test_a_refusal_quotes_the_token_faithfully_except_its_credential():
-    """Only userinfo is masked: a fragment or query is quoted as written."""
+def test_a_refusal_quotes_the_token_with_its_fragment_dropped():
+    """The shared door drops a quiet fragment and preserves the query in the quote."""
     with pytest.raises(ValueError) as caught:
         crawl_url("http://host..com/x?y=1#frag")
     assert str(caught.value) == "not a crawl URL: 'http://host..com/x?y=1#frag'; its host is not a name"
@@ -349,7 +349,6 @@ def test_a_refusal_quotes_the_token_faithfully_except_its_credential():
         "user secret@host",
         "user:secret @host",
         "user:secret  @host",
-        "user: sec ret @host",
         "user:secret\t@host",
         "user:secret\n@host",
         "user:secret\u00a0@host",

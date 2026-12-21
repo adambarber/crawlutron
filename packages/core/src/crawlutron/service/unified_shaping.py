@@ -135,7 +135,7 @@ def _chunk_models(
     """The wire (chunks, truncated, next_offset) when chunking ran, else all None."""
     if chunking is None or markdown is None:
         return None, None, None
-    url = str(item.normalized_url or item.original_url)
+    url = item.normalized_url.raw if item.normalized_url is not None else item.original_url
     result = chunk_markdown(markdown, url=url)
     chunks = [ContentChunkResponse.model_validate(chunk) for chunk in result.chunks]
     return chunks, result.truncated, result.next_offset

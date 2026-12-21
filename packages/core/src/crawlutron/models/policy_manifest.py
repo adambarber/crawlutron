@@ -5,9 +5,11 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from crawlutron.vocabulary.limits import MAX_DISCOVERED_LINKS
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 __all__ = [
     "MAX_DECISIONS",
@@ -57,6 +59,12 @@ class PolicyDecision(BaseModel):
     classification: Annotated[
         str | None, Field(description="The recorded refusal classification, when one exists.")
     ] = None
+
+    @field_validator("url", mode="after")
+    @classmethod
+    def _mask_url(cls, value: str) -> str:
+        """Mask secret query pairs at construction so every projection is safe."""
+        return redact_url(value, keep_fragment=True, sink=NameSink.CALLER_VISIBLE)
 
 
 class PolicyManifest(BaseModel):

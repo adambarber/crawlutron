@@ -32,7 +32,7 @@ from tests._job_harnesses import make_job_store
 
 _SCOPE = {"type": "http", "method": "POST", "path": "/v1/crawl", "headers": [], "query_string": b""}
 _SECRET_CRASH = "boom https://user:secret@example.com/path?token=s3cr3t"
-_REDACTED_CRASH = "boom https://[REDACTED]@example.com/path?token=[REDACTED]"
+_REDACTED_CRASH = "boom [REDACTED]"
 
 
 class _DisconnectedRequest(Request):

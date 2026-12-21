@@ -15,7 +15,7 @@ from crawlutron.config.env import set_env_int, set_env_text
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.config.policy_file import PolicyFileRefusal
 from crawlutron.config.settings_cache import get_cached_settings
-from crawlutron.console import Flag, console_parser
+from crawlutron.console import Flag, console_parser, redacted_text
 
 from .runtime import DEFAULT_LOG_LEVEL, SERVICE_PORT, resolve_port, resolve_workers, runtime_from
 
@@ -56,7 +56,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         workers = resolve_workers(arguments.workers, reload=arguments.reload)
         port = resolve_port(arguments.port)
     except ValueError as refusal:
-        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        sys.stderr.write(redacted_text(f"crawlutron-service: {refusal}") + "\n")
         return _EXIT_USAGE
     # A forked worker re-imports this app and rebuilds settings, so the environment
     # is the only channel the resolved runtime crosses -- publish it before they run.
@@ -70,7 +70,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = get_cached_settings()
     except PolicyFileRefusal as refusal:
-        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        sys.stderr.write(redacted_text(f"crawlutron-service: {refusal}") + "\n")
         return _EXIT_USAGE
     runtime = runtime_from(
         settings,
@@ -87,7 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         refuse_private_targets_on_exposed_bind(runtime.host)
     except RuntimeError as refusal:
-        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        sys.stderr.write(redacted_text(f"crawlutron-service: {refusal}") + "\n")
         return _EXIT_USAGE
     uvicorn.run(
         runtime.app,

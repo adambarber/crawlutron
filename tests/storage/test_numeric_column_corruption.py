@@ -172,7 +172,7 @@ class TestNonFiniteRetries:
 
         payload = _record(caplog, "persisted_numeric_corrupt").__dict__
         assert payload["field"] == "transient_retries"
-        assert payload["url"] == "https://example.test/child?token=[REDACTED]"
+        assert payload["url"] == "[REDACTED]"
 
 
 class TestBoolRetries:

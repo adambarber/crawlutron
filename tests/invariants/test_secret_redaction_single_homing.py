@@ -11,8 +11,9 @@ from tests._walk_primitives import string_constants
 from tests.chokepoint_paths import APP_ROOTS, REPO_ROOT
 from tests.chokepoint_walks import call_leaf_name
 
-#: The one sanctioned home for masking implementation (safe_url owns redaction).
+#: The one sanctioned homes: masking implementation and its output-only marker vocabulary.
 HOME = Path("packages/safe-url/src/safe_url/url_redaction.py")
+OUTCOME_HOME = Path("packages/safe-url/src/safe_url/redaction_outcome.py")
 
 #: String-literal markers that betray a masking implementation. Known blind shape,
 #: documented and not closed: a marker built as ("REDA" + "CTED") is no ast.Constant.
@@ -189,7 +190,7 @@ def _split_rebuild_mask(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
 def test_secret_redaction_is_single_homed_in_url_redaction():
     for root in APP_ROOTS:
         for path in sorted(root.rglob("*.py")):
-            if path == REPO_ROOT / HOME:
+            if path in (REPO_ROOT / HOME, REPO_ROOT / OUTCOME_HOME):
                 continue
             tree = ast.parse(path.read_text())
             for finding in _masking_violations(path.relative_to(REPO_ROOT), tree):

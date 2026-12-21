@@ -146,11 +146,9 @@ async def test_no_lxml_tree_escapes_to_loop(monkeypatch):
     assert out["next_page_url"] == canonical("http://example.com/next")
 
 
-def test_html_diagnostics_omit_policy_blocked_frame_and_private_form(monkeypatch):
+def test_html_diagnostics_keep_unresolved_policy_blocked_frame_and_form(monkeypatch):
     monkeypatch.setenv("CRAWLUTRON_ALLOW_PRIVATE_TARGETS", "0")
     html = '<iframe src="https://blocked.test/frame"></iframe><form action="http://127.0.0.1/admin"></form>'
-    # The source carries the policy under test: its own ``resolve`` is the filter, so admitting it under an
-    # unrestricted policy would defeat the very contract this test pins.
     policy = host_policy_for("allowed.test", "blocked.test")
     source = admitted("https://allowed.test/page", policy=policy)
     result = extract_post_fetch_discovery(
@@ -159,7 +157,16 @@ def test_html_diagnostics_omit_policy_blocked_frame_and_private_form(monkeypatch
         include_diagnostics=True,
         host_policy=policy,
     )
-    assert result["diagnostics"] == {}
+    diagnostics = result["diagnostics"]
+    from typing import cast
+
+    frames = cast("list[dict[str, object]]", diagnostics["frames"])
+    frame = frames[0]
+    assert frame["url"] == "https://blocked.test/frame"
+    assert frame["host"] == "" and frame["is_same_host"] is False
+    forms = cast("list[dict[str, object]]", diagnostics["forms"])
+    form = forms[0]
+    assert form["action"] == "http://127.0.0.1/admin"
 
 
 async def test_discovery_feeds_are_policy_filtered():

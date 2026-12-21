@@ -39,4 +39,4 @@ async def test_fallback_log_record_carries_the_redacted_url(_stopped_wire, caplo
     records = [r for r in caplog.records if r.getMessage() == "cffi_fetch_fallback"]
     assert records, "the fallback error path did not log"
     logged = records[0].__dict__["url"]
-    assert logged == "http://example.com/feed?api_key=[REDACTED]", logged
+    assert logged == "http://example.com/feed?[REDACTED]", logged

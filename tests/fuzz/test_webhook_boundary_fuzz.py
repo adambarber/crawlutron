@@ -32,6 +32,12 @@ LITERALS = refusal_literals()
 _REAL_HMAC_NEW = hmac.new
 _SIGNATURE = re.compile(r"sha256=[0-9a-f]{64}")
 _SECRET_VOCABULARY = "credential-shaped vocabulary"
+#: Typed unparseable refusal laws; their exact stems are declared, never raw URL echoes.
+_UNPARSEABLE_LAWS = (
+    "webhook URL carries whitespace or control characters and is refused",
+    "webhook URL is not a valid URL and is refused",
+    "webhook URL is malformed and is refused",
+)
 _SIGNATURE_HEADER = "X-Crawlutron-Webhook-Signature"
 _TIMESTAMP_HEADER = "X-Crawlutron-Webhook-Timestamp"
 
@@ -88,14 +94,14 @@ def _check_scheme(raw: str) -> str | None:
 
 
 def _check_admission(raw: str) -> str | None:
-    """A refusal is a declared literal or the secret-vocabulary law; an admit is clean."""
+    """A refusal is a declared literal, unparseable law, or secret-vocabulary law."""
     try:
         target = WebhookTarget.admit(raw, host_policy=UNRESTRICTED)
     except ValueError as error:
         reason = str(error)
-        if reason in LITERALS or _SECRET_VOCABULARY in reason:
+        if reason in LITERALS or reason.startswith(_UNPARSEABLE_LAWS) or _SECRET_VOCABULARY in reason:
             return None
-        return f"refusal outside both declared laws: {reason!r}"
+        return f"refusal outside the declared laws: {reason!r}"
     except Exception as error:
         return f"{type(error).__name__} escaped target admission: {error!r}"
     query = urlsplit(target.delivery_url()).query
@@ -171,8 +177,13 @@ def test_a_scheme_door_that_admits_http_is_reported(monkeypatch) -> None:
 
 
 def test_a_target_door_blind_to_secret_vocabulary_is_reported(monkeypatch) -> None:
-    """The vocabulary arm bites: a door that stops consulting the list admits a token."""
-    monkeypatch.setattr("crawlutron.models.webhook_target.is_secret_name", lambda name: False)
+    """The vocabulary arm bites: a door that admits any URL admits a token."""
+    from safe_url.normalized_url import NormalizedUrl
+
+    def _blind(cls, raw: str, *, host_policy) -> WebhookTarget:
+        return cls(target=NormalizedUrl(raw, policy=host_policy))
+
+    monkeypatch.setattr(WebhookTarget, "admit", classmethod(_blind))
     assert _check_admission("https://hooks.example.com/cb?token=deadbeef") is not None
 
 

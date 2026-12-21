@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from crawlutron_extract.url_carrier import project_reference
 from safe_url.address_class import AddressClass, classify
-from safe_url.normalized_url import admit_or_none
 
 if TYPE_CHECKING:
     # Annotation-only under the deferred-annotation law: the runtime namespace
@@ -28,19 +28,18 @@ def filter_js_endpoints(
     resolve_against: NormalizedUrl | None = None,
     policy: HostPolicy,
 ) -> list[dict[str, str]]:
-    """The single egress filter for the JS-endpoint door (two builders once
-    filtered with their own inline copies): an endpoint survives only if its URL
-    passes ``NormalizedUrl.resolve``, carrying the filtered URL.
-    """
+    """The single egress filter for the JS-endpoint door: raw-first, then policy admission."""
     return [
-        {**endpoint, "url": clean.raw}
+        {**endpoint, "url": clean.text}
         for endpoint in endpoints
         if (
-            clean := (
-                resolve_against.resolve(str(endpoint.get("url", "")))
-                if resolve_against is not None
-                else admit_or_none(str(endpoint.get("url", "")), policy=policy)
+            clean := project_reference(
+                str(endpoint.get("url", "")),
+                base=resolve_against,
+                policy=policy,
+                keep_fragment=True,
             )
-        )
-        is not None
+        ).refusal
+        is None
+        and clean.resolved is not None
     ]

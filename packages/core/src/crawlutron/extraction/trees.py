@@ -9,16 +9,11 @@ from typing import TypedDict
 
 from crawlutron_extract.html_dom import DOMNode, build_dom, is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
+from crawlutron_extract.url_carrier import caller_visible_url, project_reference
+from safe_url._url_syntax import RefusedReference, UnparseableReason, parse_reference
 from safe_url.normalized_url import NormalizedUrl
-from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import redact_url
 
 Tree = DOMNode
-
-
-def _caller_visible_url(raw: str, *, keep_fragment: bool = False) -> str:
-    """A diagnostics URL read by a caller: data parameters stay, secret ones mask (#1948)."""
-    return redact_url(raw, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE)
 
 
 class FrameDiagnostic(TypedDict):
@@ -133,17 +128,83 @@ class FrameCollector:
             src = (el.get_attribute("src") or "").strip()
             if not src:
                 continue
-            normalized = self.source_url.resolve(src)
-            if normalized is None or normalized.raw in seen:
+            outcome = project_reference(
+                src, base=self.source_url, policy=self.source_url.policy, keep_fragment=True
+            )
+            key = outcome.resolved.raw if outcome.resolved is not None else outcome.text
+            if key in seen:
                 continue
-            seen.add(normalized.raw)
+            seen.add(key)
             self.frames.append(
                 {
-                    "url": _caller_visible_url(normalized.raw, keep_fragment=True),
+                    "url": outcome.text,
                     "name": el.get_attribute("name") or "",
                     "title": "",
                 }
             )
+
+
+def _frame_skippable(src: str) -> bool:
+    parsed = parse_reference(src, allow_bare=False)
+    return isinstance(parsed, RefusedReference) and parsed.reason is UnparseableReason.NOT_A_REFERENCE
+
+
+def _frame_diagnostic(
+    el: DOMNode, walkable: _Walkable, source_url: NormalizedUrl | None, limits: ExtractLimits
+) -> FrameDiagnostic | None:
+    src = (el.get_attribute("src") or "").strip()
+    if not src or _frame_skippable(src):
+        return None
+    outcome = project_reference(
+        src, base=walkable.source_url, policy=walkable.source_url.policy, keep_fragment=True
+    )
+    frame_host = outcome.host
+    return {
+        "url": outcome.text,
+        "normalized_url": outcome.text,
+        "name": cap_attr(el.get_attribute("name") or "", limits),
+        "title": cap_attr(el.get_attribute("title") or "", limits),
+        "source_url": (caller_visible_url(source_url.raw) if source_url is not None else None),
+        "host": frame_host,
+        "is_same_host": outcome.is_same_host and frame_host == walkable.source_url.host,
+    }
+
+
+def _form_diagnostic(form_el: DOMNode, walkable: _Walkable, limits: ExtractLimits) -> FormDiagnostic:
+    attrs = {key.lower(): value for key, value in form_el.attrs.items()}
+    action = unescape(str(attrs.get("action", "")).strip())
+    raw_action = action or walkable.source_url.raw
+    outcome = project_reference(
+        raw_action,
+        base=walkable.source_url,
+        policy=walkable.source_url.policy,
+        keep_fragment=True,
+    )
+    controls: list[dict[str, str]] = []
+    for node in _walk(form_el):
+        if node.tag not in _CONTROL_TAGS:
+            continue
+        cattrs = {key.lower(): value for key, value in node.attrs.items()}
+        tag = node.tag
+        control_type = (cattrs.get("type") or "text").lower() if tag == "input" else cattrs.get("type", "")
+        control = {
+            "tag": tag,
+            "type": control_type,
+            "name": cap_attr(cattrs.get("name", ""), limits),
+            "id": cap_attr(cattrs.get("id", ""), limits),
+        }
+        if not is_secret_control(cattrs):
+            control["value"] = cap_attr(cattrs.get("value", ""), limits)
+        controls.append(control)
+    return {
+        "method": (attrs.get("method") or "GET").upper(),
+        "action": outcome.text,
+        "normalized_action": outcome.text,
+        "target": cap_attr(attrs.get("target", ""), limits),
+        "name": cap_attr(attrs.get("name", ""), limits),
+        "id": cap_attr(attrs.get("id", ""), limits),
+        "controls": controls,
+    }
 
 
 def frames_from(
@@ -155,31 +216,19 @@ def frames_from(
     """Frame/iframe diagnostics admitted through the source URL's policy."""
     if limits is None:
         limits = ExtractLimits()
-    source_host = walkable.source_url.host
     frames: list[FrameDiagnostic] = []
-    seen: set[NormalizedUrl] = set()
+    seen: set[str] = set()
     for el in _frame_elements(walkable.tree):
         if len(frames) >= limits.max_frames:
             break
-        src = (el.get_attribute("src") or "").strip()
-        if not src:
+        diagnostic = _frame_diagnostic(el, walkable, source_url, limits)
+        if diagnostic is None:
             continue
-        normalized_url = walkable.source_url.resolve(src)
-        if normalized_url is None or normalized_url in seen:
+        key = diagnostic["normalized_url"]
+        if key in seen:
             continue
-        seen.add(normalized_url)
-        frame_host = normalized_url.host
-        frames.append(
-            {
-                "url": _caller_visible_url(normalized_url.raw, keep_fragment=True),
-                "normalized_url": _caller_visible_url(normalized_url.raw, keep_fragment=True),
-                "name": cap_attr(el.get_attribute("name") or "", limits),
-                "title": cap_attr(el.get_attribute("title") or "", limits),
-                "source_url": (_caller_visible_url(source_url.raw) if source_url is not None else None),
-                "host": frame_host,
-                "is_same_host": bool(frame_host) and frame_host == source_host,
-            }
-        )
+        seen.add(key)
+        frames.append(diagnostic)
     return frames
 
 
@@ -197,40 +246,7 @@ def forms_from(
     for form_el in _form_elements(walkable.tree):
         if len(forms) >= limits.max_forms:
             break
-        attrs = {key.lower(): value for key, value in form_el.attrs.items()}
-        action = unescape(str(attrs.get("action", "")).strip())
-        normalized_action = walkable.source_url.resolve(action or walkable.source_url.raw)
-        if normalized_action is None:
-            continue
-        controls: list[dict[str, str]] = []
-        for node in _walk(form_el):
-            if node.tag not in _CONTROL_TAGS:
-                continue
-            cattrs = {key.lower(): value for key, value in node.attrs.items()}
-            tag = node.tag
-            control_type = (
-                (cattrs.get("type") or "text").lower() if tag == "input" else cattrs.get("type", "")
-            )
-            control = {
-                "tag": tag,
-                "type": control_type,
-                "name": cap_attr(cattrs.get("name", ""), limits),
-                "id": cap_attr(cattrs.get("id", ""), limits),
-            }
-            if not is_secret_control(cattrs):
-                control["value"] = cap_attr(cattrs.get("value", ""), limits)
-            controls.append(control)
-        forms.append(
-            {
-                "method": (attrs.get("method") or "GET").upper(),
-                "action": _caller_visible_url(normalized_action.raw),
-                "normalized_action": _caller_visible_url(normalized_action.raw),
-                "target": cap_attr(attrs.get("target", ""), limits),
-                "name": cap_attr(attrs.get("name", ""), limits),
-                "id": cap_attr(attrs.get("id", ""), limits),
-                "controls": controls,
-            }
-        )
+        forms.append(_form_diagnostic(form_el, walkable, limits))
     return forms
 
 

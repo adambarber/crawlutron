@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from crawlutron_extract.html_dom import is_secret_control
 from crawlutron_extract.limits import ExtractLimits, cap_attr
-from safe_url.url_redaction import mask_urls_for_display
+from crawlutron_extract.url_carrier import caller_visible_url
 
 __all__ = ["FormFrameCollector"]
 
@@ -133,7 +133,7 @@ class FormFrameCollector:
 
     def _handle_form_start(self, attrs: dict[str, str]) -> None:
         # Caller-visible field: the display door, which keeps controls a log line never may.
-        action = mask_urls_for_display(attrs.get("action", ""))
+        action = caller_visible_url(attrs.get("action", ""))
         self.add_form(
             {
                 "action": cap_attr(action, self._limits),
@@ -164,7 +164,7 @@ class FormFrameCollector:
         ``srcdoc`` arrives already redacted by the caller; ``None`` means the
         attribute was absent, so the entry gains no field.
         """
-        source = mask_urls_for_display(attrs.get("src", ""), keep_fragment=True)
+        source = caller_visible_url(attrs.get("src", ""), keep_fragment=True)
         frame = {
             "src": cap_attr(source, self._limits),
             "name": cap_attr(attrs.get("name", ""), self._limits),

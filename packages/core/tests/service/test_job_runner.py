@@ -200,7 +200,7 @@ class TestEffectOutcomeFailures:
     async def test_crash_value_error_redacts_error_and_ends_terminal_failed(self, tmp_path) -> None:
         """Mutants: drop outcome branch leaves RUNNING; drop _scrubbed leaks the token."""
         secret = "boom https://user:secret@example.com/path?token=s3cr3t"
-        expected = "boom https://[REDACTED]@example.com/path?token=[REDACTED]"
+        expected = "boom [REDACTED]"
         engine = _FailingEngine(ValueError(secret))
         finished = await _run_and_load(tmp_path, engine)
         assert finished.status is JobStatus.FAILED

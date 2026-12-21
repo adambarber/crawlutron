@@ -65,8 +65,8 @@ def test_form_action_query_secret_is_redacted_from_diagnostics():
         '<form action="/x?csrf=TOK"><input type="hidden" name="a" value="b"></form>', _SOURCE
     )
     form = diagnostics["forms"][0]
-    assert form["action"] == "https://example.test/x?csrf=[REDACTED]"
-    assert form["normalized_action"] == "https://example.test/x?csrf=[REDACTED]"
+    assert form["action"] == "/x?[REDACTED]"
+    assert form["normalized_action"] == "/x?[REDACTED]"
     assert "TOK" not in json.dumps(diagnostics)
 
 

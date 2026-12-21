@@ -343,11 +343,15 @@ def test_a_malformed_base_url_is_a_usage_refusal(capsys):
     code = run_crawl([DEFAULT_URL, "--base-url", "http://::1:8765"])
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
-    assert "invalid base URL" in stderr and "8765" in stderr, stderr
+    assert stderr == (
+        "invalid base URL 'http://::1:8765': Invalid port: ':1:8765' (for example http://127.0.0.1:8765)\n"
+    )
     code = run_crawl([DEFAULT_URL, "--base-url", "http://user:secret@::1:8765"])
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
-    assert "[REDACTED]" in stderr and "secret" not in stderr, stderr
+    assert stderr == (
+        "invalid base URL [REDACTED] Invalid port: ':1:8765' (for example http://127.0.0.1:8765)\n"
+    )
 
 
 def test_a_schemeless_credential_bearing_base_url_is_masked(capsys):
@@ -355,6 +359,6 @@ def test_a_schemeless_credential_bearing_base_url_is_masked(capsys):
     code = run_crawl([DEFAULT_URL, "--base-url", "user:secret@host:bad"])
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
-    assert "secret" not in stderr, stderr
-    assert "[REDACTED]@host:bad" in stderr, stderr
-    assert "http://127.0.0.1:8765" in stderr, stderr
+    assert stderr == (
+        "invalid base URL [REDACTED] scheme must be http or https (for example http://127.0.0.1:8765)\n"
+    )

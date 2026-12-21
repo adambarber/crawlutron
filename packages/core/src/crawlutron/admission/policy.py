@@ -14,7 +14,7 @@ from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.json_value import JsonValue
 from crawlutron.vocabulary.limits import DEFAULT_MAX_PAGES
-from safe_url import url_redaction
+from safe_url.redaction_outcome import contains_redacted_marker
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
@@ -255,7 +255,7 @@ def _refuse_redacted_credentials(raw: dict[str, JsonValue]) -> None:
         if isinstance(value, Mapping):
             for field in ("token", "username", "password"):
                 secret = value.get(field)
-                if isinstance(secret, str) and url_redaction.redacted_marker() in secret:
+                if isinstance(secret, str) and contains_redacted_marker(secret):
                     raise ValueError(
                         f"credentials[{key}].{field}: redacted marker is not a live"
                         " credential -- re-supply the credential to resume"

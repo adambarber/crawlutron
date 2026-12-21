@@ -134,35 +134,42 @@ def _logged_exception(log_file, exc: BaseException) -> str:
     return field
 
 
+def test_exception_encoded_and_entity_userinfo_is_masked(service_sink):
+    """Encoded/entity authority and path userinfo fail closed in the exception field."""
+    for url in (
+        "https://user%3ASECVAL9%40host/x",
+        "https://u%3Ap%40h/x",
+        "https://e.test/u%3Av%40h/x",
+        "https://user&colon;SECVAL9&commat;host/x",
+    ):
+        rendered = _logged_exception(service_sink, ValueError(f"fetch failed for {url}"))
+        assert rendered.splitlines()[-1] == "ValueError: fetch failed for [REDACTED]"
+
+
 def test_exception_userinfo_is_masked(service_sink):
     """A credential URL inside an exception never reaches the JSON exception field."""
     rendered = _logged_exception(service_sink, ValueError(f"fetch failed for {_CREDENTIAL_URL}"))
 
-    assert "hunter2" not in rendered
-    assert "[REDACTED]@host" in rendered
+    assert rendered.splitlines()[-1] == "ValueError: fetch failed for [REDACTED]"
 
 
 def test_exception_secret_query_value_is_masked(service_sink):
     """A secret-named query value inside an exception is masked."""
     rendered = _logged_exception(service_sink, OSError("fetch failed for https://host/x?token=abc123"))
 
-    assert "abc123" not in rendered
-    assert "token=[REDACTED]" in rendered
+    assert rendered.splitlines()[-1] == "OSError: fetch failed for [REDACTED]"
 
 
-def test_exception_url_path_secret_stays_visible_today(service_sink):
-    """Pinned known gap, never a claim of safety: #1815 (the url-secrets detector and
-    path-masking hole) and #1820 (this sink fix). URL path secrets, non-URL text and
-    chained causes still reach the exception field verbatim.
-    """
+def test_exception_url_path_secret_stays_visible_while_secret_tokens_mask(service_sink):
+    """Path words without a secret name stay visible; free-text secret fields mask."""
     path_url = "fetch failed for https://host/sk_live_abc123"
     assert "/sk_live_abc123" in _logged_exception(service_sink, OSError(path_url))
 
-    assert "token=abc123" in _logged_exception(service_sink, OSError("retry token=abc123"))
+    assert "abc123" not in _logged_exception(service_sink, OSError("retry token=abc123"))
 
     raised = OSError("fetch failed")
     raised.__cause__ = ValueError("token=abc123")
-    assert "token=abc123" in _logged_exception(service_sink, raised)
+    assert "abc123" not in _logged_exception(service_sink, raised)
 
 
 def test_plain_traceback_renders_in_full(service_sink):
@@ -211,8 +218,7 @@ def test_message_credential_url_is_masked(service_sink):
 
     assert "hunter2" not in message
     assert "SEKRET123" not in message
-    assert "[REDACTED]@127.0.0.1:63650" in message
-    assert "token=[REDACTED]" in message
+    assert message == 'HTTP Request: GET [REDACTED] "HTTP/1.0 200 OK"'
 
 
 def test_extra_string_credential_url_is_masked(service_sink):
@@ -221,7 +227,7 @@ def test_extra_string_credential_url_is_masked(service_sink):
     rendered = str(last_record(service_sink)["url"])
 
     assert "hunter2" not in rendered
-    assert "token=[REDACTED]" in rendered
+    assert rendered == "[REDACTED]"
 
 
 def test_nested_dict_and_list_extras_are_masked(service_sink):
@@ -232,7 +238,7 @@ def test_nested_dict_and_list_extras_are_masked(service_sink):
     rendered = json.dumps(last_record(service_sink)["nested"])
 
     assert "hunter2" not in rendered
-    assert rendered.count("token=[REDACTED]") == 2
+    assert rendered.count("[REDACTED]") == 2
 
 
 def test_exception_extra_is_masked(service_sink):
@@ -240,8 +246,7 @@ def test_exception_extra_is_masked(service_sink):
     logging.getLogger(_SINK_LOGGER).warning("failed", extra={"error": OSError(f"boom {_LEAKY_URL}")})
     rendered = str(last_record(service_sink)["error"])
 
-    assert "hunter2" not in rendered
-    assert "token=[REDACTED]" in rendered
+    assert rendered == "OSError: boom [REDACTED]"
 
 
 def test_self_referential_extra_renders_a_cycle_marker(service_sink):

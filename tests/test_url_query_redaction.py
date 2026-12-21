@@ -33,7 +33,7 @@ def test_a_nested_secret_pair_inside_one_encoded_value_is_still_masked():
     """
     redacted = redact_url("https://e.test/p?q=token%3Dabc%26x")
     assert "abc" not in redacted, redacted
-    assert redacted == "https://e.test/p?q=token=[REDACTED]&x", redacted
+    assert redacted == "https://e.test/p?[REDACTED]", redacted
 
 
 @pytest.mark.parametrize(
@@ -52,9 +52,9 @@ def test_a_nested_pair_with_no_secret_name_keeps_its_encoding():
     assert redact_url(url) == url, "an ordinary nested value was decoded or re-encoded"
 
 
-def test_the_secret_name_encoding_survives_beside_its_mask():
-    """Kills mutant: re-encoding the masked name, so the caller's own spelling changes."""
-    assert redact_url("https://e.test/p?ke%79=abc") == "https://e.test/p?ke%79=[REDACTED]"
+def test_the_secret_name_encoding_masks_the_whole_query():
+    """Kills mutant: partial masking that keeps a decoded or encoded name beside its value."""
+    assert redact_url("https://e.test/p?ke%79=abc") == "https://e.test/p?[REDACTED]"
 
 
 def test_a_secret_pair_encoded_without_a_separator_is_still_masked():
@@ -65,7 +65,7 @@ def test_a_secret_pair_encoded_without_a_separator_is_still_masked():
     """
     redacted = redact_url("https://e.test/p?q=token%3Dabc")
     assert "abc" not in redacted, redacted
-    assert redacted == "https://e.test/p?q=token=[REDACTED]", redacted
+    assert redacted == "https://e.test/p?[REDACTED]", redacted
 
 
 @pytest.mark.parametrize("query", ["page=%C3%A9%C3%A9a.b~c%3B", "page=a%26b", "p=a%3B", "p=%26"])

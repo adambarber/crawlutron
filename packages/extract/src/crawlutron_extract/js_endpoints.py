@@ -6,8 +6,9 @@ still admitted; results are deduped and capped.
 
 from __future__ import annotations
 
-from crawlutron_extract._html_common import prepare, resolve_or_admit
+from crawlutron_extract._html_common import prepare
 from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.url_carrier import project_reference
 from safe_url import HostPolicy, NormalizedUrl
 from safe_url.safe_regex import compile_bounded, match_bounded
 
@@ -36,7 +37,13 @@ def extract_js_endpoints(
             literal = match.group(1).strip()
             if not literal:
                 continue
-            admitted = resolve_or_admit(literal, base, HostPolicy.unrestricted())
+            outcome = project_reference(
+                literal,
+                base=base,
+                policy=HostPolicy.unrestricted(),
+                keep_fragment=True,
+            )
+            admitted = outcome.resolved if outcome.refusal is None else None
             if admitted is None or admitted.raw in seen:
                 continue
             seen.add(admitted.raw)

@@ -12,6 +12,7 @@ from crawlutron_extract._html_common import (
     tag_attrs,
 )
 from crawlutron_extract.limits import ExtractLimits
+from crawlutron_extract.url_carrier import admit_caller_visible_link, caller_visible_url
 from safe_url import HostPolicy, NormalizedUrl
 
 __all__ = ["LinkRecord", "extract_discovered_links"]
@@ -73,26 +74,26 @@ def _admit_link(
 
     Returns (new_base, refused_delta).
     """
-    refused_delta = 0
-    admitted: NormalizedUrl | None = None
-    if href and not href.startswith(_DROP_SCHEMES):
-        admitted = resolve_or_admit(href, current_base or base, HostPolicy.unrestricted())
-    if admitted is None:
-        refused_delta = 1
-    elif admitted.raw not in seen:
-        seen.add(admitted.raw)
+    if not href or href.startswith(_DROP_SCHEMES):
+        return current_base, 1
+    admission = admit_caller_visible_link(href, current_base or base, HostPolicy.unrestricted())
+    visible = admission.url
+    if visible is None:
+        return current_base, 1
+    if visible.raw not in seen:
+        seen.add(visible.raw)
         if len(links) < max_links:
             links.append(
                 LinkRecord(
-                    normalized_url=admitted,
-                    raw_href=href,
+                    normalized_url=visible,
+                    raw_href=caller_visible_url(href),
                     text=text,
                     rel=rel,
-                    is_same_host=admitted.host == source_host,
+                    is_same_host=visible.host == source_host,
                     no_text=no_text,
                 )
             )
-    return current_base, refused_delta
+    return current_base, 0
 
 
 def _tree_fallback(node) -> str:

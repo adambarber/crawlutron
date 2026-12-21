@@ -6,21 +6,23 @@ name; these tests pin the difference and the idempotence the JSON formatter depe
 
 from __future__ import annotations
 
+import pytest
+
 from safe_url.url_redaction import mask_urls_for_display, redact_url, redact_urls_in_text
 
 
 def test_a_caller_visible_field_keeps_its_bytes_while_a_log_sink_escapes_them():
-    """One scan, two doors: escaping belongs to logs, never to a caller-visible field (#1951)."""
+    """One walk, two doors: escaping belongs to logs, never to a caller-visible field (#1951)."""
     raw = "https://example.com/s?token=TOK\tend"
-    assert mask_urls_for_display(raw) == "https://example.com/s?token=[REDACTED]\tend"
-    assert redact_urls_in_text(raw) == "https://example.com/s?token=[REDACTED]\\tend"
+    assert mask_urls_for_display(raw) == "[REDACTED]\tend"
+    assert redact_urls_in_text(raw) == "[REDACTED]\\tend"
 
 
 def test_the_escaping_is_the_only_difference_between_a_log_line_and_a_caller_echo():
-    """A log line flattens a newline; a caller-visible echo keeps it and masks the URL."""
+    """A log line flattens a newline; a caller-visible echo keeps it and masks the token."""
     plain = "line one\nhttp://alice:hunter2@h/\nline two"
-    assert redact_urls_in_text(plain) == "line one\\nhttp://[REDACTED]@h/\\nline two"
-    assert mask_urls_for_display(plain) == "line one\nhttp://[REDACTED]@h/\nline two"
+    assert redact_urls_in_text(plain) == "line one\\n[REDACTED]\\nline two"
+    assert mask_urls_for_display(plain) == "line one\n[REDACTED]\nline two"
 
 
 def test_a_log_door_can_never_emit_a_raw_newline_that_forges_a_record():
@@ -32,18 +34,22 @@ def test_a_log_door_can_never_emit_a_raw_newline_that_forges_a_record():
 
 
 def test_masking_a_masked_url_again_changes_nothing():
-    """#1995: the JSON formatter redacts each line again, so the door must be idempotent.
-
-    A second pass used to hit ``urlsplit``'s bracketed-netloc refusal and degrade the whole
-    span to ``<unparseable-url>``, losing the host from every logged traceback.
-    """
+    """#1995: the JSON formatter redacts each line again, so the door must be idempotent."""
     once = redact_urls_in_text("see https://user:hunter2@host/x?token=s3cret here")
-    assert once == "see https://[REDACTED]@host/x?token=[REDACTED] here"
+    assert once == "see [REDACTED] here"
     assert redact_urls_in_text(once) == once
 
 
-def test_a_bracketed_netloc_is_masked_lexically_rather_than_refused_whole():
-    """``urlsplit`` refuses an IPv6-literal netloc, and the credential still must not survive."""
-    masked = redact_url("https://user:hunter2@[::1]:9/x?token=s3cret")
-    assert masked == "https://[REDACTED]@[::1]:9/x?token=[REDACTED]"
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://user:hunter2@[::1/x?token=s3cret", "<unparseable-url>"),
+        ("https://user:hunter2@[::1]:9/x?token=s3cret", "https://[REDACTED]@[::1]:9/x?[REDACTED]"),
+        ("https://user:hunter2@host/x?token=s3cret", "https://[REDACTED]@host/x?[REDACTED]"),
+    ],
+)
+def test_a_bracketed_netloc_value_error_fails_closed_while_a_valid_authority_masks(url, expected):
+    """Rejecting ValueError as unparseable never leaks; a valid authority still masks both parts."""
+    masked = redact_url(url)
+    assert masked == expected
     assert "hunter2" not in masked and "s3cret" not in masked

@@ -25,7 +25,7 @@ _MESSAGE = "a masking loop rebuilds the line once per match; slice into a list a
 
 
 #: The masking door the rule governs: the module defining this function, derived by symbol.
-_MASKING_SYMBOL = "masked_text"
+_MASKING_SYMBOL = "_mask_text"
 
 #: The comprehension forms whose element a literal key picks out unchanged.
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)

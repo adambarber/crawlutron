@@ -169,3 +169,23 @@ class TestRegisterWatchSchemaHonesty:
         assert "webhook_url" not in required
         # The runtime refusal stays: defense in depth for direct callers.
         assert "webhook_url" in spec.unsupported_fields
+
+
+class TestRegisterWatchTypedRefusals:
+    async def test_control_and_normalized_refusals_keep_the_shared_message(self, watch_harness):
+        """MCP maps the shared typed refusal through register_watch_core's message."""
+        for url in (
+            "https://watcher.example.com/feed?q=a b",
+            "https://watcher.example.com/feed?to;ken=SECRET",
+        ):
+            text = await watch_harness.error_text(
+                "register_watch", {"url": url, "interval_seconds": INTERVAL}
+            )
+            assert text == "Request validation failed", (url, text)
+
+    async def test_empty_userinfo_is_base_quiet_and_matches_rest(self, watch_harness):
+        """Empty userinfo is treated as absent across MCP and equals the REST view."""
+        created = await _registered(watch_harness, "https://@example.com/feed.xml")
+        assert created["url"] == "https://example.com/feed.xml"
+        rest = await watch_harness.rest_json("get", f"/v1/watches/{created['watch_id']}")
+        assert rest == created

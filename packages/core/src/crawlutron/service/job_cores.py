@@ -97,7 +97,7 @@ async def create_job_core(
             return replay
     host_policy = HostPolicy.from_settings(settings)
     checked = checked_payload_urls(
-        CrawlRequest(url=str(payload.root_url)),
+        CrawlRequest(url=payload.root_url),
         settings.max_batch_size,
         host_policy=host_policy,
     )

@@ -27,8 +27,9 @@ from crawlutron_extract import (
 )
 from crawlutron_extract.limits import ExtractLimits
 from crawlutron_extract.links import LinkRecord
+from crawlutron_extract.url_carrier import project_reference
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import NormalizedUrl, admit_or_none
+from safe_url.normalized_url import NormalizedUrl
 
 _logger = logging.getLogger(__name__)
 
@@ -174,9 +175,9 @@ def extract_js_endpoints(
     urls = _package_extract_js_endpoints(html, source_url, limits=ExtractLimits())
     endpoints: list[dict[str, str]] = []
     for url in urls:
-        admitted = admit_or_none(url.raw, policy=host_policy)
-        if admitted is not None:
-            endpoints.append({"url": admitted.raw})
+        outcome = project_reference(url.raw, base=source_url, policy=host_policy, keep_fragment=True)
+        if outcome.refusal is None and outcome.resolved is not None:
+            endpoints.append({"url": outcome.text})
     return endpoints
 
 

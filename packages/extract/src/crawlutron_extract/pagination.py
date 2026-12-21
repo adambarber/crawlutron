@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import parser as html_parser
 
 from crawlutron_extract._html_common import tag_attrs
+from crawlutron_extract.url_carrier import project_reference
 from safe_url import HostPolicy, NormalizedUrl, admit_or_none
 
 __all__ = ["detect_pagination"]
@@ -39,9 +40,9 @@ def detect_pagination(
                 rel = (node.get_attribute("rel") or "").lower()
                 href = (node.get_attribute("href") or "").strip()
                 if "next" in rel.split() and href:
-                    admitted = base.resolve(href)
-                    if admitted is not None:
-                        found.append(admitted)
+                    outcome = project_reference(href, base=base, policy=base.policy, keep_fragment=True)
+                    if outcome.refusal is None and outcome.resolved is not None:
+                        found.append(outcome.resolved)
             for child in node.children:
                 visit(child)
 
@@ -70,7 +71,9 @@ def _pagination_from_html(text: str, base: NormalizedUrl, found: list[Normalized
                 return
             if not href:
                 return
-            admitted = self.base_url.resolve(href)
+            admitted = project_reference(
+                href, base=self.base_url, policy=self.base_url.policy, keep_fragment=True
+            ).resolved
             if admitted is not None:
                 found.append(admitted)
 

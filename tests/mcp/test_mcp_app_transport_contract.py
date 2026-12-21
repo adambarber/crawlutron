@@ -26,7 +26,7 @@ from tests._quota_harness import service_client
 from tests.mcp._tool_calls import META, issue_key, tool_call
 
 _SECRET_URL = "http://user:supersecret@evil.example.com/x?token=tok999"
-_MASKED_URL = "http://[REDACTED]@evil.example.com/x?token=[REDACTED]"
+_MASKED_URL = "[REDACTED]"
 
 
 class _ServedTransport:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from crawlutron_extract import detect_pagination
+from crawlutron_extract.html_dom import build_dom
 
 
 def test_link_rel_next_is_returned():
@@ -33,6 +34,15 @@ def test_none_present_returns_none():
 def test_non_http_href_dropped():
     assert detect_pagination('<link rel="next" href="mailto:x@y">', "http://example.com/") is None
     assert detect_pagination('<link rel="next" href="javascript:go()">', "http://example.com/") is None
+
+
+def test_secret_next_url_is_refused_before_resolution():
+    """Raw-before-resolve: a credential-bearing rel=next href never resolves to a next page."""
+    html = '<link rel="next" href="https://example.com/page2?token=SECRET">'
+    assert detect_pagination(html, "https://example.com/") is None
+    tree_html = '<a rel="next" href="https://example.com/page2?token=SECRET">next</a>'
+    tree = build_dom(tree_html, 100, 25)[0]
+    assert detect_pagination(tree_html, "https://example.com/", tree=tree) is None
 
 
 def test_empty_html_or_url_returns_none():

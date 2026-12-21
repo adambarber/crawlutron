@@ -20,6 +20,16 @@ WEBHOOK = "https://127.0.0.1:9/hook"
 PATH_SECRET_WEBHOOK = "https://api.telegram.org/bot123456:AAHsecretTOKEN/sendMessage"
 
 
+def _assert_watch_refused(response: Response, expected: str) -> None:
+    assert response.status_code == 422, response.text
+    assert response.json()["details"]["errors"][0]["msg"] == expected
+
+
+def _assert_validation_rejected(response: Response) -> None:
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "validation_error"
+
+
 async def _register(watch_store, *, keyed: bool = False, **payload) -> Response:
     """One registration POST against the watch door, answered by the response."""
     client_cm = keyed_watches_client(watch_store) if keyed else watch_client(watch_store)
@@ -52,6 +62,40 @@ async def test_registration_admits_the_url_and_schedules_the_first_check(watch_s
     # One registration stamps both, so the first check is exactly one interval out -- not one interval plus
     # however long the handler took to answer.
     assert body["next_check_at"] == pytest.approx(body["created_at"] + INTERVAL)
+
+
+async def test_nested_percent_depth_is_refused_at_every_depth(watch_store):
+    """Kills mutant: watch admission decoding nested percent pairs only to depth 4."""
+    for depth in range(1, 13):
+        value = "%3Ftoken%3DSECRETVAL"
+        for _ in range(depth - 1):
+            value = value.replace("%", "%25")
+        response = await _register(
+            watch_store, url=f"https://watcher.example.com/feed?next={value}", interval_seconds=INTERVAL
+        )
+        _assert_watch_refused(
+            response,
+            "watch URL query parameter '[REDACTED]' carries credential-shaped vocabulary and is refused",
+        )
+    assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize(
+    "host", ["auth.example.com", "token.example.com", "codecov.io", "code.example.com", "monkey.example.com"]
+)
+async def test_quiet_host_labels_are_admitted_without_rewriting(watch_store, host):
+    """Kills mutant: watch admission over-refusing plain DNS labels with secret-like names."""
+    url = f"https://{host}/feed?q=hello"
+    response = await _register(watch_store, url=url, interval_seconds=INTERVAL)
+    assert response.status_code == 201, response.text
+    assert response.json()["url"] == url
+
+
+async def test_a_malformed_watch_url_is_refused_by_validation(watch_store):
+    """Kills mutant: malformed bracket URL escaping the admission guard as a crash."""
+    response = await _register(watch_store, url="https://[::1", interval_seconds=INTERVAL)
+    _assert_validation_rejected(response)
+    assert await watch_store.alist_watches() == []
 
 
 async def test_a_poll_only_watch_registers_with_no_webhook(watch_store):
@@ -114,8 +158,7 @@ async def test_an_empty_webhook_url_is_refused_not_silently_polled(watch_store):
     a target, and admission refuses it instead of registering a silent poll-only watch."""
     response = await _register(watch_store, url=TARGET, interval_seconds=INTERVAL, webhook_url="")
 
-    assert response.status_code == 422, response.text
-    assert response.json()["code"] == "validation_error"
+    _assert_validation_rejected(response)
     assert await watch_store.alist_watches() == []
 
 
@@ -278,6 +321,74 @@ async def test_deleting_a_watch_stops_it_being_checked(watch_store):
     assert await watch_store.adue(10_000.0) == []
 
 
+async def _assert_hostile_watch_refused(watch_store, url: str, location: str) -> None:
+    """Register one hostile URL, assert the exact refusal and that nothing persisted."""
+    response = await _register(watch_store, url=url, interval_seconds=INTERVAL)
+    expected = (
+        location
+        if location
+        in {"unsupported_scheme", "userinfo_refused", "private_network_target", "invalid_url", "invalid_port"}
+        else f"watch URL {location} carries credential-shaped vocabulary and is refused"
+    )
+    _assert_watch_refused(response, expected)
+    assert "SECRETVAL" not in response.text, response.text
+    assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize(
+    ("url", "location"),
+    [
+        ("https://watcher.example.com/feed?token=SECRETVAL", "query parameter 'token'"),
+        ("https://watcher.example.com/feed?to%ken=SECRETVAL", "query parameter '[REDACTED]'"),
+        ("https://watcher.example.com/feed?token%zz=SECRETVAL", "query parameter '[REDACTED]'"),
+        ("https://watcher.example.com/feed?tok&#x65;n=SECRETVAL", "query parameter '[REDACTED]'"),
+        ("https://watcher.example.com/feed?next=%253Ftoken%253DSECRETVAL", "query parameter '[REDACTED]'"),
+        ("https://watcher.example.com/feed?token=SECRETVAL?tail", "query parameter 'token'"),
+        ("https://watcher.example.com/feed?a=1&token;=SECRETVAL", "query parameter '[REDACTED]'"),
+        ("https://watcher.example.com;token=SECRETVAL/feed", "authority '[REDACTED]'"),
+        ("https://user%3ASECVAL9%40host/feed", "authority '[REDACTED]'"),
+        ("https://watcher.example.com/feed#token=SECRETVAL", "fragment 'token'"),
+        ("https://watcher.example.com/feed#section?token=SECRETVAL", "fragment '[REDACTED]'"),
+        ("https://watcher.example.com/feed#tok&#x65;n=SECRETVAL", "fragment '[REDACTED]'"),
+        ("https://watcher.example.com/feed?next=token=SECRETVAL", "query parameter '[REDACTED]'"),
+        ("https://u%3Av%3Bx%40host.example/feed", "authority '[REDACTED]'"),
+        ("https://u:a;b@evil.example/feed", "userinfo_refused"),
+        ("https://watcher.example.com/feed#u:a;b@evil", "fragment '[REDACTED]'"),
+        ("https://watcher.example.com/feed#next=token=SECRETVAL", "fragment '[REDACTED]'"),
+        ("https://watcher.example.com/feed/token=SECRETVAL", "path '[REDACTED]'"),
+    ],
+)
+async def test_a_watch_url_with_a_hostile_credential_name_is_refused_without_echo(watch_store, url, location):
+    """Kills mutant: watch admission decoding once, wrong location or echoing an encoded name."""
+    await _assert_hostile_watch_refused(watch_store, url, location)
+
+
+@pytest.mark.parametrize(
+    ("url", "location"),
+    [
+        ("/token=SECRETVAL", "unsupported_scheme"),
+        ("?token=SECRETVAL", "unsupported_scheme"),
+        ("./../..//token=SECRETVAL", "unsupported_scheme"),
+        ("#/token=SECRETVAL", "unsupported_scheme"),
+        ("#?token=SECRETVAL", "unsupported_scheme"),
+        ("#./token=SECRETVAL", "unsupported_scheme"),
+        ("#../token=SECRETVAL", "unsupported_scheme"),
+        ("#//token=SECRETVAL", "unsupported_scheme"),
+        ("#%2Ftoken=%53ECRETVAL", "unsupported_scheme"),
+        ("#%0A/token=SECRETVAL", "unsupported_scheme"),
+        (
+            "https://receiver.example/hook#/token=SECRETVAL",
+            "fragment '[REDACTED]'",
+        ),
+    ],
+)
+async def test_delimiter_prefixed_watch_urls_are_refused_without_echoing_the_value(
+    watch_store, url, location
+):
+    """Kills mutant: watch admission short-circuiting URL-shaped or delimiter-prefixed values."""
+    await _assert_hostile_watch_refused(watch_store, url, location)
+
+
 async def test_a_watch_url_with_a_credential_shaped_query_param_is_refused(watch_store):
     """#660: watch URLs carrying credential-shaped query parameters are refused
     at creation, naming the parameter."""
@@ -304,3 +415,38 @@ async def test_a_mistyped_field_is_refused_rather_than_dropped(watch_store):
     assert response.status_code == 422, response.text
     assert "webhok_url" in response.text, response.text
     assert await watch_store.alist_watches() == []
+
+
+@pytest.mark.parametrize(
+    ("url", "expected_msg"),
+    [
+        (
+            "https://watcher.example.com/register?q=a b",
+            "watch URL carries whitespace or control characters and is refused",
+        ),
+        ("ftp://watcher.example.com/register", "unsupported_scheme"),
+        ("notaurl", "unsupported_scheme"),
+        ("https://[bad", "invalid_url"),
+        ("https://user:pass@watcher.example.com/register", "userinfo_refused"),
+    ],
+)
+async def test_watch_registration_typed_refusals_are_exact(watch_store, url, expected_msg):
+    """Kills M4 formatter drift + M6 watch bypass: REST maps base literals and findings exactly."""
+    response = await _register(watch_store, url=url, interval_seconds=INTERVAL)
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert body["message"] == "Request validation failed"
+    assert body["details"] == {"errors": [{"msg": expected_msg}]}
+    assert await watch_store.alist_watches() == []
+
+
+async def test_empty_userinfo_is_base_quiet_and_normalizes_to_host(watch_store):
+    """Empty userinfo is treated as absent across REST: accepted and canonicalized."""
+    response = await _register(
+        watch_store, url="https://@watcher.example.com/feed?q=hello", interval_seconds=INTERVAL
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["url"] == "https://watcher.example.com/feed?q=hello"

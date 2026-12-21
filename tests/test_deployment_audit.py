@@ -170,7 +170,7 @@ def test_secret_env_values_are_never_emitted(monkeypatch) -> None:
     settings = report["settings"]
     assert isinstance(settings, dict)
     assert settings["tavily_api_key"] == "[REDACTED]"
-    assert settings["warmup_urls"] == ["http://[REDACTED]@example.com/a"]
+    assert settings["warmup_urls"] == ["[REDACTED]"]
 
 
 def test_host_policy_and_robots_checks_report_resolved_values(monkeypatch) -> None:

@@ -6,7 +6,6 @@ scoping cannot diverge between doors; webhook delivery is REST-door-only.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, NoReturn
-from urllib.parse import parse_qsl, urlsplit
 
 from crawlutron.models.watch_deleted_response import WatchDeletedResponse
 from crawlutron.models.watch_list_response import WatchListResponse
@@ -16,8 +15,12 @@ from crawlutron.storage.watch_webhook_vault import WebhookTargetRefused
 from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.limits import MAX_WATCHES_PER_CALLER
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import NormalizedUrl
-from safe_url.url_redaction import is_secret_name
+from safe_url.url_admission import (
+    FindingRefusal,
+    LiteralRefusal,
+    admission_refusal_message,
+    admit_checked_url,
+)
 
 if TYPE_CHECKING:
     from crawlutron.config.settings import CrawlerSettings
@@ -29,23 +32,6 @@ if TYPE_CHECKING:
     from crawlutron.storage.watch_store import WatchStore
 
 __all__ = ["delete_watch_core", "get_watch_core", "list_watches_core", "register_watch_core"]
-
-
-def _refuse_credential_shaped_query(url: str) -> None:
-    """Refuse a watch URL whose query carries a credential-shaped parameter (#660).
-
-    The raw spelling is echoed to webhook receivers, so a secret-named query
-    value would leave at delivery time; refusal at creation keeps it out.
-    """
-    names = [name for name, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)]
-    secret = next((name for name in names if is_secret_name(name)), None)
-    if secret:
-        msg = f"watch URL query parameter {secret!r} carries credential-shaped vocabulary and is refused"
-        raise ValidationRefusal(
-            "validation_error",
-            "Request validation failed",
-            {"errors": [{"msg": msg}]},
-        )
 
 
 def _raise_not_found(watch_id: str) -> NoReturn:
@@ -78,15 +64,20 @@ async def register_watch_core(
             f"interval_seconds must be at least {interval_floor:g}s",
         )
     host_policy = HostPolicy.from_settings(settings)
-    try:
-        url = NormalizedUrl(payload.url, policy=host_policy)
-    except ValueError as error:
+    outcome = admit_checked_url(payload.url, policy=host_policy)
+    if isinstance(outcome, FindingRefusal):
         raise ValidationRefusal(
             "validation_error",
             "Request validation failed",
-            {"errors": [{"msg": str(error)}]},
-        ) from error
-    _refuse_credential_shaped_query(url.raw)
+            {"errors": [{"msg": admission_refusal_message("watch URL", outcome.finding)}]},
+        )
+    if isinstance(outcome, LiteralRefusal):
+        raise ValidationRefusal(
+            "validation_error",
+            "Request validation failed",
+            {"errors": [{"msg": outcome.reason}]},
+        )
+    url = outcome.url
     owner = caller.caller_id
     try:
         watch = await watch_store.acreate_within_limit(

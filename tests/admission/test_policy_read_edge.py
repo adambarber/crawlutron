@@ -365,6 +365,30 @@ class TestStoredPolicy:
         with pytest.raises(ValueError, match="credentials\\[https://example\\]\\.token.*redacted marker"):
             read_policy({"credentials": {"https://example": {"kind": "bearer", "token": "[REDACTED]"}}})
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("[REDACTED]", True),
+            ("prefix [REDACTED]", True),
+            ("[REDACTED]suffix", True),
+            ("live-token", False),
+            ("", False),
+        ],
+    )
+    def test_redacted_marker_predicate_positive_and_negative_rows(self, value, expected):
+        """Kills mutant: substring check replaced by an arm that trusts a marker prefix."""
+        from safe_url.redaction_outcome import contains_redacted_marker
+
+        assert contains_redacted_marker(value) is expected
+
+    def test_live_credential_row_round_trips_quietly(self):
+        """Quiet row: a live credential with no marker is preserved exactly."""
+        credential = read_policy(
+            {"credentials": {"https://example": {"kind": "bearer", "token": "live-token"}}}
+        ).credentials["https://example"]
+        assert credential.token is not None
+        assert credential.token.get_secret_value() == "live-token"
+
 
 @pytest.mark.parametrize(
     "shape", [None, 17, "text", ["a"], {"limits": "nope"}, {"limits": {"max_depth": -1}}]

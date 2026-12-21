@@ -61,7 +61,7 @@ def checked_payload_urls(
         batch = []
         for url in _single_or_batch_urls(payload):
             normalized = _validated_url(url, host_policy=host_policy)
-            key = str(normalized)
+            key = normalized.raw
             if key not in seen:
                 seen.add(key)
                 batch.append((url, normalized))

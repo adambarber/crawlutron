@@ -11,22 +11,20 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NoReturn
 
-from safe_url.url_redaction import redacted_marker
+from safe_url._url_syntax import strip_userinfo
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import mask_urls_for_display, redact_urls_in_text
 
 __all__ = [
     "CLIENT_FLAGS",
     "Flag",
     "SafeArgumentParser",
     "console_parser",
-    "masked_text",
+    "redacted_text",
     "resolve_api_key",
     "resolve_base_url",
     "without_userinfo",
 ]
-
-
-#: Characters that end an authority span.
-_AUTHORITY_STOPS = "/?#"
 
 
 @dataclass(frozen=True)
@@ -62,103 +60,25 @@ class SafeArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> NoReturn:
         """Mask the message, then delegate to argparse's own refusal."""
-        super().error(masked_text(message))
+        super().error(redacted_text(message))
 
 
-def masked_text(text: str) -> str:
-    """Mask authority userinfo in every span; whitespace runs and punctuation stay.
-
-    Over-masking a diagnostic is accepted: a credential must never survive. One
-    forward pass: every cursor moves right only, so the cost is linear in the text.
-    """
-    ops: list[tuple[int, int]] = []
-    pos = 0
-    span = 0
-    spaces: list[int] = []
-    colons: list[tuple[int, int]] = []
-    fed = 0
-    while True:
-        at = text.find("@", pos)
-        for index in range(pos, len(text) if at < 0 else at):
-            character = text[index]
-            if character in _AUTHORITY_STOPS:
-                span, colons, fed = index + 1, [], 0
-            elif character.isspace():
-                spaces.append(index)
-            elif character == ":":
-                fed = len(colons)
-                if text.startswith("//", index + 1):
-                    span, colons, fed = index + 3, [], 0
-                else:
-                    colons.append((index, spaces[-1] + 1 if spaces else 0))
-            else:
-                fed = len(colons)
-        if at < 0:
-            break
-        start: int | None = None
-        if fed:
-            start = max(colons[fed - 1][1], span)
-        else:
-            word = max(spaces[-1] + 1 if spaces else 0, span)
-            if word < at:
-                start = word
-            elif _names_a_host(_host_after(text, at)):
-                start = at
-        if start is not None:
-            while ops and ops[-1][0] >= start:
-                ops.pop()
-            ops.append((start, at))
-            while colons and colons[-1][0] >= start:
-                colons.pop()
-            while spaces and spaces[-1] >= start:
-                spaces.pop()
-        fed = len(colons)
-        pos = at + 1
-    result: list[str] = []
-    cursor = 0
-    for start, at in ops:
-        result.append(text[cursor:start])
-        result.append(f"{redacted_marker()}@")
-        cursor = at + 1
-    result.append(text[cursor:])
-    return "".join(result)
+def redacted_text(
+    text: str,
+    *,
+    sink: NameSink = NameSink.LOG,
+    preserve_controls: bool = False,
+    keep_fragment: bool = False,
+) -> str:
+    """The shared redaction seam: URL/text secrets masked per sink."""
+    if sink is NameSink.CALLER_VISIBLE:
+        return mask_urls_for_display(text, keep_fragment=keep_fragment)
+    return redact_urls_in_text(text, keep_fragment=keep_fragment, escape_controls=not preserve_controls)
 
 
 def without_userinfo(text: str) -> str:
-    """The text with any authority userinfo removed, so a refusal never echoes one."""
-    start, end = _authority_span(text)
-    authority = text[start:end]
-    at = authority.rfind("@")
-    if at < 0:
-        return text
-    return f"{text[:start]}{authority[at + 1 :]}{text[end:]}"
-
-
-def _authority_span(text: str) -> tuple[int, int]:
-    """The half-open authority span: after any scheme or '//', to the first /?#."""
-    start = text.find("://") + 3 if "://" in text else (2 if text.startswith("//") else 0)
-    end = len(text)
-    for stop in _AUTHORITY_STOPS:
-        found = text.find(stop, start)
-        if 0 <= found < end:
-            end = found
-    return start, end
-
-
-def _host_after(text: str, at: int) -> str:
-    """The first whitespace-free token after the '@' at ``at``, read only up to its end."""
-    start = at + 1
-    while start < len(text) and text[start].isspace():
-        start += 1
-    end = start
-    while end < len(text) and not text[end].isspace():
-        end += 1
-    return text[start:end]
-
-
-def _names_a_host(text: str) -> bool:
-    """A dotted, ported or bracketed host; a bare word stays prose."""
-    return "." in text or ":" in text or text.startswith("[")
+    """The text with authority userinfo removed, using the shared URL parser."""
+    return strip_userinfo(text)
 
 
 def console_parser(prog: str, flags: Sequence[Flag]) -> argparse.ArgumentParser:

@@ -26,6 +26,7 @@ _HOST_POLICY_VALIDATORS = frozenset(
         "admit_or_none",
         "filter_js_endpoints",
         "normalizedurl",
+        "project_reference",
         "_validated_url",
     }
 )

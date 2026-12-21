@@ -8,18 +8,25 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from crawlutron.console import redacted_text
 from crawlutron.models.json_value import JsonValue
-from safe_url.url_redaction import mask_urls_for_display
+from safe_url.secret_name_opinion import NameSink
+from safe_url.url_redaction import redact_url
 
 __all__ = ["ServiceRefusal", "ServiceTransport"]
+
+
+def _shown(value: str) -> str:
+    """A caller-visible field through the shared seam's caller-visible sink."""
+    return redacted_text(value, sink=NameSink.CALLER_VISIBLE, keep_fragment=False)
 
 
 def _mask_json(value: JsonValue) -> JsonValue:
     """``value`` with every string leaf passed through the display mask."""
     if isinstance(value, str):
-        return mask_urls_for_display(value)
+        return _shown(value)
     if isinstance(value, dict):
-        return {mask_urls_for_display(key): _mask_json(item) for key, item in value.items()}
+        return {_shown(key): _mask_json(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_mask_json(item) for item in value]
     return value
@@ -45,19 +52,17 @@ class ServiceRefusal(Exception):
         data: JsonValue = None,
         retry_after: int | str | None = None,
     ) -> None:
-        shown_base = mask_urls_for_display(base_url)
-        shown_detail = mask_urls_for_display(detail)
-        shown_message = mask_urls_for_display(message) if message is not None else None
-        shown_retry_after = (
-            mask_urls_for_display(retry_after) if isinstance(retry_after, str) else retry_after
-        )
+        shown_base = redact_url(base_url, sink=NameSink.CALLER_VISIBLE)
+        shown_detail = _shown(detail)
+        shown_message = _shown(message) if message is not None else None
+        shown_retry_after = _shown(retry_after) if isinstance(retry_after, str) else retry_after
         if shown_message is not None:
             text = f"crawlutron service answered {status} at {shown_base}: {shown_message}"
         else:
             text = f"crawlutron service unreachable at {shown_base}: {shown_detail}"
-        if retry_after is not None:
-            text += f" (Retry-After: {retry_after})"
-        super().__init__(mask_urls_for_display(text))
+        if shown_retry_after is not None:
+            text += f" (Retry-After: {shown_retry_after})"
+        super().__init__(text)
         self.base_url = shown_base
         self.detail = shown_detail
         self.http_status = status

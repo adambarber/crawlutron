@@ -238,7 +238,7 @@ class JobStore(_JobStoreQueries, JobReap, JobLease):
             self,
             job_id,
             JobKind.SINGLE_SHOT,
-            str(NormalizedUrl(root_url, policy=self._host_policy)),
+            NormalizedUrl(root_url, policy=self._host_policy).raw,
             read_policy(policy, self.tier),
             frontier=frontier,
             owner=owner,

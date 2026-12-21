@@ -53,8 +53,8 @@ def frontier_link_url(
     if isinstance(link, DiscoveredLink):
         if link.normalized_url.policy == policy:
             return link.normalized_url
-        admitted, reason = admit_with_reason(str(link.normalized_url), policy=policy)
-        source_url = str(link.normalized_url)
+        admitted, reason = admit_with_reason(link.normalized_url.raw, policy=policy)
+        source_url = link.normalized_url.raw
     else:
         raw = link["normalized_url"]
         source_url = raw
@@ -94,7 +94,7 @@ def _removed_urls(shaped: list[UnifiedCrawlResult], delta_context: DeltaContext 
     served: set[str] = set()
     for result in shaped:
         if result.normalized_url is not None:
-            served.add(str(result.normalized_url))
+            served.add(result.normalized_url.raw)
         if result.original_url:
             served.add(result.original_url)
     return removed_entry_keys(delta_context.entries, served)

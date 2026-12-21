@@ -6,12 +6,10 @@ Mirrors core's ``PageMetadata`` key set (see ``crawlutron.models.page_metadata``
 
 from __future__ import annotations
 
-from crawlutron_extract._html_common import resolve_or_admit
 from crawlutron_extract.json_door import parse_json
 from crawlutron_extract.limits import CappedText, ExtractLimits, cap_attr
-from safe_url import HostPolicy, NormalizedUrl
-from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import redact_url
+from crawlutron_extract.url_carrier import caller_visible_metadata_url
+from safe_url import NormalizedUrl
 
 __all__ = ["MetadataCollector"]
 
@@ -152,12 +150,6 @@ class MetadataCollector:
         self._json_ld.append(block)
         self._json_ld_total += separator + len(block)
 
-    def _resolve(self, href: str, policy: HostPolicy) -> str | None:
-        if not href:
-            return None
-        resolved = resolve_or_admit(href, self.base_url, policy, refuse_without_target=True)
-        return resolved._raw if resolved is not None else None
-
     def _handle_link(self, attrs: dict[str, str]) -> None:
         raw_href = attrs.get("href") or ""
         if not raw_href:
@@ -219,13 +211,9 @@ class MetadataCollector:
         elif self._meta_lang and "language" not in metadata:
             metadata["language"] = self._meta_lang
         if self._canonical is not None:
-            canonical = self._resolve(self._canonical, HostPolicy.unrestricted())
-            if canonical is not None:
-                metadata["canonical_url"] = canonical
+            metadata["canonical_url"] = self._canonical
         if self._favicon is not None:
-            favicon = self._resolve(self._favicon, HostPolicy.unrestricted())
-            if favicon is not None:
-                metadata["favicon"] = favicon
+            metadata["favicon"] = self._favicon
         if self._hreflang is not None:
             metadata["hreflang"] = self._hreflang
         if len(self._json_ld) == 1:
@@ -237,7 +225,7 @@ class MetadataCollector:
             metadata["title"] = title
         return {
             key: (
-                redact_url(value, keep_fragment=True, sink=NameSink.CALLER_VISIBLE)
+                caller_visible_metadata_url(value, base_url=self.base_url)
                 if key in _URL_METADATA_KEYS
                 else value
             )

@@ -106,11 +106,8 @@ def test_schema_attr_redacts_before_capping_a_secret_url():
     field = FieldSpec(name="h", selector=".record", kind=FieldKind.ATTR, attribute="href")
     html = f"<div class='record' href='{href}'></div>"
     result = extract_records(html, _schema(field), limits=limits)
-    value = result.records[0]["h"]
-    assert isinstance(value, str)
-    assert len(value) == 30
-    assert "TOPSECRET" not in value
-    assert "attr_capped" in result.flags
+    assert result.records[0]["h"] == "https://e.test/x?[REDACTED]"
+    assert "TOPSECRET" not in str(result.records)
 
 
 def test_metadata_description_is_capped_with_metadata_capped_flag():

@@ -97,13 +97,13 @@ def test_a_secret_control_in_srcdoc_ships_the_marker_not_the_markup():
     assert "TOK" not in json.dumps(result.frames)
 
 
-def test_a_query_token_in_srcdoc_masks_only_the_value():
-    """A caller-visible srcdoc keeps a harmless parameter and masks a secret one."""
-    html = b"<iframe srcdoc=\"<a href='https://e.test/x?token=TOK&zipcode=90210'>x</a>\"></iframe>"
+def test_a_query_token_in_srcdoc_masks_the_whole_token():
+    """A caller-visible srcdoc masks the token carrying the secret and keeps quiet markup."""
+    html = b"<iframe srcdoc=\"<a href='https://e.test/x?token=TOK&zipcode=90210'>x</a> <a href='https://e.test/q?zipcode=90210'>y</a>\"></iframe>"
     result = extract(html, "text/html")
-    carried = json.dumps(result.frames)
+    carried = result.frames[0]["srcdoc"]
     assert "TOK" not in carried
-    assert "zipcode=90210" in carried
+    assert carried == "<a [REDACTED] <a href='https://e.test/q?zipcode=90210'>y</a>"
 
 
 def test_secret_control_inside_srcdoc_never_reaches_output():
@@ -281,7 +281,7 @@ def test_form_action_query_secret_never_reaches_a_carrier():
     html = b'<form action="/x?csrf=TOK"><input type=hidden name=a value=b></form>'
     result = extract(html, "text/html")
     form = result.forms[0]
-    assert form["action"] == "/x?csrf=[REDACTED]"
+    assert form["action"] == "/x?[REDACTED]"
     for carrier in carriers(result):
         assert "TOK" not in carrier, carrier
 

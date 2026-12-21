@@ -414,3 +414,28 @@ def test_baseline_evidence_is_replaceable():
     evidence = BaselineEvidence(etag=ETAG_V1)
     replaced = replace(evidence, last_modified="Wed")
     assert (replaced.etag, replaced.last_modified, replaced.fingerprint) == (ETAG_V1, "Wed", None)
+
+
+def test_delta_summary_redacts_caller_visible_urls_for_skipped_and_removed():
+    """Kills M14 delta summary: skipped and removed URL fields mask secret pairs, fragments kept."""
+    import json
+
+    unclassified = _shaped()
+    unclassified.original_url = "https://e.test/p?token=SECRETVAL#frag"
+    unchanged = _shaped()
+    unchanged.delta_classification = UNCHANGED
+    unchanged.original_url = "https://e.test/keep?token=OTHERVAL#frag"
+    summary = delta_summary_for(
+        [unclassified, unchanged],
+        removed_urls=("https://e.test/gone?token=REMOVEDVAL#frag",),
+        delta_requested=True,
+    )
+    assert summary is not None
+    assert summary["skipped"] == [
+        {"url": "https://e.test/p?[REDACTED]#frag", "why": "classification_unavailable"},
+        {"url": "https://e.test/keep?[REDACTED]#frag", "why": "unchanged"},
+        {"url": "https://e.test/gone?[REDACTED]#frag", "why": "not_in_admitted_set"},
+    ]
+    dumped = json.dumps(summary)
+    for secret in ("SECRETVAL", "OTHERVAL", "REMOVEDVAL"):
+        assert secret not in dumped

@@ -8,6 +8,7 @@ from __future__ import annotations
 from html import parser as html_parser
 
 from crawlutron_extract.limits import depth_exceeded
+from crawlutron_extract.url_carrier import caller_visible_url
 from safe_url.secret_name_opinion import NameSink, is_secret_name
 from safe_url.url_redaction import mask_urls_for_display
 
@@ -191,12 +192,10 @@ def _redact_secret_subtrees(root: DOMNode) -> bool:
             _mark_withheld(node)
             withheld = True
         if node.tag in ("iframe", "frame"):
-            for attribute in ("src", "srcdoc"):
-                if attribute in node.attrs:
-                    node.attrs[attribute] = mask_urls_for_display(
-                        node.attrs[attribute],
-                        keep_fragment=True,
-                    )
+            if "src" in node.attrs:
+                node.attrs["src"] = caller_visible_url(node.attrs["src"], keep_fragment=True)
+            if "srcdoc" in node.attrs:
+                node.attrs["srcdoc"] = mask_urls_for_display(node.attrs["srcdoc"], keep_fragment=True)
     return withheld
 
 

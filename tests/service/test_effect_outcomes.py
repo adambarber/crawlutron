@@ -68,7 +68,7 @@ async def test_domain_error_op_is_failure_and_container_effect_reraises_same_ref
 async def test_unexpected_exception_is_crashed_with_redacted_error_and_cause():
     """Mutants: remove Exception arm, drop redaction, reclassify CRASHED as FAILURE."""
     secret_text = "boom https://user:secret@example.com/path?token=s3cr3t"
-    expected_error = "boom https://[REDACTED]@example.com/path?token=[REDACTED]"
+    expected_error = "boom [REDACTED]"
     crash = ValueError(secret_text)
 
     async def _op() -> str:

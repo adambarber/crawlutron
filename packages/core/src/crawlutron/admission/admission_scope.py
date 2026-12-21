@@ -84,7 +84,12 @@ def link_values(link: LinkCandidate) -> tuple[str, str] | None:
         original = getattr(link, "url", None)
     if not is_url_text(normalized):
         return None
-    return (str(normalized), str(original) if is_url_text(original) else str(normalized))
+    normalized_text = normalized.raw if isinstance(normalized, NormalizedUrl) else str(normalized)
+    if is_url_text(original):
+        original_text = original.raw if isinstance(original, NormalizedUrl) else str(original)
+    else:
+        original_text = normalized_text
+    return (normalized_text, original_text)
 
 
 def frontier_identity(

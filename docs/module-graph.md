@@ -59,7 +59,7 @@ graph LR
     admission_policy --> models_json_value
     admission_policy --> vocabulary_limits
     admission_policy --> pydantic
-    admission_policy --> url_redaction
+    admission_policy --> redaction_outcome
     admission_render_options --> models_crawl_policy
     admission_render_options --> models_crawl_policy_vocabulary
     admission_render_options --> models_json_value
@@ -101,10 +101,14 @@ graph LR
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
     config_sidecar --> safety_safe_regex
+    console --> _url_syntax
+    console --> secret_name_opinion
     console --> url_redaction
     delta --> _time
     delta --> models_crawl_result
     delta --> models_unified_crawl_result
+    delta --> secret_name_opinion
+    delta --> url_redaction
     deployment --> _deployment_refs
     deployment --> console
     deployment --> deployment_docker
@@ -133,15 +137,16 @@ graph LR
     extraction_discovery --> safety_json_safe
     extraction_discovery --> limits
     extraction_discovery --> links
+    extraction_discovery --> url_carrier
     extraction_discovery --> host_policy
     extraction_discovery --> normalized_url
     extraction_output_formats --> models_json_value
     extraction_output_formats --> safety_json_safe
     extraction_trees --> html_dom
     extraction_trees --> limits
+    extraction_trees --> url_carrier
+    extraction_trees --> _url_syntax
     extraction_trees --> normalized_url
-    extraction_trees --> secret_name_opinion
-    extraction_trees --> url_redaction
     focus --> safety_safe_regex
     focus --> normalized_url
     focus --> url_redaction
@@ -244,7 +249,7 @@ graph LR
     models_crawl_worker --> models_crawl_result
     models_credential --> safety_header_values
     models_credential --> pydantic
-    models_credential --> url_redaction
+    models_credential --> redaction_outcome
     models_discovered_link --> normalized_url
     models_discovered_link_response --> pydantic
     models_discovered_link_response --> normalized_url
@@ -326,6 +331,8 @@ graph LR
     models_page_trace --> pydantic
     models_policy_manifest --> vocabulary_limits
     models_policy_manifest --> pydantic
+    models_policy_manifest --> secret_name_opinion
+    models_policy_manifest --> url_redaction
     models_policy_suggestions_request --> pydantic
     models_policy_suggestions_response --> models_host_policy_suggestion
     models_policy_suggestions_response --> pydantic
@@ -412,9 +419,10 @@ graph LR
     models_watch_state --> models_webhook_target
     models_watch_state --> vocabulary_taxonomy
     models_watch_state --> pydantic
+    models_watch_state --> secret_name_opinion
     models_watch_state --> url_redaction
-    models_webhook_target --> host_policy
-    models_webhook_target --> normalized_url
+    models_webhook_target --> secret_name_opinion
+    models_webhook_target --> url_admission
     models_webhook_target --> url_redaction
     orchestration_admission_stall --> admission_render_options
     orchestration_admission_stall --> extraction_classify
@@ -594,8 +602,8 @@ graph LR
     safety_json_safe --> json_door
     safety_json_safe --> url_redaction
     safety_safe_regex --> safe_regex
+    safety_validation --> url_carrier
     safety_validation --> address_class
-    safety_validation --> normalized_url
     search --> search_providers
     search --> search_providers_api
     search_endpoint --> models_caller_identity
@@ -618,6 +626,8 @@ graph LR
     search_providers --> httpx
     search_providers --> host_policy
     search_providers --> normalized_url
+    search_providers --> secret_name_opinion
+    search_providers --> url_redaction
     search_providers_api --> config_settings
     search_providers_api --> models_json_value
     search_providers_api --> search_providers
@@ -965,8 +975,7 @@ graph LR
     service_watch_cores --> transport_freshness
     service_watch_cores --> vocabulary_limits
     service_watch_cores --> host_policy
-    service_watch_cores --> normalized_url
-    service_watch_cores --> url_redaction
+    service_watch_cores --> url_admission
     service_watch_sweep --> config_settings
     service_watch_sweep --> models_caller_identity
     service_watch_sweep --> models_crawl_policy
@@ -1673,11 +1682,11 @@ graph LR
     dispatch --> console
     output --> console
     output --> safety_json_safe
-    output --> service_error_rendering
+    output --> secret_name_opinion
     preflight --> console
     preflight --> deployment
-    preflight --> service_error_rendering
     preflight --> httpx
+    preflight --> secret_name_opinion
     crawlutron_extract --> _extract
     crawlutron_extract --> css_select
     crawlutron_extract --> html_diagnostics
@@ -1715,19 +1724,18 @@ graph LR
     html_diagnostics --> limits
     html_diagnostics --> safe_regex
     html_dom --> limits
+    html_dom --> url_carrier
     html_dom --> secret_name_opinion
     html_dom --> url_redaction
     html_forms_frames --> html_dom
     html_forms_frames --> limits
-    html_forms_frames --> url_redaction
+    html_forms_frames --> url_carrier
     html_links --> _html_common
     html_links --> limits
     html_links --> url_carrier
-    html_meta --> _html_common
     html_meta --> json_door
     html_meta --> limits
-    html_meta --> secret_name_opinion
-    html_meta --> url_redaction
+    html_meta --> url_carrier
     html_pass --> html_dom
     html_pass --> html_forms_frames
     html_pass --> html_links
@@ -1743,9 +1751,11 @@ graph LR
     html_text --> url_carrier
     js_endpoints --> _html_common
     js_endpoints --> limits
+    js_endpoints --> url_carrier
     js_endpoints --> safe_regex
     links --> _html_common
     links --> limits
+    links --> url_carrier
     office --> limits
     office --> office_frame
     office --> office_notes
@@ -1757,6 +1767,7 @@ graph LR
     office_notes --> deadline
     office_notes --> safe_regex
     pagination --> _html_common
+    pagination --> url_carrier
     pdf_inflate --> limits
     pdf_interpreter --> pdfminer
     pdf_pass --> deadline
@@ -1766,7 +1777,6 @@ graph LR
     pdf_pass --> pdf_tables
     pdf_pass --> pdfminer
     pdf_pass --> safe_regex
-    schema --> _html_common
     schema --> css_match
     schema --> css_select
     schema --> html_dom
@@ -1791,7 +1801,9 @@ graph LR
     text_format --> limits
     text_format --> lxml
     text_format --> safe_regex
-    url_carrier --> normalized_url
+    url_carrier --> _url_syntax
+    url_carrier --> redaction_outcome
+    url_carrier --> secret_name_opinion
     url_carrier --> url_redaction
     xpath_eval --> html_dom
     xpath_eval --> xpath_select
@@ -1894,7 +1906,9 @@ graph LR
     tool_results --> constants
     tool_results --> running_state
     tool_results --> pydantic
+    crawlutron_mcp_transport --> console
     crawlutron_mcp_transport --> models_json_value
+    crawlutron_mcp_transport --> secret_name_opinion
     crawlutron_mcp_transport --> url_redaction
     crawlutron_mcp_app --> http_transport
     crawlutron_mcp_app___main__ --> config_env_census
@@ -2296,6 +2310,11 @@ graph LR
     safe_url --> scope_match
     safe_url --> secret_name_opinion
     safe_url --> url_redaction
+    _url_syntax --> secret_name_opinion
+    credential --> _url_syntax
+    credential --> redaction_outcome
+    credential --> secret_name_opinion
+    credential --> url_identity
     host_policy --> address_class
     host_policy --> egress_context
     host_policy --> host_canonical
@@ -2307,10 +2326,44 @@ graph LR
     normalized_url --> host_policy
     normalized_url --> port_policy
     normalized_url --> registrable_domain
+    normalized_url --> url_identity
     normalized_url --> url_redaction
+    projection --> credential
+    projection --> redaction_outcome
+    projection --> secret_name_opinion
+    projection --> url_identity
+    redaction_outcome --> _url_syntax
     registrable_domain --> address_class
     registrable_domain --> host_canonical
     safe_regex --> regex
     scope_match --> normalized_url
+    text_delimiters --> _url_syntax
+    text_keys --> text_delimiters
+    text_keys --> text_spans
+    text_redaction --> _url_syntax
+    text_redaction --> projection
+    text_redaction --> redaction_outcome
+    text_redaction --> secret_name_opinion
+    text_redaction --> text_delimiters
+    text_redaction --> text_keys
+    text_redaction --> text_spans
+    text_redaction --> text_tokens
+    text_spans --> secret_name_opinion
+    text_spans --> text_delimiters
+    text_tokens --> secret_name_opinion
+    text_tokens --> text_delimiters
+    url_admission --> _url_syntax
+    url_admission --> credential
+    url_admission --> host_policy
+    url_admission --> normalized_url
+    url_admission --> redaction_outcome
+    url_admission --> secret_name_opinion
+    url_admission --> url_identity
+    url_identity --> _url_syntax
+    url_redaction --> credential
+    url_redaction --> projection
+    url_redaction --> redaction_outcome
     url_redaction --> secret_name_opinion
+    url_redaction --> text_redaction
+    url_redaction --> url_identity
 ```

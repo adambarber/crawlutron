@@ -10,6 +10,7 @@ from crawlutron.models.content_validators import ContentValidators
 from crawlutron.models.numeric_knob import refuse_boolean_numeric
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.vocabulary.taxonomy import CrawlClassification
+from safe_url.secret_name_opinion import NameSink
 from safe_url.url_redaction import redact_url
 
 if TYPE_CHECKING:
@@ -45,10 +46,15 @@ class WatchState(BaseModel):
         Field(description="Change-notification target; absent means a poll-only watch."),
     ] = None
 
+    @field_serializer("url", when_used="always")
+    def _serialize_url(self, value: str) -> str:
+        """The watched page URL's wire projection masks secret query pairs."""
+        return redact_url(value, keep_fragment=True, sink=NameSink.CALLER_VISIBLE)
+
     @field_serializer("webhook_url", when_used="always")
     def _serialize_webhook_url(self, value: str | None) -> str | None:
         """The ONE projection of the target: a delivery URL's path is its credential."""
-        return None if value is None else redact_url(value, mask_path=True)
+        return None if value is None else redact_url(value, mask_path=True, keep_fragment=True)
 
     interval_seconds: IntervalSeconds
     status: WatchStatus = WatchStatus.ACTIVE
@@ -82,7 +88,7 @@ class WatchState(BaseModel):
 
     def redacted_url(self) -> str:
         """The log/metric form of the watch's own URL: secrets masked."""
-        return redact_url(self.url)
+        return redact_url(self.url, keep_fragment=True)
 
     def __repr__(self) -> str:
         serialized = self.model_dump()
@@ -91,3 +97,6 @@ class WatchState(BaseModel):
             for name, value in serialized.items()
         )
         return f"WatchState({fields})"
+
+    def __str__(self) -> str:
+        return self.__repr__()

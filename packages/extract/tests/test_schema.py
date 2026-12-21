@@ -125,7 +125,7 @@ def test_schema_attr_of_a_url_named_attribute_is_masked():
     """ATTR is a caller-visible sink: a credential-bearing href arrives masked (#920)."""
     html = b'<div class="record"><a class="a" href="https://e.test/x?token=TOK#frag">l</a></div>'
     result = _extract_schema(html, ".record", _f("h", ".a", kind=FieldKind.ATTR, attribute="href"))
-    assert result.records == ({"h": "https://e.test/x?token=[REDACTED]#frag"},)
+    assert result.records == ({"h": "https://e.test/x?[REDACTED]#frag"},)
 
 
 @pytest.mark.parametrize(("tag", "attribute"), [("a", "href"), ("div", "srcdoc")])
@@ -144,7 +144,7 @@ def test_schema_attr_of_every_url_carrier_attribute_is_masked(tag: str, attribut
     """The vocabulary is the carriers' own: each URL-named attribute takes the mask door."""
     html = f'<div class="record"><{tag} class="t" {attribute}="https://e.test/x?token=TOK"></{tag}></div>'
     result = _extract_schema(html, ".record", _f("v", ".t", kind=FieldKind.ATTR, attribute=attribute))
-    assert result.records == ({"v": "https://e.test/x?token=[REDACTED]"},)
+    assert result.records == ({"v": "https://e.test/x?[REDACTED]"},)
 
 
 @pytest.mark.parametrize("tag", ["div", "iframe"])
@@ -153,7 +153,7 @@ def test_schema_attr_of_a_document_valued_attribute_keeps_its_bytes(tag: str):
     document = "<p>line one</p>\n<a href='https://e.test/x?token=TOK'>l</a>"
     html = f'<div class="record"><{tag} class="f" srcdoc="{escape(document, quote=True)}"></{tag}></div>'
     result = _extract_schema(html, ".record", _f("d", ".f", kind=FieldKind.ATTR, attribute="srcdoc"))
-    assert result.records == ({"d": "<p>line one</p>\n<a href='https://e.test/x?token=[REDACTED]'>l</a>"},)
+    assert result.records == ({"d": "<p>line one</p>\n<a [REDACTED]"},)
 
 
 def test_schema_attr_of_a_non_url_attribute_stays_raw():
@@ -171,12 +171,12 @@ def test_schema_attr_of_a_benign_url_keeps_its_value():
 
 
 def test_schema_link_carries_a_masked_url():
-    """The LINK carrier is caller-visible too: a credential-bearing href is masked (#920)."""
+    """The LINK carrier classifies raw first: a secret-bearing href never resolves."""
     html = b'<div class="record"><a class="link" href="https://e.test/x?token=TOK">l</a></div>'
     result = _extract_schema(
         html, ".record", _f("link", ".link", kind=FieldKind.LINK, attribute="href"), url="https://e.test/"
     )
-    assert result.records == ({"link": "https://e.test/x?token=[REDACTED]"},)
+    assert result.records == ()
 
 
 def test_schema_invalid_selector():
@@ -477,4 +477,4 @@ def test_schema_attr_of_a_frame_src_is_masked_and_keeps_its_fragment():
     """The frame carrier takes the same door at the DOM edge, fragment included (#1948)."""
     html = b'<div class="record"><iframe class="f" src="https://e.test/x?token=TOK#frag"></iframe></div>'
     result = _extract_schema(html, ".record", _f("src", ".f", kind=FieldKind.ATTR, attribute="src"))
-    assert result.records == ({"src": "https://e.test/x?token=[REDACTED]#frag"},)
+    assert result.records == ({"src": "https://e.test/x?[REDACTED]#frag"},)

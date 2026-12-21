@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from crawlutron_extract._html_common import AnchorScanner
 from crawlutron_extract.limits import ExtractLimits
-from crawlutron_extract.url_carrier import caller_visible_normalized
-from safe_url import HostPolicy, NormalizedUrl, admit_or_none
+from crawlutron_extract.url_carrier import admit_caller_visible_link, caller_visible_normalized
+from safe_url import HostPolicy, NormalizedUrl
 
 
 class LinkCollector(AnchorScanner):
@@ -33,16 +33,11 @@ class LinkCollector(AnchorScanner):
         """Admit one closed anchor: resolve, dedupe, cap."""
         if not text and not href:
             return
-        url = href
-        if self._base_url is not None:
-            resolved = self._base_url.resolve(url)
-            if resolved is not None:
-                url = resolved._raw
-        admitted = admit_or_none(url, policy=self._policy) if self._policy is not None else None
-        if admitted is None:
+        admission = admit_caller_visible_link(href, self._base_url, self._policy)
+        if admission.url is None:
             self._links_refused += 1
-        else:
-            self._collect(admitted)
+            return
+        self._collect(admission.url, already_visible=True)
 
     def result(self) -> tuple[list[NormalizedUrl], int]:
         return self._links, self._links_refused
@@ -54,9 +49,14 @@ class LinkCollector(AnchorScanner):
     def add_links_refused(self, count: int) -> None:
         self._links_refused += count
 
-    def _collect(self, admitted: NormalizedUrl, *, truncated: bool = True) -> None:
+    def _collect(
+        self, admitted: NormalizedUrl, *, truncated: bool = True, already_visible: bool = False
+    ) -> None:
         """Append the caller-visible form once, respecting the cap."""
-        visible = caller_visible_normalized(admitted, policy=admitted.policy)
+        visible = admitted if already_visible else caller_visible_normalized(admitted, policy=admitted.policy)
+        if visible is None:
+            self._links_refused += 1
+            return
         if visible.raw in self._seen_links:
             return
         self._seen_links.add(visible.raw)

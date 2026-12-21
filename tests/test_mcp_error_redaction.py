@@ -120,7 +120,7 @@ class TestMcpErrorFieldsNeverReflectCredentials:
         else:
             raise AssertionError("expected a validation error")
         assert refusal.message == (
-            "Request validation failed: at '': Value error, bad\nhttps://[REDACTED]@host/x"
+            "Request validation failed: at '': Value error, bad\n[REDACTED]"
         )
         assert "pw" not in refusal.message
 
