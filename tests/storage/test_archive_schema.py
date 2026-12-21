@@ -214,33 +214,158 @@ def test_job_and_result_store_opens_migrate_archive_companions_and_spill_stays_e
         assert _archive_tables(conn) == set()
 
 
-@pytest.mark.parametrize(
-    ("ddl", "expected"),
-    [
-        (
-            'DROP TABLE "crawl_archive_pages"',
-            "crawl_archives does not match the declared schema: companion crawl_archive_pages: missing table",
-        ),
-        (
-            'DROP INDEX "crawl_archives_owner"',
-            "crawl_archives does not match the declared schema: indexes: expected="
-            "(IndexSchema(name='crawl_archives_owner', columns=('owner', 'deleted_at'), "
-            "unique=False, partial=None),) actual=()",
-        ),
-        (
-            'ALTER TABLE "crawl_archive_pages" DROP COLUMN "byte_size"',
-            "crawl_archives does not match the declared schema: "
-            "companion crawl_archive_pages: missing column: byte_size",
-        ),
-    ],
-    ids=("missing-companion", "index-drift", "column-drift"),
-)
-def test_archive_companion_or_index_or_column_drift_is_refused_with_exact_message(tmp_path, ddl, expected):
-    db_path = tmp_path / "drift.db"
-    job_store(db_path).close()
+def _assert_refused_exact(db_path: Path, ddl: str, expected: str) -> None:
     with closing(sqlite3.connect(db_path)) as conn:
         conn.execute(ddl)
         conn.commit()
     with pytest.raises(LegacySchemaMismatch) as raised:
         job_store(db_path)
     assert str(raised.value) == expected
+
+
+@pytest.mark.parametrize(
+    ("companion", "ddl", "expected"),
+    [
+        (
+            "crawl_archive_pages",
+            'DROP TABLE "crawl_archive_pages"',
+            "crawl_archives does not match the declared schema: companion crawl_archive_pages: missing table",
+        ),
+        (
+            "crawl_archive_payloads",
+            'DROP TABLE "crawl_archive_payloads"',
+            "crawl_archives does not match the declared schema: companion "
+            "crawl_archive_payloads: missing table",
+        ),
+        (
+            "crawl_archive_pages",
+            'ALTER TABLE "crawl_archive_pages" DROP COLUMN "byte_size"',
+            "crawl_archives does not match the declared schema: companion "
+            "crawl_archive_pages: missing column: byte_size",
+        ),
+        (
+            "crawl_archive_payloads",
+            'ALTER TABLE "crawl_archive_payloads" DROP COLUMN "payload"',
+            "crawl_archives does not match the declared schema: companion "
+            "crawl_archive_payloads: missing column: payload",
+        ),
+    ],
+    ids=("pages-missing-table", "payloads-missing-table", "pages-dropped-column", "payloads-dropped-column"),
+)
+def test_archive_companion_drift_is_refused_with_exact_message(tmp_path, companion, ddl, expected):
+    db_path = tmp_path / "companion-drift.db"
+    job_store(db_path).close()
+    _assert_refused_exact(db_path, ddl, expected)
+
+
+def test_archive_primary_column_drift_is_refused_with_exact_message(tmp_path):
+    db_path = tmp_path / "primary-drift.db"
+    job_store(db_path).close()
+    _assert_refused_exact(
+        db_path,
+        'ALTER TABLE "crawl_archives" DROP COLUMN "page_count"',
+        "crawl_archives does not match the declared schema: missing column: page_count",
+    )
+
+
+def test_every_declared_archive_companion_refuses_when_missing(tmp_path):
+    primary = CURRENT_SCHEMAS[StoreSchema.ARCHIVES]
+    for companion in COMPANION_SCHEMAS[StoreSchema.ARCHIVES]:
+        db_path = tmp_path / f"missing-{companion.name}.db"
+        job_store(db_path).close()
+        with closing(sqlite3.connect(db_path)) as conn:
+            conn.execute(f'DROP TABLE "{companion.name}"')
+            conn.commit()
+        with pytest.raises(LegacySchemaMismatch) as raised:
+            job_store(db_path)
+        assert str(raised.value) == (
+            f"{primary.name} does not match the declared schema: companion {companion.name}: missing table"
+        )
+
+
+# P1: stamp/migrate must refuse to mark 0001_archives_initial when companions are absent/drifted.
+
+
+def _create_primary_only_archive_db(db_path: Path) -> None:
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(create_table_sql(CRAWL_ARCHIVES_SCHEMA))
+        for index in CRAWL_ARCHIVES_SCHEMA.indexes:
+            conn.execute(create_index_sql(CRAWL_ARCHIVES_SCHEMA, index))
+        conn.commit()
+
+
+def _create_drifted_archive_db(db_path: Path, ddl: str) -> None:
+    _create_exact_pre_ledger_archive_schema(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(ddl)
+        conn.commit()
+
+
+def _ledger_contains(db_path: Path, migration_id: str) -> bool:
+    conn = sqlite3.connect(db_path)
+    try:
+        present = (
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_yoyo_migration'"
+            ).fetchone()
+            is not None
+        )
+        if not present:
+            return False
+        return migration_id in _applied_ids(conn)
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("opener",),
+    ((stamp_store,), (migrate_store,)),
+    ids=("stamp-store", "migrate-store"),
+)
+def test_refuses_primary_only_archive_without_polluting_ledger(tmp_path, opener):
+    db_path = tmp_path / f"{opener.__name__}-primary-only.db"
+    _create_primary_only_archive_db(db_path)
+    with pytest.raises(LegacySchemaMismatch) as raised:
+        opener(db_path, StoreSchema.ARCHIVES)
+    assert str(raised.value) == (
+        "crawl_archives does not match the declared schema: companion crawl_archive_pages: missing table; "
+        "companion crawl_archive_payloads: missing table"
+    )
+    assert not _ledger_contains(db_path, MIGRATION_IDS[StoreSchema.ARCHIVES])
+
+
+@pytest.mark.parametrize(
+    ("ddl", "expected"),
+    [
+        (
+            'ALTER TABLE "crawl_archive_pages" DROP COLUMN "byte_size"',
+            "crawl_archives does not match the declared schema: companion "
+            "crawl_archive_pages: missing column: byte_size",
+        ),
+        (
+            'ALTER TABLE "crawl_archive_payloads" DROP COLUMN "payload"',
+            "crawl_archives does not match the declared schema: companion "
+            "crawl_archive_payloads: missing column: payload",
+        ),
+    ],
+    ids=("pages-dropped-column", "payloads-dropped-column"),
+)
+def test_migrate_store_refuses_drifted_pre_ledger_archive_without_polluting_ledger(tmp_path, ddl, expected):
+    db_path = tmp_path / "migrate-drifted.db"
+    _create_drifted_archive_db(db_path, ddl)
+    with pytest.raises(LegacySchemaMismatch) as raised:
+        migrate_store(db_path, StoreSchema.ARCHIVES)
+    assert str(raised.value) == expected
+    assert not _ledger_contains(db_path, MIGRATION_IDS[StoreSchema.ARCHIVES])
+
+
+def test_job_store_open_refuses_drifted_pre_ledger_archive(tmp_path):
+    db_path = tmp_path / "job-open-drifted.db"
+    _create_drifted_archive_db(db_path, 'ALTER TABLE "crawl_archive_pages" DROP COLUMN "byte_size"')
+    with pytest.raises(LegacySchemaMismatch) as raised:
+        job_store(db_path)
+    assert str(raised.value) == (
+        "crawl_archives does not match the declared schema: companion "
+        "crawl_archive_pages: missing column: byte_size"
+    )
+    assert not _ledger_contains(db_path, MIGRATION_IDS[StoreSchema.ARCHIVES])

@@ -146,6 +146,15 @@ def migrate_store(
             target_was_applied = any(migration.hash in applied_hashes for migration in migrations)
             if not target_was_applied and _table_exists(backend.connection, selected):
                 _require_stampable_schema(backend.connection, selected)
+                # Single-migration schemas create every table in one step: a half-created
+                # database must not be marked applied (pollutes the ledger, boot-loops on reopen).
+                if len(MIGRATION_SEQUENCES[selected]) == 1:
+                    drift = schema_drift(backend.connection, CURRENT_SCHEMAS[selected], selected)
+                    if drift:
+                        raise LegacySchemaMismatch(
+                            f"{CURRENT_SCHEMAS[selected].name} does not match the declared schema: "
+                            f"{'; '.join(drift)}"
+                        )
                 initial = next(
                     migration for migration in migrations if migration.id == MIGRATION_SEQUENCES[selected][0]
                 )
@@ -167,7 +176,16 @@ def stamp_store(db_path: str | Path, schema: StoreSchema | str) -> str:
             raise LegacySchemaMismatch(f"cannot stamp missing table {CURRENT_SCHEMAS[selected].name}")
         _require_stampable_schema(backend.connection, selected)
         pending = backend.to_apply(migrations)
-        if not schema_drift(backend.connection, CURRENT_SCHEMAS[selected], selected):
+        # Single-migration schemas create every table in one step; mark applied only
+        # when every declared table is present, otherwise refuse without touching the ledger.
+        if len(MIGRATION_SEQUENCES[selected]) == 1:
+            drift = schema_drift(backend.connection, CURRENT_SCHEMAS[selected], selected)
+            if drift:
+                raise LegacySchemaMismatch(
+                    f"{CURRENT_SCHEMAS[selected].name} does not match the declared schema: {'; '.join(drift)}"
+                )
+            to_mark = pending
+        elif not schema_drift(backend.connection, CURRENT_SCHEMAS[selected], selected):
             to_mark = pending
         else:
             initial_id = MIGRATION_SEQUENCES[selected][0]
