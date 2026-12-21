@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
-import re
 
-from tests._walk_primitives import discovered_files, import_roots, member_src_roots
+from tests._walk_primitives import import_roots, member_src_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, TESTS_DIR, relative_posix
 from tests.chokepoint_walks import assignment_targets, canonical_tree, from_imports, trees_under
+from tests.invariants._declared_surface_keys import DECLARED_SURFACE_KEYS
 from tests.invariants._public_surface_helpers import _owned_public_symbols
 from tests.invariants._shared import _declared_public_symbols
 from tests.invariants._surface_ratchet import (
@@ -137,77 +137,67 @@ def test_property_owner_public_surface_budgets_are_tight():
 
 
 # DECLARED_SURFACE_RATCHET is counts-only: new surfaces go to
-# OWNER_PUBLIC_SURFACE_RATCHET; key set pinned, counts move down only.
-_DECLARED_KEY_SET = frozenset(_DECLARED_SURFACE_RATCHET)
-_DECLARED_BUDGETS = dict(_DECLARED_SURFACE_RATCHET)
+# OWNER_PUBLIC_SURFACE_RATCHET; its key set is frozen in a literal file.
+def _declared_key_offenders(actual: frozenset[str], expected: frozenset[str]) -> list[str]:
+    offenders: list[str] = []
+    added = sorted(actual - expected)
+    removed = sorted(expected - actual)
+    if added:
+        offenders.append(f"added: {added}")
+    if removed:
+        offenders.append(f"removed: {removed}")
+    return offenders
+
+
+def _declared_count_offenders(
+    table: dict[str, tuple[int, int]], measured: dict[str, tuple[int, int]]
+) -> list[str]:
+    offenders: list[str] = []
+    for relative, (surface_budget, entry_budget) in table.items():
+        surface_count, entry_count = measured[relative]
+        if surface_count > surface_budget:
+            offenders.append(
+                f"{relative}: surface {surface_count} exceeds pinned {surface_budget}; "
+                "counts-only rows move down only"
+            )
+        if entry_count > entry_budget:
+            offenders.append(
+                f"{relative}: entry points {entry_count} exceeds pinned {entry_budget}; "
+                "counts-only rows move down only"
+            )
+    return offenders
 
 
 def test_declared_surface_ratchet_key_set_is_pinned():
     """The counts-only ratchet admits no new keys; new surfaces go to OWNER_PUBLIC_SURFACE_RATCHET."""
-    actual = frozenset(_DECLARED_SURFACE_RATCHET)
-    assert actual == _DECLARED_KEY_SET, (
-        "DECLARED_SURFACE_RATCHET key set drifted:\n"
-        f"  added:   {sorted(actual - _DECLARED_KEY_SET)}\n"
-        f"  removed: {sorted(_DECLARED_KEY_SET - actual)}"
-    )
+    offenders = _declared_key_offenders(frozenset(_DECLARED_SURFACE_RATCHET), DECLARED_SURFACE_KEYS)
+    assert not offenders, "DECLARED_SURFACE_RATCHET key set drifted: " + "; ".join(offenders)
 
 
 def test_declared_surface_ratchet_counts_move_down_only():
     """Counts-only rows may only shrink in the same commit that earns the move."""
-    for relative, (surface_budget, entry_budget) in _DECLARED_SURFACE_RATCHET.items():
-        path = REPO_ROOT / relative
-        tree = canonical_tree(path)
-        surface_count, entry_count = _owner_surface_counts(tree)
-        assert surface_count <= surface_budget, (
-            f"{relative}: surface {surface_count} exceeds pinned {surface_budget}; "
-            "counts-only rows move down only"
-        )
-        assert entry_count <= entry_budget, (
-            f"{relative}: entry points {entry_count} exceeds pinned {entry_budget}; "
-            "counts-only rows move down only"
-        )
+    measured = {
+        relative: _owner_surface_counts(canonical_tree(REPO_ROOT / relative))
+        for relative in _DECLARED_SURFACE_RATCHET
+    }
+    offenders = _declared_count_offenders(dict(_DECLARED_SURFACE_RATCHET), measured)
+    assert not offenders, "; ".join(offenders)
 
 
-def _readme_route_paths() -> set[str]:
-    """Parse every /v1/... path token from the README route table.
-
-    Strips method prefixes and commas; keeps path-template parameters,
-    matching OpenAPI form.
-    """
-    text = discovered_files(REPO_ROOT, "packages/rest/README.md", include_content=True)[
-        REPO_ROOT / "packages" / "rest" / "README.md"
+def test_declared_surface_freeze_helpers_bite():
+    """Gain, lost, equal and count-over shapes must each reach their own verdict."""
+    expected = frozenset({"a.py", "b.py"})
+    assert _declared_key_offenders(expected, expected) == []
+    assert _declared_key_offenders(expected | {"c.py"}, expected) == ["added: ['c.py']"]
+    assert _declared_key_offenders(frozenset({"a.py"}), expected) == ["removed: ['b.py']"]
+    assert _declared_count_offenders({"a.py": (2, 2)}, {"a.py": (2, 2)}) == []
+    assert _declared_count_offenders({"a.py": (2, 2)}, {"a.py": (1, 2)}) == []
+    assert _declared_count_offenders({"a.py": (2, 2)}, {"a.py": (3, 2)}) == [
+        "a.py: surface 3 exceeds pinned 2; counts-only rows move down only"
     ]
-    paths: set[str] = set()
-    bt = chr(96)
-    for quoted in re.findall(bt + r"([^" + bt + r"]*)" + bt, text):
-        token = quoted.rstrip(",.")
-        # Strip an HTTP-method prefix: "GET /v1/explain" -> "/v1/explain"
-        for method in ("GET ", "POST ", "PUT ", "DELETE ", "PATCH ", "OPTIONS ", "HEAD "):
-            if token.startswith(method):
-                token = token[len(method) :]
-                break
-        if token.startswith("/"):
-            paths.add(token)
-    return paths
-
-
-def _live_route_paths() -> set[str]:
-    """Every path served by the app's own OpenAPI schema, path-template form."""
-    from tests._app_factory import service_app
-
-    spec = service_app().openapi()
-    return {path for path in spec.get("paths", {})}
-
-
-def test_readme_route_table_matches_live_openapi_roster():
-    """The README route table path set must equal the live OpenAPI route roster."""
-    readme = _readme_route_paths()
-    live = _live_route_paths()
-    assert readme == live, (
-        "README route table drifted from the live OpenAPI roster:\n"
-        f"  in README only: {sorted(readme - live)}\n"
-        f"  live only:      {sorted(live - readme)}"
-    )
+    assert _declared_count_offenders({"a.py": (2, 2)}, {"a.py": (2, 3)}) == [
+        "a.py: entry points 3 exceeds pinned 2; counts-only rows move down only"
+    ]
 
 
 # --------------------------------------------------------------------------- crawlutron/models: one home per
@@ -249,7 +239,12 @@ def _home_module(declared: str) -> str:
 
     Trailing ``Error`` is a convention, so ``BrowserPoolExhaustedError`` and
     ``browser_pool_exhausted.py`` are one declaration, stated once here."""
-    stem = re.sub(r"(?<!^)(?=[A-Z])", "_", declared).lower().removesuffix("_error")
+    chars: list[str] = []
+    for index, char in enumerate(declared):
+        if index and char.isupper():
+            chars.append("_")
+        chars.append(char.lower())
+    stem = "".join(chars).removesuffix("_error")
     return f"{stem}.py"
 
 

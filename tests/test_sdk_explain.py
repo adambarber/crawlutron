@@ -199,6 +199,52 @@ async def test_explain_run_maps_202_and_404_to_exact_typed_errors(
     assert error.status_code == expected_status
 
 
+@pytest.mark.parametrize(
+    ("method", "kwargs"),
+    [
+        ("explain", {"max_pages": True}),
+        ("explain", {"max_pages": False}),
+        ("explain", {"occupied_pages": True}),
+        ("explain", {"occupied_pages": False}),
+        ("explain_run", {"limit": True}),
+        ("explain_run", {"limit": False}),
+        ("explain_run", {"offset": True}),
+        ("explain_run", {"offset": False}),
+    ],
+)
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_explain_boolean_numeric_knobs_refuse_before_the_wire(mode, method, kwargs):
+    """Kills forwarding a bool as a page or offset number from either SDK facade."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json=_EXPLAIN_BODY if method == "explain" else _RUN_BODY)
+
+    if mode == "async":
+        client = _async_client(handler)
+        try:
+            with pytest.raises(ValueError) as caught:
+                if method == "explain":
+                    await client.explain("https://example.com/a", **kwargs)
+                else:
+                    await client.explain_run("crawl_running", **kwargs)
+        finally:
+            await client.aclose()
+    else:
+        sync_client = _sync_client(handler)
+        try:
+            with pytest.raises(ValueError) as caught:
+                if method == "explain":
+                    sync_client.explain("https://example.com/a", **kwargs)
+                else:
+                    sync_client.explain_run("crawl_running", **kwargs)
+        finally:
+            sync_client.close()
+    assert str(caught.value) == "a boolean is not a number"
+    assert calls == []
+
+
 @pytest.mark.asyncio
 async def test_async_public_sdk_methods_match_declared_call_matrix():
     """Kills a public method escaping the declared call matrix or drifting on the wire."""

@@ -158,7 +158,7 @@ def _host_egress_outcomes(normalized: NormalizedUrl, *, policy: HostPolicy) -> t
     """The host-policy and egress arms, in the constructor's own order."""
     policy_reason = host_policy_reason(normalized.host, policy=policy)
     host_outcome = _passed() if policy_reason is None else _refused(_reason(policy_reason))
-    egress_reason = host_egress_reason(normalized.host)
+    egress_reason = host_egress_reason(normalized.host, context=policy.context)
     egress_outcome = _passed() if egress_reason is None else _refused(_reason(egress_reason))
     return host_outcome, egress_outcome
 

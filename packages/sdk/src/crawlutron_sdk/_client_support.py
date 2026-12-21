@@ -73,6 +73,8 @@ def explain_query(
     occupied_pages: int,
 ) -> str:
     """The prospective explain query string: url and the robots flag, optional knobs when set."""
+    _refuse_boolean_numeric(max_pages)
+    _refuse_boolean_numeric(occupied_pages)
     params: list[tuple[str, str]] = [
         ("url", url),
         ("check_robots", "true" if check_robots else "false"),

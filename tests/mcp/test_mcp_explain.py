@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -119,36 +120,77 @@ def _explain_run_schema() -> dict[str, object]:
     return cast("dict[str, object]", schema)
 
 
-async def test_explain_run_output_schema_declares_running_branch():
-    """Kills a replay tool whose outputSchema omits the running-answer branch."""
-    schema = _explain_run_schema()
-    any_of = cast("list[dict[str, object]]", schema["anyOf"])
-    refs = {branch.get("$ref") for branch in any_of if isinstance(branch, dict)}
-    assert "#/$defs/RunningCrawlState" in refs, "outputSchema must declare the RunningCrawlState branch"
-    assert "#/$defs/ExplainRunResponse" in refs, "outputSchema must declare the ExplainRunResponse branch"
-    defs = schema.get("$defs", {})
+def _explain_run_schema_offenders(schema: dict[str, object]) -> list[str]:
+    """Every required branch or field missing from explain_run's outputSchema."""
+    offenders: list[str] = []
+    any_of = schema.get("anyOf")
+    refs = (
+        {branch.get("$ref") for branch in any_of if isinstance(branch, dict)}
+        if isinstance(any_of, list)
+        else set()
+    )
+    for branch_name in ("RunningCrawlState", "ExplainRunResponse"):
+        if f"#/$defs/{branch_name}" not in refs:
+            offenders.append(f"outputSchema must declare the {branch_name} branch")
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        return offenders + ["outputSchema must declare $defs"]
+    required_fields = {
+        "RunningCrawlState": ("crawl_status",),
+        "ExplainRunResponse": ("request_id", "total_pages", "offset", "limit", "pages", "caps"),
+    }
+    for def_name, fields in required_fields.items():
+        definition = defs.get(def_name)
+        if not isinstance(definition, dict):
+            offenders.append(f"{def_name} def must be declared")
+            continue
+        required = definition.get("required", [])
+        required_set = set(required) if isinstance(required, list) else set()
+        offenders.extend(f"{def_name} must require {field}" for field in fields if field not in required_set)
+    return offenders
+
+
+def test_explain_run_output_schema_declares_running_branch():
+    """Kills a replay tool whose outputSchema omits a branch or required field."""
+    assert _explain_run_schema_offenders(_explain_run_schema()) == []
+
+
+def _schema_without_branch(schema: dict[str, object], branch_name: str) -> dict[str, object]:
+    mutated = copy.deepcopy(schema)
+    any_of = mutated.get("anyOf")
+    assert isinstance(any_of, list)
+    mutated["anyOf"] = [
+        branch
+        for branch in any_of
+        if not (isinstance(branch, dict) and branch.get("$ref") == f"#/$defs/{branch_name}")
+    ]
+    return mutated
+
+
+def _schema_without_required(schema: dict[str, object], def_name: str, field: str) -> dict[str, object]:
+    mutated = copy.deepcopy(schema)
+    defs = mutated.get("$defs")
     assert isinstance(defs, dict)
-    running_state = defs.get("RunningCrawlState")
-    assert isinstance(running_state, dict), "RunningCrawlState def must be declared"
-    running_required = cast("list[object]", running_state.get("required", []))
-    assert "crawl_status" in running_required, "RunningCrawlState must require crawl_status"
-    response_state = defs.get("ExplainRunResponse")
-    assert isinstance(response_state, dict), "ExplainRunResponse def must be declared"
-    response_required = cast("list[object]", response_state.get("required", []))
-    for field in ("request_id", "total_pages", "offset", "limit", "pages", "caps"):
-        assert field in response_required, f"ExplainRunResponse must require {field}"
+    definition = defs.get(def_name)
+    assert isinstance(definition, dict)
+    required = definition.get("required")
+    assert isinstance(required, list)
+    definition["required"] = [name for name in required if name != field]
+    return mutated
 
 
-def test_explain_run_output_schema_mutant_drops_response_branch():
-    """Mutant: removing the ExplainRunResponse $ref branch from anyOf must red this gate.
-
-    Replays the branch-removal mutant against the parsed schema assertions above.
-    """
-    schema = _explain_run_schema()
-    any_of = cast("list[dict[str, object]]", schema["anyOf"])
-    assert "#/$defs/ExplainRunResponse" in {
-        branch.get("$ref") for branch in any_of if isinstance(branch, dict)
-    }, "mutant removed ExplainRunResponse branch; gate must red"
+def test_explain_run_schema_detector_bites_each_planted_mutation():
+    """Four planted schema mutations each red the pure detector exactly."""
+    original = _explain_run_schema()
+    assert _explain_run_schema_offenders(original) == []
+    for branch_name in ("ExplainRunResponse", "RunningCrawlState"):
+        assert _explain_run_schema_offenders(_schema_without_branch(original, branch_name)) == [
+            f"outputSchema must declare the {branch_name} branch"
+        ]
+    for def_name, field in (("RunningCrawlState", "crawl_status"), ("ExplainRunResponse", "request_id")):
+        assert _explain_run_schema_offenders(_schema_without_required(original, def_name, field)) == [
+            f"{def_name} must require {field}"
+        ]
 
 
 async def test_mcp_explain_url_pure_arm_spends_no_quota(monkeypatch):

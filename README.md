@@ -209,21 +209,26 @@ how to run it.
 | `GET`  | `/health` | Liveness probe (always `200` if the process is up). |
 | `GET`  | `/ready` | Readiness probe; returns `503` when the self-managed resource guard is saturated (memory or CPU at the gate target). |
 | `POST` | `/v1/crawl` | Submit one URL (or a batch of URLs) for crawling. |
+| `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |
+| `GET` | `/v1/crawl/{request_id}/trace` | Per-URL strategy attempt trace (statuses, classifications, timings; no page bodies). |
 | `POST` | `/v1/render` | Render a URL with the browser engine and return structured output. |
 | `POST` | `/v1/search` | Discover public URLs from a query via the configured search provider. |
 | `POST` | `/v1/map` | Crawl a site's link graph and return the discovered URL set (no content extraction). |
 | `POST` | `/v1/admit` | Pre-flight admission verdict for one URL (validity, host policy, egress guard, optional robots check) without fetching. |
 | `GET` | `/v1/explain` | Prospective admission forensics: `would_fetch`, per-check verdicts, refusal, and strategy forecast; `check_robots=true` is the metered opt-in I/O path. |
 | `GET` | `/v1/explain/{request_id}` | Owner-scoped retrospective forensics for a stored crawl: admission results, attempts, timings, address classes, and cap accounting. |
-| `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |
-| `GET` | `/v1/crawl/{request_id}/trace` | Per-URL strategy attempt trace (statuses, classifications, timings; no page bodies). |
-| `POST`/`GET`/`DELETE` | `/v1/watches` | Revalidation watches: register, list, get, delete; sweeps recheck due watches and POST webhooks on change. |
-| `GET`/`POST` | `/v1/jobs` | Whole-site resumable jobs: create (with frontier), list, inspect, pause/resume/cancel. |
+| `GET`/`POST` | `/v1/jobs` | Whole-site resumable jobs: list and create (with frontier). |
+| `GET`/`DELETE` | `/v1/jobs/{job_id}` | Inspect or delete a whole-site job. |
+| `POST` | `/v1/jobs/{job_id}/control` | Pause, resume, or cancel a whole-site job. |
+| `GET`/`POST` | `/v1/watches` | Revalidation watches: list and register; sweeps recheck due watches and POST webhooks on change. |
+| `GET`/`DELETE` | `/v1/watches/{watch_id}` | Inspect or delete a revalidation watch. |
+| `GET`/`POST` | `/v1/keys` | Caller API keys: list or issue (operator token required). |
+| `DELETE` | `/v1/keys/{key_id}` | Revoke a caller API key (operator token required). |
+| `POST` | `/v1/keys/{key_id}/rotate` | Rotate a caller API key (operator token required). |
 | `POST` | `/mcp` | MCP 2026-07-28 endpoint; `tools/list` is the authoritative tool catalog. |
 | `GET`  | `/v1/capabilities` | Declares supported strategies, classifications, extraction methods, profiles, and feature flags including `explain`. |
 | `GET`  | `/v1/agent-hints` | Machine-readable guidance for agents/bots (request shapes, caveats). |
 | `GET`  | `/.well-known/crawler-service` | Service discovery descriptor (links to OpenAPI, agent hints, capabilities). |
-| `POST`/`GET`/`DELETE` | `/v1/keys` | Caller API keys: issue, list, revoke (operator token required). Callers present the key as `X-API-Key`. |
 | `GET` | `/metrics` | Prometheus-format metrics. Per-caller detail families require the operator token (`X-API-Key: CRAWLUTRON_KEY_ADMIN_TOKEN`); a presented but wrong token records an admin-bucket failure (paced 5/300s), so scrape-guessing griefs the operator doors' cooldown too. |
 | `GET` | `/v1/policy-suggestions` | Candidate host policy rules rolled up from blocked-attempt evidence (proposal only; never applied). |
 

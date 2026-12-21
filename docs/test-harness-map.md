@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **264** support modules in **19** directories.
+The tree holds **266** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -246,8 +246,10 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_cache_walk_probe` | Probe helpers: a memoized walk's repeat call is served from the cache. |
 | `_clock_family` | Clock-family primitives shared by the #843 invariant detectors. |
 | `_coverage_floors` | Single measured source of the coverage floors (#1358). |
+| `_declared_surface_keys` | Frozen literal keys for the declared-surface ratchet freeze gate. |
 | `_declared_surface_ratchet` | Declared-surface surface ratchet table (counts-only rows). |
 | `_doc_json_examples` | The fenced request-example gate: a live doc's JSON payload must validate. |
+| `_doc_route_tables` | Finite parsers for the two human route tables; no regex, typed verdicts. |
 | `_doc_source_scans` | The derived live-source walk the retired-vocabulary scans share. |
 | `_doc_symbols` | App-symbol definitions for the doc-contract gates, shared from one support surface. |
 | `_encoding_sets` | The encoding-name sets the decodable-header invariant reads. |

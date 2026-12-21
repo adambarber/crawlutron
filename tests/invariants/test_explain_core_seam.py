@@ -72,6 +72,46 @@ def test_the_core_owns_the_verdict_primitives():
     assert "load_robots_rules" in _imported_names_from(tree, "crawlutron.transport.robots")
 
 
+def _host_egress_context_offenders(source: str) -> list[str]:
+    """Every host_egress_reason call that fails to pass context=policy.context."""
+    tree = ast.parse(source)
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "host_egress_reason"
+    ]
+    if not calls:
+        return ["explain_core does not call host_egress_reason"]
+    offenders: list[str] = []
+    for call in calls:
+        keywords = {keyword.arg: keyword.value for keyword in call.keywords if keyword.arg is not None}
+        context = keywords.get("context")
+        if context is None:
+            offenders.append("host_egress_reason must pass context=policy.context")
+        elif not (
+            isinstance(context, ast.Attribute)
+            and context.attr == "context"
+            and isinstance(context.value, ast.Name)
+            and context.value.id == "policy"
+        ):
+            offenders.append("host_egress_reason context must be policy.context")
+    return offenders
+
+
+def test_host_egress_reason_reads_the_policy_context():
+    """Kills an egress check that ignores the policy's captured egress context."""
+    assert _host_egress_context_offenders(read_file_text(_CORE)) == []
+    missing = read_file_text(_CORE).replace(
+        "host_egress_reason(normalized.host, context=policy.context)",
+        "host_egress_reason(normalized.host)",
+    )
+    assert _host_egress_context_offenders(missing) == ["host_egress_reason must pass context=policy.context"]
+    wrong = read_file_text(_CORE).replace("context=policy.context", "context=fresh_context", 1)
+    assert "host_egress_reason context must be policy.context" in _host_egress_context_offenders(wrong)
+
+
 def test_no_app_module_imports_admit_endpoint_internals():
     """Kills a second consumer reaching inside admit_endpoint instead of the shared core."""
     offenders: list[str] = []
