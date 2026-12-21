@@ -11,7 +11,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import FrameType
-from typing import Protocol, SupportsIndex, cast
+from typing import Protocol, SupportsIndex
 
 from tests.chokepoint_paths import REPO_ROOT
 
@@ -76,10 +76,10 @@ def trace_work() -> Generator[WorkLedger, None, None]:
             return None
         if event == "line":
             ledger.events += 1
-        return cast("_Tracer", tracer)
+        return tracer
 
     previous = sys.gettrace()
-    sys.settrace(cast("_Tracer", tracer))
+    sys.settrace(tracer)
     try:
         yield ledger
     finally:
