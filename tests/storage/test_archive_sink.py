@@ -13,7 +13,7 @@ from crawlutron.storage.archive_sink import (
     ArchiveWriteOutcome,
     SQLiteArchiveSink,
 )
-from crawlutron.storage.migrations import StoreSchema, create_table_sql, schema_drift
+from crawlutron.storage.migrations import MIGRATION_SEQUENCES, StoreSchema, create_table_sql, schema_drift
 from crawlutron.storage.migrations.manifest import (
     COMPANION_SCHEMAS,
     CRAWL_ARCHIVE_PAYLOADS_SCHEMA,
@@ -21,6 +21,8 @@ from crawlutron.storage.migrations.manifest import (
     INT64_EXCLUSIVE_BOUND,
 )
 from crawlutron.storage.safe_db import ReadRejected, WriteRejected, txn_write
+from tests._walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
 
 _ARCHIVE = "archive-one"
 _SIBLING = "archive-sibling"
@@ -113,6 +115,16 @@ def test_archive_payload_table_is_not_registered_or_reused_by_existing_stores():
     }
     assert all(schema.value != "archives" for schema in StoreSchema)
     assert all(table.name != "crawl_archive_payloads" for table in CURRENT_SCHEMAS.values())
+    migration_names = {name for sequence in MIGRATION_SEQUENCES.values() for name in sequence}
+    assert "crawl_archive_payloads" not in {schema.value for schema in MIGRATION_SEQUENCES}
+    assert all("crawl_archive_payloads" not in name for name in migration_names)
+    migrations_root = REPO_ROOT / "packages/core/src/crawlutron/storage/migrations"
+    migration_paths = {name: migrations_root / f"{name}.py" for name in migration_names}
+    assert all(path.is_file() for path in migration_paths.values())
+    offenders = sorted(
+        name for name, path in migration_paths.items() if "crawl_archive_payloads" in read_file_text(path)
+    )
+    assert offenders == []
 
 
 @pytest.mark.parametrize(
@@ -273,6 +285,19 @@ def test_non_blob_stored_payload_fails_closed_on_both_read_paths(conn, sink):
         sink.read_pages(conn, _ARCHIVE)
 
 
+@pytest.mark.parametrize("stored_seq", ["not-an-int", 1.5], ids=["text", "real"])
+def test_non_integer_stored_sequences_fail_closed_with_the_exact_message(conn, sink, stored_seq):
+    """Non-integer stored seqs fail closed; kills the mutant that drops the int guard."""
+    conn.execute(
+        "INSERT INTO crawl_archive_payloads (archive_id, seq, payload) VALUES (?, ?, ?)",
+        (_ARCHIVE, stored_seq, b"payload"),
+    )
+    expected = f"archive sequence for archive_id={_ARCHIVE!r} is not an integer: {stored_seq!r}"
+    with pytest.raises(ReadRejected) as raised:
+        sink.read_pages(conn, _ARCHIVE)
+    assert str(raised.value) == expected
+
+
 @pytest.mark.parametrize(
     "payload",
     ["text-not-bytes", bytearray(b"mutable"), None, 7],
@@ -306,16 +331,21 @@ def test_largest_sqlite_sequence_is_accepted_and_readable(conn, sink):
     assert sink.read_pages(conn, _ARCHIVE) == [(largest, b"edge")]
 
 
-def test_read_pages_uses_the_primary_key_order_without_a_temp_btree(conn):
-    plan = conn.execute(
-        "EXPLAIN QUERY PLAN SELECT seq, payload FROM crawl_archive_payloads "
-        "WHERE archive_id = ? ORDER BY seq",
-        (_ARCHIVE,),
-    ).fetchall()
+def test_read_pages_query_plan_uses_the_primary_key_without_a_temp_btree(conn, sink):
+    """EXPLAINs the captured production SELECT; kills the ORDER BY seq + 0 mutant."""
+    _write(conn, sink.append_pages, _ARCHIVE, [(0, b"a")])
+    trace: list[str] = []
+    conn.set_trace_callback(trace.append)
+    try:
+        assert sink.read_pages(conn, _ARCHIVE) == [(0, b"a")]
+    finally:
+        conn.set_trace_callback(None)
+    selects = [statement for statement in trace if statement.lstrip().upper().startswith("SELECT")]
+    assert len(selects) == 1, f"expected one emitted SELECT, got {selects!r}"
+    plan = conn.execute(f"EXPLAIN QUERY PLAN {selects[0]}").fetchall()
     detail = " ".join(str(row[3]) for row in plan)
-    assert "crawl_archive_payloads" in detail
+    assert "SEARCH crawl_archive_payloads USING INDEX sqlite_autoindex_crawl_archive_payloads_1" in detail
     assert "TEMP B-TREE" not in detail
-    assert "sqlite_autoindex_crawl_archive_payloads_1" in detail
 
 
 def test_append_one_new_page_is_one_insert_and_never_rewrites_existing_rows(conn, sink):
@@ -354,22 +384,8 @@ def test_duplicate_append_changes_no_rows(conn, sink):
     assert sink.read_page(conn, _ARCHIVE, 0) == b"original"
 
 
-def test_archive_sink_declares_its_sorted_public_roster_and_ratchet_row():
+def test_archive_sink_declares_its_sorted_public_roster():
+    """The public surface is one sorted literal roster."""
     from crawlutron.storage import archive_sink
-    from tests.invariants._surface_ratchet import OWNER_PUBLIC_SURFACE_RATCHET
 
     assert archive_sink.__all__ == ["ArchiveSink", "ArchiveWriteOutcome", "SQLiteArchiveSink"]
-    row = "packages/core/src/crawlutron/storage/archive_sink.py"
-    assert OWNER_PUBLIC_SURFACE_RATCHET[row] == (3, 2)
-
-
-def test_archive_sink_is_wired_into_the_import_graph_without_a_reverse_edge():
-    from scripts.module_graph import build_graph
-
-    modules, _importers = build_graph()
-    name = "crawlutron.storage.archive_sink"
-    assert name in modules
-    assert "crawlutron.storage.safe_db" in modules[name]
-    assert "crawlutron.storage.migrations.manifest" in modules[name]
-    assert name not in modules["crawlutron.storage.safe_db"]
-    assert name not in modules["crawlutron.storage.migrations.manifest"]

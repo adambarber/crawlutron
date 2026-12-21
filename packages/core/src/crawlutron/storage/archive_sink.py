@@ -84,7 +84,7 @@ def _stored_blob(value: object, archive_id: str, seq: object) -> bytes:
 
 
 def _stored_seq(value: object, archive_id: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
+    if not isinstance(value, int):
         raise ReadRejected(f"archive sequence for archive_id={archive_id!r} is not an integer: {value!r}")
     return value
 
