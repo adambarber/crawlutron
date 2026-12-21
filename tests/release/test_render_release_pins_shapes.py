@@ -49,6 +49,19 @@ def _bytes(root: Path) -> dict[str, bytes]:
     }
 
 
+def _assert_nested_table_refused(tmp_path: Path, member_text: str, expected: str) -> None:
+    """Assert a nested table header is refused with no writes, via render and check."""
+    _member(tmp_path, member_text)
+    before = _bytes(tmp_path)
+    with pytest.raises(ValueError) as raised:
+        render_release_pins.render(tmp_path)
+    assert str(raised.value) == expected
+    assert _bytes(tmp_path) == before
+    with pytest.raises(ValueError) as checked:
+        render_release_pins.check(tmp_path)
+    assert str(checked.value) == expected
+
+
 def test_absent_project_manifest_refuses_with_the_named_message(tmp_path: Path) -> None:
     """Kills mutant: rendering metadata into a manifest that declares no [project] table."""
     write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
@@ -387,16 +400,60 @@ _NESTED_URLS_MEMBER_BASE = (
 def test_nested_urls_table_headers_are_refused_without_writes(tmp_path: Path, member_text: str) -> None:
     """Kills mutant M-META-NESTED-URLS: nested project.urls table headers must fail closed."""
     write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
-    _member(tmp_path, member_text)
-    before = _bytes(tmp_path)
     expected = (
         "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
         "project.urls cannot contain nested table project.urls.sub"
     )
-    with pytest.raises(ValueError) as raised:
-        render_release_pins.render(tmp_path)
-    assert str(raised.value) == expected
-    assert _bytes(tmp_path) == before
-    with pytest.raises(ValueError) as checked:
-        render_release_pins.check(tmp_path)
-    assert str(checked.value) == expected
+    _assert_nested_table_refused(tmp_path, member_text, expected)
+
+
+_NESTED_CLASSIFIERS_MEMBER_BASE = (
+    '[project]\nname = "sample-core"\nversion = "0.6.0"\n'
+    'dependencies = ["sample-extract>=0.6.0"]\n'
+    f"{URLS_BLOCK}"
+)
+
+
+def _nested_table_message(table: str) -> str:
+    """Build the expected refusal message for a nested table header."""
+    return (
+        "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
+        f"project.{table} cannot contain nested table project.{table}.sub"
+    )
+
+
+@pytest.mark.parametrize(
+    "member_text",
+    [
+        _NESTED_CLASSIFIERS_MEMBER_BASE + '[project.classifiers.sub]\nDocs = "test"\n',
+    ],
+    ids=["nested-classifiers-header"],
+)
+def test_nested_classifiers_table_headers_are_refused_without_writes(
+    tmp_path: Path, member_text: str
+) -> None:
+    """Kills mutant: nested project.classifiers table headers must fail closed."""
+    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
+    expected = _nested_table_message("classifiers")
+    _assert_nested_table_refused(tmp_path, member_text, expected)
+
+
+_NESTED_DEPENDENCIES_MEMBER_BASE = (
+    f'[project]\nname = "sample-core"\nversion = "0.6.0"\n{CLASSIFIER_BLOCK}{URLS_BLOCK}'
+)
+
+
+@pytest.mark.parametrize(
+    "member_text",
+    [
+        _NESTED_DEPENDENCIES_MEMBER_BASE + '[project.dependencies.sub]\nName = "test"\n',
+    ],
+    ids=["nested-dependencies-header"],
+)
+def test_nested_dependencies_table_headers_are_refused_without_writes(
+    tmp_path: Path, member_text: str
+) -> None:
+    """Kills mutant: nested project.dependencies table headers must fail closed."""
+    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
+    expected = _nested_table_message("dependencies")
+    _assert_nested_table_refused(tmp_path, member_text, expected)

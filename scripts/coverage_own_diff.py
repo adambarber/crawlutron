@@ -127,7 +127,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except DiffParseError as error:
         print(f"own-diff coverage: malformed git diff: {error}", file=sys.stderr)
         return 1
-    data_file = Path(args.coverage_file) if args.coverage_file is not None else root / args.data
+    data_file = (
+        Path(args.coverage_file).expanduser().resolve()
+        if args.coverage_file is not None
+        else root / args.data
+    )
     if not data_file.is_file():
         print(f"own-diff coverage: coverage data is missing at {data_file}", file=sys.stderr)
         return 1

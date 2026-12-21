@@ -191,6 +191,22 @@ def _urls_block(urls: dict[str, str], newline: str) -> str:
     return "".join(lines)
 
 
+def _reject_nested_tables(document: TomlDocument, owned: KeyPath, label: str) -> None:
+    """Refuse nested table headers under an owned TOML table."""
+    nested = [
+        statement
+        for statement in document.statements
+        if isinstance(statement, TomlTableHeader)
+        and statement.path != owned
+        and statement.path.starts_with(owned)
+    ]
+    if nested:
+        raise ValueError(
+            f"{label}: unsupported TOML spelling for owned metadata: "
+            f"{path_label(owned)} cannot contain nested table {path_label(nested[0].path)}"
+        )
+
+
 def _metadata_edits(
     document: TomlDocument,
     parsed: dict[str, object],
@@ -211,6 +227,8 @@ def _metadata_edits(
         )
     header = headers[0]
     newline = document.line_ending.text
+    _reject_nested_tables(document, _CLASSIFIERS, label)
+    _reject_nested_tables(document, _URLS, label)
     classifier_kvs = document.find(_CLASSIFIERS)
     block = _classifier_block(metadata.classifiers, newline)
     if classifier_kvs:
@@ -222,19 +240,8 @@ def _metadata_edits(
 
 
 def _urls_edits(document: TomlDocument, url_block: str, label: str) -> list[TextEdit]:
-    """Plan the [project.urls] rewrite, refusing nested table headers."""
-    nested = [
-        statement
-        for statement in document.statements
-        if isinstance(statement, TomlTableHeader)
-        and statement.path != _URLS
-        and statement.path.starts_with(_URLS)
-    ]
-    if nested:
-        raise ValueError(
-            f"{label}: unsupported TOML spelling for owned metadata: "
-            f"project.urls cannot contain nested table {path_label(nested[0].path)}"
-        )
+    """Plan the [project.urls] rewrite."""
+    _reject_nested_tables(document, _URLS, label)
     url_headers = [
         statement
         for statement in document.statements
@@ -299,6 +306,7 @@ def _pin_edits(
     label: str,
 ) -> list[TextEdit]:
     """Plan internal pin version rewrites paired with project.dependencies item spans."""
+    _reject_nested_tables(document, _DEPENDENCIES, label)
     dependencies = _project_dependencies(parsed, label)
     kvs = document.find(_DEPENDENCIES)
     if len(kvs) != 1 or not isinstance(kvs[0].value, TomlArray):
@@ -343,15 +351,6 @@ def _verify_manifest(data: dict[str, object], versions: dict[str, str], label: s
     return seen
 
 
-def _verify_rendered_metadata(data: dict[str, object], metadata: RootMetadata, label: str) -> None:
-    """Refuse a rendered member whose project metadata differs from the root values."""
-    project = data.get("project")
-    if not isinstance(project, dict):
-        raise ValueError(f"{label}: rendered manifest declares no [project] table")
-    if project.get("classifiers") != list(metadata.classifiers) or project.get("urls") != dict(metadata.urls):
-        raise ValueError(f"{label}: rendered project metadata does not match root metadata")
-
-
 def _render_manifest(
     original: str,
     parsed: dict[str, object],
@@ -370,8 +369,6 @@ def _render_manifest(
     edits.extend(_pin_edits(document, parsed, versions, label))
     text = apply_edits(original, edits, label) if edits else original
     rendered_data = _parse_toml(text, label)
-    if not is_root:
-        _verify_rendered_metadata(rendered_data, metadata, label)
     owned = (_DEPENDENCIES,) if is_root else (_CLASSIFIERS, _URLS, _DEPENDENCIES)
     manifest_oracle(original, text, owned, label, edits=edits)
     return text, _verify_manifest(rendered_data, versions, label)
