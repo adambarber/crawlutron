@@ -1,0 +1,703 @@
+{
+  "pr": 2477,
+  "issue": 781,
+  "title": "Mutation ledger for PR #2477 explain API closure",
+  "base_sha": "8dbf9fac2c0f0573d4054681a7dd96c0ed7d9977",
+  "proof_head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7",
+  "proof_head_tree": "79eb98d621b24016a5886fbabd2433e8abfd2532",
+  "method": "Each mutant applied one-at-a-time sequentially in the workspace with pristine byte restore and sha256 verification; control run before mutant; compile/collect classified separately from assertion kills.",
+  "ratchet_moves": {
+    "direct_dial_paths": {
+      "base": 632,
+      "head": 640
+    },
+    "json_loads_paths": {
+      "base": 537,
+      "head": 545
+    },
+    "plain_assertion_ceiling": {
+      "base": 110,
+      "head": 111
+    },
+    "declared_surface_ratchet": {
+      "base_key_count": 149,
+      "head_key_count": 149,
+      "frozen_literal_key_count": 149,
+      "frozen_literal_matches": true
+    },
+    "explain_surface_ratchet": {
+      "packages/core/src/crawlutron/admission/explain_core.py": [
+        3,
+        3
+      ],
+      "packages/core/src/crawlutron/service/explain_run.py": [
+        1,
+        1
+      ],
+      "packages/mcp/src/crawlutron_mcp/explain_doors.py": [
+        2,
+        2
+      ],
+      "packages/rest/src/crawlutron_rest/api/explain_router.py": [
+        3,
+        2
+      ]
+    }
+  },
+  "pins": {
+    "direct_dial_paths": 640,
+    "json_loads_paths": 545,
+    "plain_assertion_ceiling": 111
+  },
+  "historical_reds": {
+    "commit": "c804e09e586b3f43d7d4c88959dbca368a3a4f93",
+    "base_commit": "8dbf9fac2c0f0573d4054681a7dd96c0ed7d9977",
+    "reachable_ancestor_of_proof_head": true,
+    "round_3_gate_reds": [
+      "explain_core:227 dead not_run arm",
+      "explain_core:252-253 reachable scope ValueError",
+      "explain_core:288 dead forecast unknown arm",
+      "explain_run:70-71 malformed stored URL",
+      "explain_run:127-128 non-finite guard",
+      "explain_run:162-163 corrupt policy",
+      "job_store_read:115-117 corrupt row",
+      "explain_router:135-138 try/except",
+      "explain_doors:54 core-None guard",
+      "sdk/_polling:33-34 non-finite guard"
+    ]
+  },
+  "mutants": [
+    {
+      "id": "M1",
+      "name": "remove runtime elapsed_ms from TIMING_FIELD_PATHS",
+      "file": "tests/_result_equivalence.py",
+      "files": [
+        "tests/_result_equivalence.py"
+      ],
+      "old_anchor": "        (\"diagnostics\", \"extraction_ms\"),\n        (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n        (\"attempted_strategies\", \"elapsed_ms\"),\n",
+      "applied_diff": "--- a/tests/_result_equivalence.py\n+++ b/tests/_result_equivalence.py\n@@ -19,7 +19,6 @@\n TIMING_FIELD_PATHS: frozenset[tuple[str, ...]] = frozenset(\n     {\n         (\"diagnostics\", \"extraction_ms\"),\n-        (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n         (\"attempted_strategies\", \"elapsed_ms\"),\n     }\n )\n",
+      "failing_node": "tests/test_result_equivalence.py::test_projection_ignores_each_timing_field[runtime-elapsed_ms]",
+      "first_assertion": "E       AssertionError: assert {'original_ur...R_HEADLESS'}]} == {'original_ur...R_HEADLESS'}]}",
+      "classification": "KILLED",
+      "restore_sha256": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22",
+      "restore_hashes": {
+        "tests/_result_equivalence.py": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "M2",
+      "name": "remove diagnostics extraction_ms from TIMING_FIELD_PATHS",
+      "file": "tests/_result_equivalence.py",
+      "files": [
+        "tests/_result_equivalence.py"
+      ],
+      "old_anchor": "        (\"diagnostics\", \"extraction_ms\"),\n        (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n        (\"attempted_strategies\", \"elapsed_ms\"),\n",
+      "applied_diff": "--- a/tests/_result_equivalence.py\n+++ b/tests/_result_equivalence.py\n@@ -18,7 +18,6 @@\n #: to a result must be added here or it will break response-equivalence comparisons.\n TIMING_FIELD_PATHS: frozenset[tuple[str, ...]] = frozenset(\n     {\n-        (\"diagnostics\", \"extraction_ms\"),\n         (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n         (\"attempted_strategies\", \"elapsed_ms\"),\n     }\n",
+      "failing_node": "tests/test_result_equivalence.py::test_projection_ignores_each_timing_field[diagnostics-extraction_ms]",
+      "first_assertion": "E       AssertionError: assert {'original_ur...R_HEADLESS'}]} == {'original_ur...R_HEADLESS'}]}",
+      "classification": "KILLED",
+      "restore_sha256": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22",
+      "restore_hashes": {
+        "tests/_result_equivalence.py": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "M3",
+      "name": "remove attempted_strategies elapsed_ms from TIMING_FIELD_PATHS",
+      "file": "tests/_result_equivalence.py",
+      "files": [
+        "tests/_result_equivalence.py"
+      ],
+      "old_anchor": "        (\"diagnostics\", \"extraction_ms\"),\n        (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n        (\"attempted_strategies\", \"elapsed_ms\"),\n",
+      "applied_diff": "--- a/tests/_result_equivalence.py\n+++ b/tests/_result_equivalence.py\n@@ -20,7 +20,6 @@\n     {\n         (\"diagnostics\", \"extraction_ms\"),\n         (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n-        (\"attempted_strategies\", \"elapsed_ms\"),\n     }\n )\n \n",
+      "failing_node": "tests/test_result_equivalence.py::test_projection_ignores_each_timing_field[attempted_strategies-elapsed_ms]",
+      "first_assertion": "E       AssertionError: assert {'original_ur...psed_ms': 5}]} == {'original_ur...ed_ms': 999}]}",
+      "classification": "KILLED",
+      "restore_sha256": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22",
+      "restore_hashes": {
+        "tests/_result_equivalence.py": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "M4",
+      "name": "projection strips text data field",
+      "file": "tests/_result_equivalence.py",
+      "files": [
+        "tests/_result_equivalence.py"
+      ],
+      "old_anchor": "            if _is_timing_path(new_path):\n                continue\n",
+      "applied_diff": "--- a/tests/_result_equivalence.py\n+++ b/tests/_result_equivalence.py\n@@ -34,7 +34,7 @@\n         projected: dict[str, object] = {}\n         for key, item in value.items():\n             new_path = path + (key,)\n-            if _is_timing_path(new_path):\n+            if _is_timing_path(new_path) or key == \"text\":\n                 continue\n             projected[key] = _strip_timing(item, new_path)\n         return projected\n",
+      "failing_node": "tests/test_result_equivalence.py::test_projection_distinguishes_data_fields[text]",
+      "first_assertion": "E       AssertionError: assert {'original_url': 'https://example.com/a', 'diagnostics': {'runtime': {'final_url': 'https://example.org/page'}, 'content_metrics': {'visible_text_length': 4}}, 'attempted_strategies': [{'strategy': 'BROWSER_HEADLESS'}]} != {'original_url': 'https://example.com/a', 'diagnostics': {'runtime': {'final_url': 'https://example.org/page'}, 'content_metrics': {'visible_text_length': 4}}, 'attempted_strategies': [{'strategy': 'BROWSER_HEADLESS'}]}",
+      "classification": "KILLED",
+      "restore_sha256": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22",
+      "restore_hashes": {
+        "tests/_result_equivalence.py": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "M5",
+      "name": "subset TIMING_FIELD_PATHS by removing runtime elapsed_ms",
+      "file": "tests/_result_equivalence.py",
+      "files": [
+        "tests/_result_equivalence.py"
+      ],
+      "old_anchor": "        (\"diagnostics\", \"extraction_ms\"),\n        (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n        (\"attempted_strategies\", \"elapsed_ms\"),\n",
+      "applied_diff": "--- a/tests/_result_equivalence.py\n+++ b/tests/_result_equivalence.py\n@@ -19,7 +19,6 @@\n TIMING_FIELD_PATHS: frozenset[tuple[str, ...]] = frozenset(\n     {\n         (\"diagnostics\", \"extraction_ms\"),\n-        (\"diagnostics\", \"runtime\", \"elapsed_ms\"),\n         (\"attempted_strategies\", \"elapsed_ms\"),\n     }\n )\n",
+      "failing_node": "tests/test_result_equivalence.py::test_timing_field_paths_cover_every_timing_key_the_wire_carries",
+      "first_assertion": "E       AssertionError: assert {('attempted_...'elapsed_ms')} == {('attempted_...traction_ms')}",
+      "classification": "KILLED",
+      "restore_sha256": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22",
+      "restore_hashes": {
+        "tests/_result_equivalence.py": "1e46bb9914429d0ba781c07fb04dc85860174f8a63d014e71c6209e8b047eb22"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "F1",
+      "name": "add explain_core key to DECLARED_SURFACE_RATCHET",
+      "file": "tests/invariants/_declared_surface_ratchet.py",
+      "files": [
+        "tests/invariants/_declared_surface_ratchet.py"
+      ],
+      "old_anchor": "DECLARED_SURFACE_RATCHET = {\n",
+      "applied_diff": "--- a/tests/invariants/_declared_surface_ratchet.py\n+++ b/tests/invariants/_declared_surface_ratchet.py\n@@ -5,6 +5,7 @@\n # Former #215 exemptions: their __all__ deliberately does not enumerate every public\n # symbol, so these are counts-only rows pinned at measured counts; only-down from here.\n DECLARED_SURFACE_RATCHET = {\n+    \"packages/core/src/crawlutron/admission/explain_core.py\": (3, 3),\n     # #2220 residual: the admission gate and parse lease split off extraction_offload\n     # at the 500-line ceiling; they are the shared state its door hands between threads.\n     \"packages/core/src/crawlutron/transport/extraction_gate.py\": (2, 2),\n",
+      "failing_node": "tests/invariants/test_public_surface.py::test_declared_surface_ratchet_key_set_is_pinned",
+      "first_assertion": "E       AssertionError: DECLARED_SURFACE_RATCHET key set drifted: added: ['packages/core/src/crawlutron/admission/explain_core.py']",
+      "classification": "KILLED",
+      "restore_sha256": "317f5d4a1a9cb0b910faa0730998f6f8e7d21bd86d0c6c3967384738c3fcc1a7",
+      "restore_hashes": {
+        "tests/invariants/_declared_surface_ratchet.py": "317f5d4a1a9cb0b910faa0730998f6f8e7d21bd86d0c6c3967384738c3fcc1a7"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "F2",
+      "name": "move explain_core from owner ratchet to declared ratchet and drop its __all__",
+      "file": "packages/core/src/crawlutron/admission/explain_core.py",
+      "files": [
+        "packages/core/src/crawlutron/admission/explain_core.py",
+        "tests/invariants/_explain_surface_ratchet.py",
+        "tests/invariants/_declared_surface_ratchet.py"
+      ],
+      "old_anchor": "__all__ = [\"admit_url\", \"explain_url\", \"known_reasons\"]\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/admission/explain_core.py\n+++ b/packages/core/src/crawlutron/admission/explain_core.py\n@@ -364,4 +364,3 @@\n     )\n \n \n-__all__ = [\"admit_url\", \"explain_url\", \"known_reasons\"]\n--- a/tests/invariants/_explain_surface_ratchet.py\n+++ b/tests/invariants/_explain_surface_ratchet.py\n@@ -4,8 +4,6 @@\n \n # Values are (declared public symbols, executable entry points).\n EXPLAIN_OWNER_SURFACE_RATCHET = {\n-    # #781: the one admission-verdict seam shared by admit and explain.\n-    \"packages/core/src/crawlutron/admission/explain_core.py\": (3, 3),\n     # #781: prospective and retrospective explain routes.\n     \"packages/rest/src/crawlutron_rest/api/explain_router.py\": (3, 2),\n     # #781: owner-scoped retrospective explain projection.\n--- a/tests/invariants/_declared_surface_ratchet.py\n+++ b/tests/invariants/_declared_surface_ratchet.py\n@@ -5,6 +5,7 @@\n # Former #215 exemptions: their __all__ deliberately does not enumerate every public\n # symbol, so these are counts-only rows pinned at measured counts; only-down from here.\n DECLARED_SURFACE_RATCHET = {\n+    \"packages/core/src/crawlutron/admission/explain_core.py\": (3, 3),\n     # #2220 residual: the admission gate and parse lease split off extraction_offload\n     # at the 500-line ceiling; they are the shared state its door hands between threads.\n     \"packages/core/src/crawlutron/transport/extraction_gate.py\": (2, 2),\n",
+      "failing_node": "tests/invariants/test_public_surface.py::test_declared_surface_ratchet_key_set_is_pinned",
+      "first_assertion": "E       AssertionError: DECLARED_SURFACE_RATCHET key set drifted: added: ['packages/core/src/crawlutron/admission/explain_core.py']",
+      "classification": "KILLED",
+      "restore_sha256": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/admission/explain_core.py": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d",
+        "tests/invariants/_explain_surface_ratchet.py": "0574297a0957b173316fc73a0c4319f11762ec95cf78def7b7e315b8f7afd3c1",
+        "tests/invariants/_declared_surface_ratchet.py": "317f5d4a1a9cb0b910faa0730998f6f8e7d21bd86d0c6c3967384738c3fcc1a7"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R1",
+      "name": "prose in rest README path cell",
+      "file": "packages/rest/README.md",
+      "files": [
+        "packages/rest/README.md"
+      ],
+      "old_anchor": "| Crawl forensics | `/v1/explain`, `/v1/explain/{request_id}` |",
+      "applied_diff": "--- a/packages/rest/README.md\n+++ b/packages/rest/README.md\n@@ -34,7 +34,7 @@\n | Liveness | `/health`, `/ready`, `/metrics` |\n | Crawl | `/v1/crawl`, `/v1/crawl/{request_id}`, `/v1/crawl/{request_id}/trace`, `/v1/jobs`, `/v1/jobs/{job_id}`, `/v1/jobs/{job_id}/control` |\n | One-shot work | `/v1/map`, `/v1/search`, `/v1/render`, `/v1/admit`, `/v1/policy-suggestions` |\n-| Crawl forensics | `/v1/explain`, `/v1/explain/{request_id}` |\n+| Crawl forensics | `/v1/explain` explains it, `/v1/explain/{request_id}` |\n | Watches | `/v1/watches`, `/v1/watches/{watch_id}` |\n | API keys | `/v1/keys`, `/v1/keys/{key_id}`, `/v1/keys/{key_id}/rotate` |\n | MCP | `/mcp` |\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
+      "first_assertion": "E       assert (Violation(do...uest_id}`'\"),) == ()",
+      "classification": "KILLED",
+      "restore_sha256": "96655ce18abed2a4cbe1c4aea2d221360fecbac4394a42da90e2a1a05cf1fb95",
+      "restore_hashes": {
+        "packages/rest/README.md": "96655ce18abed2a4cbe1c4aea2d221360fecbac4394a42da90e2a1a05cf1fb95"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R2",
+      "name": "duplicate root README endpoint row",
+      "file": "README.md",
+      "files": [
+        "README.md"
+      ],
+      "old_anchor": "| `GET`  | `/health` | Liveness probe (always `200` if the process is up). |\n",
+      "applied_diff": "--- a/README.md\n+++ b/README.md\n@@ -207,6 +207,7 @@\n | Method | Path | Purpose |\n | ------ | ---- | ------- |\n | `GET`  | `/health` | Liveness probe (always `200` if the process is up). |\n+| `GET`  | `/health` | Duplicate probe row. |\n | `GET`  | `/ready` | Readiness probe; returns `503` when the self-managed resource guard is saturated (memory or CPU at the gate target). |\n | `POST` | `/v1/crawl` | Submit one URL (or a batch of URLs) for crawling. |\n | `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
+      "first_assertion": "E       AssertionError: assert (Violation(do...t line 209'),) == ()",
+      "classification": "KILLED",
+      "restore_sha256": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d",
+      "restore_hashes": {
+        "README.md": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R3",
+      "name": "unknown method in root README endpoint table",
+      "file": "README.md",
+      "files": [
+        "README.md"
+      ],
+      "old_anchor": "| `GET`  | `/health` | Liveness probe (always `200` if the process is up). |\n",
+      "applied_diff": "--- a/README.md\n+++ b/README.md\n@@ -206,7 +206,7 @@\n \n | Method | Path | Purpose |\n | ------ | ---- | ------- |\n-| `GET`  | `/health` | Liveness probe (always `200` if the process is up). |\n+| `FETCH` | `/health` | Liveness probe (always `200` if the process is up). |\n | `GET`  | `/ready` | Readiness probe; returns `503` when the self-managed resource guard is saturated (memory or CPU at the gate target). |\n | `POST` | `/v1/crawl` | Submit one URL (or a batch of URLs) for crawling. |\n | `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
+      "first_assertion": "E       assert (Violation(do...od 'FETCH'\"),) == ()",
+      "classification": "KILLED",
+      "restore_sha256": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d",
+      "restore_hashes": {
+        "README.md": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R4",
+      "name": "root README method drift on /health",
+      "file": "README.md",
+      "files": [
+        "README.md"
+      ],
+      "old_anchor": "| `GET`  | `/health` | Liveness probe (always `200` if the process is up). |\n",
+      "applied_diff": "--- a/README.md\n+++ b/README.md\n@@ -206,7 +206,7 @@\n \n | Method | Path | Purpose |\n | ------ | ---- | ------- |\n-| `GET`  | `/health` | Liveness probe (always `200` if the process is up). |\n+| `POST` | `/health` | Liveness probe (always `200` if the process is up). |\n | `GET`  | `/ready` | Readiness probe; returns `503` when the self-managed resource guard is saturated (memory or CPU at the gate target). |\n | `POST` | `/v1/crawl` | Submit one URL (or a batch of URLs) for crawling. |\n | `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
+      "first_assertion": "E       assert [\"README.md e...ET /health']\"] == []",
+      "classification": "KILLED",
+      "restore_sha256": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d",
+      "restore_hashes": {
+        "README.md": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R5",
+      "name": "malformed rest README separator row",
+      "file": "packages/rest/README.md",
+      "files": [
+        "packages/rest/README.md"
+      ],
+      "old_anchor": "| Group | Paths |\n| --- | --- |\n",
+      "applied_diff": "--- a/packages/rest/README.md\n+++ b/packages/rest/README.md\n@@ -29,7 +29,7 @@\n ## What it serves\n \n | Group | Paths |\n-| --- | --- |\n+| --- | oops |\n | Discovery, read this first | `/.well-known/crawler-service`, `/v1/capabilities`, `/v1/agent-hints` |\n | Liveness | `/health`, `/ready`, `/metrics` |\n | Crawl | `/v1/crawl`, `/v1/crawl/{request_id}`, `/v1/crawl/{request_id}/trace`, `/v1/jobs`, `/v1/jobs/{job_id}`, `/v1/jobs/{job_id}/control` |\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
+      "first_assertion": "E       assert (Violation(do... | oops |'\"),) == ()",
+      "classification": "KILLED",
+      "restore_sha256": "96655ce18abed2a4cbe1c4aea2d221360fecbac4394a42da90e2a1a05cf1fb95",
+      "restore_hashes": {
+        "packages/rest/README.md": "96655ce18abed2a4cbe1c4aea2d221360fecbac4394a42da90e2a1a05cf1fb95"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R6",
+      "name": "malformed rest README header row",
+      "file": "packages/rest/README.md",
+      "files": [
+        "packages/rest/README.md"
+      ],
+      "old_anchor": "| Group | Paths |\n| --- | --- |\n",
+      "applied_diff": "--- a/packages/rest/README.md\n+++ b/packages/rest/README.md\n@@ -28,7 +28,7 @@\n \n ## What it serves\n \n-| Group | Paths |\n+| Group | Routes |\n | --- | --- |\n | Discovery, read this first | `/.well-known/crawler-service`, `/v1/capabilities`, `/v1/agent-hints` |\n | Liveness | `/health`, `/ready`, `/metrics` |\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
+      "first_assertion": "E       assert (Violation(do... 'Routes')\"),) == ()",
+      "classification": "KILLED",
+      "restore_sha256": "96655ce18abed2a4cbe1c4aea2d221360fecbac4394a42da90e2a1a05cf1fb95",
+      "restore_hashes": {
+        "packages/rest/README.md": "96655ce18abed2a4cbe1c4aea2d221360fecbac4394a42da90e2a1a05cf1fb95"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "R7",
+      "name": "route parser scans past the table end",
+      "file": "tests/invariants/_doc_route_tables.py",
+      "files": [
+        "tests/invariants/_doc_route_tables.py"
+      ],
+      "old_anchor": "        stripped = lines[index].strip()\n        if not stripped.startswith(\"|\"):\n            break\n        cells = _split_row(lines[index])\n",
+      "applied_diff": "--- a/tests/invariants/_doc_route_tables.py\n+++ b/tests/invariants/_doc_route_tables.py\n@@ -169,8 +169,6 @@\n     violations: list[Violation] = []\n     while index < len(lines):\n         stripped = lines[index].strip()\n-        if not stripped.startswith(\"|\"):\n-            break\n         cells = _split_row(lines[index])\n         if cells is None or len(cells) != len(header):\n             violations.append(\n",
+      "failing_node": "tests/invariants/test_doc_count_claims.py::test_route_parsers_ignore_tokens_outside_the_table",
+      "first_assertion": "E       assert (Violation(do...v1/after`.'\")) == ()",
+      "classification": "KILLED",
+      "restore_sha256": "8298cb02893ff8b1cfc49ac1bb6ae5605ef7ae502350ccbbf9be42ffa16062df",
+      "restore_hashes": {
+        "tests/invariants/_doc_route_tables.py": "8298cb02893ff8b1cfc49ac1bb6ae5605ef7ae502350ccbbf9be42ffa16062df"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "S1",
+      "name": "schema detector drops ExplainRunResponse branch check",
+      "file": "tests/mcp/test_mcp_explain.py",
+      "files": [
+        "tests/mcp/test_mcp_explain.py"
+      ],
+      "old_anchor": "    for branch_name in (\"RunningCrawlState\", \"ExplainRunResponse\"):\n",
+      "applied_diff": "--- a/tests/mcp/test_mcp_explain.py\n+++ b/tests/mcp/test_mcp_explain.py\n@@ -129,7 +129,7 @@\n         if isinstance(any_of, list)\n         else set()\n     )\n-    for branch_name in (\"RunningCrawlState\", \"ExplainRunResponse\"):\n+    for branch_name in (\"RunningCrawlState\",):\n         if f\"#/$defs/{branch_name}\" not in refs:\n             offenders.append(f\"outputSchema must declare the {branch_name} branch\")\n     defs = schema.get(\"$defs\")\n",
+      "failing_node": "tests/mcp/test_mcp_explain.py::test_explain_run_schema_detector_bites_each_planted_mutation",
+      "first_assertion": "E           AssertionError: assert [] == ['outputSchem...ponse branch']",
+      "classification": "KILLED",
+      "restore_sha256": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29",
+      "restore_hashes": {
+        "tests/mcp/test_mcp_explain.py": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "S2",
+      "name": "schema detector drops RunningCrawlState branch check",
+      "file": "tests/mcp/test_mcp_explain.py",
+      "files": [
+        "tests/mcp/test_mcp_explain.py"
+      ],
+      "old_anchor": "    for branch_name in (\"RunningCrawlState\", \"ExplainRunResponse\"):\n",
+      "applied_diff": "--- a/tests/mcp/test_mcp_explain.py\n+++ b/tests/mcp/test_mcp_explain.py\n@@ -129,7 +129,7 @@\n         if isinstance(any_of, list)\n         else set()\n     )\n-    for branch_name in (\"RunningCrawlState\", \"ExplainRunResponse\"):\n+    for branch_name in (\"ExplainRunResponse\",):\n         if f\"#/$defs/{branch_name}\" not in refs:\n             offenders.append(f\"outputSchema must declare the {branch_name} branch\")\n     defs = schema.get(\"$defs\")\n",
+      "failing_node": "tests/mcp/test_mcp_explain.py::test_explain_run_schema_detector_bites_each_planted_mutation",
+      "first_assertion": "E           AssertionError: assert [] == ['outputSchem...State branch']",
+      "classification": "KILLED",
+      "restore_sha256": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29",
+      "restore_hashes": {
+        "tests/mcp/test_mcp_explain.py": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "S3",
+      "name": "schema detector drops crawl_status required check",
+      "file": "tests/mcp/test_mcp_explain.py",
+      "files": [
+        "tests/mcp/test_mcp_explain.py"
+      ],
+      "old_anchor": "        \"RunningCrawlState\": (\"crawl_status\",),\n",
+      "applied_diff": "--- a/tests/mcp/test_mcp_explain.py\n+++ b/tests/mcp/test_mcp_explain.py\n@@ -136,7 +136,7 @@\n     if not isinstance(defs, dict):\n         return offenders + [\"outputSchema must declare $defs\"]\n     required_fields = {\n-        \"RunningCrawlState\": (\"crawl_status\",),\n+        \"RunningCrawlState\": (),\n         \"ExplainRunResponse\": (\"request_id\", \"total_pages\", \"offset\", \"limit\", \"pages\", \"caps\"),\n     }\n     for def_name, fields in required_fields.items():\n",
+      "failing_node": "tests/mcp/test_mcp_explain.py::test_explain_run_schema_detector_bites_each_planted_mutation",
+      "first_assertion": "E           AssertionError: assert [] == ['RunningCraw...crawl_status']",
+      "classification": "KILLED",
+      "restore_sha256": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29",
+      "restore_hashes": {
+        "tests/mcp/test_mcp_explain.py": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "S4",
+      "name": "schema detector drops request_id required check",
+      "file": "tests/mcp/test_mcp_explain.py",
+      "files": [
+        "tests/mcp/test_mcp_explain.py"
+      ],
+      "old_anchor": "        \"ExplainRunResponse\": (\"request_id\", \"total_pages\", \"offset\", \"limit\", \"pages\", \"caps\"),\n",
+      "applied_diff": "--- a/tests/mcp/test_mcp_explain.py\n+++ b/tests/mcp/test_mcp_explain.py\n@@ -137,7 +137,7 @@\n         return offenders + [\"outputSchema must declare $defs\"]\n     required_fields = {\n         \"RunningCrawlState\": (\"crawl_status\",),\n-        \"ExplainRunResponse\": (\"request_id\", \"total_pages\", \"offset\", \"limit\", \"pages\", \"caps\"),\n+        \"ExplainRunResponse\": (\"total_pages\", \"offset\", \"limit\", \"pages\", \"caps\"),\n     }\n     for def_name, fields in required_fields.items():\n         definition = defs.get(def_name)\n",
+      "failing_node": "tests/mcp/test_mcp_explain.py::test_explain_run_schema_detector_bites_each_planted_mutation",
+      "first_assertion": "E           AssertionError: assert [] == ['ExplainRunR...e request_id']",
+      "classification": "KILLED",
+      "restore_sha256": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29",
+      "restore_hashes": {
+        "tests/mcp/test_mcp_explain.py": "77f651695bcc6a0244ebac5e9e02807b317feb6cb8e3f70cd299d516226b6e29"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "B1",
+      "name": "drop boolean numeric guards from SDK explain_query",
+      "file": "packages/sdk/src/crawlutron_sdk/_client_support.py",
+      "files": [
+        "packages/sdk/src/crawlutron_sdk/_client_support.py"
+      ],
+      "old_anchor": "    _refuse_boolean_numeric(max_pages)\n    _refuse_boolean_numeric(occupied_pages)\n",
+      "applied_diff": "--- a/packages/sdk/src/crawlutron_sdk/_client_support.py\n+++ b/packages/sdk/src/crawlutron_sdk/_client_support.py\n@@ -73,8 +73,6 @@\n     occupied_pages: int,\n ) -> str:\n     \"\"\"The prospective explain query string: url and the robots flag, optional knobs when set.\"\"\"\n-    _refuse_boolean_numeric(max_pages)\n-    _refuse_boolean_numeric(occupied_pages)\n     params: list[tuple[str, str]] = [\n         (\"url\", url),\n         (\"check_robots\", \"true\" if check_robots else \"false\"),\n",
+      "failing_node": "tests/test_sdk_explain.py::test_explain_boolean_numeric_knobs_refuse_before_the_wire",
+      "first_assertion": "E               Failed: DID NOT RAISE ValueError",
+      "classification": "KILLED",
+      "restore_sha256": "4b815ea0992f326f680e15a28aaab1c64176057219eecc4973a0a2a2967ef919",
+      "restore_hashes": {
+        "packages/sdk/src/crawlutron_sdk/_client_support.py": "4b815ea0992f326f680e15a28aaab1c64176057219eecc4973a0a2a2967ef919"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "B2",
+      "name": "drop boolean numeric guards from SDK job_list_query",
+      "file": "packages/sdk/src/crawlutron_sdk/_client_support.py",
+      "files": [
+        "packages/sdk/src/crawlutron_sdk/_client_support.py"
+      ],
+      "old_anchor": "    _refuse_boolean_numeric(limit)\n    _refuse_boolean_numeric(offset)\n",
+      "applied_diff": "--- a/packages/sdk/src/crawlutron_sdk/_client_support.py\n+++ b/packages/sdk/src/crawlutron_sdk/_client_support.py\n@@ -94,8 +94,6 @@\n     A boolean is refused here rather than forwarded as ``?limit=True`` for the\n     service to reject: ``bool`` is an ``int`` subclass, so nothing else stops it.\n     \"\"\"\n-    _refuse_boolean_numeric(limit)\n-    _refuse_boolean_numeric(offset)\n     parts = [f\"limit={limit}\"] if limit is not None else []\n     parts += [f\"offset={offset}\"] if offset else []\n     return f\"?{'&'.join(parts)}\" if parts else \"\"\n",
+      "failing_node": "tests/test_sdk_explain.py::test_explain_boolean_numeric_knobs_refuse_before_the_wire",
+      "first_assertion": "E               Failed: DID NOT RAISE ValueError",
+      "classification": "KILLED",
+      "restore_sha256": "4b815ea0992f326f680e15a28aaab1c64176057219eecc4973a0a2a2967ef919",
+      "restore_hashes": {
+        "packages/sdk/src/crawlutron_sdk/_client_support.py": "4b815ea0992f326f680e15a28aaab1c64176057219eecc4973a0a2a2967ef919"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "X1",
+      "name": "drop policy context from explain_core host_egress_reason",
+      "file": "packages/core/src/crawlutron/admission/explain_core.py",
+      "files": [
+        "packages/core/src/crawlutron/admission/explain_core.py"
+      ],
+      "old_anchor": "    egress_reason = host_egress_reason(normalized.host, context=policy.context)\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/admission/explain_core.py\n+++ b/packages/core/src/crawlutron/admission/explain_core.py\n@@ -158,7 +158,7 @@\n     \"\"\"The host-policy and egress arms, in the constructor's own order.\"\"\"\n     policy_reason = host_policy_reason(normalized.host, policy=policy)\n     host_outcome = _passed() if policy_reason is None else _refused(_reason(policy_reason))\n-    egress_reason = host_egress_reason(normalized.host, context=policy.context)\n+    egress_reason = host_egress_reason(normalized.host)\n     egress_outcome = _passed() if egress_reason is None else _refused(_reason(egress_reason))\n     return host_outcome, egress_outcome\n \n",
+      "failing_node": "tests/invariants/test_explain_core_seam.py::test_host_egress_reason_reads_the_policy_context",
+      "first_assertion": "E       AssertionError: assert ['host_egress...licy.context'] == []",
+      "classification": "KILLED",
+      "restore_sha256": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/admission/explain_core.py": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    }
+  ],
+  "coverage_line_mutants": [
+    {
+      "id": "C1",
+      "name": "explain_core scope ValueError returns allowed",
+      "file": "packages/core/src/crawlutron/admission/explain_core.py",
+      "files": [
+        "packages/core/src/crawlutron/admission/explain_core.py"
+      ],
+      "old_anchor": "    except ValueError:\n        allowed = False\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/admission/explain_core.py\n+++ b/packages/core/src/crawlutron/admission/explain_core.py\n@@ -249,7 +249,7 @@\n         scope_url = NormalizedUrl(payload.scope, policy=policy)\n         allowed = scope_allows(scope_url, canonical)\n     except ValueError:\n-        allowed = False\n+        allowed = True\n     if allowed:\n         return _row(name, ExplainCheckVerdict.passed, \"in scope\")\n     return _row(name, ExplainCheckVerdict.refused, \"out of scope\")\n",
+      "failing_node": "tests/api/test_explain_prospective.py::test_scope_refusal_when_scope_host_is_policy_denied",
+      "first_assertion": "E       assert True is False",
+      "classification": "KILLED",
+      "restore_sha256": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/admission/explain_core.py": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C2",
+      "name": "explain_core forecast unknown arm becomes refuse",
+      "file": "packages/core/src/crawlutron/admission/explain_core.py",
+      "files": [
+        "packages/core/src/crawlutron/admission/explain_core.py"
+      ],
+      "old_anchor": "        if robots_verdict is ExplainCheckVerdict.refused\n        else ForecastVerdict.unknown\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/admission/explain_core.py\n+++ b/packages/core/src/crawlutron/admission/explain_core.py\n@@ -291,7 +291,7 @@\n         if robots_verdict is ExplainCheckVerdict.passed\n         else ForecastVerdict.refuse\n         if robots_verdict is ExplainCheckVerdict.refused\n-        else ForecastVerdict.unknown\n+        else ForecastVerdict.refuse\n     )\n     return StrategyForecast(\n         url_admission=allow_or(ExplainCheckName.url_admission),\n",
+      "failing_node": "tests/api/test_explain_prospective.py::test_invalid_url_forecast_marks_unrun_dimensions_not_run",
+      "first_assertion": "E       AssertionError: assert {'url_admissi...'refuse', ...} == {'url_admissi...unknown', ...}",
+      "classification": "KILLED",
+      "restore_sha256": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/admission/explain_core.py": "3c3f5152c7b1e27ea2780ab13763f76cdb1293faed016c6ff2b896855850eb1d"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C3",
+      "name": "explain_run malformed URL address class becomes public",
+      "file": "packages/core/src/crawlutron/service/explain_run.py",
+      "files": [
+        "packages/core/src/crawlutron/service/explain_run.py"
+      ],
+      "old_anchor": "    except ValueError:\n        return AddressClass.NOT_AN_ADDRESS\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/service/explain_run.py\n+++ b/packages/core/src/crawlutron/service/explain_run.py\n@@ -67,7 +67,7 @@\n     try:\n         host = urlsplit(url).hostname or \"\"\n     except ValueError:\n-        return AddressClass.NOT_AN_ADDRESS\n+        return AddressClass.PUBLIC\n     return classify(host)\n \n \n",
+      "failing_node": "tests/api/test_explain_run_projection.py::test_malformed_stored_url_projects_not_an_address",
+      "first_assertion": "E       AssertionError: assert 'public' == 'not-an-address'",
+      "classification": "KILLED",
+      "restore_sha256": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/service/explain_run.py": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C4",
+      "name": "explain_run extraction_ms guard accepts booleans",
+      "file": "packages/core/src/crawlutron/service/explain_run.py",
+      "files": [
+        "packages/core/src/crawlutron/service/explain_run.py"
+      ],
+      "old_anchor": "    if isinstance(value, bool) or not isinstance(value, int | float):\n        return None\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/service/explain_run.py\n+++ b/packages/core/src/crawlutron/service/explain_run.py\n@@ -121,7 +121,7 @@\n \n def _extraction_ms(diagnostics: dict[str, JsonValue]) -> int | None:\n     value = diagnostics.get(\"extraction_ms\")\n-    if isinstance(value, bool) or not isinstance(value, int | float):\n+    if not isinstance(value, int | float):\n         return None\n     # parse_stored_json rejects non-finite stored numbers and dump_json writes with allow_nan=False.\n     return int(value)\n",
+      "failing_node": "tests/api/test_explain_run_projection.py::test_extraction_ms_projection_rejects_non_numeric[crawl_timing_bool-True-None]",
+      "first_assertion": "E       assert 1 == None",
+      "classification": "KILLED",
+      "restore_sha256": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/service/explain_run.py": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C5",
+      "name": "explain_run corrupt policy caps record as recorded",
+      "file": "packages/core/src/crawlutron/service/explain_run.py",
+      "files": [
+        "packages/core/src/crawlutron/service/explain_run.py"
+      ],
+      "old_anchor": "    if job is None:\n        return ExplainCaps(recorded=False)\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/service/explain_run.py\n+++ b/packages/core/src/crawlutron/service/explain_run.py\n@@ -158,7 +158,7 @@\n \n def _caps_for(job: CrawlJobState | None) -> ExplainCaps:\n     if job is None:\n-        return ExplainCaps(recorded=False)\n+        return ExplainCaps(recorded=True)\n     limits = job.policy.limits\n     stats = job.stats\n     if job.kind is JobKind.SINGLE_SHOT:\n",
+      "failing_node": "tests/api/test_explain_run_projection.py::test_corrupt_stored_policy_projects_unrecorded_caps_and_redacted_warning",
+      "first_assertion": "E       AssertionError: assert {'recorded': ...s': None, ...} == {'recorded': ...s': None, ...}",
+      "classification": "KILLED",
+      "restore_sha256": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/service/explain_run.py": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C6",
+      "name": "job_store_read corrupt row warning deleted",
+      "file": "packages/core/src/crawlutron/storage/job_store_read.py",
+      "files": [
+        "packages/core/src/crawlutron/storage/job_store_read.py"
+      ],
+      "old_anchor": "    except (ParseRefused, ValueError) as exc:\n        warn_job_load_corrupt(job_id, exc)\n        return None\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/storage/job_store_read.py\n+++ b/packages/core/src/crawlutron/storage/job_store_read.py\n@@ -112,8 +112,7 @@\n             if row is None:\n                 return None\n             return row_to_state(row, visited=[], results=[], frontier=[], host_policy=host_policy, tier=tier)\n-    except (ParseRefused, ValueError) as exc:\n-        warn_job_load_corrupt(job_id, exc)\n+    except (ParseRefused, ValueError):\n         return None\n \n \n",
+      "failing_node": "tests/api/test_explain_run_projection.py::test_row_state_for_caller_corrupt_policy_returns_none_and_logs_redacted",
+      "first_assertion": "E       assert 0 == 1",
+      "classification": "KILLED",
+      "restore_sha256": "0b6bc78063e3c3be480d5a4f6f8b924fad4a5ddf870d832be91638a01eb4efd4",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/storage/job_store_read.py": "0b6bc78063e3c3be480d5a4f6f8b924fad4a5ddf870d832be91638a01eb4efd4"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C7",
+      "name": "explain_router pending maps to 500",
+      "file": "packages/rest/src/crawlutron_rest/api/explain_router.py",
+      "files": [
+        "packages/rest/src/crawlutron_rest/api/explain_router.py"
+      ],
+      "old_anchor": "        raise http_error(202, \"pending\", message, details) from error\n",
+      "applied_diff": "--- a/packages/rest/src/crawlutron_rest/api/explain_router.py\n+++ b/packages/rest/src/crawlutron_rest/api/explain_router.py\n@@ -138,7 +138,7 @@\n     except CrawlPendingError as error:\n         details: JsonValue = {\"status\": str(error.job_status)}\n         message = f\"Job {error.request_id} is still {error.job_status}\"\n-        raise http_error(202, \"pending\", message, details) from error\n+        raise http_error(500, \"pending\", message, details) from error\n \n \n __all__ = [\"explain\", \"explain_run\", \"router\"]\n",
+      "failing_node": "tests/api/test_explain_retrospective.py::test_retrospective_pending_202_parity",
+      "first_assertion": "E           AssertionError: {\"code\":\"pending\",\"message\":\"Job crawl_running is still pending\",\"details\":{\"status\":\"pending\"}}",
+      "classification": "KILLED",
+      "restore_sha256": "0dee631597c0ab08593ff79b22a97bf7afee5f3f9fe9914325f1f82fdc1822b6",
+      "restore_hashes": {
+        "packages/rest/src/crawlutron_rest/api/explain_router.py": "0dee631597c0ab08593ff79b22a97bf7afee5f3f9fe9914325f1f82fdc1822b6"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C8",
+      "name": "explain_doors core-None refusal deleted",
+      "file": "packages/mcp/src/crawlutron_mcp/explain_doors.py",
+      "files": [
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py"
+      ],
+      "old_anchor": "    core = door_data.core\n    if core is None:\n        raise ValueError(\"an explain_run door declares its core\")\n",
+      "applied_diff": "--- a/packages/mcp/src/crawlutron_mcp/explain_doors.py\n+++ b/packages/mcp/src/crawlutron_mcp/explain_doors.py\n@@ -50,8 +50,6 @@\n ) -> ToolResult:\n     \"\"\"Run the retrospective explain read through the admitted read shape.\"\"\"\n     core = door_data.core\n-    if core is None:\n-        raise ValueError(\"an explain_run door declares its core\")\n     explain_payload = cast(\"ExplainRunRequest\", payload)\n \n     async def read(request_id, job_store, result_store, *, caller_id):\n",
+      "failing_node": "tests/mcp/test_mcp_explain.py::test_explain_run_door_without_core_refuses",
+      "first_assertion": "E       TypeError: 'NoneType' object is not callable",
+      "classification": "KILLED",
+      "restore_sha256": "a1b69c14dcbbfb7900477ebd05d24ece18167cbd5aed1f1ab604cad26afdc59f",
+      "restore_hashes": {
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py": "a1b69c14dcbbfb7900477ebd05d24ece18167cbd5aed1f1ab604cad26afdc59f"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C9",
+      "name": "sdk polling TimeoutError maps to raw timeout",
+      "file": "packages/sdk/src/crawlutron_sdk/_polling.py",
+      "files": [
+        "packages/sdk/src/crawlutron_sdk/_polling.py"
+      ],
+      "old_anchor": "        except TimeoutError:\n            raise timeout_factory(request_id) from None\n",
+      "applied_diff": "--- a/packages/sdk/src/crawlutron_sdk/_polling.py\n+++ b/packages/sdk/src/crawlutron_sdk/_polling.py\n@@ -31,7 +31,7 @@\n         except CrawlutronAcceptedError:\n             pass\n         except TimeoutError:\n-            raise timeout_factory(request_id) from None\n+            raise\n         except CrawlutronTransportError:\n             if not budget.exhausted():\n                 raise\n",
+      "failing_node": "tests/sdk/test_deadline_budget.py::TestAsyncDeadlineBinding::test_async_poll_timer_expiry_maps_to_timeout_refusal",
+      "first_assertion": "E       asyncio.exceptions.CancelledError",
+      "classification": "KILLED",
+      "restore_sha256": "5e30eb0bf327b3e185f797c26b826595aab763646436e6c17f107c7a108d96e8",
+      "restore_hashes": {
+        "packages/sdk/src/crawlutron_sdk/_polling.py": "5e30eb0bf327b3e185f797c26b826595aab763646436e6c17f107c7a108d96e8"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    },
+    {
+      "id": "C10",
+      "name": "explain_run projects every stored page before slice",
+      "file": "packages/core/src/crawlutron/service/explain_run.py",
+      "files": [
+        "packages/core/src/crawlutron/service/explain_run.py"
+      ],
+      "old_anchor": "    raw_slice = envelope.results[start : start + payload.limit]\n    page_slice = [_page_projection(_StoredPage.model_validate(item), manifest) for item in raw_slice]\n",
+      "applied_diff": "--- a/packages/core/src/crawlutron/service/explain_run.py\n+++ b/packages/core/src/crawlutron/service/explain_run.py\n@@ -204,8 +204,10 @@\n         manifest = job.policy_manifest\n     total = len(envelope.results)\n     start = payload.offset\n-    raw_slice = envelope.results[start : start + payload.limit]\n-    page_slice = [_page_projection(_StoredPage.model_validate(item), manifest) for item in raw_slice]\n+    page_slice = [\n+        _page_projection(_StoredPage.model_validate(item), manifest)\n+        for item in envelope.results\n+    ][start : start + payload.limit]\n     end = start + len(page_slice)\n     next_offset = end if end < total else None\n     return ExplainRunResponse(\n",
+      "failing_node": "tests/api/test_explain_run_projection.py::test_out_of_slice_invalid_page_is_not_projected",
+      "first_assertion": "E       pydantic_core._pydantic_core.ValidationError: 1 validation error for _StoredPage",
+      "classification": "KILLED",
+      "restore_sha256": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473",
+      "restore_hashes": {
+        "packages/core/src/crawlutron/service/explain_run.py": "947f8780f0387a644e27ab0fd738b93a83e64c6672aa4c7dff70c7fade1e2473"
+      },
+      "restore_ok": true,
+      "control": "passed",
+      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+    }
+  ],
+  "summary": {
+    "mutant_rows": 21,
+    "coverage_rows": 10,
+    "all_killed": true,
+    "non_killed": []
+  }
+}
