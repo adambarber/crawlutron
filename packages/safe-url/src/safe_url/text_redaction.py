@@ -36,6 +36,7 @@ _URL_MARKERS = frozenset("/<>")
 
 TokenKind = _spans.TokenKind
 
+
 def _is_url_token(token: str) -> bool:
     parsed = parse_reference(token, allow_bare=False)
     if not isinstance(parsed, RefusedReference):
@@ -48,22 +49,32 @@ def _is_url_token(token: str) -> bool:
     if token.startswith(("http://", "https://", "//", "/", "?", "#", "./", "../")):
         return True
     return False
+
+
 def _project_url(token: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink):
     return project_url(token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+
+
 def _stripped_url_is_quiet(token: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> bool:
     stripped = _strip_sentence_punctuation(token)
     if not stripped or stripped == token:
         return False
     inner = _project_url(stripped, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
     return inner.is_quiet and not inner.is_unparseable
+
+
 def _wrapped_url_core(token: str) -> str | None:
     core = _strip_sentence_punctuation(_strip_outer_wrappers(token))
     if core and core != token and _is_url_token(core):
         return core
     return None
+
+
 def _state_is_masked(state: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> bool:
     projection = _project_url(state, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
     return projection.masked or projection.is_unparseable
+
+
 def _masked_token(
     token: str,
     *,
@@ -105,17 +116,22 @@ def _masked_token(
         if _pair_secret(state, sink):
             return True
     return False
+
+
 def _open_pair_name(assignment: _spans.AssignmentToken) -> str | None:
     """The stripped key name of an open trailing assignment pair, or None."""
     if assignment.kind is AssignmentKind.OPEN and assignment.name:
         return assignment.name
     return None
+
+
 def _open_pair_separator(token: str, assignment: _spans.AssignmentToken) -> Separator | None:
     """The separator spelling that opened this token's open pair, or None."""
     if assignment.kind is AssignmentKind.OPEN and assignment.name:
         return assignment.separator
-    separator = _trailing_separator(_strip_outer_wrappers(token))
-    return Separator.EQUALS if separator is Separator.EQUALS else None
+    return _trailing_separator(_strip_outer_wrappers(token))
+
+
 def _ends_open_pair(
     token: str,
     sink: NameSink,
@@ -129,13 +145,32 @@ def _ends_open_pair(
         return _opinion(name, sink=sink)
     if assignment.kind is AssignmentKind.OPEN or not is_url:
         return False
-    if _trailing_separator(_strip_outer_wrappers(token)) is not Separator.EQUALS:
+    trailing = _trailing_separator(_strip_outer_wrappers(token))
+    if trailing is None:
         return False
+    if trailing is Separator.COLON:
+        # Colon pair: only opens when the name before the colon is a secret name.
+        trimmed = _strip_outer_wrappers(token)
+        colon_idx = trimmed.rfind(":")
+        if colon_idx < 0:
+            return False
+        before_colon = trimmed[:colon_idx]
+        # Find the last alphanumeric word before the colon (e.g. 'token' in 'https://e.test/p?token:')
+        i = len(before_colon)
+        while i > 0 and before_colon[i - 1].isalnum():
+            i -= 1
+        name_candidate = before_colon[i:]
+        if not name_candidate or not _opinion(name_candidate, sink=sink):
+            return False
     projection = _project_url(core or token, mask_path=False, keep_fragment=True, sink=sink)
     return projection.masked or projection.is_unparseable
+
+
 def _attached_wrapper(token: str) -> _DelimiterState:
     """The carried delimiter state left unclosed by an attached token."""
     return _attached_state(token)
+
+
 def _wrapper_tail_end(
     parts: list[_Segment],
     start: int,
@@ -172,6 +207,8 @@ def _wrapper_tail_end(
             return probe + 1
         probe += 1
     return _mask_to_record_end(parts, start)
+
+
 def _chain_index(parts: list[_Segment], start: int) -> int | None:
     """The index of a continuation assignment token on the same record, or None."""
     for probe in range(start, len(parts)):
@@ -184,6 +221,8 @@ def _chain_index(parts: list[_Segment], start: int) -> int | None:
                 return probe
             return None
     return None
+
+
 def _colon_value_span_end(parts: list[_Segment], start: int, sink: NameSink) -> int:
     """Colon/header mode: wrappers stop at their close, plain text fails closed."""
     index = start
@@ -210,6 +249,8 @@ def _colon_value_span_end(parts: list[_Segment], start: int, sink: NameSink) -> 
             return _wrapper_tail_end(parts, index + 1, state, strict_close=False)
         return _mask_to_record_end(parts, start)
     return _mask_to_record_end(parts, start)
+
+
 def _equals_value_span_end(parts: list[_Segment], start: int, sink: NameSink) -> int:
     """Equals mode: one value token with wrapper tail and assignment chain."""
     index = start
@@ -238,12 +279,6 @@ def _equals_value_span_end(parts: list[_Segment], start: int, sink: NameSink) ->
                     ):
                         index = end
                         continue
-                    # Token opened and closed a quote within itself (e.g.
-                    # ``"VALUE ONE",``). If there is trailing content after the
-                    # closing quote, fail closed like _wrapper_tail_end does.
-                    # Use the delimiter state machine (not _find_matching_close)
-                    # so that doubled quotes (``""`` inside double quotes) are
-                    # treated as escapes, not closes.
                     feed_state, closed_at = _feed_delimiters(_DelimiterState(), token)
                     if not feed_state.stack and closed_at is not None and closed_at < len(token) - 1:
                         return _mask_to_record_end(parts, end)
@@ -256,11 +291,15 @@ def _equals_value_span_end(parts: list[_Segment], start: int, sink: NameSink) ->
             return _mask_to_record_end(parts, start)
         index += 1
     return _mask_to_record_end(parts, start)
+
+
 def _value_span_end(parts: list[_Segment], start: int, sink: NameSink, *, mode: Separator) -> int:
     """Index after one secret pair's value span for the opening separator mode."""
     if mode is Separator.COLON:
         return _colon_value_span_end(parts, start, sink)
     return _equals_value_span_end(parts, start, sink)
+
+
 def _split_assignment_span(
     parts: list[_Segment],
     index: int,
@@ -298,6 +337,8 @@ def _split_assignment_span(
             return probe + 1
         return _value_span_end(parts, probe + 1, sink, mode=operator.separator or Separator.EQUALS)
     return None
+
+
 def _open_span_end(
     parts: list[_Segment],
     index: int,
@@ -347,6 +388,8 @@ def _open_span_end(
                 span_end = _colon_value_span_end(parts, probe, sink)
         return span_end
     return None
+
+
 def _masked_span_end(
     parts: list[_Segment],
     index: int,
@@ -372,6 +415,8 @@ def _masked_span_end(
     ):
         return _mask_to_record_end(parts, index + 1)
     return index + 1
+
+
 def _mask_step(
     parts: list[_Segment],
     out: list[str],
@@ -428,6 +473,8 @@ def _mask_step(
         )
     out.append(token)
     return index + 1, False
+
+
 def _mask_record(parts: list[_Segment], *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
     out: list[str] = []
     index = 0
@@ -437,6 +484,8 @@ def _mask_record(parts: list[_Segment], *, mask_path: bool, keep_fragment: bool,
             parts, out, index, at_record_start, mask_path, keep_fragment, sink
         )
     return "".join(out)
+
+
 def _mask_gap_before_span(gap: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> str:
     """Mask the gap while keeping a trailing bare scheme/network prefix intact."""
     token_start = len(gap)
@@ -453,6 +502,8 @@ def _mask_gap_before_span(gap: str, *, mask_path: bool, keep_fragment: bool, sin
         )
         return head + last
     return _mask_record(_segments(gap), mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+
+
 def _mask_text(
     text: str,
     *,
@@ -478,5 +529,6 @@ def _mask_text(
         _mask_record(_segments(text[cursor:]), mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
     )
     return "".join(pieces)
+
 
 mask_text = _mask_text

@@ -214,8 +214,8 @@ _KEYS_AMBIG_ROWS = (
     ('"key":"val"', "[REDACTED]"),
     ('prefix "key":"val" next', "prefix [REDACTED]"),
     # Mismatched delimiter: ambiguous state path
-    ('prefix "unmatched secret next', "prefix \"unmatched secret next"),
-    ('(unmatched"', "(unmatched\""),
+    ('prefix "unmatched secret next', 'prefix "unmatched secret next'),
+    ('(unmatched"', '(unmatched"'),
 )
 _KEYS_AMBIG_IDS = (
     "K10-quote-closed-by-separator",
