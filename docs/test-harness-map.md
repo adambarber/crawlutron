@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **235** support modules in **19** directories.
+The tree holds **236** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -249,6 +249,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_shared` | The helpers more than one themed invariant module needs. ``assert_trees_clean`` is the one tree-wide sweep every check depends on; ``_enclosing_*`` answer "what def encloses this node?"; function_defs opens scans. |
 | `_store_receivers` | Receiver resolution vocabulary for the on-the-loop store detector. |
 | `_surface_ratchet` | The public-surface ratchets the public-surface gates read. |
+| `_surface_ratchet_extract` | Extract-package rows of the public-surface owner ratchet, split at the 500-line ceiling. |
 | `_timing_surface` | The shared surface of the no-time-as-oracle gates (#1608). |
 | `_webhook_url_doors` | Where a webhook credential can escape: the AST machinery behind the door rule. |
 
