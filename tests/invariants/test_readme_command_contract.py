@@ -1,4 +1,4 @@
-"""A README's fenced command is executed against a stub, or declared with a written reason.
+"""A command document's fenced command is executed against a stub, or declared with a reason.
 
 A row in ``_NEEDS_ENVIRONMENT`` may not outlive the line it exempts, and every
 runnable row states the exit verdict it expects, so an unknown flag still reds.
@@ -21,7 +21,15 @@ import pytest
 from tests._subprocess_helpers import run_cmd
 from tests._walk_primitives import discovered_files, member_src_roots
 from tests.chokepoint_paths import REPO_ROOT
-from tests.invariants._readme_documents import readme_texts
+from tests.invariants._readme_documents import (
+    _NEED_KINDS,
+    _NEEDS_ENVIRONMENT,
+    _SERVED,
+    _UNRUNNABLE_KINDS,
+    _Needs,
+    command_document_texts,
+    is_command_document,
+)
 
 _SCRIPTS_GLOB = "*pyproject.toml"
 
@@ -76,152 +84,6 @@ class _Command:
         tokens = self.tokens
         index = next(i for i, token in enumerate(tokens) if not _ASSIGNMENT.match(token))
         return tokens[index + 1 :]
-
-
-@dataclass(frozen=True)
-class _Needs:
-    """One documented command's declared handling: the verdict it may exit with, or no verdict."""
-
-    document: str
-    command: str
-    reason: str
-    allowed: frozenset[int] | None = None
-
-    @property
-    def kind(self) -> str:
-        """The need kind, the part of the reason before its colon."""
-        return self.reason.partition(":")[0]
-
-
-#: Exit codes a `live-service` command may answer with: served (0), or refused (3).
-#: A usage error (2) is neither, which is how an unknown flag still reds.
-_SERVED = frozenset({0, 3})
-
-#: Kinds whose command this gate does not execute at all, only declares.
-_UNRUNNABLE_KINDS = frozenset(
-    {"docker", "network", "writes-tree", "interactive", "suite", "long-running", "external-service"}
-)
-
-#: The need kinds a row may claim; a typo is a red, so the table is checkable.
-_NEED_KINDS = _UNRUNNABLE_KINDS | {"live-service"}
-
-#: Every documented command this gate does not execute. A row naming no live
-#: fenced command is a red, so the table cannot outlive the line it exempts.
-_NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
-    _Needs(
-        "README.md",
-        "docker pull ghcr.io/adambarber/crawlutron:latest",
-        "network: pulls an image from a registry",
-    ),
-    _Needs(
-        "README.md",
-        "docker run -d --name crawlutron -p 8765:8765 -e CRAWLUTRON_HOST=0.0.0.0"
-        " ghcr.io/adambarber/crawlutron:latest",
-        "docker: needs a docker daemon; the stub only checks the command line",
-    ),
-    _Needs(
-        "README.md",
-        "curl --retry-connrefused --retry 30 --retry-delay 1 -fsS http://127.0.0.1:8765/health > /dev/null",
-        "external-service: a third-party binary polling a service that must already be running",
-    ),
-    _Needs(
-        "README.md",
-        "curl -sS -X POST http://127.0.0.1:8765/v1/crawl -H 'Content-Type: application/json'"
-        ' -d \'{"url": "https://example.com/"}\'',
-        "external-service: a third-party binary against a service that must already be running",
-    ),
-    _Needs("README.md", "pip install crawlutron-sdk", "network: resolves and installs a wheel"),
-    _Needs(
-        "packages/sdk/README.md",
-        "pip install crawlutron-sdk",
-        "network: resolves and installs a wheel",
-    ),
-    _Needs("README.md", "docker compose build crawlutron", "docker: needs a compose daemon"),
-    _Needs("README.md", "docker compose up -d", "long-running: starts a container stack"),
-    _Needs(
-        "README.md",
-        "PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations"
-        " apply cache/crawler.db crawl_jobs",
-        "writes-tree: applies migrations to the repository's own cache database",
-    ),
-    _Needs(
-        "README.md",
-        "PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations"
-        " apply cache/crawler.db results",
-        "writes-tree: applies migrations to the repository's own cache database",
-    ),
-    _Needs(
-        "README.md",
-        "$EDITOR packages/core/src/crawlutron/storage/migrations/manifest.py",
-        "interactive: opens an editor",
-    ),
-    _Needs(
-        "README.md",
-        "$EDITOR packages/core/src/crawlutron/storage/migrations/0001_crawl_jobs_initial.py",
-        "interactive: opens an editor",
-    ),
-    _Needs(
-        "README.md",
-        "PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations"
-        " stamp cache/crawler.db crawl_jobs",
-        "writes-tree: stamps the repository's own cache database",
-    ),
-    _Needs(
-        "README.md",
-        "PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations"
-        " stamp cache/crawler.db results",
-        "writes-tree: stamps the repository's own cache database",
-    ),
-    _Needs(
-        "README.md",
-        "PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations"
-        " rollback cache/crawler.db crawl_jobs",
-        "writes-tree: rolls back the repository's own cache database",
-    ),
-    _Needs(
-        "README.md",
-        "PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations"
-        " rollback cache/crawler.db results",
-        "writes-tree: rolls back the repository's own cache database",
-    ),
-    _Needs("README.md", "uv sync --extra dev", "network: resolves and installs the workspace"),
-    _Needs("README.md", "make test", "suite: the gate chain's own test target"),
-    _Needs("README.md", "uv run pytest -q", "suite: the suite this module already runs inside"),
-    _Needs(
-        "apps/cli/README.md",
-        "crawlutron https://example.com",
-        "live-service: forwards the URL to a running service",
-        _SERVED,
-    ),
-    _Needs(
-        "apps/cli/README.md",
-        "crawlutron https://example.com --deep-crawl bfs",
-        "live-service: forwards a recursive crawl to a running service",
-        _SERVED,
-    ),
-    _Needs(
-        "apps/cli/README.md",
-        "crawlutron admit https://example.com",
-        "live-service: forwards the URL to a running service's admit door",
-        _SERVED,
-    ),
-    _Needs(
-        "apps/mcp/README.md",
-        "CRAWLUTRON_BASE_URL=http://127.0.0.1:8765 uvx --from crawlutron-mcp crawlutron-mcp",
-        "network: uvx resolves and runs the published crawlutron-mcp package",
-    ),
-    _Needs(
-        "apps/mcp/README.md",
-        "uvx --from crawlutron-mcp crawlutron-mcp --base-url http://localhost:8765 --api-key KEY",
-        "network: uvx resolves and runs the published crawlutron-mcp package",
-    ),
-    _Needs("apps/service/README.md", "crawlutron-service", "long-running: serves uvicorn"),
-    _Needs(
-        "apps/service/README.md",
-        "crawlutron-service --reload --log-level debug",
-        "long-running: serves uvicorn",
-    ),
-)
 
 
 def _fences(text: str) -> list[_Fence]:
@@ -336,7 +198,14 @@ def _cached_run(target: str, args: tuple[str, ...], scratch: str) -> tuple[int, 
 def _verdict(code: int, stderr: str) -> str:
     """Name the failure kind from the child's own output, never the exit code alone."""
     detail = next((line.strip() for line in stderr.splitlines() if line.strip()), "")
-    kind = "usage refusal" if "usage:" in stderr else f"exit {code}"
+    if code == -1:
+        kind = "timeout"
+    elif "Traceback (most recent call last):" in stderr:
+        kind = "crash"
+    elif "usage:" in stderr:
+        kind = "usage refusal"
+    else:
+        kind = f"exit {code}"
     return f"{kind}: {detail[:200]}" if detail else f"{kind} with no diagnostic"
 
 
@@ -380,7 +249,7 @@ def _offenders(
     declared: tuple[_Needs, ...] = _NEEDS_ENVIRONMENT,
 ) -> list[str]:
     """Every README command not executed within its verdict, and every row that drifted."""
-    texts = readme_texts() if documents is None else documents
+    texts = command_document_texts() if documents is None else documents
     scripts = _repo_scripts()
     index = {(row.document, row.command): row for row in declared}
     live = {
@@ -401,7 +270,7 @@ def test_every_fenced_command_is_executed_or_declared(_scratch: Path) -> None:
 
 def test_an_unknown_subcommand_reds_with_its_readme_line(_scratch: Path) -> None:
     """The `crawlutron down` shape: a documented subcommand the CLI never had."""
-    documents = readme_texts()
+    documents = command_document_texts()
     documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace(
         "crawlutron https://example.com", "crawlutron down", 1
     )
@@ -411,7 +280,7 @@ def test_an_unknown_subcommand_reds_with_its_readme_line(_scratch: Path) -> None
 
 def test_a_command_that_exits_non_zero_reds_with_its_readme_line(_scratch: Path) -> None:
     """A real script refusing the documented flags is still a red."""
-    documents = readme_texts()
+    documents = command_document_texts()
     documents["apps/cli/README.md"] = documents["apps/cli/README.md"].replace("--tag TAG", "--tag latest", 1)
     failures = _offenders(_scratch, documents=documents)
     assert any(
@@ -427,7 +296,7 @@ def test_a_command_that_is_not_a_script_reds(_scratch: Path) -> None:
 def test_a_declared_row_names_a_live_line_and_a_matching_kind() -> None:
     live = {
         (command.document, command.text)
-        for doc, text in readme_texts().items()
+        for doc, text in command_document_texts().items()
         for command in _commands(doc, text)
     }
     assert [row for row in _NEEDS_ENVIRONMENT if _row_offenders(row, live)] == []
@@ -472,7 +341,9 @@ def test_no_readme_states_a_console_command_no_member_ships() -> None:
     assert "crawlutron serve" not in _repo_scripts(), (
         "a member now ships the banned name; re-derive this gate"
     )
-    offenders = [document for document, text in readme_texts().items() if "crawlutron serve" in text]
+    offenders = [
+        document for document, text in command_document_texts().items() if "crawlutron serve" in text
+    ]
     assert not offenders, f"README states a command no member ships: {offenders}"
 
 
@@ -480,3 +351,94 @@ def test_every_declared_row_is_unique_and_states_a_known_need() -> None:
     keys = [(row.document, row.command) for row in _NEEDS_ENVIRONMENT]
     assert len(keys) == len(set(keys))
     assert [row for row in _NEEDS_ENVIRONMENT if row.kind not in _NEED_KINDS] == []
+
+
+def test_the_command_document_roster_is_derived_from_tracked_entry_documents() -> None:
+    """Kills M-ROSTER-DROP-CONTRIBUTING: the roster is derived by filename, not hand-listed."""
+    texts = command_document_texts()
+    assert "CONTRIBUTING.md" in texts
+    assert "README.md" in texts
+    assert {path.rsplit("/", 1)[-1] for path in texts} == {"README.md", "CONTRIBUTING.md"}
+    assert "CHANGELOG.md" not in texts
+    assert is_command_document("docs/CONTRIBUTING.md")
+    assert is_command_document("apps/cli/README.md")
+    assert not is_command_document("docs/testing.md")
+
+
+def test_contributing_declares_suite_and_hook_commands_in_the_needs_table() -> None:
+    """Kills M-CONTRIBUTING-SUITE-KIND: suite, hook and environment rows keep their declared kind."""
+    rows = {(row.command, row.kind) for row in _NEEDS_ENVIRONMENT if row.document == "CONTRIBUTING.md"}
+    for expected in (
+        ("git clone https://github.com/adambarber/crawlutron.git", "network"),
+        ("make install", "network"),
+        ("uv sync --extra dev", "network"),
+        (
+            ".venv/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg",
+            "writes-tree",
+        ),
+        (
+            '.venv/bin/python -c "import crawlutron; print(crawlutron.__file__)"',
+            "environment",
+        ),
+        ("./scripts/run-tests.sh", "suite"),
+        ("./scripts/run-tests.sh -o addopts=", "suite"),
+    ):
+        assert expected in rows, expected
+
+
+def test_a_broken_contributing_command_reds_with_its_contributing_line(_scratch: Path) -> None:
+    """Kills M-CONTRIBUTING-UNSCANNED: a bad fenced command in CONTRIBUTING reds with its line."""
+    documents = command_document_texts()
+    documents["CONTRIBUTING.md"] = documents["CONTRIBUTING.md"] + "\n```bash\nbogus-tool --flag\n```\n"
+    line = documents["CONTRIBUTING.md"].splitlines().index("bogus-tool --flag") + 1
+    failures = _offenders(_scratch, documents=documents)
+    assert failures == [
+        f"CONTRIBUTING.md:{line}: 'bogus-tool' is not a workspace console script and no row declares why"
+    ], failures
+
+
+def test_a_changed_contributing_suite_command_reds_as_undeclared_and_stale(_scratch: Path) -> None:
+    """Kills M-ROW-STALENESS-QUIET: editing a declared suite command reds both sides."""
+    documents = command_document_texts()
+    changed = documents["CONTRIBUTING.md"].replace(
+        "./scripts/run-tests.sh\n", "./scripts/run-tests.sh --bogus\n", 1
+    )
+    documents["CONTRIBUTING.md"] = changed
+    line = next(
+        number
+        for number, row in enumerate(changed.splitlines(), start=1)
+        if row.strip() == "./scripts/run-tests.sh --bogus"
+    )
+    failures = _offenders(_scratch, documents=documents)
+    assert (
+        f"CONTRIBUTING.md:{line}: './scripts/run-tests.sh' is not a workspace console script "
+        "and no row declares why" in failures
+    ), failures
+    assert "CONTRIBUTING.md: skip row names no live fenced command: './scripts/run-tests.sh'" in failures, (
+        failures
+    )
+
+
+def test_a_valid_planted_contributing_command_is_quiet(_scratch: Path) -> None:
+    """QUIET: a valid documented console command in CONTRIBUTING executes green."""
+    documents = {"CONTRIBUTING.md": "```bash\ncrawlutron audit --json\n```\n"}
+    assert _offenders(_scratch, documents=documents, declared=()) == []
+
+
+def test_the_gate_distinguishes_usage_refusal_from_crash(
+    _scratch: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kills M-VERDICT-CRASH and M-VERDICT-REFUSAL: crash and refusal are distinct verdicts."""
+    monkeypatch.setattr(
+        "tests.invariants.test_readme_command_contract._repo_scripts",
+        lambda: {
+            "tool-refuse": "scripts.commit_citation_gate:main",
+            "tool-crash": "builtins:min",
+        },
+    )
+    refusal = _offenders(_scratch, documents={"CONTRIBUTING.md": "```sh\ntool-refuse\n```\n"}, declared=())
+    crash = _offenders(_scratch, documents={"CONTRIBUTING.md": "```sh\ntool-crash\n```\n"}, declared=())
+    assert len(refusal) == 1 and refusal[0].startswith("CONTRIBUTING.md:2: usage refusal: usage: "), refusal
+    assert len(crash) == 1 and crash[0].startswith(
+        "CONTRIBUTING.md:2: crash: Traceback (most recent call last):"
+    ), crash

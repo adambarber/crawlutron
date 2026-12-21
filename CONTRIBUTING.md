@@ -1,7 +1,17 @@
 # Contributing
 
-Thanks for your interest in crawlutron. This document covers the
-mechanics of submitting a change.
+Thanks for your interest in crawlutron. This document covers the mechanics of
+submitting a change, from prerequisites through a green first commit.
+
+## Prerequisites
+
+- Python 3.12+ and [uv](https://docs.astral.sh/uv/). `uv sync --extra dev` builds
+  the workspace virtualenv from `uv.lock` and installs the pinned dev toolchain.
+- git and make. `make install` runs the sync and installs the git hooks.
+- Optional: Docker, for the compose/container instructions and the docker-marked
+  egress tests.
+- Optional: Camoufox, for browser-marked tests. After setup, fetch it once with
+  `.venv/bin/python -m camoufox fetch`.
 
 ## Development Setup
 
@@ -10,14 +20,43 @@ mechanics of submitting a change.
 git clone https://github.com/adambarber/crawlutron.git
 cd crawlutron
 
-# Install the workspace members and pinned dev tools from uv.lock (Python 3.12+)
-uv sync --extra dev
+# Install workspace members, pinned dev tools, and both git hook stages
+make install
 ```
+
+`make install` runs `uv sync --extra dev`, then installs both hook stages with
+`.venv/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg`.
+Run it once per clone. Without make, run those two commands directly:
+
+```bash
+uv sync --extra dev
+.venv/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg
+```
+
+Half-installing the hooks is the common first-commit trap: without the
+`commit-msg` stage, a commit that breaks the laws in
+[Commit and PR laws](#commit-and-pr-laws) is accepted locally and rejected
+later.
 
 Plain `pip` cannot install this workspace: it ignores `[tool.uv.sources]`, so the
 member wheels fall through to PyPI where they are not published. A pip-style
 install of just the packages is `uv pip install -e packages/*`; the test and
 toolchain pins still require `uv sync --extra dev`.
+
+### Verify the virtualenv points at this checkout
+
+A copied or shared `.venv` can carry editable install paths (`.pth` files) that
+point at a different worktree, so a test run or gate can import code from
+elsewhere. Run this from the checkout root:
+
+```bash
+.venv/bin/python -c "import crawlutron; print(crawlutron.__file__)"
+```
+
+The printed path must be under the checkout you are editing. If it points at
+another worktree, rebuild the virtualenv from this checkout with
+`uv sync --frozen --extra dev`, then rerun `make install` to restore both hook
+stages.
 
 Logging is configured by ``packages/core/src/crawlutron/runtime.logging_config.configure_service_logging``
 and lives entirely in this repository; no external shared-tree package is
@@ -25,37 +64,49 @@ required.
 
 ## Running the Test Suite
 
+Use `./scripts/run-tests.sh` as the one test runner. No virtualenv activation is
+needed: it resolves the checkout's virtualenv interpreter, changes to the
+repository root, and forwards its arguments to pytest.
+
 ```bash
 # Fast hermetic suite (the default; browser/slow/real_pbkdf2 deselected).
 ./scripts/run-tests.sh
 
-# One test, by its exact id.
-./scripts/run-tests.sh -k test_effective_cookie_namespace_defaults_to_caller
+# One test by node id, with the default addopts dropped so one test does not
+# start xdist workers; pytest still imports and collects the full tree first.
+./scripts/run-tests.sh -o addopts= tests/invariants/test_readme_port_contract.py::test_every_port_a_readme_states_is_the_service_port
 
 # The whole suite, no markers deselected (only honest on a machine with
 # Camoufox, a reachable network, and a docker daemon).
 ./scripts/run-tests.sh -o addopts=
 ```
 
-The default run is the fast suite, not the whole suite: it deselects the
-browser, slow and real_pbkdf2 markers, so a green default run says nothing
-about them. `make test`, `make test-all` and the pre-commit hooks read the same
-`pytest.ini`; `make test-all` is the `-o addopts=` form.
+The default run is the fast suite, not the whole suite: it deselects the browser,
+slow and real_pbkdf2 markers. Re-derive the numbers on your own checkout instead of
+trusting a copied count: on this tree `./scripts/run-tests.sh --collect-only -q`
+reports `17336/17363 tests collected (27 deselected)` in about 7 seconds, the
+`-o addopts=` node-id example above finishes in about 1 second because it does not
+start xdist workers, and `./scripts/run-tests.sh` runs the default fast suite in
+about two and a half minutes on an 8-worker machine. Use the node-id loop while
+iterating and one default run before committing.
 
 The suite is hermetic by default: `tests/network_guard.py` fails any test that
 dials a real host, so a test that needs the network must mock it or carry a
 deselected marker. That is also why `-o addopts=` is only honest when the
-machine can host the excluded tests: without that, the browser tests fail on
-the guard (they download a fingerprint model) and the docker egress tests error
-on the image build. On a machine without Camoufox, network or docker, run the
-default suite; CI's dedicated jobs cover the excluded tests.
+machine can host the excluded tests: without Camoufox the browser tests fail on
+the guard (they download a fingerprint model) and without Docker the egress tests
+error on the image build. On a machine without Camoufox, network or Docker, run
+the default suite; CI's dedicated jobs cover the excluded tests.
 
 ### Pre-commit hooks
 
-`make install` runs `uv sync --extra dev` and then installs the git hooks, so
-every commit runs the declared gates. The roster is `.pre-commit-config.yaml`,
-not this paragraph: it is the single declaration of every hook, and it grows
-and shrinks as gates land and seal. Run `make install` once per clone. A blocked
+`make install` installs both the `pre-commit` and `commit-msg` hook stages, so
+every commit runs the full gate battery declared in `.pre-commit-config.yaml`,
+including the full randomized pytest battery. Expect a commit to take about as
+long as the suite: iterate with the focused node-id command above and let the
+pre-commit battery confirm the final tree. The zizmor workflow audit runs through
+`uvx zizmor@1.32.0 ...`, so its first run downloads that pinned tool from the
+network through uvx and takes longer; later runs reuse the uv cache. A blocked
 commit is the gate working: fix the finding, never pass `--no-verify`.
 
 ### Coverage floor
@@ -72,6 +123,29 @@ every member package and every yoyo migration directory), produces its own
 measurement and a descriptive report with no threshold; the floors are enforced
 only in CI.
 
+## Commit and PR laws
+
+The `commit-citation` hook in `.pre-commit-config.yaml` runs at the commit-msg
+stage through `scripts/commit_citation_gate.py` and enforces five laws; each
+refusal names the law that fired:
+
+- **Citation**: every commit cites an issue, e.g. `Closes #123`.
+- **Format**: the subject is a Conventional Commit, `type(scope): ...`, with
+  type in `feat|fix|docs|chore|refactor|test|build|ci|perf` (scope optional).
+- **Schema**: a breaking `feat!` touching
+  `packages/core/src/crawlutron/models/crawl_policy.py` bumps
+  `POLICY_SCHEMA_VERSION` in the same commit.
+- **Trailer**: no `Co-authored-by:` trailer; this repository authorizes no
+  co-author.
+- **Author**: the commit author is not a probe identity in a reserved domain
+  (`example.invalid`, `example.test`, `example.com`, `example.net`, `example.org`);
+  a commit that cannot name its author is refused.
+
+A pull request targets `main`, describes the change and its motivation, links
+related issues with `Closes #N` on its own line, calls out security-sensitive
+paths it touches, and records the commands and test evidence it ran. The release
+flow and release-only checks live in `docs/RELEASE.md`.
+
 ## Live End-to-End Verification
 
 Beyond the in-process suite, `scripts/e2e_verify.py` drives a *running*
@@ -80,8 +154,8 @@ health/discovery, anonymous and keyed crawls, `/.well-known`, 401/429
 refusals, and cross-key read isolation.
 
 ```bash
-python scripts/e2e_verify.py            # against the default service
-python scripts/e2e_verify.py http://host:port https://example.org
+.venv/bin/python scripts/e2e_verify.py            # against the default service
+.venv/bin/python scripts/e2e_verify.py http://host:port https://example.org
 ```
 
 This harness is a manual live-smoke command, not a CI gate: operators run it
@@ -111,10 +185,13 @@ preference. `CODE_OF_CONDUCT.md` states the expectations in full.
 1. Branch off `main`.
 2. Add tests for any behavioral change. New code without tests will not
    be merged.
-3. Run the full fast suite locally and ensure it passes.
-4. Open a PR with:
+3. Run the fast suite with `./scripts/run-tests.sh` and ensure it passes; use the
+   node-id command above while iterating.
+4. Install the hooks with `make install`, commit through them, and fix every
+   finding instead of bypassing a hook.
+5. Open a PR with:
    - A description of the change and the motivation.
-   - Links to any related issues.
+   - Links to any related issues, with `Closes #N` on its own line.
    - A note on whether the change touches security-sensitive code
      (SSRF, cookies, persistence, resource limits).
 

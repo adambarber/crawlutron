@@ -259,7 +259,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_private_imports_walk` | The AST walk behind the private-imports gate: a reach resolves to an app name. getattr/setattr/delattr literals fold in; attrgetter and vars(x)["_priv"] stay the stated hole. |
 | `_proof_paths` | Shared proof-site paths and tree scopes for the ownership invariant modules. |
 | `_public_surface_helpers` | Helper for computing a module's owned public symbols. |
-| `_readme_documents` | Every tracked README, read on each call, so a planted edit is seen by both gates. |
+| `_readme_documents` | Tracked README/CONTRIBUTING roster (derived by filename) and the declared-needs table. |
 | `_registry_machinery` | The property-registry machinery the registry detector modules share. |
 | `_repair_generators` | Run each documented repair generator on copies, never against the live tree. |
 | `_reset_helpers` | Helper for finding modules that hand-copy the reset_process_state/has_process_state pair. |

@@ -240,24 +240,12 @@ place before the first release:
 - **`pypi` environment required reviewers**: ≥1 release owner must approve every
   publish.
 
-## Commit format (commit-msg gate)
+## Commit format and release notes
 
-`scripts/commit_citation_gate.py` runs at commit-msg and enforces five laws, each
-refusal naming the law that fired:
-
-- **Citation**: every commit cites an issue (`Closes #N`).
-- **Format**: subject is a Conventional Commit, `type(scope): ...` with type in
-  feat/fix/docs/chore/refactor/test/build/ci/perf.
-- **Schema**: a `feat!` touching
-  `packages/core/src/crawlutron/models/crawl_policy.py` must bump
-  `POLICY_SCHEMA_VERSION` in the same commit.
-- **Trailer**: no `Co-authored-by:` trailer; the repository authorizes no co-author
-  (GitHub harvests branch authors into the squash trailer, #2164).
-- **Author**: the commit author must not be a probe identity in a reserved domain
-  (`example.invalid`, `example.test`); a commit that cannot name its author is refused.
-
-`CHANGELOG.md` is the release-please history; the pre-automation record
-lives in git history. Release
+The commit-message laws and pull-request conventions are documented once in
+[CONTRIBUTING.md](../CONTRIBUTING.md#commit-and-pr-laws) and enforced by
+`scripts/commit_citation_gate.py` at the commit-msg stage. `CHANGELOG.md` is the
+release-please history; the pre-automation record lives in git history. Release
 notes come from release-please's changelogs, built from commit subjects.
 
 ## Signing

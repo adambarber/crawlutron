@@ -55,15 +55,20 @@ def test_the_runner_resolves_the_repository_root_from_a_foreign_cwd(tmp_path: Pa
     assert "ARGS=-m pytest -k cookie_namespace" in out, out
 
 
-def test_the_runner_prefers_the_tree_venv_over_path_python3(tmp_path: Path) -> None:
-    """No override: an existing .venv/bin/python wins over whatever PATH resolves."""
+def _run_tree_venv(tmp_path: Path, *args: str) -> tuple[Path, int, str, str]:
+    """Run the fabricated tree's runner with no override and a PATH-only fallback."""
     tree, script = _fabricated_tree(tmp_path)
     _shim(tree / ".venv" / "bin" / "python", "TREE-VENV")
-    _shim(tmp_path / "path-bin" / "python3", "PATH-PYTHON3")
     env = {**os.environ, "PATH": str(tmp_path / "path-bin")}
     env.pop("CRAWLUTRON_PYTHON", None)
+    code, out, err = _run(script, *args, cwd=tmp_path, env=env)
+    return tree, code, out, err
 
-    code, out, err = _run(script, "--version", cwd=tmp_path, env=env)
+
+def test_the_runner_prefers_the_tree_venv_over_path_python3(tmp_path: Path) -> None:
+    """No override: an existing .venv/bin/python wins over whatever PATH resolves."""
+    _shim(tmp_path / "path-bin" / "python3", "PATH-PYTHON3")
+    tree, code, out, err = _run_tree_venv(tmp_path, "--version")
 
     assert code == 0, err
     assert "LABEL=TREE-VENV" in out, out
@@ -82,3 +87,12 @@ def test_the_runner_override_wins_over_the_tree_venv(tmp_path: Path) -> None:
     assert code == 0, err
     assert "LABEL=OVERRIDE" in out, out
     assert "LABEL=TREE-VENV" not in out, out
+
+
+def test_the_runner_accepts_no_arguments_under_nounset(tmp_path: Path) -> None:
+    """Kills M-RUNNER-EMPTY-AT: bash 3.2 nounset expands empty ${@} as unbound."""
+    _tree, code, out, err = _run_tree_venv(tmp_path)
+
+    assert code == 0, err
+    assert "LABEL=TREE-VENV" in out, out
+    assert "ARGS=-m pytest" in out, out

@@ -27,4 +27,4 @@ else
 fi
 
 # Forward optional args (e.g. -k name) so callers can target a single test.
-exec "${PYTHON}" -m pytest "${@}"
+exec "${PYTHON}" -m pytest "$@"
