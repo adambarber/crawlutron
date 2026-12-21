@@ -21,6 +21,9 @@ from crawlutron.storage.migrations.manifest import (
     COORDINATION_COUNTERS_SCHEMA,
     COORDINATION_SYNC_SLOTS_SCHEMA,
     COORDINATION_THROTTLE_BUCKETS_SCHEMA,
+    CRAWL_ARCHIVE_PAGES_SCHEMA,
+    CRAWL_ARCHIVE_PAYLOADS_SCHEMA,
+    CRAWL_ARCHIVES_SCHEMA,
     CRAWL_JOB_FRONTIER_SCHEMA,
     CRAWL_JOBS_SCHEMA,
     CRAWL_SPILL_LEASES_SCHEMA,
@@ -123,6 +126,15 @@ _EXPECTED_SQL: dict[str, list[tuple[str, str]]] = {
     ],
     "0001_key_admin_events_initial": [
         (create_table_sql(KEY_ADMIN_EVENTS_SCHEMA), 'DROP TABLE "key_admin_events"'),
+    ],
+    "0001_archives_initial": [
+        (create_table_sql(CRAWL_ARCHIVES_SCHEMA), 'DROP TABLE "crawl_archives"'),
+        *(
+            (create_index_sql(CRAWL_ARCHIVES_SCHEMA, index), f'DROP INDEX "{index.name}"')
+            for index in CRAWL_ARCHIVES_SCHEMA.indexes
+        ),
+        (create_table_sql(CRAWL_ARCHIVE_PAGES_SCHEMA), 'DROP TABLE "crawl_archive_pages"'),
+        (create_table_sql(CRAWL_ARCHIVE_PAYLOADS_SCHEMA), 'DROP TABLE "crawl_archive_payloads"'),
     ],
     "0009_crawl_jobs_add_indexes": [
         *(

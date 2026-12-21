@@ -184,7 +184,7 @@ class JobStore(_JobStoreQueries, JobReap, JobLease):
         self._conn, memory_name = connect_store(
             self.db_path,
             schema=StoreSchema.CRAWL_JOBS,
-            companions=(StoreSchema.COORDINATION_SYNC_SLOTS,),
+            companions=(StoreSchema.COORDINATION_SYNC_SLOTS, StoreSchema.ARCHIVES),
         )
         # The lease predicates read a stamp through one SQL function, whose truth
         # the reader shares: an undatable stamp is infinitely old, never fresh.

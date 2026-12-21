@@ -13,10 +13,18 @@ from crawlutron.storage.archive_sink import (
     ArchiveWriteOutcome,
     SQLiteArchiveSink,
 )
-from crawlutron.storage.migrations import MIGRATION_SEQUENCES, StoreSchema, create_table_sql, schema_drift
+from crawlutron.storage.migrations import (
+    MIGRATION_IDS,
+    MIGRATION_SEQUENCES,
+    StoreSchema,
+    create_table_sql,
+    schema_drift,
+)
 from crawlutron.storage.migrations.manifest import (
     COMPANION_SCHEMAS,
+    CRAWL_ARCHIVE_PAGES_SCHEMA,
     CRAWL_ARCHIVE_PAYLOADS_SCHEMA,
+    CRAWL_ARCHIVES_SCHEMA,
     CURRENT_SCHEMAS,
     INT64_EXCLUSIVE_BOUND,
 )
@@ -102,29 +110,39 @@ def test_created_table_matches_the_manifest_with_zero_drift(conn):
     assert 'PRIMARY KEY ("archive_id", "seq")' in ddl
 
 
-def test_archive_payload_table_is_not_registered_or_reused_by_existing_stores():
-    """Slice one declares the table only: no StoreSchema, migration, or crawl table reuse."""
-    existing_tables = {schema.table_name for schema in CURRENT_SCHEMAS.values()}
-    existing_tables.update(table.name for companions in COMPANION_SCHEMAS.values() for table in companions)
-    assert CRAWL_ARCHIVE_PAYLOADS_SCHEMA.name not in existing_tables
-    assert CRAWL_ARCHIVE_PAYLOADS_SCHEMA.name not in {
-        "crawl_spills",
-        "results",
-        "crawl_job_results",
-        "result_chunks",
-    }
-    assert all(schema.value != "archives" for schema in StoreSchema)
-    assert all(table.name != "crawl_archive_payloads" for table in CURRENT_SCHEMAS.values())
-    migration_names = {name for sequence in MIGRATION_SEQUENCES.values() for name in sequence}
-    assert "crawl_archive_payloads" not in {schema.value for schema in MIGRATION_SEQUENCES}
-    assert all("crawl_archive_payloads" not in name for name in migration_names)
-    migrations_root = REPO_ROOT / "packages/core/src/crawlutron/storage/migrations"
-    migration_paths = {name: migrations_root / f"{name}.py" for name in migration_names}
-    assert all(path.is_file() for path in migration_paths.values())
-    offenders = sorted(
-        name for name, path in migration_paths.items() if "crawl_archive_payloads" in read_file_text(path)
+def test_archive_schema_owns_only_its_tables_and_reuses_no_existing_store_tables():
+    """Slice two registers ARCHIVES with its two companions and no other schema owns them."""
+    assert StoreSchema.ARCHIVES.value == "archives"
+    assert CURRENT_SCHEMAS[StoreSchema.ARCHIVES] is CRAWL_ARCHIVES_SCHEMA
+    assert COMPANION_SCHEMAS[StoreSchema.ARCHIVES] == (
+        CRAWL_ARCHIVE_PAGES_SCHEMA,
+        CRAWL_ARCHIVE_PAYLOADS_SCHEMA,
     )
-    assert offenders == []
+    assert MIGRATION_SEQUENCES[StoreSchema.ARCHIVES] == ("0001_archives_initial",)
+    assert MIGRATION_IDS[StoreSchema.ARCHIVES] == "0001_archives_initial"
+    archive_tables = {
+        CRAWL_ARCHIVES_SCHEMA.name,
+        CRAWL_ARCHIVE_PAGES_SCHEMA.name,
+        CRAWL_ARCHIVE_PAYLOADS_SCHEMA.name,
+    }
+    for schema in StoreSchema:
+        if schema is StoreSchema.ARCHIVES:
+            continue
+        assert CURRENT_SCHEMAS[schema].name not in archive_tables
+        assert not archive_tables & {table.name for table in COMPANION_SCHEMAS.get(schema, ())}
+    assert archive_tables.isdisjoint({"crawl_spills", "results", "crawl_job_results", "result_chunks"})
+    other_migrations = {
+        name
+        for schema, sequence in MIGRATION_SEQUENCES.items()
+        if schema is not StoreSchema.ARCHIVES
+        for name in sequence
+    }
+    assert "0001_archives_initial" not in other_migrations
+    migrations_root = REPO_ROOT / "packages/core/src/crawlutron/storage/migrations"
+    for name in sorted(other_migrations):
+        text = read_file_text(migrations_root / f"{name}.py").lower()
+        assert all(table not in text for table in archive_tables), name
+    assert (migrations_root / "0001_archives_initial.py").is_file()
 
 
 @pytest.mark.parametrize(

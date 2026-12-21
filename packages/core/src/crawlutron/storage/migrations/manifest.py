@@ -17,6 +17,7 @@ class StoreSchema(StrEnum):
     CALLER_KEYS = "caller_keys"
     CRAWL_SPILLS = "crawl_spills"
     KEY_ADMIN_EVENTS = "key_admin_events"
+    ARCHIVES = "archives"
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,50 @@ RESULT_TOTALS_SCHEMA = TableSchema(
     ),
 )
 
+# Durable archive manifest: one row per saved crawl, with its page index and payload companions.
+CRAWL_ARCHIVES_SCHEMA = TableSchema(
+    name="crawl_archives",
+    columns=(
+        ColumnSchema("archive_id", "TEXT", False, None, 1),
+        ColumnSchema("source", "TEXT", True, None),
+        ColumnSchema("owner", "TEXT", True, "''"),
+        ColumnSchema("kind", "TEXT", True, None),
+        ColumnSchema("status", "TEXT", True, None),
+        ColumnSchema("save_intent", "TEXT", True, None),
+        ColumnSchema("sink_id", "TEXT", True, "'sqlite'"),
+        ColumnSchema("policy_manifest", "TEXT", False, None),
+        ColumnSchema("page_count", "INTEGER", True, "0"),
+        ColumnSchema("byte_count", "INTEGER", True, "0"),
+        ColumnSchema("created_at", "REAL", True, None),
+        ColumnSchema("updated_at", "REAL", True, None),
+        ColumnSchema("deleted_at", "REAL", False, None),
+    ),
+    indexes=(IndexSchema("crawl_archives_owner", ("owner", "deleted_at")),),
+)
+
+CRAWL_ARCHIVE_PAGES_SCHEMA = TableSchema(
+    name="crawl_archive_pages",
+    columns=(
+        ColumnSchema("archive_id", "TEXT", False, None, 1),
+        ColumnSchema("seq", "INTEGER", False, None, 2),
+        ColumnSchema("url", "TEXT", False, None),
+        ColumnSchema("status", "TEXT", False, None),
+        ColumnSchema("content_hash", "TEXT", False, None),
+        ColumnSchema("sink_key", "TEXT", False, None),
+        ColumnSchema("byte_size", "INTEGER", False, None),
+    ),
+)
+
+# Durable archive payloads sit apart from temporary staging/result tables.
+CRAWL_ARCHIVE_PAYLOADS_SCHEMA = TableSchema(
+    name="crawl_archive_payloads",
+    columns=(
+        ColumnSchema("archive_id", "TEXT", False, None, 1),
+        ColumnSchema("seq", "INTEGER", False, None, 2),
+        ColumnSchema("payload", "BLOB", True, None),
+    ),
+)
+
 # Tables in a store schema's lifecycle that are not its single primary table:
 # created, drift-checked and rolled back together, so none can be half-migrated.
 COMPANION_SCHEMAS: dict[StoreSchema, tuple[TableSchema, ...]] = {
@@ -177,6 +222,7 @@ COMPANION_SCHEMAS: dict[StoreSchema, tuple[TableSchema, ...]] = {
     StoreSchema.RESULTS: (RESULT_CHUNKS_SCHEMA, RESULT_TOTALS_SCHEMA),
     StoreSchema.COORDINATION_COOKIES: (COORDINATION_COOKIES_SEAL_SCHEMA,),
     StoreSchema.WATCHES: (WATCHES_SEAL_SCHEMA,),
+    StoreSchema.ARCHIVES: (CRAWL_ARCHIVE_PAGES_SCHEMA, CRAWL_ARCHIVE_PAYLOADS_SCHEMA),
 }
 
 RESULTS_SCHEMA = TableSchema(
@@ -322,16 +368,6 @@ CRAWL_SPILLS_SCHEMA = TableSchema(
     indexes=(IndexSchema("crawl_spills_created_at", ("created_at",)),),
 )
 
-# Durable archive payloads sit apart from temporary staging/result tables; slice one declares the shape.
-CRAWL_ARCHIVE_PAYLOADS_SCHEMA = TableSchema(
-    name="crawl_archive_payloads",
-    columns=(
-        ColumnSchema("archive_id", "TEXT", False, None, 1),
-        ColumnSchema("seq", "INTEGER", False, None, 2),
-        ColumnSchema("payload", "BLOB", True, None),
-    ),
-)
-
 CURRENT_SCHEMAS = {
     StoreSchema.CRAWL_JOBS: CRAWL_JOBS_SCHEMA,
     StoreSchema.RESULTS: RESULTS_SCHEMA,
@@ -343,6 +379,7 @@ CURRENT_SCHEMAS = {
     StoreSchema.CALLER_KEYS: CALLER_KEYS_SCHEMA,
     StoreSchema.CRAWL_SPILLS: CRAWL_SPILLS_SCHEMA,
     StoreSchema.KEY_ADMIN_EVENTS: KEY_ADMIN_EVENTS_SCHEMA,
+    StoreSchema.ARCHIVES: CRAWL_ARCHIVES_SCHEMA,
 }
 
 LEGACY_COLUMNS = {
@@ -364,6 +401,7 @@ LEGACY_COLUMNS = {
     StoreSchema.CALLER_KEYS: (),
     StoreSchema.CRAWL_SPILLS: (),
     StoreSchema.KEY_ADMIN_EVENTS: (),
+    StoreSchema.ARCHIVES: (),
 }
 
 MIGRATION_SEQUENCES = {
@@ -407,6 +445,7 @@ MIGRATION_SEQUENCES = {
         "0002_crawl_spills_shared_fence",
     ),
     StoreSchema.KEY_ADMIN_EVENTS: ("0001_key_admin_events_initial",),
+    StoreSchema.ARCHIVES: ("0001_archives_initial",),
 }
 
 MIGRATION_IDS = {schema: sequence[-1] for schema, sequence in MIGRATION_SEQUENCES.items()}

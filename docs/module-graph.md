@@ -1045,6 +1045,8 @@ graph LR
     storage_migrations --> storage_migrations_drift
     storage_migrations --> storage_migrations_manifest
     storage_migrations --> storage_migrations_runner
+    storage_migrations_0001_archives_initial --> storage_migrations_ddl
+    storage_migrations_0001_archives_initial --> storage_migrations_manifest
     storage_migrations_0001_caller_keys_initial --> storage_migrations_ddl
     storage_migrations_0001_caller_keys_initial --> storage_migrations_manifest
     storage_migrations_0001_coordination_cookies_initial --> storage_migrations_ddl

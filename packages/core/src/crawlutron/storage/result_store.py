@@ -146,6 +146,7 @@ class CrawlResultStore(PayloadStoreGuardrails):
     """
 
     schema = StoreSchema.RESULTS
+    companions = (StoreSchema.ARCHIVES,)
 
     def __init__(
         self,

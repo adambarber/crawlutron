@@ -62,6 +62,7 @@ class CoordinationStore:
     """
 
     schema: ClassVar[StoreSchema]
+    companions: ClassVar[tuple[StoreSchema, ...]] = ()
     _conn: sqlite3.Connection
 
     def __init__(self, db_path: str | Path) -> None:
@@ -69,7 +70,7 @@ class CoordinationStore:
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         # The store chokepoint owns the PRAGMAs and the migration: a store that
         # opened its own connection could run the migration twice, or drift WAL.
-        self._conn, memory_name = connect_store(db_path, schema=self.schema)
+        self._conn, memory_name = connect_store(db_path, schema=self.schema, companions=self.companions)
         # The same lock the migration took, not a private one: a per-instance lock
         # excludes this store from nothing. On the memory path that is its own name.
         self.lock_key = store_lock_key(db_path, memory_name)

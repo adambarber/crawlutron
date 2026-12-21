@@ -73,6 +73,8 @@ def _open_store(
         return AdminAuditStore(db_path)
     if schema is StoreSchema.COORDINATION_SYNC_SLOTS:
         return CoordinationSyncSlotsStore(db_path)
+    if schema is StoreSchema.ARCHIVES:
+        return job_store(db_path)
     # The parametrization above is derived from StoreSchema, so it grows whenever a schema is added.
     raise AssertionError(f"no store opener declared for {schema.value}")
 
