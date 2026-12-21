@@ -166,3 +166,60 @@ def test_quiet_wrapped_delimiter_rows_are_byte_identical_both_doors() -> None:
     quiet_rows = [text for text, expected in _DELIMITER_CASES if expected == text]
     assert len(quiet_rows) == 3 * len(_ROSTER)
     assert_quiet_text_doors(quiet_rows)
+
+
+# ---------------------------------------------------------------- text_keys gap absorption
+
+_KEYS_GAP_ROWS = (
+    ('{"token\u00a0x":"SECRET"}', "[REDACTED]"),
+    ('{"token\u2003x":"SECRET"}', "[REDACTED]"),
+    ('{"token\u3000x":"SECRET"}', "[REDACTED]"),
+    ('{"a b c":"SECRET"}', '{"a b c":"SECRET"}'),
+    ('{"api\nkey":"SECRET"}', '{"api\n[REDACTED]'),
+    ('{"api\rkey":"SECRET"}', '{"api\r[REDACTED]'),
+    ('prefix {"token\u00a0x":"SECRET"} next', "prefix [REDACTED]"),
+    ('prefix {"a b c":"SECRET"} next', 'prefix {"a b c":"SECRET"} next'),
+    ('"token\u00a0x": "SECRET"', "[REDACTED]"),
+    ('prefix token = "token\u00a0x":"SECRET" next', "prefix [REDACTED]"),
+)
+_KEYS_GAP_IDS = (
+    "K1-nbsp-gap-inside-quote",
+    "K2-emspace-gap-inside-quote",
+    "K3-ideographic-gap-inside-quote",
+    "K4-ascii-gap-inside-quote",
+    "K5-record-break-inside-quote",
+    "K5b-carriage-return-inside-quote",
+    "K6-nbsp-gap-attached",
+    "K7-ascii-gap-attached",
+    "K8-nbsp-gap-colon-value",
+    "K9-nbsp-gap-equals-value",
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), _KEYS_GAP_ROWS, ids=_KEYS_GAP_IDS)
+def test_text_keys_gap_absorption_rows(text: str, expected: str) -> None:
+    """Kills text_keys gap-absorption mutants: NBSP/EM/IDEO gaps inside quotes,
+    record-break inside quotes (not absorbed), multiple gaps inside quotes."""
+    assert_both_doors(text, expected)
+
+
+# ---------------------------------------------------------------- text_keys quote-close
+
+_KEYS_AMBIG_ROWS = (
+    ('"token":"SECRET"', "[REDACTED]"),
+    ('prefix "token":"SECRET" next', "prefix [REDACTED]"),
+    ('{"token":"SECRET", "page": 2}', "[REDACTED]"),
+    ('prefix {"token":"SECRET", "page": 2} next', "prefix [REDACTED] next"),
+)
+_KEYS_AMBIG_IDS = (
+    "K10-quote-closed-by-separator",
+    "K11-quote-closed-by-separator-attached",
+    "K12-json-with-gap-inside-quote",
+    "K13-json-with-gap-inside-quote-attached",
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), _KEYS_AMBIG_ROWS, ids=_KEYS_AMBIG_IDS)
+def test_text_keys_quote_close_rows(text: str, expected: str) -> None:
+    """Kills text_keys quote-close mutants: segment closes quote, left separate."""
+    assert_both_doors(text, expected)
