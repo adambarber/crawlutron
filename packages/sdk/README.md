@@ -39,7 +39,7 @@ client's configuration to it.
   (`request_id`, `status_url`), and `crawl_and_wait` is those two composed.
 - `wait_for(request_id)` polls until terminal and refuses to poll forever: `max_wait`
   defaults to 60 s and the timeout names the request it gave up on.
-- `map_snapshot`, `search`, `render`, `admit`, `policy_suggestions`, and the watch and job
+- `explain`, `explain_run`, `map_snapshot`, `search`, `render`, `admit`, `policy_suggestions`, and the watch and job
   calls (`create_job`, `get_job`, `list_jobs`, `control_job`, `delete_job`, `create_watch`,
   `get_watch`, `list_watches`, `delete_watch`) mirror their REST doors one for one.
 - `health` and `ready` are separate calls because the service answers two different

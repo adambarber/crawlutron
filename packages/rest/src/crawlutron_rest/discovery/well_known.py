@@ -21,6 +21,8 @@ def discovery_payload(settings: CrawlerSettings) -> DiscoveryPayload:
             "capabilities": "/v1/capabilities",
             "agent_hints": "/v1/agent-hints",
             "admit": "/v1/admit",
+            "explain": "/v1/explain",
+            "explain_run": "/v1/explain/{request_id}",
             "search": "/v1/search",
             "map": "/v1/map",
             "jobs": "/v1/jobs",

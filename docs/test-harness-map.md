@@ -247,6 +247,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_doc_symbols` | App-symbol definitions for the doc-contract gates, shared from one support surface. |
 | `_encoding_sets` | The encoding-name sets the decodable-header invariant reads. |
 | `_env_knobs` | The environment-knob walk the documentation gates share. |
+| `_explain_surface_ratchet` | Feature #781 surface ratchet rows for the explain doors and shared verdict seam. |
 | `_facade_tables` | The facade knob-parity derivation owner: ONE OpenAPI-derived enumeration and the shared exclusion tables the three clause modules consume. |
 | `_layer_skips` | The layer gate's admission tables, split out to hold the 500-line ceiling. |
 | `_lifecycle_census` | Detector core for the lifecycle census: the walk, the three detectors, and probe helpers. |

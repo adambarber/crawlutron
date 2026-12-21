@@ -132,6 +132,7 @@ def _browser_diagnostics(
             "visible_text_length": len(content.text.strip()),
             "html_length": len((result.html or "").strip()),
         },
+        "extraction_ms": content.extraction_ms,
     }
     # Two disclosure bags by design (parse's, result's); the fold is the
     # boundary. TypedDict.update refuses the cross-bag shape, so cast names it.

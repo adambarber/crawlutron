@@ -1,12 +1,12 @@
 """The extract-then-discover pipeline both strategies share, once spelled.
-
-The shared text extractor, discovery envelope, and result fields mean a change
-reaches both paths; policy stays with the caller, never fetch/decode/classify.
+Shared text extraction, discovery envelope, and result fields for both paths;
+wall-consumer: extraction_ms reads time.monotonic() for its extraction duration.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypedDict
 
@@ -53,6 +53,7 @@ class ExtractedContent:
     markdown: str | None
     extraction_method: str
     llm_metadata: PageMetadata | None = None
+    extraction_ms: int = 0
 
 
 def _extract_limits() -> ExtractLimits:
@@ -135,6 +136,7 @@ async def run_job(job: ExtractionJob) -> ExtractedContent:
 
 async def _document_extraction(job: ExtractionJob) -> ExtractedContent:
     """The document class through the gated door: its admission wait parks no worker."""
+    started = time.monotonic()
     result = await extract_off_loop(
         _payload(job),
         job.content_type or "",
@@ -144,7 +146,7 @@ async def _document_extraction(job: ExtractionJob) -> ExtractedContent:
         admission_ceiling_seconds=_admission_ceiling(),
         selectors=job.selectors,
     )
-    return _assembled(result, job)
+    return _measured_assembled(result, job, started)
 
 
 def _payload(job: ExtractionJob) -> bytes:
@@ -166,7 +168,12 @@ def _carried_metadata(result: Extraction, job: ExtractionJob) -> PageMetadata | 
     return page_metadata_from_extraction(result, job.final_url)
 
 
-def _assembled(result: Extraction, job: ExtractionJob) -> ExtractedContent:
+def _measured_assembled(result: Extraction, job: ExtractionJob, started: float) -> ExtractedContent:
+    """Assemble the extraction with its observed millisecond duration."""
+    return _assembled(result, job, extraction_ms=int((time.monotonic() - started) * 1000))
+
+
+def _assembled(result: Extraction, job: ExtractionJob, *, extraction_ms: int = 0) -> ExtractedContent:
     """The result every strategy sees: the text, the retained markdown, the stamp."""
     text, extracted_markdown = normalized_extraction(result)
     if not text and not job.selectors.active:
@@ -178,13 +185,18 @@ def _assembled(result: Extraction, job: ExtractionJob) -> ExtractedContent:
     if not job.markdown:
         # Not requested: carry nothing (no retention, no wire).
         return ExtractedContent(
-            text=text, markdown=None, extraction_method=job.default_method, llm_metadata=metadata
+            text=text,
+            markdown=None,
+            extraction_method=job.default_method,
+            llm_metadata=metadata,
+            extraction_ms=extraction_ms,
         )
     return ExtractedContent(
         text=text,
         markdown=extracted_markdown or text,
         extraction_method=job.default_method,
         llm_metadata=metadata,
+        extraction_ms=extraction_ms,
     )
 
 
@@ -194,6 +206,7 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
     ``job.default_method`` stamps the result and ``job.settings`` maps onto
     ``ExtractLimits``; ``job.markdown`` gates retention of the package's markdown.
     """
+    started = time.monotonic()
     payload = _payload(job)
     url = _raw_url(job)
     limits = _extract_limits()
@@ -216,7 +229,7 @@ def extract_sync(job: ExtractionJob) -> ExtractedContent:
             limits=limits,
             selectors=job.selectors,
         )
-    return _assembled(result, job)
+    return _measured_assembled(result, job, started)
 
 
 async def discover_after_fetch(

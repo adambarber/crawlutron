@@ -55,3 +55,5 @@ class CrawlDiagnostics(TypedDict, total=False):
     # Why admission refused a want that was never dispatched, so a caller can tell
     # a permanent OVERSIZE from a sensor gone STALE (#1791).
     admission_refusal: str
+    # Extraction duration observed by the strategy's extraction phase.
+    extraction_ms: int | float

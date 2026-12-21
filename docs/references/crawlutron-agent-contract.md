@@ -30,6 +30,17 @@ universal strategy chain. Use `POST /v1/search` to discover public URLs from a
 query without crawling them. Use `POST /mcp` to drive search/crawl/map/render
 as MCP tools from an agent runtime.
 
+Use `GET /v1/explain?url=...&check_robots=true` for prospective admission
+forensics: it returns `would_fetch`, a `checks` table
+(`url_admission`, `host_policy`, `scope`, `robots`, `capacity`, `dedupe`),
+a `strategy_forecast`, and a `refusal` shape `{classification, retryable}` when
+refused. Only `check_robots=true` performs I/O, and it inherits `/v1/admit`'s
+metered admission slot. Use `GET /v1/explain/{request_id}` (MCP `explain_url` /
+`explain_run`) for owner-scoped retrospective forensics of a stored crawl:
+per-page admission results, fetch attempts with timings and `address_class`
+(raw pinned IPs stay server-side), `extraction_ms`, final classification, and
+cap accounting, size-capped with `limit`/`offset` pagination.
+
 Use `POST /v1/jobs` for durable, resumable whole-site jobs. Control one with
 `POST /v1/jobs/{job_id}/control`: `pause` stops the runner at the next batch
 boundary (frontier retained), `resume` respawns it from the persisted frontier,
@@ -50,9 +61,10 @@ Keys are minted by the operator: `POST /v1/keys` (`{"label": ...}`, optional
 the keys routes is a 401, and an unconfigured token seals key management
 (#436). Callers present the issued key as `X-API-Key` (or an
 `Authorization: Bearer` token). Jobs and results created under a key are
-readable only under that key: `GET /v1/crawl/{request_id}`, its `/trace`, and
-the `/v1/jobs` reads answer 404 to any other caller. Requests with no key are
-anonymous and keep the legacy behavior (anonymous rows stay anonymous-readable).
+readable only under that key: `GET /v1/crawl/{request_id}`, its `/trace`, its
+`/v1/explain/{request_id}` forensics read, and the `/v1/jobs` reads answer 404
+to any other caller. Requests with no key are anonymous and keep the legacy
+behavior (anonymous rows stay anonymous-readable).
 A wrong or revoked key is 401; a crawl past the key's page or concurrency
 quota is 429 `quota_exceeded`. Omitted key quotas are not unlimited: a key
 minted without `max_pages` gets the bounded default 100, and a stated `0` is the

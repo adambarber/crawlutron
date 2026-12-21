@@ -8,11 +8,14 @@ from typing import cast
 
 from pydantic import BaseModel, ValidationError
 
+from crawlutron.models.caller_identity import CallerIdentity
+from crawlutron.models.crawl_pending import CrawlPendingError
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import dump_json
 from crawlutron.service.error_rendering import ErrorDoor, mask_urls_for_display, render_error
 from crawlutron.service.errors import DomainError, ValidationRefusal
 from crawlutron_mcp.constants import SUPPORTED_PROTOCOL_VERSIONS
+from crawlutron_mcp.running_state import RunningCrawlState
 
 #: An echoed header is never longer than the longest version the server speaks.
 _MAX_ECHO_CHARS = max(len(version) for version in SUPPORTED_PROTOCOL_VERSIONS)
@@ -86,9 +89,28 @@ async def tool_result(coro: Awaitable[BaseModel | Mapping[str, object]]) -> Tool
     return tool_success_result(result)
 
 
+async def running_read_answer(payload, job_store, result_store, caller, read) -> ToolResult:
+    """Shape a stored-record read's three outcomes: record, running state, and miss."""
+    caller_id = (caller if caller is not None else CallerIdentity()).caller_id
+    try:
+        return tool_success_result(
+            await read(payload.request_id, job_store, result_store, caller_id=caller_id)
+        )
+    except CrawlPendingError as pending:
+        return ToolResult(
+            text=f"crawl {pending.request_id} is still {pending.job_status}; poll again with this tool",
+            structured=RunningCrawlState(
+                request_id=pending.request_id, crawl_status=pending.job_status
+            ).model_dump(),
+        )
+    except DomainError as error:
+        return tool_error_result(error)
+
+
 __all__ = [
     "ToolResult",
     "bounded_echo",
+    "running_read_answer",
     "tool_error_result",
     "tool_result",
     "tool_success_result",

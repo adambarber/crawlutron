@@ -16,6 +16,10 @@ from crawlutron.models.admit_response import AdmitResponse
 from crawlutron.models.crawl_and_extract_response import CrawlAndExtractResponse
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.crawl_result_request import CrawlResultRequest
+from crawlutron.models.explain_request import ExplainRequest
+from crawlutron.models.explain_response import ExplainResponse
+from crawlutron.models.explain_run_request import ExplainRunRequest
+from crawlutron.models.explain_run_response import ExplainRunResponse
 from crawlutron.models.job_control_tool_request import JobControlToolRequest
 from crawlutron.models.job_create_request import JobCreateRequest
 from crawlutron.models.job_create_response import JobCreateResponse
@@ -41,6 +45,7 @@ from crawlutron.models.watch_list_request import WatchListRequest
 from crawlutron.models.watch_list_response import WatchListResponse
 from crawlutron.models.watch_state import WatchState
 from crawlutron.service.crawl_endpoint_cores import read_crawl_result_record, read_crawl_trace_record
+from crawlutron.service.explain_run import explain_run_record
 from crawlutron.service.job_cores import control_job, delete_job_core, get_job_core, list_jobs_core
 from crawlutron.service.policy_suggestions import policy_suggestions as policy_suggestions_core
 from crawlutron.service.watch_cores import (
@@ -125,6 +130,7 @@ _CRAWL_REPLAY_ANSWER: dict[str, JsonValue] = TypeAdapter(
     UnifiedCrawlResponse | RunningCrawlState
 ).json_schema()
 _TRACE_REPLAY_ANSWER: dict[str, JsonValue] = TypeAdapter(TraceResponse | RunningCrawlState).json_schema()
+_EXPLAIN_RUN_ANSWER: dict[str, JsonValue] = TypeAdapter(ExplainRunResponse | RunningCrawlState).json_schema()
 
 
 # Deterministic order: admission first (the pre-flight door), then discovery,
@@ -145,6 +151,34 @@ TOOL_SPECS: list[ToolSpec] = [
         output_schema=_schema(AdmitResponse),
         door=DoorBinding(kind=DoorKind.admit),
         rest_route=RestRoute("POST", "/v1/admit"),
+    ),
+    ToolSpec(
+        name="explain_url",
+        title="Explain a prospective URL admission decision",
+        description=(
+            "Explain why a URL would or would not be fetched: would_fetch, per-check verdicts "
+            "(url_admission, host_policy, scope, robots, capacity, dedupe=unknown), and a "
+            "strategy forecast. check_robots=true opts into the TTL-cached robots.txt check "
+            "and spends the same admission slot as admit. The same door as GET /v1/explain."
+        ),
+        request_model=ExplainRequest,
+        output_schema=_schema(ExplainResponse),
+        door=DoorBinding(kind=DoorKind.explain),
+        rest_route=RestRoute("GET", "/v1/explain"),
+    ),
+    ToolSpec(
+        name="explain_run",
+        title="Explain a stored crawl retrospectively",
+        description=(
+            "Owner-scoped retrospective forensics for a stored crawl: per-page admission "
+            "results, fetch attempts with timings and address classes, extraction_ms, final "
+            "classification, and cap accounting; size-capped with limit/offset pagination. "
+            "The same door as GET /v1/explain/{request_id}; answers running while in flight."
+        ),
+        request_model=ExplainRunRequest,
+        output_schema=_EXPLAIN_RUN_ANSWER,
+        door=DoorBinding(kind=DoorKind.explain_run, core=explain_run_record),
+        rest_route=RestRoute("GET", "/v1/explain/{request_id}"),
     ),
     ToolSpec(
         name="search",

@@ -79,6 +79,7 @@ class TestCapabilitiesPayload:
             "web_search",
             "mcp",
             "pre_flight_admission",
+            "explain",
             "async_mode",
             "captcha_solving",
             "proxy_rotation",

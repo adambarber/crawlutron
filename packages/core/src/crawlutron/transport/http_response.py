@@ -75,6 +75,7 @@ class ExtractedHttpContent:
     strategy_decompression_failed: bool
     content_metrics: ContentMetrics
     llm_metadata: PageMetadata | None = None
+    extraction_ms: int = 0
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,8 @@ def host_policy_entry_table() -> set[str]:
     defining module (registry.py), so none are discoverable; the policy seams stay guarded.
     """
     return {
-        "packages/core/src/crawlutron/service/admit_endpoint.py:admit_url",
+        "packages/core/src/crawlutron/admission/explain_core.py:admit_url",
+        "packages/core/src/crawlutron/admission/explain_core.py:explain_url",
         "packages/rest/src/crawlutron_rest/api/crawl_endpoint.py:crawl",
         "packages/core/src/crawlutron/service/crawl_executor.py:execute_crawl",
         "packages/core/src/crawlutron/service/job_cores.py:create_job_core",

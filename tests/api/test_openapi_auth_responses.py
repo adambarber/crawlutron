@@ -58,6 +58,9 @@ _WATCH_LIMIT_ROUTE = ("post", "/v1/watches")
 #: admission slot, so an exhausted quota is refused there too.
 _ADMIT_ROBOTS_ROUTE = ("post", "/v1/admit")
 
+#: The robots arm of GET /v1/explain inherits the same admission-slot spend.
+_EXPLAIN_ROBOTS_ROUTE = ("get", "/v1/explain")
+
 
 def _ops_of(route: APIRoute) -> set[tuple[str, str]]:
     """Every (method, path) an ``APIRoute`` serves, lowercase method."""
@@ -208,7 +211,11 @@ async def test_only_quota_spending_routes_declare_429(async_client):
     """
     responses = _served_responses()
     declared = {op for op, codes in responses.items() if "429" in codes}
-    assert declared == _QUOTA_ROUTES | {_WATCH_LIMIT_ROUTE, _ADMIT_ROBOTS_ROUTE}
+    assert declared == _QUOTA_ROUTES | {
+        _WATCH_LIMIT_ROUTE,
+        _ADMIT_ROBOTS_ROUTE,
+        _EXPLAIN_ROBOTS_ROUTE,
+    }
 
 
 async def test_rotate_route_declares_its_wire_shape(async_client):

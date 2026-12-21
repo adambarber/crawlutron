@@ -153,8 +153,8 @@ def test_anonymous_ratchet_never_increases():
     """The pinned literal moves only in the commit that earns it -- a scope-completion move authorized in the
     commit body, not a budget raise.
     """
-    assert len(ANONYMOUS_METERED) == 25, (
-        "ANONYMOUS_METERED is pinned at 25; adding a row demands the metering "
+    assert len(ANONYMOUS_METERED) == 27, (
+        "ANONYMOUS_METERED is pinned at 27; adding a row demands the metering "
         "landed in the same commit and this literal lowered/raised deliberately"
     )
 

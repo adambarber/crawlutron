@@ -16,7 +16,6 @@ from pydantic import BaseModel
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.caller_identity import CallerIdentity
-from crawlutron.models.crawl_pending import CrawlPendingError
 from crawlutron.models.policy_suggestions_response import PolicySuggestionsResponse
 from crawlutron.models.result_record import ProducerEnvelope
 from crawlutron.search.endpoint import search as search_endpoint_handler
@@ -36,12 +35,12 @@ from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.watch_store import WatchStore
 from crawlutron.transport.browser_pool import get_browser_pool
 from crawlutron_mcp.crawl_shaping import CrawlProjection, projected
-from crawlutron_mcp.running_state import RunningCrawlState
+from crawlutron_mcp.explain_doors import explain_run_door, explain_url_door
 from crawlutron_mcp.tool_results import (
     ToolResult,
+    running_read_answer,
     tool_error_result,
     tool_result,
-    tool_success_result,
 )
 
 if TYPE_CHECKING:
@@ -64,6 +63,8 @@ class DoorKind(StrEnum):
     """The door behavior dispatch binds from; one kind per distinct body."""
 
     admit = auto()
+    explain = auto()
+    explain_run = auto()
     crawl = auto()
     crawl_and_extract = auto()
     map = auto()
@@ -250,24 +251,6 @@ def _port(door: DoorEnv) -> CallerQuotaAdmission:
     return CALLER_QUOTA_ADMISSION if door.caller_auth is None else door.caller_auth
 
 
-async def _running_answer(payload, job_store, result_store, caller, read) -> ToolResult:
-    """Shape the read's three outcomes: the record, the typed pending state, and
-    the 404 miss the replay doors report."""
-    try:
-        return tool_success_result(
-            await read(payload.request_id, job_store, result_store, caller_id=caller_for(caller).caller_id)
-        )
-    except CrawlPendingError as pending:
-        return ToolResult(
-            text=f"crawl {pending.request_id} is still {pending.job_status}; poll again with this tool",
-            structured=RunningCrawlState(
-                request_id=pending.request_id, crawl_status=pending.job_status
-            ).model_dump(),
-        )
-    except DomainError as error:
-        return tool_error_result(error)
-
-
 async def _store_tool(payload: BaseModel, door: DoorEnv, door_data: DoorBinding) -> ToolResult:
     """One store-read/write door over its declared core: the caller scope is the
     resolved caller, ungated by quota."""
@@ -393,7 +376,9 @@ async def _read_door(payload: BaseModel, door: DoorEnv, door_data: DoorBinding) 
         0,
         tracking=_tracking(door),
         caller_auth=door.caller_auth,
-        work=lambda: _running_answer(payload, door.job_store, door.result_store, door.caller, door_data.core),
+        work=lambda: running_read_answer(
+            payload, door.job_store, door.result_store, door.caller, door_data.core
+        ),
     )
 
 
@@ -435,6 +420,10 @@ async def dispatch(spec, payload: BaseModel, **door: Unpack[_DoorKwargs]) -> Too
                 tracking=lambda: _tracking(tool_door),
             )
         )
+    if kind is DoorKind.explain:
+        return await explain_url_door(payload, tool_door, _port, _tracking)
+    if kind is DoorKind.explain_run:
+        return await explain_run_door(payload, tool_door, door_data, _admit_tool, _tracking)
     if kind is DoorKind.crawl:
         return await _crawl_door(payload, tool_door, CrawlProjection.from_crawl)
     if kind is DoorKind.crawl_and_extract:

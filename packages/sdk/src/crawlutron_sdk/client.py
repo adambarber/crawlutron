@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable
 from typing import Literal
 from urllib.parse import quote
 
 import httpx
 
-from ._client_support import job_list_query, payload_dict
+from ._client_support import explain_query, job_list_query, payload_dict
 from ._deadline import Budget
+from ._polling import _poll_result
 from .client_base import _ClientBase
 from .errors import CrawlutronAcceptedError, CrawlutronTransportError
 from .models import (
@@ -21,6 +20,8 @@ from .models import (
     CrawlAccepted,
     CrawlRequest,
     CrawlResponse,
+    ExplainResponse,
+    ExplainRunResponse,
     HealthResponse,
     JobControlRequest,
     JobCreateRequest,
@@ -38,35 +39,6 @@ from .models import (
     WatchListResponse,
     WatchState,
 )
-
-
-async def _poll_result(
-    request_id: str,
-    fetch: Callable[[float | None], Awaitable[CrawlResponse]],
-    budget: Budget,
-    poll_interval: float,
-    timeout_factory: Callable[[str], CrawlutronTransportError],
-    async_sleep: Callable[[float], Awaitable[None]],
-) -> CrawlResponse:
-    """Poll until a terminal result, spending no more than the budget allows."""
-    while True:
-        if budget.exhausted():
-            raise timeout_factory(request_id)
-        remaining = budget.remaining()
-        try:
-            if remaining is None:
-                return await fetch(None)
-            async with asyncio.timeout(remaining):
-                return await fetch(remaining)
-        except CrawlutronAcceptedError:
-            pass
-        except TimeoutError:
-            raise timeout_factory(request_id) from None
-        except CrawlutronTransportError:
-            if not budget.exhausted():
-                raise
-            raise timeout_factory(request_id) from None
-        await async_sleep(budget.cap(poll_interval))
 
 
 class CrawlutronClient(_ClientBase):
@@ -179,6 +151,28 @@ class CrawlutronClient(_ClientBase):
         """Pre-flight admission verdict for one URL."""
         response = await self._request("POST", "/v1/admit", json=payload_dict(payload))
         return self._finish(response, AdmitResponse)
+
+    async def explain(
+        self,
+        url: str,
+        check_robots: bool = False,
+        *,
+        scope: str | None = None,
+        max_pages: int = 0,
+        occupied_pages: int = 0,
+    ) -> ExplainResponse:
+        """Prospective explain for one URL (GET /v1/explain)."""
+        query = explain_query(url, check_robots, scope, max_pages, occupied_pages)
+        response = await self._request("GET", f"/v1/explain{query}")
+        return self._finish(response, ExplainResponse)
+
+    async def explain_run(
+        self, request_id: str, *, limit: int | None = None, offset: int = 0
+    ) -> ExplainRunResponse:
+        """Retrospective explain for a stored crawl (GET /v1/explain/{request_id})."""
+        path = f"/v1/explain/{quote(request_id, safe='')}{job_list_query(limit, offset)}"
+        response = await self._request("GET", path)
+        return self._finish(response, ExplainRunResponse)
 
     async def map_snapshot(self, payload: MapRequest) -> SiteMapResponse:
         """Discover the URL frontier for a root URL (POST /v1/map)."""
@@ -379,6 +373,26 @@ class CrawlutronClientSync(_ClientBase):
     def admit(self, payload: AdmitRequest) -> AdmitResponse:
         response = self._request("POST", "/v1/admit", json=payload_dict(payload))
         return self._finish(response, AdmitResponse)
+
+    def explain(
+        self,
+        url: str,
+        check_robots: bool = False,
+        *,
+        scope: str | None = None,
+        occupied_pages: int = 0,
+        max_pages: int = 0,
+    ) -> ExplainResponse:
+        query = explain_query(url, check_robots, scope, max_pages, occupied_pages)
+        response = self._request("GET", f"/v1/explain{query}")
+        return self._finish(response, ExplainResponse)
+
+    def explain_run(
+        self, request_id: str, *, offset: int = 0, limit: int | None = None
+    ) -> ExplainRunResponse:
+        path = f"/v1/explain/{quote(request_id, safe='')}{job_list_query(limit, offset)}"
+        response = self._request("GET", path)
+        return self._finish(response, ExplainRunResponse)
 
     def map_snapshot(self, payload: MapRequest) -> SiteMapResponse:
         response = self._request("POST", "/v1/map", json=payload_dict(payload))

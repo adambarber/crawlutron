@@ -39,6 +39,8 @@ def _method_arguments(method: str) -> tuple[str, dict[str, JsonValue]] | None:
 #: validation refusals only: a mutating call would answer a fresh id each time.
 TOOL_ARGUMENTS: dict[str, dict[str, JsonValue]] = {
     "admit": {"url": "https://example.com/"},
+    "explain_url": {"url": "https://example.com/"},
+    "explain_run": {"request_id": "missing"},
     "search": {},
     "crawl": {},
     "crawl_and_extract": {},

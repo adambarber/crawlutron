@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from urllib.parse import urlencode
 
 import httpx
 
@@ -57,6 +58,27 @@ def payload_dict(payload: object) -> dict[str, object]:
     if callable(dump):
         return str_key_dict(dump())
     return {}
+
+
+def explain_query(
+    url: str,
+    check_robots: bool,
+    scope: str | None,
+    max_pages: int,
+    occupied_pages: int,
+) -> str:
+    """The prospective explain query string, omitting defaults and flagging the opt-in."""
+    params: list[tuple[str, str]] = [
+        ("url", url),
+        ("check_robots", "true" if check_robots else "false"),
+    ]
+    if scope is not None:
+        params.append(("scope", scope))
+    if max_pages:
+        params.append(("max_pages", str(max_pages)))
+    if occupied_pages:
+        params.append(("occupied_pages", str(occupied_pages)))
+    return "?" + urlencode(params)
 
 
 def job_list_query(limit: int | None, offset: int) -> str:

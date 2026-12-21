@@ -35,13 +35,13 @@ from tests._numeric_surface import (
     walk,
 )
 
-#: Census pins (2026-12-13): a walk that loses a root or a field reds against these.
-_PINNED_TOOL_COUNT = 18
-#: 22 = 21 + CrawlChunkingConfig reached via CrawlPolicy.chunking (#783); it adds no numeric field.
-_PINNED_MODEL_COUNT = 22
-_PINNED_FIELD_COUNT = 18
+#: Census pins (2026-12-20): a walk that loses a root or a field reds against these.
+_PINNED_TOOL_COUNT = 20
+#: 24 = 22 + the two explain request models (#781); neither adds nested numeric models.
+_PINNED_MODEL_COUNT = 24
+_PINNED_FIELD_COUNT = 22
 #: A DECLARED table, so the walk is compared against a hand-kept source rather than
-#: against its own output: pydantic fields of the 18 request models reached from both doors.
+#: against its own output: pydantic fields of the 20 request models reached from both doors.
 _PINNED_ROWS: frozenset[tuple[str, str]] = frozenset(
     {
         ("CrawlPolicyLimits", "challenge_wait_seconds"),
@@ -54,6 +54,10 @@ _PINNED_ROWS: frozenset[tuple[str, str]] = frozenset(
         ("CrawlPolicyLimits", "timeout_seconds"),
         ("CrawlPolicyLimits", "total_url_budget_seconds"),
         ("CrawlRequest", "changed_since"),
+        ("ExplainRequest", "max_pages"),
+        ("ExplainRequest", "occupied_pages"),
+        ("ExplainRunRequest", "limit"),
+        ("ExplainRunRequest", "offset"),
         ("JobListRequest", "limit"),
         ("JobListRequest", "offset"),
         ("KeyCreateRequest", "max_concurrency"),

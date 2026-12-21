@@ -119,6 +119,8 @@ def _feature_flag_fields() -> dict[str, bool]:
         "mcp": True,
         # The pre-flight door: query the failure contract before any fetch.
         "pre_flight_admission": True,
+        # F1 crawl forensics: prospective explain plus retrospective run forensics.
+        "explain": True,
         "async_mode": True,
         "captcha_solving": False,
         "proxy_rotation": False,

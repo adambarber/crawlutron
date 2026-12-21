@@ -6,6 +6,7 @@ detector and its arming premise import them from one declared home.
 
 from __future__ import annotations
 
+from tests.invariants._explain_surface_ratchet import EXPLAIN_OWNER_SURFACE_RATCHET
 from tests.invariants._surface_ratchet_extract import EXTRACT_OWNER_RATCHET
 
 __all__ = ["DECLARED_SURFACE_RATCHET", "OWNER_PUBLIC_SURFACE_RATCHET"]
@@ -150,6 +151,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
     **EXTRACT_OWNER_RATCHET,
+    **EXPLAIN_OWNER_SURFACE_RATCHET,
     "packages/core/src/crawlutron/storage/archive_sink.py": (3, 2),
     # #784: unsigned per-result provenance block and its one from_result door.
     "packages/core/src/crawlutron/models/provenance_block.py": (1, 1),
@@ -181,7 +183,7 @@ DECLARED_SURFACE_RATCHET = {
     # #879/#2421: 18 -> 20 for CrawlutronGatewayTimeoutError (504 effect_timeout)
     # and CrawlutronInsufficientStorageError (507 retention refusal).
     "packages/sdk/src/crawlutron_sdk/errors.py": (20, 2),
-    "packages/sdk/src/crawlutron_sdk/models.py": (27, 0),
+    "packages/sdk/src/crawlutron_sdk/models.py": (29, 0),
     "packages/core/src/crawlutron/admission/policy.py": (8, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
     # #1974: the slot door gained a public name so the suite can prove the crawl's held
@@ -263,7 +265,7 @@ DECLARED_SURFACE_RATCHET = {
     # #653: the key-verify meter (one class + the shared instance accessor).
     "packages/rest/src/crawlutron_rest/api/admit_router.py": (2, 1),
     # #677: known_reasons is the public door the producer->table loop gate reads.
-    "packages/core/src/crawlutron/service/admit_endpoint.py": (3, 2),
+    "packages/core/src/crawlutron/service/admit_endpoint.py": (1, 1),
     # #941: merged key-verify and anonymous throttle into one rest chokepoint.
     # #915 lowers (7, 4) -> (4, 3): the middleware moved to its own module.
     "packages/rest/src/crawlutron_rest/api/throttle.py": (4, 3),
@@ -306,8 +308,8 @@ DECLARED_SURFACE_RATCHET = {
     # #646/#647/ARCH-1: handlers collapsed; #1374 split tool-result shaping into
     # tool_results.py. #1962 raises 5,4 -> 6,5: `bounded_echo` is the public echo door.
     "packages/mcp/src/crawlutron_mcp/handlers.py": (5, 3),
-    # #2238: the publish decision lives on the object, so `wire_structured` joins it.
-    "packages/mcp/src/crawlutron_mcp/tool_results.py": (6, 6),
+    # #2238 `wire_structured` joins; #781 adds running_read_answer.
+    "packages/mcp/src/crawlutron_mcp/tool_results.py": (7, 7),
     # #646: the one control-plane transition both job doors run, plus its shared 404/409 raisers.
     "packages/core/src/crawlutron/service/job_control.py": (3, 3),
     # #647: the typed job cores both doors run (create/list/get/control/delete).
@@ -319,6 +321,7 @@ DECLARED_SURFACE_RATCHET = {
     # #664/#668: the auth+metering layer; #1857 collapses the guard rosters into the
     # one partition (14, 5); #915 raises to (21, 11) for the posture factories.
     "packages/rest/src/crawlutron_rest/api/route_layer.py": (21, 11),
+    **EXPLAIN_OWNER_SURFACE_RATCHET,
     # #915: the one declaration of RoutePolicy, the posture every router stamps.
     "packages/rest/src/crawlutron_rest/api/route_policy.py": (1, 0),
     # #915: the derived (method, path) -> posture map builder.

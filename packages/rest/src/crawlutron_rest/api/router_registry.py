@@ -22,6 +22,7 @@ _ROUTER_MODULE_NAMES = (
     "crawlutron_rest.api.crawl_router",
     "crawlutron_rest.api.policy_router",
     "crawlutron_rest.api.admit_router",
+    "crawlutron_rest.api.explain_router",
 )
 
 ROUTER_MODULES: tuple[APIRouter, ...] = tuple(import_module(name).router for name in _ROUTER_MODULE_NAMES)

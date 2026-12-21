@@ -281,6 +281,18 @@ ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
         "and its robots arm spends the shared anonymous admission slot, metered per IP.",
     ),
     ExemptRow(
+        "get",
+        "/v1/explain",
+        "Anonymous prospective explain: the pure verdict is I/O-free by construction and "
+        "its robots arm inherits /v1/admit's metered admission slot, metered per IP.",
+    ),
+    ExemptRow(
+        "get",
+        "/v1/explain/{request_id}",
+        "The retrospective explain read is caller-scoped like the replay doors: an anonymous "
+        "caller reads only anonymous-owned records and a keyed id answers 404.",
+    ),
+    ExemptRow(
         "post",
         "/v1/jobs",
         "A job created without a credential belongs to the shared anonymous identity, so "

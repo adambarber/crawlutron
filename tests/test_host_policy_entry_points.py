@@ -303,9 +303,9 @@ async def _probe_suggestions(monkeypatch, tmp_path):
     assert from_builder.suggestions == []
 
 
-async def _probe_admit_endpoint(monkeypatch, tmp_path):
+async def _probe_admit_core(monkeypatch, tmp_path):
+    from crawlutron.admission.explain_core import admit_url
     from crawlutron.models.admit_request import AdmitRequest
-    from crawlutron.service.admit_endpoint import admit_url
 
     effects = _effects()
     monkeypatch_wire_guard(monkeypatch, effects)
@@ -315,9 +315,23 @@ async def _probe_admit_endpoint(monkeypatch, tmp_path):
     assert all(not values for values in effects.values())
 
 
+async def _probe_explain_core(monkeypatch, tmp_path):
+    from crawlutron.admission.explain_core import explain_url
+    from crawlutron.models.explain_request import ExplainRequest
+
+    effects = _effects()
+    monkeypatch_wire_guard(monkeypatch, effects)
+    response = await explain_url(ExplainRequest(url=_BLOCKED_URL), settings=_denied_settings())
+    assert response.would_fetch is False
+    assert response.refusal is not None
+    assert response.refusal.classification == "host_denied"
+    assert all(not values for values in effects.values())
+
+
 _PROBES = {
     "packages/rest/src/crawlutron_rest/api/crawl_endpoint.py:crawl": _probe_crawl_endpoint,
-    "packages/core/src/crawlutron/service/admit_endpoint.py:admit_url": _probe_admit_endpoint,
+    "packages/core/src/crawlutron/admission/explain_core.py:admit_url": _probe_admit_core,
+    "packages/core/src/crawlutron/admission/explain_core.py:explain_url": _probe_explain_core,
     "packages/core/src/crawlutron/service/crawl_executor.py:execute_crawl": _probe_crawl_executor,
     "packages/core/src/crawlutron/service/job_cores.py:create_job_core": _probe_jobs_router,
     "packages/core/src/crawlutron/service/map_endpoint.py:map_site": _probe_map_endpoint,

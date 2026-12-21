@@ -96,6 +96,20 @@ def _binary_result_if_needed(ctx: HttpStrategyContext, resp: FetchedResponse) ->
     return replace(result, diagnostics={"retry": ctx.retry_diagnostics})
 
 
+def _http_diagnostics(
+    ctx: HttpStrategyContext, resp: FetchedResponse, extracted: ExtractedHttpContent
+) -> CrawlDiagnostics:
+    """Build the HTTP result diagnostics bag before discovery merges."""
+    return {
+        "decompression_failed": extracted.strategy_decompression_failed or resp.decompression_failed,
+        "request_profile": request_profile_diagnostics(ctx.profile),
+        "retry": ctx.retry_diagnostics,
+        "runtime": {"elapsed_ms": resp.elapsed_ms, "final_url": resp.final_url.raw},
+        "content_metrics": extracted.content_metrics,
+        "extraction_ms": extracted.extraction_ms,
+    }
+
+
 async def _construct_http_result(
     ctx: HttpStrategyContext,
     resp: FetchedResponse,
@@ -106,13 +120,7 @@ async def _construct_http_result(
         ctx, resp, extracted
     )
     status = status_for_classification(classification)
-    diagnostics: CrawlDiagnostics = {
-        "decompression_failed": extracted.strategy_decompression_failed or resp.decompression_failed,
-        "request_profile": request_profile_diagnostics(ctx.profile),
-        "retry": ctx.retry_diagnostics,
-        "runtime": {"elapsed_ms": resp.elapsed_ms, "final_url": resp.final_url.raw},
-        "content_metrics": extracted.content_metrics,
-    }
+    diagnostics = _http_diagnostics(ctx, resp, extracted)
     post_fetch = await discover_after_fetch(
         html=extracted.html,
         final_url=resp.final_url,

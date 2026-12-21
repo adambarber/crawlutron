@@ -28,6 +28,7 @@ OPERATOR_EXCLUSIONS: frozenset[str] = frozenset(
 #: (pre-flight admission, then the fetch primitives); anything else appended.
 _ADVERTISEMENT_ORDER = (
     "crawlutron_rest.api.admit_router",
+    "crawlutron_rest.api.explain_router",
     "crawlutron_rest.api.crawl_router",
     "crawlutron_rest.api.identity_router",
     "crawlutron_rest.api.jobs_router",

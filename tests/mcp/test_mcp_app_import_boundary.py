@@ -61,7 +61,9 @@ _IMPORTABLE_LIBRARY_MODULES = _SEALED_LIBRARY_MODULES | {"registry.py", "server.
 
 #: The library modules that ARE the service's in-process implementation, named one per
 #: entry, so a new library file is a red until someone classifies it.
-_IN_PROCESS_LIBRARY_MODULES = frozenset({"handlers.py", "registry.py", "server.py", "tool_results.py"})
+_IN_PROCESS_LIBRARY_MODULES = frozenset(
+    {"handlers.py", "explain_doors.py", "registry.py", "server.py", "tool_results.py"}
+)
 
 
 def _app_root() -> pathlib.Path:

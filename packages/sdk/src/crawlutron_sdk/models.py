@@ -162,6 +162,34 @@ class AdmitResponse(BaseModel):
     robots_truncated: bool | None = None
 
 
+class ExplainResponse(BaseModel):
+    """Prospective explain answer (200 from ``GET /v1/explain``)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    url: str
+    canonical_url: str | None = None
+    would_fetch: bool
+    refusal: dict[str, object] | None = None
+    checks: list[dict[str, object]]
+    strategy_forecast: dict[str, object]
+
+
+class ExplainRunResponse(BaseModel):
+    """Retrospective explain page (200 from ``GET /v1/explain/{request_id}``)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    request_id: str
+    total_pages: int
+    offset: int
+    limit: int
+    next_offset: int | None = None
+    pages: list[dict[str, object]]
+    caps: dict[str, object]
+    policy_manifest: dict[str, object] | None = None
+
+
 class MapRequest(BaseModel):
     """Request body for ``POST /v1/map`` (discover a root URL's frontier)."""
 

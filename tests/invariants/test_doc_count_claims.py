@@ -101,6 +101,6 @@ def test_stale_claim_detectors_bite(tmp_path: pathlib.Path):
     assert "manual plan hardcodes 36 classifications; live enum has 40" in (
         _stated_count_offenders("all 36 classifications (see §7)", "manual plan")
     )
-    assert "README hardcodes 4 MCP tools; live registry has 18" in offenders
+    assert "README hardcodes 4 MCP tools; live registry has 20" in offenders
     assert len(offenders) == 4, offenders
     assert any("hand-lists MCP tools" in item for item in _listed_tool_offenders(text))

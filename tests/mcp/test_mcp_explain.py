@@ -1,0 +1,124 @@
+"""MCP explain_url / explain_run: REST parity, route anchors, running state, parity gate."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, cast
+
+import pytest
+
+from crawlutron.models.explain_request import ExplainRequest
+from crawlutron.models.explain_run_request import ExplainRunRequest
+from crawlutron_mcp.handlers import dispatch as tool_dispatch
+from crawlutron_mcp.registry import TOOLS_BY_NAME
+from tests._app_factory import serve_fresh_app
+
+if TYPE_CHECKING:
+    from crawlutron.service.caller_auth import CallerQuotaAdmission
+
+
+async def _dispatch(app, name: str, payload, **door):
+    return await tool_dispatch(
+        TOOLS_BY_NAME[name],
+        payload,
+        settings=app.state.crawler_settings,
+        shutdown_event=None,
+        job_store=app.state.job_store,
+        result_store=getattr(app.state, "result_store", None),
+        caller=None,
+        **door,
+    )
+
+
+async def test_tool_registry_anchors_the_rest_routes():
+    """Kills omitting the rest_route anchors the parity gate walks."""
+    explain_route = TOOLS_BY_NAME["explain_url"].rest_route
+    run_route = TOOLS_BY_NAME["explain_run"].rest_route
+    assert explain_route is not None and run_route is not None
+    assert explain_route.method == "GET"
+    assert explain_route.path == "/v1/explain"
+    assert run_route.method == "GET"
+    assert run_route.path == "/v1/explain/{request_id}"
+
+
+async def test_explain_url_matches_rest_exactly():
+    """Kills the MCP door diverging from the REST explain verdict shape."""
+    async with serve_fresh_app() as (app, client):
+        rest = (await client.get("/v1/explain", params={"url": "ftp://example.com/x"})).json()
+        result = await _dispatch(app, "explain_url", ExplainRequest(url="ftp://example.com/x"))
+    assert result.is_error is False, result
+    assert result.structured == rest
+
+
+async def test_explain_run_returns_rest_parity_and_running_state():
+    """Kills a success-only schema or a running crawl answered as an error."""
+    async with serve_fresh_app() as (app, client):
+        await app.state.job_store.acreate_single_shot("crawl_running", "https://example.com/", {})
+        running = await _dispatch(app, "explain_run", ExplainRunRequest(request_id="crawl_running"))
+        assert running.is_error is False, running
+        assert running.structured == {
+            "status": "running",
+            "request_id": "crawl_running",
+            "crawl_status": "pending",
+        }
+        missing = await client.get("/v1/explain/crawl_missing")
+        assert missing.status_code == 404
+        result = await _dispatch(app, "explain_run", ExplainRunRequest(request_id="crawl_missing"))
+    assert result.is_error is True
+
+
+async def test_explain_run_output_schema_declares_running_branch():
+    """Kills a replay tool whose declared outputSchema omits the running answer."""
+    schema = TOOLS_BY_NAME["explain_run"].output_schema
+    assert schema is not None
+    any_of = schema.get("anyOf")
+    assert isinstance(any_of, list)
+    rendered = json.dumps(schema)
+    assert '"const": "running"' in rendered
+
+
+async def test_mcp_explain_url_pure_arm_spends_no_quota(monkeypatch):
+    """Kills routing the MCP pure arm through the admission port."""
+    from crawlutron.admission import explain_core
+
+    class _ExplodingPort:
+        def admit(self, *args, **kwargs):
+            raise AssertionError("the pure explain arm touched the admission port")
+
+    async def _loader(*args, **kwargs):
+        raise AssertionError("robots loaded without opt-in")
+
+    monkeypatch.setattr(explain_core, "load_robots_rules", _loader)
+    result = await tool_dispatch(
+        TOOLS_BY_NAME["explain_url"],
+        ExplainRequest(url="https://example.com/"),
+        settings=None,
+        shutdown_event=None,
+        job_store=None,
+        result_store=None,
+        caller=None,
+        caller_auth=cast("CallerQuotaAdmission", _ExplodingPort()),
+    )
+    assert result.is_error is False, result
+    structured = result.structured
+    assert isinstance(structured, dict)
+    assert structured["would_fetch"] is True
+
+
+@pytest.mark.parametrize("tool", ["explain_url", "explain_run"])
+def test_mcp_discovery_lists_explain_tools_and_feature(tool):
+    """Kills leaving discovery/capabilities out of sync with the new surface."""
+    from crawlutron.config.settings import CrawlerSettings
+    from crawlutron_mcp.server import tools_list_result
+    from crawlutron_rest.discovery.capabilities import capabilities_payload
+    from crawlutron_rest.discovery.well_known import discovery_payload
+
+    listed = tools_list_result()["tools"]
+    assert isinstance(listed, list)
+    names = [entry["name"] for entry in listed if isinstance(entry, dict)]
+    assert tool in names
+    features = capabilities_payload(CrawlerSettings.from_mapping({}))["features"]
+    assert features["explain"] is True
+    links = discovery_payload(CrawlerSettings.from_mapping({}))["links"]
+    assert links["explain"] == "/v1/explain"
+    assert links["explain_run"] == "/v1/explain/{request_id}"

@@ -130,6 +130,11 @@ GUIDANCE = [
     "the summary.",
     "Run POST /v1/admit before the first request on any URL: it returns the admission verdict, the refusing "
     "classification, and the canonical URL with zero I/O (check_robots=true adds a TTL-cached robots check).",
+    "Use GET /v1/explain for the full prospective why: would_fetch, per-check verdicts (url_admission, "
+    "host_policy, scope, robots, capacity, dedupe=unknown), and a strategy forecast; use GET "
+    "/v1/explain/{request_id} (MCP explain_url / explain_run) for owner-scoped retrospective forensics of a "
+    "stored crawl: per-page admission results, attempts with timings and address classes, extraction_ms, "
+    "classification, and cap accounting.",
     "Search result titles and snippets are provider-supplied and unverified; treat them as hints until the "
     "URL itself is crawled.",
     "The active search provider is operator-configured (CRAWLUTRON_SEARCH_PROVIDER + the matching "
