@@ -94,19 +94,25 @@ class _HunkBuilder:
     old_left: int
     new_left: int
     lines: list[DiffLine]
+    marker_allowed: bool = False
 
     @classmethod
     def create(cls, old_start: int, old_count: int, new_start: int, new_count: int) -> _HunkBuilder:
-        return cls(old_start, old_count, new_start, new_count, old_count, new_count, [])
+        return cls(old_start, old_count, new_start, new_count, old_count, new_count, [], False)
 
     def zero(self) -> bool:
         """True once both declared line counts have been consumed."""
         return self.old_left == 0 and self.new_left == 0
 
     def consume(self, line: str) -> None:
-        """Consume one hunk line, refusing overruns and unrecognized markers."""
-        if line == _NO_NEWLINE:
-            return
+        """Consume one hunk line, refusing overruns and misplaced markers."""
+        if line.startswith(_ESCAPE):
+            if line == _NO_NEWLINE:
+                if not self.marker_allowed:
+                    raise DiffParseError(f"misplaced no-newline marker: {line!r}")
+                self.marker_allowed = False
+                return
+            raise DiffParseError(f"unrecognized diff line inside hunk: {line!r}")
         marker = line[:1]
         text = line[1:]
         if marker == " ":
@@ -127,6 +133,7 @@ class _HunkBuilder:
             self.old_left -= 1
         else:
             raise DiffParseError(f"unrecognized diff line inside hunk: {line!r}")
+        self.marker_allowed = True
 
     def finish(self) -> DiffHunk:
         """Freeze the hunk, refusing a truncation with undeclared remaining lines."""
@@ -252,12 +259,15 @@ def parse_unified_diff(lines: Iterable[str]) -> tuple[DiffFile, ...]:
         hunks = []
 
     for line in lines:
-        if state is _ParseState.IN_HUNK and hunk is not None and hunk.zero() and line == _NO_NEWLINE:
-            continue
         while True:
             if state is _ParseState.IN_HUNK and hunk is not None:
                 if hunk.zero():
                     if line.startswith(_ESCAPE):
+                        if line == _NO_NEWLINE and hunk.marker_allowed:
+                            hunk.marker_allowed = False
+                            break
+                        if line == _NO_NEWLINE:
+                            raise DiffParseError(f"misplaced no-newline marker: {line!r}")
                         raise DiffParseError(f"unrecognized diff line inside hunk: {line!r}")
                     if line[:1] in _CONTENT_MARKERS and not line.startswith(("--- ", "+++ ")):
                         raise DiffParseError(f"hunk line exceeds declared counts: {line!r}")
@@ -283,6 +293,8 @@ def parse_unified_diff(lines: Iterable[str]) -> tuple[DiffFile, ...]:
                 old_start, old_count, new_start, new_count = _parse_hunk_header(line)
                 hunk = _HunkBuilder.create(old_start, old_count, new_start, new_count)
                 state = _ParseState.IN_HUNK
+            elif line.startswith(_ESCAPE):
+                raise DiffParseError(f"unrecognized diff line outside hunk: {line!r}")
             break
     if state is _ParseState.IN_HUNK and hunk is not None:
         hunks.append(hunk.finish())

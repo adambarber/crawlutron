@@ -14,6 +14,7 @@ import yaml
 import scripts.pin_verify as pv
 from scripts.walk_primitives import read_file_text
 from tests._ci_contract import REPORTING_JOBS, WORKFLOW_PATH
+from utils.paths import file_bytes
 
 _SHA_A = "a" * 40
 _SHA_B = "b" * 40
@@ -323,6 +324,37 @@ def test_bump_refuses_a_registry_entry_not_spelled_as_an_inline_table(bump_tree:
         _bump()
     assert str(raised.value) == "versions.toml: [actions] inline entry 'owner/stale' is missing"
     assert read_file_text(registry) == before
+
+
+@pytest.mark.parametrize(
+    ("registry_newline", "site_newline", "final_newline"),
+    [("\r\n", "\r\n", True), ("\r\n", "\r\n", False), ("\n", "\r\n", True), ("\r\n", "\n", True)],
+    ids=["crlf-both", "crlf-no-final", "lf-registry", "lf-site"],
+)
+def test_bump_preserves_line_endings_and_final_newline_state(
+    bump_tree: Path, registry_newline: str, site_newline: str, final_newline: bool
+) -> None:
+    """Kills mutants M-PIN-TEXTMODE and M-PIN-HARDCODED-NEWLINE: byte-mode rewrites only."""
+    registry = bump_tree / ".github" / "versions.toml"
+    registry.write_bytes(_registry_text().replace("\n", registry_newline).encode("utf-8"))
+    ci = bump_tree / ".github" / "workflows" / "ci.yml"
+    nightly = bump_tree / ".github" / "workflows" / "nightly.yml"
+    site_stale = f"      - uses: owner/stale@{_SHA_A}"
+    site_current = f"      - uses: owner/current@{_SHA_B} # v2.0.0"
+    tail = site_newline if final_newline else ""
+    ci.write_bytes(f"steps:{site_newline}{site_stale} # v1.0.0{site_newline}{site_current}{tail}".encode())
+    nightly.write_bytes(f"steps:{site_newline}{site_stale}{tail}".encode())
+    assert _bump() == []
+    expected_registry = _registry_text().replace(
+        f'version = "1.0.0", sha = "{_SHA_A}"',
+        f'version = "1.1.0", sha = "{_NEW_SHA}"',
+    )
+    assert file_bytes(registry) == expected_registry.replace("\n", registry_newline).encode()
+    expected_stale = site_stale.replace(_SHA_A, f"{_NEW_SHA} # v1.1.0")
+    assert (
+        file_bytes(ci) == (f"steps:{site_newline}{expected_stale}{site_newline}{site_current}{tail}").encode()
+    )
+    assert file_bytes(nightly) == f"steps:{site_newline}{expected_stale}{tail}".encode()
 
 
 _MOVED_TAG_ERROR = f"versions.toml: owner/stale v1.0.0 peels to {_NEW_SHA}, registry says {_SHA_A}"

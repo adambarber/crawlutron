@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 from scripts.requirement_parse import Requirement, normalize_name, parse_requirement, requirement_name_start
@@ -23,6 +24,7 @@ from scripts.toml_document import (
     apply_edits,
     assert_preserved,
     lex_document,
+    path_label,
 )
 from utils.paths import REPO_ROOT, file_bytes, workspace_package_dirs
 from utils.release_metadata_model import RootMetadata
@@ -196,7 +198,6 @@ def _metadata_edits(
     label: str,
 ) -> list[TextEdit]:
     """Plan classifiers and [project.urls] edits against one parsed member document."""
-    classifiers, urls = metadata.classifiers, metadata.urls
     headers = [
         statement
         for statement in document.statements
@@ -210,15 +211,30 @@ def _metadata_edits(
         )
     header = headers[0]
     newline = document.line_ending.text
-    edits: list[TextEdit] = []
     classifier_kvs = document.find(_CLASSIFIERS)
-    block = _classifier_block(classifiers, newline)
+    block = _classifier_block(metadata.classifiers, newline)
     if classifier_kvs:
-        edits.append(TextEdit(classifier_kvs[0].line_span, block))
+        classifier_edit = TextEdit(classifier_kvs[0].line_span, block)
     else:
         point = TextSpan(header.line_span.end, header.line_span.end)
-        edits.append(TextEdit(point, block))
-    url_block = _urls_block(urls, newline)
+        classifier_edit = TextEdit(point, block)
+    return [classifier_edit, *_urls_edits(document, _urls_block(metadata.urls, newline), label)]
+
+
+def _urls_edits(document: TomlDocument, url_block: str, label: str) -> list[TextEdit]:
+    """Plan the [project.urls] rewrite, refusing nested table headers."""
+    nested = [
+        statement
+        for statement in document.statements
+        if isinstance(statement, TomlTableHeader)
+        and statement.path != _URLS
+        and statement.path.starts_with(_URLS)
+    ]
+    if nested:
+        raise ValueError(
+            f"{label}: unsupported TOML spelling for owned metadata: "
+            f"project.urls cannot contain nested table {path_label(nested[0].path)}"
+        )
     url_headers = [
         statement
         for statement in document.statements
@@ -227,17 +243,9 @@ def _metadata_edits(
     if url_headers:
         if len(url_headers) != 1 or url_headers[0].array:
             raise ValueError(f"{label}: unsupported TOML spelling for owned metadata: project.urls repeats")
-        edits.append(TextEdit(document.table_region(url_headers[0]), url_block))
-    else:
-        owned_statements = [
-            statement for statement in document.descendants(_URLS) if isinstance(statement, TomlKeyValue)
-        ]
-        edits.extend(
-            document.append_block_edits(
-                url_block, removed=[statement.line_span for statement in owned_statements]
-            )
-        )
-    return edits
+        return [TextEdit(document.table_region(url_headers[0]), url_block)]
+    owned = [statement for statement in document.descendants(_URLS) if isinstance(statement, TomlKeyValue)]
+    return document.append_block_edits(url_block, removed=[statement.line_span for statement in owned])
 
 
 def _raw_offsets(content: str) -> list[int]:
@@ -335,6 +343,15 @@ def _verify_manifest(data: dict[str, object], versions: dict[str, str], label: s
     return seen
 
 
+def _verify_rendered_metadata(data: dict[str, object], metadata: RootMetadata, label: str) -> None:
+    """Refuse a rendered member whose project metadata differs from the root values."""
+    project = data.get("project")
+    if not isinstance(project, dict):
+        raise ValueError(f"{label}: rendered manifest declares no [project] table")
+    if project.get("classifiers") != list(metadata.classifiers) or project.get("urls") != dict(metadata.urls):
+        raise ValueError(f"{label}: rendered project metadata does not match root metadata")
+
+
 def _render_manifest(
     original: str,
     parsed: dict[str, object],
@@ -343,6 +360,7 @@ def _render_manifest(
     label: str,
     *,
     is_root: bool,
+    manifest_oracle: Callable[..., None] = assert_preserved,
 ) -> tuple[str, int]:
     """Apply metadata and pin plans, then run both preservation oracles."""
     document = lex_document(original, label)
@@ -352,13 +370,19 @@ def _render_manifest(
     edits.extend(_pin_edits(document, parsed, versions, label))
     text = apply_edits(original, edits, label) if edits else original
     rendered_data = _parse_toml(text, label)
+    if not is_root:
+        _verify_rendered_metadata(rendered_data, metadata, label)
     owned = (_DEPENDENCIES,) if is_root else (_CLASSIFIERS, _URLS, _DEPENDENCIES)
-    assert_preserved(original, text, owned, label, edits=edits)
+    manifest_oracle(original, text, owned, label, edits=edits)
     return text, _verify_manifest(rendered_data, versions, label)
 
 
-def rendered_files(root: Path) -> dict[Path, str]:
-    """Path to rendered text for SECURITY.md and every owned manifest."""
+def rendered_files(root: Path, *, manifest_oracle: Callable[..., None] = assert_preserved) -> dict[Path, str]:
+    """Path to rendered text for SECURITY.md and every owned manifest.
+
+    ``manifest_oracle`` is an approved seam: no public input can violate the
+    post-edit byte oracle while the edit planner is correct.
+    """
     security_line = _release_line(_root_version(root))
     versions = member_versions(root)
     metadata = _root_metadata(root)
@@ -376,6 +400,7 @@ def rendered_files(root: Path) -> dict[Path, str]:
             metadata,
             label,
             is_root=path == root_manifest,
+            manifest_oracle=manifest_oracle,
         )
         rendered[path] = text
         seen += found

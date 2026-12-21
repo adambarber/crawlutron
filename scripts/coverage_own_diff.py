@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 import coverage
 
+from scripts.coverage_reports import anchored_path, loaded_coverage
 from scripts.git_diff import DiffLineKind, DiffParseError, decode_diff_output, parse_unified_diff
 from scripts.git_files import run_git
 from utils.paths import REPO_ROOT, own_code_roots
@@ -51,7 +52,9 @@ def own_diff_breaches(
     cov: coverage.Coverage, changed: Mapping[str, set[int]], root: Path = REPO_ROOT
 ) -> tuple[list[str], int]:
     """Every unmeasured touched file and every changed line not executed, plus changed count."""
-    measured = {_normalized(path, root): path for path in cov.get_data().measured_files()}
+    measured = {
+        _normalized(path, root): anchored_path(path, root) for path in cov.get_data().measured_files()
+    }
     breaches: list[str] = []
     changed_total = 0
     for path in sorted(changed):
@@ -128,9 +131,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not data_file.is_file():
         print(f"own-diff coverage: coverage data is missing at {data_file}", file=sys.stderr)
         return 1
-    cov = coverage.Coverage(config_file=True, data_file=str(data_file))
-    cov.load()
-    breaches, changed_total = own_diff_breaches(cov, changed, root)
+    with loaded_coverage(root, data_file) as cov:
+        breaches, changed_total = own_diff_breaches(cov, changed, root)
     for breach in breaches:
         print(f"own-diff coverage: {breach}", file=sys.stderr)
     if breaches:

@@ -13,7 +13,8 @@ from scripts import buildkit_pin
 from scripts import pin_grammar as grammar
 from scripts import upstream_pins as upstream
 from scripts.toml_document import KeyPath, TextEdit, TomlInlineTable, TomlString, apply_edits, lex_document
-from utils.paths import REPO_ROOT
+from utils.paths import REPO_ROOT, file_bytes, write_bytes
+from utils.text_lines import split_line_records
 
 ROOT = REPO_ROOT
 REGISTRY_PATH = ROOT / ".github" / "versions.toml"
@@ -379,39 +380,39 @@ def _registry_edits(text: str, changes: dict[str, tuple[str, str, str, str]], la
 
 
 def _rewrite_registry(changes: dict[str, tuple[str, str, str, str]]) -> None:
-    text = REGISTRY_PATH.read_text(encoding="utf-8")
+    text = file_bytes(REGISTRY_PATH).decode("utf-8")
     label = REGISTRY_PATH.name
     edits = _registry_edits(text, changes, label)
-    REGISTRY_PATH.write_text(apply_edits(text, edits, label), encoding="utf-8")
+    write_bytes(REGISTRY_PATH, apply_edits(text, edits, label).encode("utf-8"))
 
 
 def _rewrite_sites(changes: dict[str, tuple[str, str, str, str]]) -> None:
     by_dependency = {name: (new_v, new_sha) for name, (_v, _s, new_v, new_sha) in changes.items()}
     for source in discover_sources():
-        lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
+        records = split_line_records(file_bytes(source).decode("utf-8"))
         updated = False
-        for number, line in enumerate(lines):
+        lines: list[str] = []
+        for record in records:
+            line = record.content
+            ending = record.ending.text if record.ending is not None else ""
             site = _uses_site(line)
-            if site is None:
-                continue
-            name, _sha, ref, comment = site
-            try:
-                dependency = dependency_name(name)
-            except ValueError:
-                continue
-            if dependency not in by_dependency:
-                continue
-            new_v, new_sha = by_dependency[dependency]
-            revised = line.replace(ref, f"{name}@{new_sha}", 1)
-            revised = (
-                revised.replace(comment, f"v{new_v}", 1)
-                if comment is not None
-                else revised.rstrip("\r\n") + f" # v{new_v}\n"
-            )
-            lines[number] = revised
-            updated = True
+            if site is not None:
+                name, _sha, ref, comment = site
+                try:
+                    dependency = dependency_name(name)
+                except ValueError:
+                    dependency = ""
+                if dependency in by_dependency:
+                    new_v, new_sha = by_dependency[dependency]
+                    line = line.replace(ref, f"{name}@{new_sha}", 1)
+                    if comment is not None:
+                        line = line.replace(comment, f"v{new_v}", 1)
+                    else:
+                        line = f"{line} # v{new_v}"
+                    updated = True
+            lines.append(line + ending)
         if updated:
-            source.write_text("".join(lines), encoding="utf-8")
+            write_bytes(source, "".join(lines).encode("utf-8"))
 
 
 def _vendor_snapshots() -> list[str]:

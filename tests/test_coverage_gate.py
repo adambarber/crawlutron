@@ -237,6 +237,32 @@ def test_newest_tracked_mtime_reads_the_given_root_and_ignores_untracked(
     assert coverage_gate.newest_tracked_mtime(root) == 1500.0
 
 
+@pytest.mark.parametrize(
+    ("executed", "missing", "expected"),
+    [
+        (20, 0, (0, f"coverage gate: total 100.00% clears the {OVERALL_FLOOR:g}% floor\n", "")),
+        (475, 24, (1, "", f"coverage gate: total 95.20% is below the {OVERALL_FLOOR:g}% floor\n")),
+    ],
+    ids=["clears", "below-floor"],
+)
+def test_main_from_foreign_cwd_anchors_relative_measured_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    executed: int,
+    missing: int,
+    expected: tuple[int, str, str],
+) -> None:
+    """Kills mutant M-COV-GATE-CWD: report anchors relative measured paths against root."""
+    root = _stand_up(tmp_path / "repo", executed=executed, missing=missing)
+    _write_data(root)
+    _set_times(root, data_time=2000.0, tracked_time=1000.0)
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    monkeypatch.chdir(foreign)
+    assert _run_gate(root, capsys) == expected
+
+
 def test_newest_tracked_mtime_is_none_without_tracked_files(tmp_path: Path) -> None:
     """Kills mutant: treating a non-repository with no tracked files as an old timestamp."""
     bare = tmp_path / "bare"

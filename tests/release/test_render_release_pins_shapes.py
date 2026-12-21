@@ -289,22 +289,19 @@ def test_multiline_array_pins_pair_with_their_item_spans(tmp_path: Path) -> None
     assert '"sample-extract>=0.6.0"' in rendered
 
 
-def test_render_invokes_the_preservation_oracle_for_every_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Kills mutant: skipping assert_preserved after a render/manifest rewrite."""
+def test_render_invokes_the_preservation_oracle_for_every_manifest(tmp_path: Path) -> None:
+    """Kills mutant: skipping assert_preserved via the approved public manifest_oracle seam."""
     write_tree(tmp_path, pin=">=0.5.0", security_line="0.5")
     original = render_release_pins.assert_preserved
     seen: list[str] = []
 
-    def spy(
+    def witness(
         before: str, after: str, owned: Iterable[KeyPath], label: str, edits: Sequence[TextEdit] = ()
     ) -> None:
         seen.append(label)
         original(before, after, owned, label, edits=edits)
 
-    monkeypatch.setattr(render_release_pins, "assert_preserved", spy)
-    render_release_pins.render(tmp_path)
+    render_release_pins.rendered_files(tmp_path, manifest_oracle=witness)
     assert seen == [
         "pyproject.toml",
         "packages/core/pyproject.toml",
@@ -367,3 +364,39 @@ def test_table_region_and_find_contracts_on_member_document() -> None:
     )
     region = document.table_region(header)
     assert text[region.start : region.end] == '[project.urls]\nHomepage = "x"\n'
+
+
+_NESTED_URLS_MEMBER_BASE = (
+    '[project]\nname = "sample-core"\nversion = "0.6.0"\n'
+    f"{CLASSIFIER_BLOCK}"
+    'dependencies = ["sample-extract>=0.6.0"]\n'
+)
+
+
+@pytest.mark.parametrize(
+    "member_text",
+    [
+        _NESTED_URLS_MEMBER_BASE + '[project.urls.sub]\nDocs = "https://old.invalid/docs"\n',
+        _NESTED_URLS_MEMBER_BASE
+        + f"{URLS_BLOCK}"
+        + '[project.urls.sub]\nDocs = "https://old.invalid/docs"\n',
+        _NESTED_URLS_MEMBER_BASE + '[[project.urls.sub]]\nDocs = "https://old.invalid/docs"\n',
+    ],
+    ids=["nested-only", "exact-plus-nested", "nested-array-table"],
+)
+def test_nested_urls_table_headers_are_refused_without_writes(tmp_path: Path, member_text: str) -> None:
+    """Kills mutant M-META-NESTED-URLS: nested project.urls table headers must fail closed."""
+    write_tree(tmp_path, pin=">=0.6.0", security_line="0.6")
+    _member(tmp_path, member_text)
+    before = _bytes(tmp_path)
+    expected = (
+        "packages/core/pyproject.toml: unsupported TOML spelling for owned metadata: "
+        "project.urls cannot contain nested table project.urls.sub"
+    )
+    with pytest.raises(ValueError) as raised:
+        render_release_pins.render(tmp_path)
+    assert str(raised.value) == expected
+    assert _bytes(tmp_path) == before
+    with pytest.raises(ValueError) as checked:
+        render_release_pins.check(tmp_path)
+    assert str(checked.value) == expected

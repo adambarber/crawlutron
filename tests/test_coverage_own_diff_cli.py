@@ -38,6 +38,8 @@ def _base_repo(base_dir: Path) -> tuple[Path, str]:
     root = base_dir / "raw-repo"
     root.mkdir(parents=True)
     _git(root, "init", "-q")
+    _git(root, "config", "user.name", "Own Diff")
+    _git(root, "config", "user.email", "own-diff@example.invalid")
     _write(root / "packages/core/pyproject.toml", '[project]\nname = "raw-core"\nversion = "0.1.0"\n')
     _write(root / "packages/core/mod.py", "VALUE = 1\n")
     _write(
@@ -47,17 +49,7 @@ def _base_repo(base_dir: Path) -> tuple[Path, str]:
     _write(root / "utils/__init__.py", "")
     _write(root / "utils/mod.py", "VALUE = 1\n")
     _git(root, "add", "-A")
-    _git(
-        root,
-        "-c",
-        "user.name=Own Diff",
-        "-c",
-        "user.email=own-diff@example.invalid",
-        "commit",
-        "-q",
-        "-m",
-        "base",
-    )
+    _git(root, "commit", "-q", "-m", "base")
     return root, _git(root, "rev-parse", "HEAD").decode("utf-8").strip()
 
 
@@ -178,3 +170,15 @@ def test_fake_git_raw_byte_merge_base_returns_exact_base_refusal(
     root, _base = _base_repo(tmp_path)
     _install_fake_git(monkeypatch, tmp_path, emit_arg="merge-base", payload="printf '\\377'")
     _assert_main_refusal(root, "base", capsys, _BASE_REFUSAL)
+
+
+def test_base_repo_sets_hermetic_repo_local_identity_for_commit_tree(tmp_path: Path) -> None:
+    """Kills mutant P0-1: inline-only identity leaves hermetic commit-tree without an author."""
+    root, base = _base_repo(tmp_path)
+    assert _git(root, "config", "--local", "--get", "user.name").decode().strip() == "Own Diff"
+    assert _git(root, "config", "--local", "--get", "user.email").decode().strip() == (
+        "own-diff@example.invalid"
+    )
+    tree = _git(root, "rev-parse", f"{base}^{{tree}}").decode().strip()
+    commit = _git_bytes(root, "commit-tree", tree, "-p", base, "-m", "identity-probe").decode().strip()
+    assert len(commit) == 40

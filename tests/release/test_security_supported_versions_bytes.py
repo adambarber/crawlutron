@@ -9,6 +9,7 @@ import pytest
 
 from scripts import render_release_pins
 from tests.release._pin_tree import render_one_owned, stage_owned_override
+from utils.paths import file_bytes
 from utils.text_lines import MarkedBlock, assert_marked_block_preserved, replace_marked_block
 
 BEGIN = "<!-- SUPPORTED_VERSIONS:BEGIN -->"
@@ -295,19 +296,23 @@ def test_security_oracle_accepts_a_byte_identical_rendered_block() -> None:
     assert_marked_block_preserved(original, original, BLOCK, "SECURITY.md")
 
 
-def test_rendered_files_calls_the_marked_block_oracle_for_security(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("begin_end", "end_end"),
+    [("\r\n", "\n"), ("\n", "\r\n")],
+    ids=["crlf-begin-lf-end", "lf-begin-crlf-end"],
+)
+def test_mixed_marker_endings_refuse_publicly_before_any_write(
+    tmp_path: Path, begin_end: str, end_end: str
 ) -> None:
-    """Kills mutant M-SEC-NO-ORACLE: skipping the SECURITY.md oracle call in rendered_files."""
-    original_security = "# Security Policy\n\n" + _block_text(OLD_BODY, "\n")
-    stage_owned_override(tmp_path, "SECURITY.md", original_security)
-    original = render_release_pins.assert_marked_block_preserved
-    seen: list[tuple[str, tuple[str, ...]]] = []
-
-    def spy(before: str, after: str, block: MarkedBlock, label: str) -> None:
-        seen.append((label, block.body))
-        original(before, after, block, label)
-
-    monkeypatch.setattr(render_release_pins, "assert_marked_block_preserved", spy)
-    render_release_pins.render(tmp_path)
-    assert seen == [("SECURITY.md", NEW_BODY)]
+    """Kills mutant M-SEC-NO-ORACLE: the marker oracle refuses a changed END ending."""
+    original = (
+        f"# Security Policy{begin_end}{begin_end}"
+        f"{BEGIN}{begin_end}" + begin_end.join(OLD_BODY) + f"{begin_end}{END}{end_end}after{end_end}"
+    )
+    target = stage_owned_override(tmp_path, "SECURITY.md", original)
+    before = file_bytes(target)
+    for door in (render_release_pins.check, render_release_pins.render):
+        with pytest.raises(ValueError) as raised:
+            door(tmp_path)
+        assert str(raised.value) == "SECURITY.md: supported-versions block body changed"
+        assert file_bytes(target) == before

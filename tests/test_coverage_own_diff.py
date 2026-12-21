@@ -16,6 +16,7 @@ from scripts import coverage_own_diff
 from tests._coverage_contract import run_coverage_probe
 from tests._coverage_repo import git_output as _git
 from tests._coverage_repo import write_text as _write
+from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 
 SUCCESS_ONE = "own-diff coverage: 1 touched own-code file(s), 1 changed line(s), 0 uncovered\n"
@@ -279,6 +280,33 @@ def test_main_passes_when_every_changed_line_is_executed(
     root, base = _prepared_repo(tmp_path, imports=("utils.mod",), head_utils="VALUE = 1\nOTHER = 2\n")
     monkeypatch.chdir(root)
     assert _run_main(root, base, capsys) == (0, SUCCESS_ONE, "")
+
+
+def test_main_from_foreign_cwd_anchors_config_and_measured_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kills mutants M-COV-CWD-CONFIG and M-COV-CWD-MORFS: a foreign CWD still measures root."""
+    root, base = _prepared_repo(tmp_path, imports=("utils.mod",), head_utils="VALUE = 1\nOTHER = 2\n")
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    monkeypatch.chdir(foreign)
+    assert _run_main(root, base, capsys) == (0, SUCCESS_ONE, "")
+
+
+def test_cli_from_foreign_cwd_reports_exact_success_without_traceback(tmp_path: Path) -> None:
+    """Kills the CWD-relative traceback: the real CLI from elsewhere prints exact success."""
+    root, base = _prepared_repo(tmp_path, imports=("utils.mod",), head_utils="VALUE = 1\nOTHER = 2\n")
+    foreign = tmp_path / "elsewhere"
+    foreign.mkdir()
+    proc = run_cmd(
+        [sys.executable, "-m", "scripts.coverage_own_diff", "--root", str(root), "--base", base],
+        cwd=foreign,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+    assert proc.returncode == 0
+    assert proc.stdout == SUCCESS_ONE
+    assert proc.stderr == ""
+    assert "Traceback" not in proc.stderr and "NoSource" not in proc.stderr
 
 
 def test_main_names_each_uncovered_changed_line(

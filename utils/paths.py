@@ -477,6 +477,11 @@ def file_bytes(path: pathlib.Path) -> bytes:
     return path.read_bytes()
 
 
+def write_bytes(path: pathlib.Path, data: bytes) -> None:
+    """Write raw bytes to one file: the byte-write door shared by scripts."""
+    path.write_bytes(data)
+
+
 def relative_posix(path: pathlib.Path) -> str:
     """The repo-relative path label a detector names a finding by."""
     return path.relative_to(REPO_ROOT).as_posix()

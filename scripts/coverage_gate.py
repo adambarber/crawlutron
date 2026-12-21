@@ -12,6 +12,7 @@ from pathlib import Path
 
 import coverage
 
+from scripts.coverage_reports import anchored_measured_files, anchored_path, loaded_coverage
 from scripts.git_files import tracked_paths
 from tests.invariants._coverage_floors import OVERALL_FLOOR
 from utils.paths import REPO_ROOT, member_src_roots, own_code_roots
@@ -42,8 +43,13 @@ def staleness_reason(data: Path, newest_tracked: float | None) -> str | None:
 
 def measured_total(cov: coverage.Coverage, root: Path = REPO_ROOT) -> float:
     """Overall statement coverage percent for the floored package surface only."""
-    omit = [f"{entry}/*" for entry in own_code_roots(root)]
-    return cov.report(file=io.StringIO(), ignore_errors=True, omit=omit)
+    omit = [anchored_path(f"{entry}/*", root) for entry in own_code_roots(root)]
+    return cov.report(
+        file=io.StringIO(),
+        morfs=list(anchored_measured_files(cov, root)),
+        ignore_errors=True,
+        omit=omit,
+    )
 
 
 def incomplete_members(cov: coverage.Coverage, root: Path = REPO_ROOT) -> list[str]:
@@ -78,17 +84,16 @@ def main(root: Path = REPO_ROOT) -> int:
             file=sys.stderr,
         )
         return 1
-    cov = coverage.Coverage(config_file=str(root / "pyproject.toml"), data_file=str(data))
-    cov.load()
-    incomplete = incomplete_members(cov, root)
-    if incomplete:
-        print(
-            "coverage gate: measurement incomplete "
-            f"(no data for {', '.join(incomplete)}); re-run the measurement",
-            file=sys.stderr,
-        )
-        return 1
-    total = measured_total(cov, root)
+    with loaded_coverage(root, data) as cov:
+        incomplete = incomplete_members(cov, root)
+        if incomplete:
+            print(
+                "coverage gate: measurement incomplete "
+                f"(no data for {', '.join(incomplete)}); re-run the measurement",
+                file=sys.stderr,
+            )
+            return 1
+        total = measured_total(cov, root)
     if total < OVERALL_FLOOR:
         print(f"coverage gate: total {total:.2f}% is below the {OVERALL_FLOOR:g}% floor", file=sys.stderr)
         return 1

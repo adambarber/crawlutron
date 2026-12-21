@@ -182,6 +182,38 @@ _SHAPE_MALFORMED = (
         "malformed hunk header: '@@ -1 +1 @@\\tjunk'",
         "M-DIFF-HUNK-REMAINDER",
     ),
+    (
+        "no-newline-leading",
+        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n\\ No newline at end of file\n-old\n+new\n",
+        "misplaced no-newline marker: '\\\\ No newline at end of file'",
+        "M-DIFF-MARKER-LEADING",
+    ),
+    (
+        "no-newline-repeated-mid",
+        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n"
+        "\\ No newline at end of file\n+new\n",
+        "misplaced no-newline marker: '\\\\ No newline at end of file'",
+        "M-DIFF-MARKER-REPEATED",
+    ),
+    (
+        "no-newline-repeated-after-counts",
+        "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file\n"
+        "\\ No newline at end of file\n",
+        "misplaced no-newline marker: '\\\\ No newline at end of file'",
+        "M-DIFF-MARKER-REPEATED-ZERO",
+    ),
+    (
+        "no-newline-outside-hunk",
+        "--- a/x.py\n+++ b/x.py\n\\ No newline at end of file\n",
+        "unrecognized diff line outside hunk: '\\\\ No newline at end of file'",
+        "M-DIFF-MARKER-OUTSIDE",
+    ),
+    (
+        "backslash-outside-hunk",
+        "--- a/x.py\n+++ b/x.py\n\\ bogus\n",
+        "unrecognized diff line outside hunk: '\\\\ bogus'",
+        "M-DIFF-MARKER-OUTSIDE",
+    ),
 )
 
 

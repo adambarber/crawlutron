@@ -6,13 +6,35 @@ the old shape spawned an interpreter per format per surface (twenty-four process
 
 from __future__ import annotations
 
+import contextlib
 import sys
+from collections.abc import Generator
 from pathlib import Path
 
 import coverage
 
 from scripts.release._common import roster
 from utils.paths import REPO_ROOT
+
+
+def anchored_path(path: str, root: Path) -> str:
+    """Resolve a relative coverage path or glob pattern against root."""
+    candidate = Path(path)
+    return candidate.as_posix() if candidate.is_absolute() else (root / candidate).as_posix()
+
+
+def anchored_measured_files(cov: coverage.Coverage, root: Path) -> tuple[str, ...]:
+    """Every measured file path resolved against root for root-anchored analysis."""
+    return tuple(anchored_path(path, root) for path in sorted(cov.get_data().measured_files()))
+
+
+@contextlib.contextmanager
+def loaded_coverage(root: Path, data_file: Path) -> Generator[coverage.Coverage, None, None]:
+    """Load coverage data with relative paths anchored at root, never the caller CWD."""
+    with contextlib.chdir(root):
+        cov = coverage.Coverage(config_file=str(root / "pyproject.toml"), data_file=str(data_file))
+        cov.load()
+    yield cov
 
 
 def _include_patterns() -> dict[str, str]:
