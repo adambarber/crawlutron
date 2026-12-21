@@ -81,7 +81,7 @@ dev = [
     # dev installs; uv.lock freezes the transitive graph on top.
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     # Shards the battery by measured duration. It belongs in this EXTRA, never a
     # [dependency-groups] entry: uv sync installs groups by default and the image would ship them.
     "pytest-split==0.11.0",
@@ -104,7 +104,7 @@ dev = [
     # PEP 440 requirement and version parsing for the packaging-metadata test,
     # which reads internal pins instead of hand-splitting them on a separator.
     "packaging==26.4",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "jscpd==5.4.3",
     "pre-commit==4.7.0",
     # Direct consumer: scripts/jscpd_gate.py and scripts/gate_fanout.py parse
@@ -125,7 +125,7 @@ dev = [
     # real gate, not an advisory one -- the old comment claiming otherwise was
     # stale and would have told the next reader to ignore type errors.
     "brotli-stubs==1.2.1",
-    "types-regex==2026.11.30.20261201",
+    "types-regex==2026.12.8.20261209",
     "types-lxml==2026.2.16",
     "mypy==2.4.1",
     # The third type checker, and the only one that sees annotation lies mypy
