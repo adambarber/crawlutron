@@ -32,10 +32,6 @@ _PUBLIC_SURFACE_PROPERTY = Property(
     reason="A property owner declares one public surface and cannot add another entry point.",
 )
 
-# Dynamic-pattern re.* calls: a non-literal first arg is a pattern built from attacker-influenced text (the
-# ReDoS shape). `re.search(LITERAL, text)` is safe -- only a dynamic PATTERN is the hazard.
-_RE_DYNAMIC_METHODS = frozenset({"compile", "search", "match", "fullmatch", "sub", "findall", "split"})
-
 
 def _entry_point_symbols(tree: ast.Module) -> set[str]:
     entry_points: set[str] = set()
