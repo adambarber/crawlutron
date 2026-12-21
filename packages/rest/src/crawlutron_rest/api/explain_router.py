@@ -141,4 +141,4 @@ async def explain_run(
         raise http_error(202, "pending", message, details) from error
 
 
-__all__ = ["router"]
+__all__ = ["explain", "explain_run", "router"]

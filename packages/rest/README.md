@@ -28,7 +28,7 @@ asyncio.run(main())
 
 ## What it serves
 
-Twenty-three paths, all verified against the app's own OpenAPI schema:
+Twenty-five paths, all verified against the app's own OpenAPI schema:
 
 | Group | Paths |
 | --- | --- |
@@ -36,6 +36,7 @@ Twenty-three paths, all verified against the app's own OpenAPI schema:
 | Liveness | `/health`, `/ready`, `/metrics` |
 | Crawl | `/v1/crawl`, `/v1/crawl/{request_id}`, `/v1/crawl/{request_id}/trace`, `/v1/jobs`, `/v1/jobs/{job_id}`, `/v1/jobs/{job_id}/control` |
 | One-shot work | `/v1/map`, `/v1/search`, `/v1/render`, `/v1/admit`, `/v1/policy-suggestions` |
+| Crawl forensics | `GET /v1/explain` explains a prospective admission verdict (per-check table, refusal, forecast); `GET /v1/explain/{request_id}` projects an owner-scoped stored crawl's admission, attempts, timings, and caps. |
 | Watches | `/v1/watches`, `/v1/watches/{watch_id}` |
 | API keys | `/v1/keys`, `/v1/keys/{key_id}`, `/v1/keys/{key_id}/rotate` |
 | MCP | `/mcp` |

@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **258** support modules in **19** directories.
+The tree holds **264** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -59,6 +59,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_egress_harness` | Shared arrangement for the loopback egress-proxy tests: origins, dials, tunnels. |
 | `_error_door_trees` | Every error door's production tree for the cross-door invariant gates. |
 | `_error_requests` | Request scopes for REST handler tests: a real Starlette Request, no stand-ins. |
+| `_explain_fixtures` | Stored-crawl fixtures shared by prospective and retrospective explain tests. |
 | `_extract_admission_harness` | The shared document-admission harness: a gate a test can saturate, and named waits. |
 | `_extract_stubs` | Parse stand-ins shared by the document-extraction bound tests. |
 | `_extraction_helpers` | Test helpers for the extraction pipeline (post-cutover). |
@@ -74,6 +75,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_host_assert` | Test-only host assertion: exact canonical-host membership, never substring. |
 | `_host_policy_entry_table` | The host-policy entry-point table, declared beside the tests that check it. |
 | `_host_policy_probes` | Shared refusal probes: denied settings/policy, recorders and the refused-result check. |
+| `_hostile_url_matrix` | Shared hostile-URL matrix: every door sweeps the same hostile URL shapes. |
 | `_html_form_probe` | Shared probes for the HTML form value tests: one control at a time. |
 | `_http_fetch_doubles` | Shared HTTP fetch doubles for the transport edge tests. |
 | `_http_recording_backend` | A recording httpcore backend for transport tests. |
@@ -126,11 +128,13 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_render_producer` | Call the ``/v1/render`` producer the way an endpoint test needs to; it is a plain coroutine, not a route, and every direct call spelled the same two arguments (default settings, a worker) next to the per-test payload. |
 | `_resource_caps_harness` | The host pins and observation doors shared by the derived-cap test modules. |
 | `_result_builders` | TypedDict/Unpack result builders for engine-result shapes. |
+| `_result_equivalence` | Declared result projection for response-equivalence oracles. |
 | `_result_store_fixture` | One pytest fixture factory: a store whose sync seeds may run on the event loop. |
 | `_retention_sweep_support` | Shared helpers for retention sweep tests: store creation and job tombstoning. |
 | `_robots_test_helpers` | Shared helpers for robots.txt rule loading tests. |
 | `_rule_test_helpers` | Shared urljoin rule-test helpers on the declared support surface. |
 | `_scheduler_doubles` | Scheduler doubles, and the one way a test should build or drive a scheduler. |
+| `_sdk_call_matrix` | Declared SDK public-method call matrix: real clients over httpx.MockTransport. |
 | `_sdk_coverage_bodies` | Shared request/response bodies, client factories and deadline assertions for the SDK client tests. |
 | `_settings_readers_doors` | Exercise every settings-backed door with one held settings object. |
 | `_settings_reset` | The test article for the settings seam: a store that re-reads the environment. |
@@ -242,6 +246,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_cache_walk_probe` | Probe helpers: a memoized walk's repeat call is served from the cache. |
 | `_clock_family` | Clock-family primitives shared by the #843 invariant detectors. |
 | `_coverage_floors` | Single measured source of the coverage floors (#1358). |
+| `_declared_surface_ratchet` | Declared-surface surface ratchet table (counts-only rows). |
 | `_doc_json_examples` | The fenced request-example gate: a live doc's JSON payload must validate. |
 | `_doc_source_scans` | The derived live-source walk the retired-vocabulary scans share. |
 | `_doc_symbols` | App-symbol definitions for the doc-contract gates, shared from one support surface. |

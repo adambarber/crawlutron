@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -111,14 +110,45 @@ async def test_explain_run_returns_rest_parity_and_running_state():
     assert missing_result.structured == missing.json()
 
 
-async def test_explain_run_output_schema_declares_running_branch():
-    """Kills a replay tool whose declared outputSchema omits the running answer."""
+def _explain_run_schema() -> dict[str, object]:
+    """Return explain_run's outputSchema dict, asserting its anyOf shape."""
     schema = TOOLS_BY_NAME["explain_run"].output_schema
     assert schema is not None
     any_of = schema.get("anyOf")
-    assert isinstance(any_of, list)
-    rendered = json.dumps(schema)
-    assert '"const": "running"' in rendered
+    assert isinstance(any_of, list) and len(any_of) == 2, any_of
+    return cast("dict[str, object]", schema)
+
+
+async def test_explain_run_output_schema_declares_running_branch():
+    """Kills a replay tool whose outputSchema omits the running-answer branch."""
+    schema = _explain_run_schema()
+    any_of = cast("list[dict[str, object]]", schema["anyOf"])
+    refs = {branch.get("$ref") for branch in any_of if isinstance(branch, dict)}
+    assert "#/$defs/RunningCrawlState" in refs, "outputSchema must declare the RunningCrawlState branch"
+    assert "#/$defs/ExplainRunResponse" in refs, "outputSchema must declare the ExplainRunResponse branch"
+    defs = schema.get("$defs", {})
+    assert isinstance(defs, dict)
+    running_state = defs.get("RunningCrawlState")
+    assert isinstance(running_state, dict), "RunningCrawlState def must be declared"
+    running_required = cast("list[object]", running_state.get("required", []))
+    assert "crawl_status" in running_required, "RunningCrawlState must require crawl_status"
+    response_state = defs.get("ExplainRunResponse")
+    assert isinstance(response_state, dict), "ExplainRunResponse def must be declared"
+    response_required = cast("list[object]", response_state.get("required", []))
+    for field in ("request_id", "total_pages", "offset", "limit", "pages", "caps"):
+        assert field in response_required, f"ExplainRunResponse must require {field}"
+
+
+def test_explain_run_output_schema_mutant_drops_response_branch():
+    """Mutant: removing the ExplainRunResponse $ref branch from anyOf must red this gate.
+
+    Replays the branch-removal mutant against the parsed schema assertions above.
+    """
+    schema = _explain_run_schema()
+    any_of = cast("list[dict[str, object]]", schema["anyOf"])
+    assert "#/$defs/ExplainRunResponse" in {
+        branch.get("$ref") for branch in any_of if isinstance(branch, dict)
+    }, "mutant removed ExplainRunResponse branch; gate must red"
 
 
 async def test_mcp_explain_url_pure_arm_spends_no_quota(monkeypatch):

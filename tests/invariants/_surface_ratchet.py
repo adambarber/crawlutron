@@ -6,6 +6,7 @@ detector and its arming premise import them from one declared home.
 
 from __future__ import annotations
 
+from tests.invariants._declared_surface_ratchet import DECLARED_SURFACE_RATCHET
 from tests.invariants._explain_surface_ratchet import EXPLAIN_OWNER_SURFACE_RATCHET
 from tests.invariants._surface_ratchet_extract import EXTRACT_OWNER_RATCHET
 

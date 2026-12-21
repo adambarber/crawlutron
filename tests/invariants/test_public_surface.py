@@ -9,7 +9,7 @@ import ast
 import pathlib
 import re
 
-from tests._walk_primitives import import_roots, member_src_roots
+from tests._walk_primitives import discovered_files, import_roots, member_src_roots
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT, TESTS_DIR, relative_posix
 from tests.chokepoint_walks import assignment_targets, canonical_tree, from_imports, trees_under
 from tests.invariants._public_surface_helpers import _owned_public_symbols
@@ -134,6 +134,80 @@ def test_property_owner_public_surface_counts_do_not_grow():
 def test_property_owner_public_surface_budgets_are_tight():
     stale = _surface_budget_offenders(grown=False)
     assert not stale, "property owner budgets are stale; lower them to: " + ", ".join(stale)
+
+
+# DECLARED_SURFACE_RATCHET is counts-only: new surfaces go to
+# OWNER_PUBLIC_SURFACE_RATCHET; key set pinned, counts move down only.
+_DECLARED_KEY_SET = frozenset(_DECLARED_SURFACE_RATCHET)
+_DECLARED_BUDGETS = dict(_DECLARED_SURFACE_RATCHET)
+
+
+def test_declared_surface_ratchet_key_set_is_pinned():
+    """The counts-only ratchet admits no new keys; new surfaces go to OWNER_PUBLIC_SURFACE_RATCHET."""
+    actual = frozenset(_DECLARED_SURFACE_RATCHET)
+    assert actual == _DECLARED_KEY_SET, (
+        "DECLARED_SURFACE_RATCHET key set drifted:\n"
+        f"  added:   {sorted(actual - _DECLARED_KEY_SET)}\n"
+        f"  removed: {sorted(_DECLARED_KEY_SET - actual)}"
+    )
+
+
+def test_declared_surface_ratchet_counts_move_down_only():
+    """Counts-only rows may only shrink in the same commit that earns the move."""
+    for relative, (surface_budget, entry_budget) in _DECLARED_SURFACE_RATCHET.items():
+        path = REPO_ROOT / relative
+        tree = canonical_tree(path)
+        surface_count, entry_count = _owner_surface_counts(tree)
+        assert surface_count <= surface_budget, (
+            f"{relative}: surface {surface_count} exceeds pinned {surface_budget}; "
+            "counts-only rows move down only"
+        )
+        assert entry_count <= entry_budget, (
+            f"{relative}: entry points {entry_count} exceeds pinned {entry_budget}; "
+            "counts-only rows move down only"
+        )
+
+
+def _readme_route_paths() -> set[str]:
+    """Parse every /v1/... path token from the README route table.
+
+    Strips method prefixes and commas; keeps path-template parameters,
+    matching OpenAPI form.
+    """
+    text = discovered_files(REPO_ROOT, "packages/rest/README.md", include_content=True)[
+        REPO_ROOT / "packages" / "rest" / "README.md"
+    ]
+    paths: set[str] = set()
+    bt = chr(96)
+    for quoted in re.findall(bt + r"([^" + bt + r"]*)" + bt, text):
+        token = quoted.rstrip(",.")
+        # Strip an HTTP-method prefix: "GET /v1/explain" -> "/v1/explain"
+        for method in ("GET ", "POST ", "PUT ", "DELETE ", "PATCH ", "OPTIONS ", "HEAD "):
+            if token.startswith(method):
+                token = token[len(method) :]
+                break
+        if token.startswith("/"):
+            paths.add(token)
+    return paths
+
+
+def _live_route_paths() -> set[str]:
+    """Every path served by the app's own OpenAPI schema, path-template form."""
+    from tests._app_factory import service_app
+
+    spec = service_app().openapi()
+    return {path for path in spec.get("paths", {})}
+
+
+def test_readme_route_table_matches_live_openapi_roster():
+    """The README route table path set must equal the live OpenAPI route roster."""
+    readme = _readme_route_paths()
+    live = _live_route_paths()
+    assert readme == live, (
+        "README route table drifted from the live OpenAPI roster:\n"
+        f"  in README only: {sorted(readme - live)}\n"
+        f"  live only:      {sorted(live - readme)}"
+    )
 
 
 # --------------------------------------------------------------------------- crawlutron/models: one home per

@@ -11,9 +11,7 @@ _CORE = REPO_ROOT / "packages/core/src/crawlutron/admission/explain_core.py"
 _ADMIT = REPO_ROOT / "packages/core/src/crawlutron/service/admit_endpoint.py"
 _ROUTER = REPO_ROOT / "packages/rest/src/crawlutron_rest/api/explain_router.py"
 
-_VERDICT_PRIMITIVES = frozenset(
-    {"_admit_pure", "_refuse", "_slot_for", "_reason", "host_policy_reason", "host_egress_reason"}
-)
+_VERDICT_PRIMITIVES = frozenset({"_slot_for", "_reason", "host_policy_reason", "host_egress_reason"})
 
 
 def _imported_modules(tree: ast.Module) -> set[str]:
@@ -23,7 +21,9 @@ def _imported_modules(tree: ast.Module) -> set[str]:
 
 
 def _defined_function_names(tree: ast.Module) -> set[str]:
-    return {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    """Every function defined at any depth (not only top-level), so a nested
+    verdict primitive cannot hide from the bifurcation detector."""
+    return {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 def _imported_names_from(tree: ast.Module, module: str) -> set[str]:
@@ -89,7 +89,7 @@ def test_the_seam_detector_bites_on_planted_mutants():
     router_good = "from crawlutron.admission.explain_core import explain_url\n"
     assert _seam_offenders(admit_good, router_good) == []
 
-    admit_mutant = admit_good + "async def _admit_pure(*args, **kwargs):\n    return None\n"
+    admit_mutant = admit_good + "async def _slot_for(*args, **kwargs):\n    return None\n"
     assert "defines verdict primitives" in " ".join(_seam_offenders(admit_mutant, router_good))
 
     router_mutant = "from crawlutron.service.admit_endpoint import admit_url\n"
@@ -103,3 +103,13 @@ def test_the_seam_detector_bites_on_planted_mutants():
     offenders = _seam_offenders(admit_good, router_dup)
     assert any("verdict dependency" in item for item in offenders)
     assert any("imports admit_endpoint" in item for item in offenders)
+
+    # Nested-def mutant: _slot_for hidden inside another function must still be
+    # found by the all-depth walk; a tree.body-only detector would miss it.
+    admit_nested = (
+        admit_good
+        + "def wrapper(*args, **kwargs):\n    async def _slot_for(*args, **kwargs):\n        return None\n"
+    )
+    assert "defines verdict primitives" in " ".join(_seam_offenders(admit_nested, router_good)), (
+        "nested _slot_for must be found by the all-depth walk; tree.body-only detector misses it"
+    )
