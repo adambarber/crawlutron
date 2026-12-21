@@ -38,10 +38,11 @@ Half-installing the hooks is the common first-commit trap: without the
 [Commit and PR laws](#commit-and-pr-laws) is accepted locally and rejected
 later.
 
-Plain `pip` cannot install this workspace: it ignores `[tool.uv.sources]`, so the
-member wheels fall through to PyPI where they are not published. A pip-style
-install of just the packages is `uv pip install -e packages/*`; the test and
-toolchain pins still require `uv sync --extra dev`.
+Plain `pip` ignores `[tool.uv.sources]` and resolves member wheels from the
+published index rather than the local checkout, so versions can differ from the
+checkout and an unreleased version cannot resolve. Use the workspace path:
+`uv sync --extra dev`, or `uv pip install -e packages/*` for just the packages;
+the test and toolchain pins still require `uv sync --extra dev`.
 
 ### Verify the virtualenv points at this checkout
 

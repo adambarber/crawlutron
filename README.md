@@ -650,10 +650,12 @@ make test          # fast hermetic suite (default)
 uv run pytest -q
 ```
 
-Plain `pip` cannot install this workspace: it ignores `[tool.uv.sources]`, so the
-member wheels fall through to PyPI where they are not published. A pip-style
-install of just the packages is `uv pip install -e packages/*`; the pinned test
-and toolchain packages still come from the root `dev` extra via `uv sync`.
+Plain `pip` ignores `[tool.uv.sources]` and resolves member wheels from the
+published index rather than the local checkout, so versions can differ from the
+checkout and an unreleased version cannot resolve. Use the workspace path:
+`uv sync --extra dev`, or `uv pip install -e packages/*` for just the packages;
+the pinned test and toolchain packages still come from the root `dev` extra via
+`uv sync`.
 
 The manual test plan lives at
 [`docs/references/crawlutron-manual-test-plan.md`](docs/references/crawlutron-manual-test-plan.md)
