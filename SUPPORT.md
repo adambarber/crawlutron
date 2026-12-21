@@ -8,8 +8,13 @@ offering and no paid support plan; support is best-effort and community-driven.
 - **Bugs, feature requests, and usage questions:** open an issue at
   https://github.com/adambarber/crawlutron/issues. Include the version, the
   request or configuration involved, and the observed versus expected result.
-- **Documentation:** start with `README.md` and the references in
-  `docs/references/` (agent contract, manual test plan, telemetry).
+- **Documentation:** start with the [project README](README.md), the
+  [documentation index](docs/README.md), and the
+  [contributing guide](CONTRIBUTING.md). The references in
+  docs/references are the
+  [agent contract](docs/references/crawlutron-agent-contract.md), the
+  [manual test plan](docs/references/crawlutron-manual-test-plan.md), and the
+  [telemetry reference](docs/references/crawlutron-telemetry.md).
 - **Security vulnerabilities:** do not open a public issue. Follow the private
   advisory process in https://github.com/adambarber/crawlutron/blob/main/SECURITY.md.
 

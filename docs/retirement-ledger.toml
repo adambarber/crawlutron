@@ -19,7 +19,7 @@
 #
 # A new document lands with its row in the same commit. A row whose document is gone is a red,
 # so retiring a document means deleting its row in the same commit that deletes the file.
-# 69 tracked markdown documents: 24 published, 45 internal.
+# 70 tracked markdown documents: 30 published, 40 internal.
 
 [[document]]
 path = ".github/ISSUE_TEMPLATE/bug_report.md"
@@ -39,7 +39,7 @@ status = "internal"
 
 [[document]]
 path = "CODE_OF_CONDUCT.md"
-status = "internal"
+status = "published"
 
 [[document]]
 path = "CONTRIBUTING.md"
@@ -47,7 +47,7 @@ status = "published"
 
 [[document]]
 path = "FUNDING.md"
-status = "internal"
+status = "published"
 
 [[document]]
 path = "GLOSSARY.md"
@@ -55,7 +55,7 @@ status = "published"
 
 [[document]]
 path = "GOVERNANCE.md"
-status = "internal"
+status = "published"
 
 [[document]]
 path = "README.md"
@@ -67,7 +67,7 @@ status = "published"
 
 [[document]]
 path = "SUPPORT.md"
-status = "internal"
+status = "published"
 
 [[document]]
 path = "apps/cli/CHANGELOG.md"
@@ -96,6 +96,10 @@ status = "published"
 [[document]]
 path = "docs/2026-09-15-performance-review.md"
 status = "internal"
+
+[[document]]
+path = "docs/README.md"
+status = "published"
 
 [[document]]
 path = "docs/REHEARSAL-SPEC.md"
@@ -163,7 +167,7 @@ status = "published"
 
 [[document]]
 path = "docs/references/crawlutron-manual-test-plan.md"
-status = "internal"
+status = "published"
 
 [[document]]
 path = "docs/references/crawlutron-telemetry.md"
