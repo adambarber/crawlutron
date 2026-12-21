@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import posixpath
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from os import scandir
 from os.path import samefile
@@ -14,17 +15,33 @@ from tests.chokepoint_paths import REPO_ROOT
 
 
 @dataclass(frozen=True)
+class ContainerTarget:
+    """A container mount target with its canonical POSIX spelling and original raw text."""
+
+    canonical: str
+    raw: str = field(compare=False)
+
+    @classmethod
+    def parse(cls, raw: str) -> ContainerTarget:
+        """Normalize the mount path with posixpath.normpath and collapse a leading double slash."""
+        normalized = posixpath.normpath(raw)
+        if normalized.startswith("//"):
+            normalized = "/" + normalized.lstrip("/")
+        return cls(normalized, raw)
+
+
+@dataclass(frozen=True)
 class ScratchBindMount:
     """One app bind mount relocated into scratch by compose interpolation env vars."""
 
     name: str
     compose_dir_env: str
     default_relative: str
-    container_target: str
+    container_target: ContainerTarget
 
 
-_CACHE_MOUNT = ScratchBindMount("cache", "COMPOSE_CACHE_DIR", "./cache", "/app/cache")
-_LOGS_MOUNT = ScratchBindMount("logs", "COMPOSE_LOGS_DIR", "./logs", "/app/logs")
+_CACHE_MOUNT = ScratchBindMount("cache", "COMPOSE_CACHE_DIR", "./cache", ContainerTarget.parse("/app/cache"))
+_LOGS_MOUNT = ScratchBindMount("logs", "COMPOSE_LOGS_DIR", "./logs", ContainerTarget.parse("/app/logs"))
 #: The app bind mounts relocated off the checkout for the egress test stack.
 SCRATCH_BIND_MOUNTS: tuple[ScratchBindMount, ...] = (_CACHE_MOUNT, _LOGS_MOUNT)
 
@@ -49,19 +66,19 @@ def bind_mount_env(root: Path) -> dict[str, str]:
 
 def _checkout_contains(root: Path) -> bool:
     """Whether root resolves to the checkout, using nearest existing ancestor same-file identity."""
-    candidate = root.expanduser().resolve(strict=False)
-    while not candidate.exists():
-        candidate = candidate.parent
-    while True:
-        try:
+    try:
+        candidate = root.expanduser().resolve(strict=False)
+        while not candidate.exists():
+            candidate = candidate.parent
+        while True:
             if samefile(candidate, REPO_ROOT):
                 return True
-        except OSError:
-            return True
-        parent = candidate.parent
-        if parent == candidate:
-            return False
-        candidate = parent
+            parent = candidate.parent
+            if parent == candidate:
+                return False
+            candidate = parent
+    except OSError:
+        return True
 
 
 def refuse_checkout_mount_root(root: Path) -> None:
@@ -164,7 +181,7 @@ class ShortVolumeBinding:
     """A parsed short-syntax compose volume binding."""
 
     source: str | None
-    target: str
+    target: ContainerTarget
     options: tuple[ComposeVolumeOption, ...]
     read_only: bool
 
@@ -175,7 +192,7 @@ class LongVolumeBinding:
 
     mount_type: ComposeMountType
     source: str | None
-    target: str
+    target: ContainerTarget
     read_only: bool
 
 
@@ -209,6 +226,10 @@ def _compose_dollar_kind(following: str) -> ComposeDollarKind:
 def _require_literal_target(target: str) -> None:
     index = 0
     while index < len(target):
+        if target.startswith("$${", index):
+            raise ComposeVolumeError(
+                f"compose volume target {target!r} contains an escaped interpolation brace"
+            )
         if target[index] == "$":
             kind = _compose_dollar_kind(target[index + 1] if index + 1 < len(target) else "")
             if kind is ComposeDollarKind.BRACED or kind is ComposeDollarKind.NAMED:
@@ -230,11 +251,49 @@ def _consume_dollar_char(spec: str, index: int, current: list[str], depth: int) 
     return index, depth, ""
 
 
+def _split_interpolation_char(
+    spec: str,
+    ch: str,
+    index: int,
+    current: list[str],
+    depth: int,
+    operator_allowed: list[bool],
+    colon_fault: list[bool],
+) -> tuple[int, int, str]:
+    """Apply one character inside a braced interpolation and return updated scan state."""
+    if ch == ":":
+        if operator_allowed and operator_allowed[-1] and index < len(spec):
+            operator = spec[index]
+            if operator in "-+?":
+                operator_allowed[-1] = False
+                current.extend((ch, operator))
+                return index + 1, depth, ""
+            colon_fault[-1] = True
+            current.append(ch)
+            return index + 1, depth, operator
+        colon_fault[-1] = True
+        current.append(ch)
+        return index, depth, ""
+    if ch == "{":
+        depth += 1
+        operator_allowed.append(False)
+        colon_fault.append(False)
+    elif ch == "}":
+        depth -= 1
+        operator_allowed.pop()
+        if colon_fault.pop():
+            raise ComposeVolumeError(f"compose volume entry {spec!r} has a colon inside interpolation")
+    current.append(ch)
+    return index, depth, ""
+
+
 def _split_short_fields(spec: str) -> list[str]:
     fields: list[str] = []
     current: list[str] = []
     separators = depth = index = 0
     buffered = ""
+    operator_allowed: list[bool] = []
+    colon_fault: list[bool] = []
     while index < len(spec) or buffered:
         if buffered:
             ch, buffered = buffered, ""
@@ -242,11 +301,16 @@ def _split_short_fields(spec: str) -> list[str]:
             ch, index = spec[index], index + 1
         if ch == "$":
             current.append(ch)
+            previous_depth = depth
             index, depth, buffered = _consume_dollar_char(spec, index, current, depth)
+            if depth > previous_depth:
+                operator_allowed.append(True)
+                colon_fault.append(False)
             continue
         if depth > 0:
-            depth += 1 if ch == "{" else -1 if ch == "}" else 0
-            current.append(ch)
+            index, depth, buffered = _split_interpolation_char(
+                spec, ch, index, current, depth, operator_allowed, colon_fault
+            )
             continue
         if ch == ":":
             if (
@@ -309,7 +373,7 @@ def _parse_short_volume(spec: str) -> ShortVolumeBinding:
     if len(fields) == 3:
         options, read_only = _parse_short_options(spec, fields[2])
     _require_literal_target(target)
-    return ShortVolumeBinding(source, target, options, read_only)
+    return ShortVolumeBinding(source, ContainerTarget.parse(target), options, read_only)
 
 
 def _parse_long_read_only(entry: Mapping[str, object]) -> bool:
@@ -355,11 +419,16 @@ def _parse_long_volume(entry: Mapping[str, object]) -> LongVolumeBinding:
         source = raw_source
     if mount_type is ComposeMountType.BIND and source is None:
         raise ComposeVolumeError("compose volume long syntax bind mount requires a source")
-    return LongVolumeBinding(mount_type, source, raw_target, _parse_long_read_only(entry))
+    return LongVolumeBinding(
+        mount_type, source, ContainerTarget.parse(raw_target), _parse_long_read_only(entry)
+    )
 
 
 def parse_compose_volume(entry: object) -> ComposeVolumeBinding:
-    """Parse one compose volume entry in short or long syntax before interpolation."""
+    """Parse one compose volume entry in short or long syntax before interpolation.
+
+    Stricter than Compose: drive-relative paths, bad options, colons inside interpolation.
+    """
     if isinstance(entry, str):
         return _parse_short_volume(entry)
     if isinstance(entry, Mapping):
@@ -367,13 +436,13 @@ def parse_compose_volume(entry: object) -> ComposeVolumeBinding:
     raise ComposeVolumeError(f"compose volume entry must be a string or mapping, got {type(entry).__name__}")
 
 
-def scratch_mount_targets(documents: Mapping[str, object]) -> frozenset[str]:
-    """Validate every managed bind mount and return the managed targets declared."""
+def scratch_mount_targets(documents: Mapping[str, object]) -> frozenset[ContainerTarget]:
+    """Validate managed bind mounts and return the canonical targets declared."""
     expected_sources = {
         mount.container_target: f"${{{mount.compose_dir_env}:-{mount.default_relative}}}"
         for mount in SCRATCH_BIND_MOUNTS
     }
-    found: set[str] = set()
+    found: set[ContainerTarget] = set()
     for file_name, document in documents.items():
         if not isinstance(document, Mapping):
             raise AssertionError(f"{file_name}: compose document must be a mapping")
@@ -401,15 +470,15 @@ def scratch_mount_targets(documents: Mapping[str, object]) -> frozenset[str]:
                     continue
                 if isinstance(binding, LongVolumeBinding) and binding.mount_type is not ComposeMountType.BIND:
                     raise AssertionError(
-                        f"{where}: {binding.target} long syntax must be type bind, "
+                        f"{where}: {binding.target.canonical} long syntax must be type bind, "
                         f"got {binding.mount_type.value}"
                     )
                 if binding.source != expected_source:
                     raise AssertionError(
-                        f"{where}: {binding.target} binds {binding.source!r}, not {expected_source!r}"
+                        f"{where}: {binding.target.raw} binds {binding.source!r}, not {expected_source!r}"
                     )
                 found.add(binding.target)
-    missing = sorted(set(expected_sources) - found)
+    missing = sorted(target.canonical for target in set(expected_sources) - found)
     if missing:
         raise AssertionError(f"compose files missing scratch bind mounts for {', '.join(missing)}")
     return frozenset(found)

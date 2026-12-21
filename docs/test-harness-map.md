@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **232** support modules in **19** directories.
+The tree holds **234** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -170,7 +170,9 @@ This page is a directory of what the harness already owns, not a tutorial — se
 
 | Module | Purpose |
 | --- | --- |
+| `_compose_volume_docs` | Minimal compose-document fixtures shared by the volume parser tests (#2467). |
 | `_egress_crawl` | The host-loopback crawl clients the runtime proof drives (#2285 split). |
+| `_egress_duration` | Compose duration grammar for the egress health timing derivation (#2285). |
 | `_egress_health` | Named states for the egress topology, decided without Docker and without a clock (#2285). |
 | `_egress_lock` | One egress stack at a time: the lock path, the wait, and the refusal that names the holder. |
 | `_egress_mounts` | Bind-mount directories for the egress test stack: scratch-hosted and container-writable. |

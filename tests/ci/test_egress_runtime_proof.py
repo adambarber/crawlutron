@@ -11,6 +11,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
+from math import inf, isfinite
 from pathlib import Path
 
 import pytest
@@ -78,7 +79,13 @@ def bounded_pytest_timeout(ini_path: Path | None = None) -> float:
         raise DeadlineDerivationError(f"{path} declares no timeout")
     if not (raw.isascii() and raw.isdigit()):
         raise DeadlineDerivationError(f"timeout {raw!r} is not an unsigned whole number of seconds")
-    return float(int(raw))
+    try:
+        seconds = float(int(raw))
+    except (OverflowError, ValueError):
+        seconds = inf
+    if not isfinite(seconds):
+        raise DeadlineDerivationError(f"timeout {raw!r} is not finite")
+    return seconds
 
 
 def merged_compose_document(

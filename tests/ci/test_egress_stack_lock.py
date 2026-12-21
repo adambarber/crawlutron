@@ -22,6 +22,7 @@ from tests._subprocess_helpers import run_cmd
 from tests.chokepoint_paths import REPO_ROOT
 from tests.ci._egress_lock import STACK_LOCK_NAME, git_common_dir, stack_lock_path
 from tests.ci._egress_mounts import COMPOSE_CACHE_DIR_ENV, COMPOSE_LOGS_DIR_ENV
+from utils.git import run_git
 
 _HOLDER = """\
 import sys
@@ -168,7 +169,8 @@ def _expected_lock_path() -> Path:
 def test_stack_lock_ignores_hostile_git_environment(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_name: str, relative: str
 ) -> None:
-    """Kills lock-git-ambient-env-inherited and lock-git-env-partial-strip mutants."""
+    """Kills inherited GIT_DIR/GIT_COMMON_DIR mutants; GIT_WORK_TREE/GIT_INDEX_FILE rows are
+    quiet controls for stack_lock_path, discriminated by the direct run_git rows below."""
     decoy = tmp_path / "decoy"
     init = run_cmd(["git", "init", str(decoy)], env=git_env())
     assert init.returncode == 0, init.stderr
@@ -176,6 +178,47 @@ def test_stack_lock_ignores_hostile_git_environment(
     hostile = tmp_path / "missing-dir" if relative == "missing-dir" else decoy / relative
     monkeypatch.setenv(env_name, str(hostile))
     assert stack_lock_path().resolve() == expected
+
+
+def _scratch_repo(path: Path, tracked_name: str) -> None:
+    """Initialize a scratch git repo and stage one tracked file into its index."""
+    init = run_cmd(["git", "init", str(path)], env=git_env())
+    assert init.returncode == 0, init.stderr
+    (path / tracked_name).write_text("tracked\n", encoding="utf-8")
+    added = run_cmd(["git", "-C", str(path), "add", tracked_name], env=git_env())
+    assert added.returncode == 0, added.stderr
+
+
+def test_run_git_ignores_hostile_work_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills git-preserves-work-tree mutant: GIT_WORK_TREE decoy would move --show-toplevel off scratch."""
+    scratch = tmp_path / "scratch"
+    decoy = tmp_path / "decoy-worktree"
+    _scratch_repo(scratch, "scratch.txt")
+    decoy.mkdir()
+    monkeypatch.setenv("GIT_WORK_TREE", str(decoy))
+    output = run_git("rev-parse", "--show-toplevel", root=scratch)
+    assert output is not None
+    assert Path(output.decode("utf-8").strip()).resolve() == scratch.resolve()
+
+
+def test_run_git_ignores_hostile_index_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills git-preserves-index-file mutant: decoy index would list extra.txt instead of real.txt."""
+    scratch = tmp_path / "scratch"
+    decoy = tmp_path / "decoy"
+    _scratch_repo(scratch, "real.txt")
+    _scratch_repo(decoy, "extra.txt")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(decoy / ".git" / "index"))
+    assert run_git("ls-files", root=scratch) == b"real.txt\n"
+
+
+def test_run_git_strips_config_count_canary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills git-preserves-config-count mutant: preserved canary answers yes instead of None refusal."""
+    scratch = tmp_path / "scratch"
+    _scratch_repo(scratch, "scratch.txt")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "egress.canary")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "yes")
+    assert run_git("config", "--get", "egress.canary", root=scratch) is None
 
 
 def test_git_common_dir_refuses_when_git_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:

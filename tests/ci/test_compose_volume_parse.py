@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from typing import SupportsIndex
-
 import pytest
 
+from tests._probe_counters import ProbedText
+from tests.ci._compose_volume_docs import compose_document as _doc
+from tests.ci._compose_volume_docs import one_document as _one
 from tests.ci._egress_mounts import (
     ComposeMountType,
     ComposeVolumeError,
     ComposeVolumeOption,
     ComposeVolumeSyntax,
+    ContainerTarget,
     LongVolumeBinding,
     ShortVolumeBinding,
     parse_compose_volume,
@@ -24,14 +26,6 @@ _LITERAL = "compose volume target '${TARGET}' must be a literal container path"
 _RO = "compose volume long syntax read_only must be a boolean or one of true/yes/on/false/no/off, got "
 _O = ComposeVolumeOption
 _T = ComposeMountType
-
-
-def _doc(*volumes: object, service: str = "app") -> dict[str, object]:
-    return {"services": {service: {"volumes": list(volumes)}}}
-
-
-def _one(*volumes: object) -> dict[str, object]:
-    return {"docker-compose.yml": _doc(*volumes)}
 
 
 def _entry(spec: str, reason: str) -> str:
@@ -52,7 +46,7 @@ def _sb(
     options: tuple[ComposeVolumeOption, ...] = (),
     read_only: bool = False,
 ) -> ShortVolumeBinding:
-    return ShortVolumeBinding(source, target, options, read_only)
+    return ShortVolumeBinding(source, ContainerTarget.parse(target), options, read_only)
 
 
 def _lb(
@@ -61,7 +55,7 @@ def _lb(
     target: str,
     read_only: bool = False,
 ) -> LongVolumeBinding:
-    return LongVolumeBinding(mount_type, source, target, read_only)
+    return LongVolumeBinding(mount_type, source, ContainerTarget.parse(target), read_only)
 
 
 @pytest.mark.parametrize(
@@ -119,23 +113,22 @@ def test_short_option_combinations_keep_order_duplicates_and_last_ro_rw(
     ("spec", "source", "target"),
     [
         (f"{_LOGS}:/app/logs", _LOGS, "/app/logs"),
-        ("${HOST:-localhost:8080}:/app/logs", "${HOST:-localhost:8080}", "/app/logs"),
         ("${ROOT:-${FALLBACK:-./cache}}:/app/cache", "${ROOT:-${FALLBACK:-./cache}}", "/app/cache"),
-        ("${A:-x:y}${B:-./logs}:/app/logs", "${A:-x:y}${B:-./logs}", "/app/logs"),
+        ("${A:-{x}}:/app/logs", "${A:-{x}}", "/app/logs"),
     ],
 )
 def test_short_env_defaults_keep_top_level_colons_outside_braces(spec: str, source: str, target: str) -> None:
-    """Kills brace-blind-colon-split mutants: colons inside ${...} never split fields."""
+    """Kills brace-blind-colon-split mutants: no-colon nested and literal-brace defaults stay one field."""
     assert parse_compose_volume(spec) == _sb(source, target)
 
 
-def test_short_nested_interpolation_2000_deep_preserves_colon_and_linear_reads() -> None:
-    """Kills brace-depth-reset and quadratic-read mutants on 2000-deep nested defaults."""
-    source = "${A:-" * 2000 + "C:/cache" + "}" * 2000
+def test_short_nested_interpolation_2000_deep_preserves_default_and_linear_reads() -> None:
+    """Kills brace-depth-reset and quadratic-slice spec[index:][0] read mutants on 2000-deep defaults."""
+    source = "${A:-" * 2000 + "x" + "}" * 2000
     spec = f"{source}:/app/cache"
-    counted = _CountingText(spec)
+    counted = ProbedText(spec)
     assert parse_compose_volume(counted) == _sb(source, "/app/cache")
-    assert counted.reads == len(spec)
+    assert sum(counted.probes) == len(spec)
 
 
 @pytest.mark.parametrize(
@@ -232,6 +225,17 @@ def test_long_read_only_accepts_bool_and_casefolded_tokens(raw: object, read_onl
         ("./logs:/app/logs:ro:extra", _entry("./logs:/app/logs:ro:extra", "too many colons")),
         ("./logs:/app/logs:unknown", _entry("./logs:/app/logs:unknown", "unknown option 'unknown'")),
         ("./logs:/app/logs:RO", _entry("./logs:/app/logs:RO", "unknown option 'RO'")),
+        ("C:foo:/app/cache", _entry("C:foo:/app/cache", "unknown option '/app/cache'")),
+        (
+            "${HOST:-localhost:8080}:/app/logs",
+            _entry("${HOST:-localhost:8080}:/app/logs", "a colon inside interpolation"),
+        ),
+        (
+            "${A:-x:y}${B:-./logs}:/app/logs",
+            _entry("${A:-x:y}${B:-./logs}:/app/logs", "a colon inside interpolation"),
+        ),
+        ("${A:x}:/app/logs", _entry("${A:x}:/app/logs", "a colon inside interpolation")),
+        ("./logs:/app/$${X", "compose volume target '/app/$${X' contains an escaped interpolation brace"),
         ("${A:-./logs:/app/logs", _entry("${A:-./logs:/app/logs", "an unterminated interpolation")),
         ("${A:-${B:-x}:/app/logs", _entry("${A:-${B:-x}:/app/logs", "an unterminated interpolation")),
         ("./logs:${TARGET}", _LITERAL),
@@ -242,6 +246,10 @@ def test_long_read_only_accepts_bool_and_casefolded_tokens(raw: object, read_onl
         ("/app/$LOGS", "compose volume target '/app/$LOGS' must be a literal container path"),
         ("./logs:$TARGET:ro", "compose volume target '$TARGET' must be a literal container path"),
         ("/app/${TARGET}", "compose volume target '/app/${TARGET}' must be a literal container path"),
+        (
+            {"type": "bind", "source": "./logs", "target": "/app/$${TARGET}"},
+            "compose volume target '/app/$${TARGET}' contains an escaped interpolation brace",
+        ),
         (None, "compose volume entry must be a string or mapping, got NoneType"),
         (42, "compose volume entry must be a string or mapping, got int"),
         (["/app/logs"], "compose volume entry must be a string or mapping, got list"),
@@ -285,7 +293,6 @@ def test_every_compose_volume_refusal_names_its_exact_reason(entry: object, mess
     ("spec", "source", "target", "options", "read_only"),
     [
         ("./logs:$$TARGET", "./logs", "$$TARGET", (), False),
-        ("./logs:/app/$${X", "./logs", "/app/$${X", (), False),
         ("./logs:/app/foo$", "./logs", "/app/foo$", (), False),
         ("./logs:/app/$1", "./logs", "/app/$1", (), False),
         ("./logs:/app/$-", "./logs", "/app/$-", (), False),
@@ -307,7 +314,7 @@ def test_short_literal_dollar_forms_are_accepted(
 
 @pytest.mark.parametrize(
     "target",
-    ["$$TARGET", "/app/$${TARGET}", "/app/$$$", "/app/foo$", "/app/$1", "/app/$-", "/app/$é"],
+    ["$$TARGET", "/app/$$$", "/app/foo$", "/app/$1", "/app/$-", "/app/$é"],
 )
 def test_long_literal_dollar_targets_are_accepted(target: str) -> None:
     """Kills long target-any-dollar-refused and dollar-escape mutants."""
@@ -341,7 +348,9 @@ def test_contract_accepts_duplicate_compliant_declarations_and_returns_targets_f
             }
         },
     }
-    assert scratch_mount_targets(documents) == frozenset({"/app/logs", "/app/cache"})
+    assert scratch_mount_targets(documents) == frozenset(
+        {ContainerTarget.parse("/app/logs"), ContainerTarget.parse("/app/cache")}
+    )
 
 
 @pytest.mark.parametrize(
@@ -419,28 +428,14 @@ def test_contract_wraps_parse_errors_with_file_service_and_volume_index(entry: o
     assert str(caught.value) == message
 
 
-class _CountingText(str):
-    """A spec string counting every indexed character read."""
-
-    reads: int
-
-    def __new__(cls, value: str) -> _CountingText:
-        counted = super().__new__(cls, value)
-        counted.reads = 0
-        return counted
-
-    def __getitem__(self, index: SupportsIndex | slice) -> str:
-        self.reads += 1
-        return super().__getitem__(index)
-
-
 def test_short_parser_reads_each_spec_character_once_and_scales_doubly() -> None:
-    """Kills parser-uses-iteration and quadratic-retry mutants: reads equal len(spec) and double at 2n."""
+    """Kills iteration and quadratic-slice spec[index:][0] read mutants: reads equal len and double at 2n."""
     source_one, source_two = "${A:-x}", "${A:-" + "x" * 18 + "}"
     spec_one, spec_two = f"{source_one}:/app/logs", f"{source_two}:/app/logs"
     assert len(spec_two) == 2 * len(spec_one)
-    counted_one, counted_two = _CountingText(spec_one), _CountingText(spec_two)
+    counted_one, counted_two = ProbedText(spec_one), ProbedText(spec_two)
     assert parse_compose_volume(counted_one) == _sb(source_one, "/app/logs")
     assert parse_compose_volume(counted_two) == _sb(source_two, "/app/logs")
-    assert counted_one.reads == len(spec_one)
-    assert counted_two.reads == 2 * counted_one.reads
+    assert sum(counted_one.probes) == len(spec_one)
+    assert sum(counted_two.probes) == len(spec_two)
+    assert sum(counted_two.probes) == 2 * sum(counted_one.probes)

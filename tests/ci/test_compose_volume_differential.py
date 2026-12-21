@@ -1,0 +1,163 @@
+"""Pinned Docker Compose differential for the conservative pre-interpolation parser (#2467)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from subprocess import CompletedProcess
+
+import pytest
+import yaml
+
+from tests._subprocess_helpers import run_cmd
+from tests.chokepoint_paths import REPO_ROOT
+from tests.ci._compose_volume_docs import ALIAS_TARGETS
+from tests.ci._egress_mounts import ComposeVolumeError, ContainerTarget, parse_compose_volume
+
+pytestmark = pytest.mark.slow
+
+_LOGS = "${COMPOSE_LOGS_DIR:-./logs}"
+_CACHE = "${COMPOSE_CACHE_DIR:-./cache}"
+
+
+def _compose_config(tmp_path: Path, *paths: Path) -> CompletedProcess[str]:
+    argv = ["docker", "compose"]
+    for path in paths:
+        argv.extend(["-f", str(path)])
+    argv.extend(["config", "--format", "json"])
+    return run_cmd(argv, cwd=tmp_path)
+
+
+def _write_compose(path: Path, volumes: list[object]) -> Path:
+    document = {"services": {"app": {"image": "busybox", "volumes": volumes}}}
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+def _config_volumes(tmp_path: Path, volumes: Sequence[str]) -> list[dict[str, object]]:
+    services = {
+        f"s{index}": {"image": "busybox", "volumes": [volume]} for index, volume in enumerate(volumes)
+    }
+    path = tmp_path / "docker-compose.yml"
+    path.write_text(yaml.safe_dump({"services": services}), encoding="utf-8")
+    done = _compose_config(tmp_path, path)
+    assert done.returncode == 0, done.stderr
+    parsed: object = json.loads(done.stdout)
+    assert isinstance(parsed, dict)
+    configured_services = parsed["services"]
+    assert isinstance(configured_services, dict)
+    configured: list[dict[str, object]] = []
+    for index in range(len(volumes)):
+        service = configured_services[f"s{index}"]
+        assert isinstance(service, dict)
+        service_volumes = service["volumes"]
+        assert isinstance(service_volumes, list) and len(service_volumes) == 1
+        volume = service_volumes[0]
+        assert isinstance(volume, dict)
+        configured.append(volume)
+    return configured
+
+
+def test_docker_compose_version_is_pinned_to_5_5_0() -> None:
+    """Kills unpinned-differential mutant: the parser comparison is only meaningful at Compose 5.5.0."""
+    done = run_cmd(["docker", "compose", "version", "--short"], cwd=REPO_ROOT)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "5.5.0", (
+        f"docker compose version {done.stdout.strip()!r} is not pinned 5.5.0"
+    )
+
+
+def test_compose_normalizes_aliases_to_the_canonical_container_target(tmp_path: Path) -> None:
+    """Kills double-slash-not-collapsed and alias-unparsed mutants against real Compose normalization."""
+    configured = _config_volumes(
+        tmp_path,
+        [f"{source}:{spelling}" for spelling, _canonical, source, _literal in ALIAS_TARGETS],
+    )
+    for index, (spelling, canonical, _source, _literal) in enumerate(ALIAS_TARGETS):
+        target = configured[index]["target"]
+        assert target == canonical
+        assert target == ContainerTarget.parse(spelling).canonical
+
+
+def test_compose_override_replaces_base_mount_with_alias_literal(tmp_path: Path) -> None:
+    """Kills override-document-skipped mutant: Compose replaces the base mount by normalized target."""
+    base = _write_compose(tmp_path / "docker-compose.yml", [f"{_LOGS}:/app/logs", f"{_CACHE}:/app/cache"])
+    override = _write_compose(
+        tmp_path / "docker-compose.override.yml", ["./evil:/app/logs/", "./bad:/app/cache/"]
+    )
+    done = _compose_config(tmp_path, base, override)
+    assert done.returncode == 0, done.stderr
+    volumes = json.loads(done.stdout)["services"]["app"]["volumes"]
+    assert [(volume["target"], Path(volume["source"])) for volume in volumes] == [
+        ("/app/logs", (tmp_path / "evil").resolve()),
+        ("/app/cache", (tmp_path / "bad").resolve()),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("spec", "message", "compose_error"),
+    [
+        (
+            "${HOST:-localhost:8080}:/app/logs",
+            "compose volume entry '${HOST:-localhost:8080}:/app/logs' has a colon inside interpolation",
+            'service "app" refers to undefined volume localhost: invalid compose project\n',
+        ),
+        (
+            "./logs:/app/$${X",
+            "compose volume target '/app/$${X' contains an escaped interpolation brace",
+            "service volume services.app.volumes.[0] is missing a mount target\n",
+        ),
+    ],
+    ids=["brace-colon", "escaped-brace"],
+)
+def test_compose_rejects_spellings_the_parser_refuses_with_named_errors(
+    tmp_path: Path, spec: str, message: str, compose_error: str
+) -> None:
+    """Kills colon-interpolation and escaped-brace mutants: Compose names each parse refusal."""
+    path = _write_compose(tmp_path / "docker-compose.yml", [spec])
+    done = _compose_config(tmp_path, path)
+    assert done.returncode != 0, done.stdout
+    assert done.stdout == ""
+    assert done.stderr == compose_error
+    with pytest.raises(ComposeVolumeError) as caught:
+        parse_compose_volume(spec)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    ("spec", "reason"),
+    [
+        ("C:foo:/app/cache", "unknown option '/app/cache'"),
+        ("./logs:/app/logs:unknown", "unknown option 'unknown'"),
+        ("./logs:/app/logs:ro,", "a trailing empty option"),
+        ("./logs:/app/logs:,ro", "an empty option"),
+    ],
+    ids=["drive-relative", "unknown-option", "trailing-empty-option", "empty-option"],
+)
+def test_compose_accepts_drive_and_option_spellings_the_parser_strictly_refuses(
+    tmp_path: Path, spec: str, reason: str
+) -> None:
+    """Documents deliberate strict refusals: Compose accepts them, the parser refuses them by name."""
+    path = _write_compose(tmp_path / "docker-compose.yml", [spec])
+    done = _compose_config(tmp_path, path)
+    assert done.returncode == 0, done.stderr
+    with pytest.raises(ComposeVolumeError) as caught:
+        parse_compose_volume(spec)
+    assert str(caught.value) == f"compose volume entry {spec!r} has {reason}"
+
+
+def test_compose_accepts_literal_dollar_targets_the_parser_accepts(tmp_path: Path) -> None:
+    """Kills literal-dollar-refused mutant: Compose and parser accept; Compose config re-escapes $ as $$."""
+    targets = (
+        ("/app/foo$", "/app/foo$$"),
+        ("/app/$1", "/app/$$1"),
+        ("/app/$-", "/app/$$-"),
+        ("/app/$é", "/app/$$é"),
+        ("$$TARGET", "$$TARGET"),
+        ("/app/$$$", "/app/$$$$"),
+    )
+    configured = _config_volumes(tmp_path, [f"./logs:{raw}" for raw, _escaped in targets])
+    assert [volume["target"] for volume in configured] == [escaped for _raw, escaped in targets]
+    for raw, _escaped in targets:
+        assert parse_compose_volume(f"./logs:{raw}").target.raw == raw

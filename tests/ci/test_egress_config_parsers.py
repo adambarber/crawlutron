@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,13 @@ def _write_ini(tmp_path: Path, content: str) -> Path:
     path = tmp_path / "pytest.ini"
     path.write_text(content, encoding="utf-8")
     return path
+
+
+def _timeout_refusal(tmp_path: Path, raw: str) -> str:
+    path = _write_ini(tmp_path, f"[pytest]\ntimeout = {raw}\n")
+    with pytest.raises(DeadlineDerivationError) as caught:
+        bounded_pytest_timeout(path)
+    return str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -74,10 +82,14 @@ def test_bounded_pytest_timeout_refuses_absent_pytest_timeout(tmp_path: Path, co
 )
 def test_bounded_pytest_timeout_refuses_non_whole_non_ascii_values(tmp_path: Path, raw: str) -> None:
     """Kills noninteger-coerced and unicode-digit-accepted mutants with the exact raw refusal."""
-    path = _write_ini(tmp_path, f"[pytest]\ntimeout = {raw}\n")
-    with pytest.raises(DeadlineDerivationError) as caught:
-        bounded_pytest_timeout(path)
-    assert str(caught.value) == f"timeout {raw!r} is not an unsigned whole number of seconds"
+    assert _timeout_refusal(tmp_path, raw) == f"timeout {raw!r} is not an unsigned whole number of seconds"
+
+
+@pytest.mark.parametrize("digits", [309, 400], ids=["309-digits", "400-digits"])
+def test_bounded_pytest_timeout_refuses_unrepresentable_whole_numbers(tmp_path: Path, digits: int) -> None:
+    """Kills timeout-overflow mutant: huge digits raise DeadlineDerivationError, never OverflowError."""
+    raw = "9" * digits
+    assert _timeout_refusal(tmp_path, raw) == f"timeout {raw!r} is not finite"
 
 
 def test_bounded_pytest_timeout_refuses_duplicate_option_strictly(tmp_path: Path) -> None:
@@ -156,6 +168,39 @@ def test_compose_durations_parse_to_seconds(text: str, seconds: float) -> None:
 )
 def test_unparsable_compose_durations_are_refused_with_exact_text(text: str) -> None:
     """Kills duration-unknown-unit-accepted, trailing-garbage and unicode-digit-accepted mutants."""
+    with pytest.raises(DeadlineDerivationError) as caught:
+        parse_duration(text)
+    assert str(caught.value) == f"unparsable compose duration {text!r}"
+
+
+@pytest.mark.parametrize("digits", [309, 400], ids=["309-digits", "400-digits"])
+def test_unparsable_duration_overflow_is_refused_with_exact_text(digits: int) -> None:
+    """Kills duration-overflow mutant: huge digit count raises DeadlineDerivationError, not OverflowError."""
+    text = "9" * digits + "s"
+    with pytest.raises(DeadlineDerivationError) as caught:
+        parse_duration(text)
+    assert str(caught.value) == f"unparsable compose duration {text!r}"
+
+
+def test_bounded_pytest_timeout_accepts_largest_finite_whole_number(tmp_path: Path) -> None:
+    """Kills overflow-only-clamp mutants: the finite neighbour below the overflow edge is accepted."""
+    raw = "9" * 308
+    value = bounded_pytest_timeout(_write_ini(tmp_path, f"[pytest]\ntimeout = {raw}\n"))
+    assert isfinite(value)
+    assert value == float(int(raw))
+
+
+def test_parse_duration_accepts_largest_finite_component() -> None:
+    """Kills finite-refused-at-threshold mutants: the finite neighbour below overflow is accepted."""
+    text = "9" * 308 + "s"
+    value = parse_duration(text)
+    assert isfinite(value)
+    assert value == float(int(text.removesuffix("s")))
+
+
+def test_parse_duration_refuses_accumulated_non_finite_total() -> None:
+    """Kills total-unchecked mutant: two finite components whose sum overflows are refused."""
+    text = ("9" * 308 + "s") * 2
     with pytest.raises(DeadlineDerivationError) as caught:
         parse_duration(text)
     assert str(caught.value) == f"unparsable compose duration {text!r}"
