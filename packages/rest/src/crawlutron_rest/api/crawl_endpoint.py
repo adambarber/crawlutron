@@ -110,6 +110,7 @@ async def crawl(
     caller: CallerIdentity | None = None,
     concurrency_tracker: CallerConcurrencyTracker | None = None,
     admission: CallerQuotaAdmission | None = None,
+    policy_file_sha256: str | None = None,
 ) -> JSONResponse | Response | UnifiedCrawlResponse:
     """Execute a policy-driven crawl (sync or async webhook mode)."""
     port = CALLER_QUOTA_ADMISSION if admission is None else admission
@@ -151,6 +152,7 @@ async def crawl(
             request=request,
             webhook_url=webhook_url,
             container=container,
+            policy_file_sha256=policy_file_sha256,
         )
 
 
@@ -170,6 +172,7 @@ async def _admitted_crawl(
     request: Request | None,
     webhook_url: WebhookTarget | None,
     container: EffectContainer,
+    policy_file_sha256: str | None = None,
 ) -> JSONResponse | Response | UnifiedCrawlResponse:
     """One admission for both doors: sync holds a slot; async persists a durable job row."""
     async_door = bool(payload.async_mode or webhook_url)
@@ -191,8 +194,8 @@ async def _admitted_crawl(
                 checked=checked_pairs,
                 caller=active_caller,
                 webhook_url=webhook_url,
-                delta_context=delta_context,
                 request=request,
+                policy_file_sha256=policy_file_sha256,
             )
         crawl_awaitable = execute_crawl(
             payload,
@@ -200,6 +203,7 @@ async def _admitted_crawl(
             shutdown_event=shutdown_event,
             url_pairs=checked_pairs,
             spill_store=spill_store,
+            policy_file_sha256=policy_file_sha256,
         )
         return await _run_sync_crawl(
             payload,
@@ -208,9 +212,9 @@ async def _admitted_crawl(
             owner=owner,
             request=request,
             crawl_awaitable=crawl_awaitable,
-            delta_context=delta_context,
             settings=settings,
             container=container,
+            delta_context=delta_context,
         )
 
 
@@ -243,8 +247,9 @@ async def _accepted_async(
     checked: list[tuple[str, NormalizedUrl]],
     caller: CallerIdentity,
     webhook_url: WebhookTarget | None,
-    delta_context: DeltaContext | None,
+    delta_context: DeltaContext | None = None,
     request: Request | None = None,
+    policy_file_sha256: str | None = None,
 ) -> JSONResponse:
     """The 202 door: persist the job row and start the runner (probe ran before admit)."""
     owner = caller.caller_id
@@ -283,6 +288,7 @@ async def _accepted_async(
             url_pairs=checked,
             spill_store=spill_store,
             delta_context=delta_context,
+            policy_file_sha256=policy_file_sha256,
         ),
     )
     await get_metrics().observe_crawl(accepted=True, caller_id=owner)
@@ -297,9 +303,9 @@ async def _run_sync_crawl(
     owner: str,
     request: Request | None,
     crawl_awaitable: Awaitable[ProducerEnvelope] | None,
-    delta_context: DeltaContext | None,
     settings: CrawlerSettings,
     container: EffectContainer,
+    delta_context: DeltaContext | None = None,
 ) -> Response | UnifiedCrawlResponse:
     """The sync door: disconnect-aware crawl, metrics, store, then the body."""
     _crawl_started = time.monotonic()

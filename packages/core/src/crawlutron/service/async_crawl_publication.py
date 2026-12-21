@@ -8,7 +8,6 @@ import time
 from dataclasses import dataclass
 from typing import cast
 
-from crawlutron.config.settings_cache import get_cached_policy_file_sha256
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service.effects import EffectBounds, EffectContainer, raise_for_effect_failure
@@ -34,6 +33,7 @@ class _Publication:
     owner: str
     webhook_url: WebhookTarget | None
     container: EffectContainer
+    policy_file_sha256: str | None = None
 
 
 def _is_retired_single_shot_row(row: CrawlJobState | None) -> bool:
@@ -156,7 +156,7 @@ async def _fail_promoted_row(pub: _Publication, claim_token: str) -> None:
     if not failed:
         _log_failure_lost(pub)
     if pub.webhook_url is not None:
-        await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container)
+        await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container, pub.policy_file_sha256)
 
 
 async def _save_retired(pub: _Publication, fresh: CrawlJobState, reason: str) -> bool:
@@ -182,7 +182,9 @@ async def _publish_retired_row(pub: _Publication, fresh: CrawlJobState, job: Cra
         fresh.error = "result_store_refused"
         await _save_retired(pub, fresh, "retired_refusal_save_failed")
         if pub.webhook_url is not None:
-            await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container)
+            await deliver_failure_webhook(
+                pub.webhook_url, pub.request_id, pub.container, pub.policy_file_sha256
+            )
         return
     published = await pub.job_store.aset_status(
         request_id,
@@ -218,7 +220,7 @@ async def _fail_owned_row(pub: _Publication, claim_token: str) -> None:
         _log_failure_lost(pub)
         return
     if pub.webhook_url is not None:
-        await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container)
+        await deliver_failure_webhook(pub.webhook_url, pub.request_id, pub.container, pub.policy_file_sha256)
 
 
 async def _publish_owned_row(pub: _Publication, claim_token: str) -> None:
@@ -254,6 +256,7 @@ async def publish_async_crawl_success(
     webhook_url: WebhookTarget | None,
     claim_token: str,
     container: EffectContainer,
+    policy_file_sha256: str | None = None,
 ) -> None:
     """Fence the terminal CAS on a fresh read, then store and notify."""
     pub = _Publication(
@@ -264,6 +267,7 @@ async def publish_async_crawl_success(
         owner=owner,
         webhook_url=webhook_url,
         container=container,
+        policy_file_sha256=policy_file_sha256,
     )
     fresh = await job_store.aload(request_id)
     if fresh is not None and _is_retired_single_shot_row(fresh):
@@ -314,7 +318,10 @@ async def deliver_webhook(
 
 
 async def deliver_failure_webhook(
-    webhook_url: WebhookTarget, request_id: str, container: EffectContainer
+    webhook_url: WebhookTarget,
+    request_id: str,
+    container: EffectContainer,
+    policy_file_sha256: str | None = None,
 ) -> None:
     """POST the failure envelope, never at the cost of the terminal write."""
     with contextlib.suppress(Exception):
@@ -322,7 +329,7 @@ async def deliver_failure_webhook(
             await abuild_unified_crawl_response(
                 [],
                 options=EnvelopeOptions(
-                    request_id=request_id, success=False, policy_file_sha256=get_cached_policy_file_sha256()
+                    request_id=request_id, success=False, policy_file_sha256=policy_file_sha256
                 ),
                 adapt=build_unified_result,
             )

@@ -13,9 +13,9 @@ import uvicorn
 
 from crawlutron.config.env import set_env_int, set_env_text
 from crawlutron.config.env_census import warn_unknown_env_names
-from crawlutron.config.policy_file import PolicyFileRefusal
+from crawlutron.config.policy_file import PolicyFileRefusal, resolve_policy_path
 from crawlutron.config.settings_cache import get_cached_settings
-from crawlutron.console import Flag, console_parser
+from crawlutron.console import Flag, console_parser, diagnostic_text
 
 from .runtime import DEFAULT_LOG_LEVEL, SERVICE_PORT, resolve_port, resolve_workers, runtime_from
 
@@ -56,21 +56,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         workers = resolve_workers(arguments.workers, reload=arguments.reload)
         port = resolve_port(arguments.port)
     except ValueError as refusal:
-        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        sys.stderr.write(f"crawlutron-service: {diagnostic_text(str(refusal))}\n")
         return _EXIT_USAGE
     # A forked worker re-imports this app and rebuilds settings, so the environment
     # is the only channel the resolved runtime crosses -- publish it before they run.
     set_env_int(_WORKERS_ENV, workers)
     if arguments.host is not None:
         set_env_text(_HOST_ENV, arguments.host.strip() or "127.0.0.1")
-    if arguments.policy is not None and arguments.policy.strip():
-        set_env_text(_POLICY_FILE_ENV, arguments.policy.strip())
+    policy_path = resolve_policy_path(arguments.policy)
+    if policy_path is not None:
+        set_env_text(_POLICY_FILE_ENV, policy_path)
     if arguments.log_level is not None and arguments.log_level.strip():
         set_env_text(_LOG_LEVEL_ENV, arguments.log_level.strip())
     try:
         settings = get_cached_settings()
     except PolicyFileRefusal as refusal:
-        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        sys.stderr.write(f"crawlutron-service: {diagnostic_text(str(refusal))}\n")
         return _EXIT_USAGE
     runtime = runtime_from(
         settings,
@@ -87,7 +88,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         refuse_private_targets_on_exposed_bind(runtime.host)
     except RuntimeError as refusal:
-        sys.stderr.write(f"crawlutron-service: {refusal}\n")
+        sys.stderr.write(f"crawlutron-service: {diagnostic_text(str(refusal))}\n")
         return _EXIT_USAGE
     uvicorn.run(
         runtime.app,

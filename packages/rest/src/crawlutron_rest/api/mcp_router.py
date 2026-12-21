@@ -78,6 +78,7 @@ async def _dispatch(
             "the caller-quota admission port is not wired into app.state",
         )
     container = getattr(request.app.state, "effect_container", None)
+    loaded = request.app.state.configuration.policy_file
     return await handle_mcp_request(
         body,
         protocol_version_header=request.headers.get("mcp-protocol-version"),
@@ -92,6 +93,7 @@ async def _dispatch(
         result_store=getattr(request.app.state, "result_store", None),
         caller=caller,
         caller_auth=caller_auth,
+        policy_file_sha256=None if loaded is None else loaded.sha256,
     )
 
 

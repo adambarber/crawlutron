@@ -7,8 +7,12 @@ from collections.abc import Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
+from crawlutron.config.policy_file import PolicyFile
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.config.settings_cache import get_cached_settings
+from crawlutron.config.settings_cache import (
+    ConfigurationSnapshot,
+    get_cached_configuration,
+)
 from crawlutron.runtime.app_module_ref import set_module_app_provider
 from crawlutron.runtime.pressure_sizing import default_executor_workers
 from crawlutron.service.effects import EffectContainer
@@ -18,7 +22,7 @@ from crawlutron.transport.browser_pool import (
     initialize_browser_pool,
 )
 from crawlutron.vocabulary.identity import SERVICE_ID, SERVICE_VERSION
-from crawlutron.vocabulary.limits import LOG_BACKUP_COUNT, LOG_MAX_BYTES
+from crawlutron_rest.app_logging import configure_app_logging
 from crawlutron_rest.bind_posture import (
     refuse_private_targets_on_exposed_bind,
     warn_if_bound_off_loopback,
@@ -37,11 +41,12 @@ else:
         FastAPI = None
         RequestValidationError = Exception
 
-from crawlutron.runtime.logging_config import TRACEBACK, configure_service_logging, redact_traceback
+from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron_rest.discovery.agent_hints import create_agent_hints_router
 from crawlutron_rest.discovery.capabilities import create_capabilities_router
 from crawlutron_rest.discovery.health import create_health_router
 from crawlutron_rest.discovery.well_known import create_well_known_router
+from crawlutron_rest.openapi_tags import openapi_tags
 from crawlutron_rest.sweep_lifecycle import start_sweeps
 
 _TeardownStep = tuple[str, Callable[[], Awaitable[None]]]
@@ -65,11 +70,16 @@ async def run_shutdown_steps(steps: Sequence[_TeardownStep]) -> None:
         raise RuntimeError("shutdown steps failed: " + " | ".join(failures))
 
 
-def create_app(settings: CrawlerSettings | None = None) -> FastAPI:
+def create_app(settings: CrawlerSettings | None = None, *, policy_file: PolicyFile | None = None) -> FastAPI:
     """Build the wired service app; importing stays side-effect free."""
     if FastAPI is None:
         raise RuntimeError("create_app requires FastAPI, which is not importable here")
-    settings = settings or get_cached_settings()
+    if settings is None and policy_file is None:
+        snapshot = get_cached_configuration()
+    else:
+        resolved = CrawlerSettings.from_mapping() if settings is None else settings
+        snapshot = ConfigurationSnapshot(resolved, policy_file, ())
+    settings = snapshot.settings
     stores = build_stores(settings)
     job_store = stores.job_store
     result_store = stores.result_store
@@ -78,7 +88,7 @@ def create_app(settings: CrawlerSettings | None = None) -> FastAPI:
     caller_key_store = stores.caller_key_store
     audit_store = stores.audit_store
     database_path = str(stores.job_store.db_path)
-    _configure_logging(settings)
+    configure_app_logging(settings, snapshot)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -91,6 +101,7 @@ def create_app(settings: CrawlerSettings | None = None) -> FastAPI:
 
     app = _build_app(
         settings,
+        snapshot=snapshot,
         job_store=job_store,
         result_store=result_store,
         spill_store=spill_store,
@@ -105,22 +116,10 @@ def create_app(settings: CrawlerSettings | None = None) -> FastAPI:
     return app
 
 
-def _configure_logging(settings: CrawlerSettings) -> logging.Logger:
-    if settings.log_file:
-        os.makedirs(os.path.dirname(settings.log_file) or ".", exist_ok=True)
-    logger = configure_service_logging(
-        service_name=SERVICE_ID,
-        log_level=settings.log_level,
-        log_file_path=settings.log_file,
-        log_file_max_bytes=LOG_MAX_BYTES,
-        log_file_backup_count=LOG_BACKUP_COUNT,
-    )
-    return logger
-
-
 def _build_app(
     settings: CrawlerSettings,
     *,
+    snapshot: ConfigurationSnapshot,
     job_store,
     result_store,
     spill_store,
@@ -145,11 +144,12 @@ def _build_app(
         version=SERVICE_VERSION,
         contact={"name": SERVICE_ID},
         license_info={"name": "MIT License"},
-        openapi_tags=_openapi_tags(),
+        openapi_tags=openapi_tags(),
     )
     _stash_state(
         app,
         settings,
+        snapshot,
         job_store,
         result_store,
         spill_store,
@@ -167,35 +167,10 @@ def _build_app(
     return app
 
 
-def _openapi_tags() -> list[dict[str, str]]:
-    """The service's OpenAPI tag groups, in the order the docs render them."""
-    return [
-        {
-            "name": "Health",
-            "description": "Liveness and crawl-capacity readiness endpoints for local orchestration.",
-        },
-        {
-            "name": "Discovery",
-            "description": "Machine-readable service capabilities and AI agent guidance.",
-        },
-        {
-            "name": "Crawler",
-            "description": "Browser render and universal policy-driven crawl execution endpoints.",
-        },
-        {
-            "name": "Search",
-            "description": "Web search front-end discovery via the configured provider.",
-        },
-        {
-            "name": "MCP",
-            "description": "Model Context Protocol 2026-07-28 endpoint exposing crawler tools.",
-        },
-    ]
-
-
 def _stash_state(
     app,
     settings,
+    snapshot: ConfigurationSnapshot,
     job_store,
     result_store,
     spill_store,
@@ -204,6 +179,7 @@ def _stash_state(
     audit_store,
 ) -> None:
     """Stash shared dependencies on ``app.state`` for the router dependencies."""
+    app.state.configuration = snapshot
     app.state.crawler_settings = settings
     app.state.job_store = job_store
     app.state.result_store = result_store

@@ -11,13 +11,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import NoReturn
 
-from safe_url.url_redaction import redacted_marker
+from safe_url.url_redaction import redact_urls_in_text, redacted_marker
 
 __all__ = [
     "CLIENT_FLAGS",
     "Flag",
     "SafeArgumentParser",
     "console_parser",
+    "diagnostic_text",
     "masked_text",
     "resolve_api_key",
     "resolve_base_url",
@@ -61,8 +62,13 @@ class SafeArgumentParser(argparse.ArgumentParser):
     """An argument parser whose refusals never echo an operator value unmasked."""
 
     def error(self, message: str) -> NoReturn:
-        """Mask the message, then delegate to argparse's own refusal."""
-        super().error(masked_text(message))
+        """Mask and redact the message, then delegate to argparse's own refusal."""
+        super().error(diagnostic_text(message))
+
+
+def diagnostic_text(text: str) -> str:
+    """One diagnostic composition: authority userinfo masked, then URLs redacted."""
+    return redact_urls_in_text(masked_text(text))
 
 
 def masked_text(text: str) -> str:

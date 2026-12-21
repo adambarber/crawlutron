@@ -26,6 +26,11 @@ def harness_app(*routers, safety_stack: bool = True) -> FastAPI:
         from crawlutron.service.effects import EffectContainer
 
         app.state.effect_container = EffectContainer()
+    if getattr(app.state, "configuration", None) is None:
+        from crawlutron.config.settings import CrawlerSettings
+        from crawlutron.config.settings_cache import ConfigurationSnapshot
+
+        app.state.configuration = ConfigurationSnapshot(CrawlerSettings.from_mapping({}), None, ())
     return app
 
 

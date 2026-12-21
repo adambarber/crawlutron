@@ -1,7 +1,8 @@
 """Capabilities discovery endpoint."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
+from crawlutron.config.policy_file import PolicyFile as LoadedPolicyFile
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.discovery.links import OPENAPI_DOCS_LINK
 from crawlutron.models.auth_capabilities_record import AuthCapabilitiesRecord
@@ -9,6 +10,7 @@ from crawlutron.models.capabilities_response import CapabilitiesPayload, Capabil
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron.models.crawl_timing_record import CrawlTimingRecord
+from crawlutron.models.discovery_response import policy_file_discovery_field
 from crawlutron.models.mcp_capabilities_record import McpCapabilitiesRecord
 from crawlutron.models.search_capabilities_record import SearchCapabilitiesRecord
 from crawlutron.models.service_identity import SERVICE_IDENTITY
@@ -21,7 +23,6 @@ from crawlutron.vocabulary.limits import (
 )
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from crawlutron_rest.api.dependencies import get_settings as api_get_settings
-from crawlutron_rest.discovery.policy_hash import PolicySource, cached_policy_file, policy_file_sha256
 
 OUTPUT_FIELDS = [
     "original_url",
@@ -52,12 +53,12 @@ OUTPUT_FIELDS = [
 
 
 def capabilities_payload(
-    settings: CrawlerSettings, policy_file: PolicySource | None = None
+    settings: CrawlerSettings, policy_file: LoadedPolicyFile | None = None
 ) -> CapabilitiesPayload:
     """The whole discovery payload, one named section per concern."""
     return {
         **SERVICE_IDENTITY,
-        "policy_file_sha256": policy_file_sha256(policy_file),
+        **policy_file_discovery_field(None if policy_file is None else policy_file.sha256),
         "supported_strategies": [strategy.value for strategy in CrawlStrategy],
         "supported_extractions": [method.value for method in CrawlExtractionMethod],
         "supported_classifications": [c.value for c in CrawlClassification],
@@ -189,9 +190,10 @@ def create_capabilities_router() -> APIRouter:
 
     @router.get("/v1/capabilities", response_model=CapabilitiesResponse)
     async def capabilities(
+        request: Request,
         settings: CrawlerSettings = Depends(api_get_settings),
     ) -> CapabilitiesPayload:
         """Describe crawler capabilities."""
-        return capabilities_payload(settings, cached_policy_file())
+        return capabilities_payload(settings, request.app.state.configuration.policy_file)
 
     return router

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Annotated, NotRequired, TypedDict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+PolicyFileShaField = Annotated[
+    str | None,
+    Field(exclude_if=lambda value: value is None, description="Loaded policy file SHA-256."),
+]
 
 
 class DiscoveryPayload(TypedDict):
@@ -15,7 +20,7 @@ class DiscoveryPayload(TypedDict):
     service: str
     version: str
     policy_schema_version: str
-    policy_file_sha256: str | None
+    policy_file_sha256: NotRequired[str | None]
     links: dict[str, str]
     recommended_endpoints: list[str]
     description: str
@@ -34,12 +39,25 @@ class DiscoveryResponse(BaseModel):
     service: str
     version: str
     policy_schema_version: str
-    policy_file_sha256: str | None = None
+    policy_file_sha256: PolicyFileShaField = None
     links: dict[str, str]
     recommended_endpoints: list[str]
     description: str
     auth: dict[str, str]
     is_operator_sealed: bool
+
+
+class PolicyFileDiscoveryField(TypedDict, total=False):
+    """The optional discovery field carrying the loaded policy file's digest."""
+
+    policy_file_sha256: str | None
+
+
+def policy_file_discovery_field(sha256: str | None) -> PolicyFileDiscoveryField:
+    """The discovery field for ``sha256``; an unloaded policy contributes no key."""
+    if sha256 is None:
+        return {}
+    return {"policy_file_sha256": sha256}
 
 
 #: The wire contract the two arms above must agree on; DiscoveryPayload is the

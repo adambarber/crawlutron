@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 import pytest
@@ -12,7 +11,7 @@ from crawlutron.admission.payload_helpers import payload_policy
 from crawlutron.admission.policy import PolicyTier, read_policy, validate_wire_policy
 from crawlutron.config.env import get_env_text
 from crawlutron.config.settings import CrawlerSettings
-from crawlutron.config.settings_cache import SettingsStore, get_cached_settings
+from crawlutron.config.settings_cache import SettingsStore, emit_configuration_logs, get_cached_settings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.job_create_request import JobCreateRequest
@@ -20,6 +19,7 @@ from crawlutron.service.job_frontier import job_engine_payload
 from crawlutron.storage.job_store import CrawlJobState, FrontierEntry
 from crawlutron_service import __main__ as service_main
 from safe_url.host_policy import HostPolicy, host_policy_reason
+from tests._log_sink import records, service_json_sink
 from tests._policy_factories import canonical
 from tests._policy_factories import job_store as make_job_store
 from tests._policy_file_cases import VALID_POLICY, write_policy
@@ -31,13 +31,16 @@ def _use_policy(monkeypatch, tmp_path, text: str = VALID_POLICY) -> Path:
     return path
 
 
-def _overrides(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [record.getMessage() for record in caplog.records if "policy_file_override" in record.getMessage()]
+def _overrides(records_: list[dict[str, object]]) -> list[str]:
+    return [str(record["message"]) for record in records_ if "policy_file_override" in str(record["message"])]
 
 
-def _get_logged(caplog: pytest.LogCaptureFixture) -> CrawlerSettings:
-    with caplog.at_level(logging.WARNING):
-        return SettingsStore().get()
+def _configured_logs(monkeypatch, tmp_path) -> tuple[CrawlerSettings, list[dict[str, object]]]:
+    snapshot = SettingsStore().configuration()
+    log_file = tmp_path / "override.jsonl"
+    with service_json_sink(log_file):
+        emit_configuration_logs(snapshot)
+        return snapshot.settings, records(log_file)
 
 
 def _file_tier(monkeypatch, tmp_path) -> PolicyTier:
@@ -65,35 +68,36 @@ def _clean_service_env(monkeypatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def test_no_policy_file_keeps_the_env_only_reading_quiet(monkeypatch, caplog) -> None:
-    """QUIET: without CRAWLUTRON_POLICY_FILE the settings path is the historical env parse."""
-    monkeypatch.delenv("CRAWLUTRON_POLICY_FILE", raising=False)
+@pytest.mark.parametrize("env_value", [None, "   "], ids=["unset", "blank"])
+def test_unset_or_blank_policy_file_keeps_the_env_only_reading_quiet(
+    monkeypatch, tmp_path, env_value: str | None
+) -> None:
+    """QUIET: unset or blank CRAWLUTRON_POLICY_FILE is a passthrough, not a missing path.
+    Killer mutant: emit a record even with no policy loaded mutant M21d.
+    """
+    if env_value is None:
+        monkeypatch.delenv("CRAWLUTRON_POLICY_FILE", raising=False)
+    else:
+        monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", env_value)
     monkeypatch.setenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", "9")
-    with caplog.at_level(logging.WARNING):
-        settings = SettingsStore().get()
+    settings, recs = _configured_logs(monkeypatch, tmp_path)
     assert settings.default_timeout_seconds == 9
-    assert _overrides(caplog) == []
+    assert _overrides(recs) == []
+    assert recs == []
 
 
-def test_a_blank_policy_file_value_is_unset(monkeypatch, caplog) -> None:
-    """QUIET: an empty env value is a passthrough, not a missing path."""
-    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", "   ")
-    monkeypatch.setenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", "9")
-    settings = SettingsStore().get()
-    assert settings.default_timeout_seconds == 9
-    assert _overrides(caplog) == []
-
-
-def test_the_file_supplies_keys_the_environment_leaves_unset(monkeypatch, tmp_path, caplog) -> None:
-    """QUIET: a file declaring only unset keys lands them with no override log."""
+def test_the_file_supplies_keys_the_environment_leaves_unset(monkeypatch, tmp_path) -> None:
+    """QUIET: a file declaring only unset keys lands them with no override log.
+    Killer mutant: record every file key as an override mutant M21-ov.
+    """
     _use_policy(monkeypatch, tmp_path)
     monkeypatch.delenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", raising=False)
     monkeypatch.delenv("CRAWLUTRON_RESPECT_ROBOTS", raising=False)
-    settings = _get_logged(caplog)
+    settings, recs = _configured_logs(monkeypatch, tmp_path)
     assert settings.default_timeout_seconds == 12
     assert settings.default_max_retries == 2
     assert settings.respect_robots is False
-    assert _overrides(caplog) == []
+    assert _overrides(recs) == []
 
 
 def test_the_production_store_reads_the_policy_file(monkeypatch, tmp_path) -> None:
@@ -112,30 +116,33 @@ def test_the_cached_settings_door_sees_the_policy_file_too(monkeypatch, tmp_path
     assert settings.allowed_hosts == "file.example,sub.example.org"
 
 
-def test_file_wins_over_env_and_logs_the_override_once_by_name(monkeypatch, tmp_path, caplog) -> None:
+def test_file_wins_over_env_and_logs_the_override_once_by_name(monkeypatch, tmp_path) -> None:
     """Precedence: file > env; each overridden key is named once with its env home."""
     _use_policy(monkeypatch, tmp_path)
     monkeypatch.setenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", "99")
     monkeypatch.setenv("CRAWLUTRON_ALLOWED_HOSTS", "env.example")
     monkeypatch.delenv("CRAWLUTRON_DEFAULT_MAX_RETRIES", raising=False)
-    settings = _get_logged(caplog)
+    settings, recs = _configured_logs(monkeypatch, tmp_path)
     assert settings.default_timeout_seconds == 12
     assert settings.allowed_hosts == "file.example,sub.example.org"
-    lines = _overrides(caplog)
+    lines = _overrides(recs)
     assert len(lines) == 2, lines
     joined = "\n".join(lines)
     assert "CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS" in joined
     assert "CRAWLUTRON_ALLOWED_HOSTS" in joined
     assert "policy.toml" in joined
+    assert recs[-1]["message"] == "policy_file_loaded"
 
 
-def test_a_file_value_equal_to_env_is_quiet(monkeypatch, tmp_path, caplog) -> None:
-    """QUIET: the file naming the env's own value is not an override and logs nothing."""
+def test_a_file_value_equal_to_env_is_quiet(monkeypatch, tmp_path) -> None:
+    """QUIET: the file naming the env's own value is not an override and logs nothing.
+    Killer mutant: record every file key as an override mutant M21-ov.
+    """
     _use_policy(monkeypatch, tmp_path, 'schema_version = "2026-06-23"\n[limits]\ntimeout_seconds = 30\n')
     monkeypatch.setenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", "30")
-    settings = _get_logged(caplog)
+    settings, recs = _configured_logs(monkeypatch, tmp_path)
     assert settings.default_timeout_seconds == 30
-    assert _overrides(caplog) == []
+    assert _overrides(recs) == []
 
 
 def test_env_survives_for_keys_the_file_does_not_name(monkeypatch, tmp_path) -> None:
@@ -205,27 +212,27 @@ def test_no_file_or_env_keeps_the_omitted_wire_respect_robots_true(monkeypatch) 
     assert validate_wire_policy({}, tier).limits.respect_robots is True
 
 
-def test_a_file_respect_robots_equal_to_env_is_quiet(monkeypatch, tmp_path, caplog) -> None:
-    """QUIET: robots.respect naming the env's own value logs no override."""
+def test_a_file_respect_robots_equal_to_env_is_quiet(monkeypatch, tmp_path) -> None:
+    """QUIET: robots.respect naming the env's own value logs no override.
+    Killer mutant: record every file key as an override mutant M21-ov.
+    """
     text = 'schema_version = "2026-06-23"\n[robots]\nrespect = true\n'
     _use_policy(monkeypatch, tmp_path, text)
     monkeypatch.setenv("CRAWLUTRON_RESPECT_ROBOTS", "true")
-    settings = _get_logged(caplog)
+    settings, recs = _configured_logs(monkeypatch, tmp_path)
     assert settings.respect_robots is True
-    assert _overrides(caplog) == []
+    assert _overrides(recs) == []
 
 
-def test_file_robots_respect_false_overrides_env_true_with_one_log_line(
-    monkeypatch, tmp_path, caplog
-) -> None:
+def test_file_robots_respect_false_overrides_env_true_with_one_log_line(monkeypatch, tmp_path) -> None:
     """P3: the file's robots.respect=false wins over env true and names env exactly once."""
     _use_policy(monkeypatch, tmp_path)
     monkeypatch.setenv("CRAWLUTRON_RESPECT_ROBOTS", "true")
     monkeypatch.delenv("CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS", raising=False)
     monkeypatch.delenv("CRAWLUTRON_DEFAULT_MAX_RETRIES", raising=False)
-    settings = _get_logged(caplog)
+    settings, recs = _configured_logs(monkeypatch, tmp_path)
     assert settings.respect_robots is False
-    lines = _overrides(caplog)
+    lines = _overrides(recs)
     assert len(lines) == 1, lines
     assert "CRAWLUTRON_RESPECT_ROBOTS" in lines[0]
     assert "policy.toml" in lines[0]

@@ -5,26 +5,25 @@ The suite installs it per test and restores the production store afterwards.
 
 from __future__ import annotations
 
-from crawlutron.config.policy_file import PolicyFile
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.config.settings_cache import (
+    ConfigurationSnapshot,
     SettingsStore,
     install_settings_store,
-    policy_file_from_environment,
-    settings_from_environment,
+    load_configuration,
 )
 
 
 class EnvSettingsStore:
     """Test article: parse the environment on every read, so nothing is carried over."""
 
+    def configuration(self) -> ConfigurationSnapshot:
+        """Return the coherent snapshot parsed from the environment as it stands right now."""
+        return load_configuration()
+
     def get(self) -> CrawlerSettings:
         """Return settings parsed from the environment as it stands right now."""
-        return settings_from_environment()
-
-    def get_policy_file(self) -> PolicyFile | None:
-        """Return the policy file the environment names right now, if any."""
-        return policy_file_from_environment()
+        return self.configuration().settings
 
 
 def reset_settings_cache() -> None:

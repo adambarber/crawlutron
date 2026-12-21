@@ -41,6 +41,7 @@ from crawlutron.storage.job_store import (
     DEFAULT_JOB_CLAIM_SECONDS,
     CrawlJobState,
     JobStatus,
+    JobStore,
 )
 from crawlutron.storage.spill_store import CrawlSpillStore
 from crawlutron.vocabulary.taxonomy import is_failure_status
@@ -123,12 +124,10 @@ async def run_async_crawl(
     url_pairs: list[tuple[str, NormalizedUrl]] | None = None,
     spill_store: CrawlSpillStore | None = None,
     delta_context: DeltaContext | None = None,
+    policy_file_sha256: str | None = None,
 ) -> None:
-    """Run a single-shot crawl in the background, persisting results to job_store
-    through PENDING -> RUNNING -> COMPLETED/FAILED and POSTing when ``webhook_url``
-    is set. ``url_pairs`` carries the gate's admitted batch, never rebuilt."""
+    """Run one background single-shot crawl; POSTs when ``webhook_url`` is set."""
     claim_token = f"async:{request_id}:{time.monotonic_ns()}"
-    claim_seconds = DEFAULT_JOB_CLAIM_SECONDS
     container = EffectContainer()
     try:
         crawled = await _crawl_under_semaphore(
@@ -142,7 +141,8 @@ async def run_async_crawl(
             spill_store,
             delta_context,
             claim_token,
-            claim_seconds,
+            DEFAULT_JOB_CLAIM_SECONDS,
+            policy_file_sha256,
         )
         if crawled is None:
             return
@@ -157,12 +157,38 @@ async def run_async_crawl(
             webhook_url=webhook_url,
             claim_token=claim_token,
             container=container,
+            policy_file_sha256=policy_file_sha256,
         )
     except asyncio.CancelledError:
-        await _record_shutdown_cancel(request_id, job_store, webhook_url, claim_token, container)
+        await _record_shutdown_cancel(
+            request_id, job_store, webhook_url, claim_token, container, policy_file_sha256
+        )
         raise
     except Exception as exc:
-        await _record_failure(request_id, job_store, str(exc), webhook_url, claim_token, container)
+        await _record_async_failure(
+            exc, request_id, job_store, webhook_url, claim_token, container, policy_file_sha256
+        )
+
+
+async def _record_async_failure(
+    exc: BaseException,
+    request_id: str,
+    job_store: JobStore,
+    webhook_url: WebhookTarget | None,
+    claim_token: str,
+    container: EffectContainer,
+    policy_file_sha256: str | None,
+) -> None:
+    """Record a failed async crawl and emit its failure webhook envelope."""
+    await _record_failure(
+        request_id,
+        job_store,
+        str(exc),
+        webhook_url,
+        claim_token,
+        container,
+        policy_file_sha256=policy_file_sha256,
+    )
 
 
 class _QueueWaitExceeded(Exception):
@@ -203,6 +229,7 @@ async def _crawl_under_semaphore(
     delta_context: DeltaContext | None,
     claim_token: str,
     claim_seconds: float,
+    policy_file_sha256: str | None = None,
 ) -> tuple[CrawlJobState, dict[str, object]] | None:
     """Claim, then crawl under the bounded semaphore; return (job, payload) or None.
 
@@ -229,6 +256,7 @@ async def _crawl_under_semaphore(
                 job_store,
                 spill_store=spill_store,
                 delta_context=delta_context,
+                policy_file_sha256=policy_file_sha256,
             )
     finally:
         forward.cancel()
@@ -279,6 +307,7 @@ async def _crawl_and_build_response(
     *,
     spill_store: CrawlSpillStore | None = None,
     delta_context: DeltaContext | None = None,
+    policy_file_sha256: str | None = None,
 ) -> dict[str, object]:
     """Execute the crawl, observe metrics, and build the unified response.
 
@@ -292,6 +321,7 @@ async def _crawl_and_build_response(
         shutdown_event=shutdown_event,
         url_pairs=url_pairs,
         spill_store=spill_store,
+        policy_file_sha256=policy_file_sha256,
     )
     result["request_id"] = request_id
     await record_crawl_completion(
@@ -363,6 +393,7 @@ async def _record_shutdown_cancel(
     webhook_url: WebhookTarget | None,
     claim_token: str,
     container: EffectContainer,
+    policy_file_sha256: str | None = None,
 ) -> None:
     """Land the FAILED write through a second cancellation; a lost write is named."""
     logger.error("async_crawl_failed", extra={"request_id": request_id, "error": "cancelled_shutdown"})
@@ -382,7 +413,7 @@ async def _record_shutdown_cancel(
         _name_lost,
     )
     if recorded and webhook_url is not None:
-        await deliver_failure_webhook(webhook_url, request_id, container)
+        await deliver_failure_webhook(webhook_url, request_id, container, policy_file_sha256)
 
 
 async def _record_failure(
@@ -394,6 +425,7 @@ async def _record_failure(
     container: EffectContainer,
     *,
     shielded: bool = False,
+    policy_file_sha256: str | None = None,
 ) -> None:
     """Record the terminal FAILED write and POST the error webhook when it won.
 
@@ -411,4 +443,4 @@ async def _record_failure(
             arecord_terminal_failure(job_store, request_id, error, claimed_by=claim_token)
         )
     if recorded and webhook_url is not None:
-        await deliver_failure_webhook(webhook_url, request_id, container)
+        await deliver_failure_webhook(webhook_url, request_id, container, policy_file_sha256)

@@ -15,6 +15,7 @@ from crawlutron.config.policy_file import (
     accepted_key_roster,
     load_policy_file,
     refused_field_homes,
+    resolve_policy_path,
 )
 from crawlutron.config.settings import CrawlerSettings, setting_field_keys
 from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION
@@ -295,3 +296,67 @@ def test_the_roster_document_agrees_with_the_loader_in_both_directions() -> None
     assert documented == roster, (
         f"documented-only={sorted(documented - roster)} loader-only={sorted(roster - documented)}"
     )
+
+
+def test_resolve_policy_path_trims_and_treats_blank_as_unset() -> None:
+    """One path resolver: None/blank is unset, any other value is stripped.
+    Killer mutant: return the raw value without stripping mutant M15.
+    """
+    assert resolve_policy_path(None) is None
+    assert resolve_policy_path("") is None
+    assert resolve_policy_path("   ") is None
+    assert resolve_policy_path("  policy.toml \n") == "policy.toml"
+    assert resolve_policy_path("/opt/p/policy.toml") == "/opt/p/policy.toml"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://user:secret@example.com/policy.toml",
+            "policy_file_missing: https:/[REDACTED]@example.com/policy.toml: policy file not found; "
+            "point CRAWLUTRON_POLICY_FILE at an existing policy.toml or unset it",
+        ),
+        (
+            "https:/user:secret@example.com/policy.toml",
+            "policy_file_missing: https:/[REDACTED]@example.com/policy.toml: policy file not found; "
+            "point CRAWLUTRON_POLICY_FILE at an existing policy.toml or unset it",
+        ),
+        (
+            "https://example.com/policy.toml?token=secret",
+            "policy_file_schema_refusal: https:/example.com/policy.toml?token=[REDACTED] "
+            "policy files are TOML, not .toml?token=[REDACTED] "
+            "rename policy.toml?token=[REDACTED] to policy.toml",
+        ),
+    ],
+    ids=["raw-userinfo", "normalized-userinfo", "query-secret"],
+)
+def test_hostile_paths_are_redacted_in_str_and_args(tmp_path: Path, raw: str, expected: str) -> None:
+    """Both str() and args[0] of a refusal render through diagnostic_text, path kept structured.
+    Killer mutant: render the raw f-string detail mutant M1.
+    """
+    with pytest.raises(PolicyFileRefusal) as caught:
+        load_policy_file(raw)
+    refusal = caught.value
+    assert str(refusal) == expected
+    assert refusal.args == (expected,)
+    assert refusal.path is not None
+    assert "user:secret" in refusal.path or "token=secret" in refusal.path
+    assert "secret" not in str(refusal)
+
+
+def test_an_ordinary_missing_path_stays_byte_identical(tmp_path: Path) -> None:
+    """QUIET: ordinary paths pass diagnostic_text unchanged, byte for byte.
+    Killer mutant: diagnostic_text over-redacts an ordinary path mutant M21-quiet.
+    """
+    path = tmp_path / "absent.toml"
+    with pytest.raises(PolicyFileRefusal) as caught:
+        load_policy_file(path)
+    refusal = caught.value
+    expected = (
+        f"policy_file_missing: {path}: policy file not found; point CRAWLUTRON_POLICY_FILE "
+        "at an existing policy.toml or unset it"
+    )
+    assert str(refusal) == expected
+    assert refusal.args == (expected,)
+    assert refusal.path == str(path)

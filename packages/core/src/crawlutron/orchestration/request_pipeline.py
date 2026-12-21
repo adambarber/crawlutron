@@ -426,10 +426,11 @@ async def _response(state: PipelineState) -> ProducerEnvelope:
         "request_id": state.request_id,
         "submitted_count": len(state.url_pairs),
         "policy_schema_version": POLICY_SCHEMA_VERSION,
-        "policy_file_sha256": state.policy_file_sha256,
         "policy_manifest": state.decisions.manifest(),
         "results": await state.spill.aload_ordered(state.request_id, policy=state.host_policy),
     }
+    if state.policy_file_sha256 is not None:
+        response["policy_file_sha256"] = state.policy_file_sha256
     if state.delivery_failures:
         response["delivery_failures"] = sorted(set(state.delivery_failures))
     if state.webhook_url is not None:

@@ -141,8 +141,10 @@ async def test_a_busy_store_never_fails_an_async_crawl(tmp_path, monkeypatch):
     ledger = _RenewalLedger(store, busy_calls=BUSY_CALLS)
     scripted = ScriptedExecute(results=[engine_result(ROOT, "rendered")])
 
-    async def _execute(payload, *, settings, shutdown_event, url_pairs=None, spill_store=None):
-        del url_pairs, spill_store
+    async def _execute(
+        payload, *, settings, shutdown_event, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        del url_pairs, spill_store, policy_file_sha256
         return await _holding(scripted, ledger, renewals=1)(
             payload, settings=settings, shutdown_event=shutdown_event
         )

@@ -24,8 +24,8 @@ from .output import (
     client_failure_exit,
     echo_status,
     parse_body,
-    redacted_line,
     report_bufferless_sink,
+    report_diagnostic,
     report_line,
     write_bytes,
 )
@@ -126,5 +126,5 @@ def run_admit(argv: list[str], client: CrawlClient | None = None) -> int:
     except (ContractMismatch, CrawlClientError, KeyboardInterrupt) as exc:
         return client_failure_exit(exc)
     except Exception as exc:
-        report_line(redacted_line(f"crawlutron: internal error: {type(exc).__name__}: {exc}"))
+        report_diagnostic(f"crawlutron: internal error: {type(exc).__name__}: {exc}")
         return _EXIT_INTERNAL

@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import httpx
 
 from crawlutron.config.policy_file import PolicyFile
+from crawlutron.console import diagnostic_text
 from crawlutron.discovery.links import WELL_KNOWN_LINK
 from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.json_value import JsonValue
@@ -84,8 +85,9 @@ class ServiceContract:
             return "server advertised a malformed policy_file_sha256: expected 64 lowercase hex digits"
         if self.policy_file.sha256 != local.sha256:
             return (
-                f"policy file mismatch: local {local.path} sha256 {local.sha256} != server loaded "
-                f"sha256 {self.policy_file.sha256}; use the same policy file on both sides"
+                f"policy file mismatch: local {diagnostic_text(str(local.path))} sha256 "
+                f"{local.sha256} != server loaded sha256 {self.policy_file.sha256}; "
+                "use the same policy file on both sides"
             )
         return None
 

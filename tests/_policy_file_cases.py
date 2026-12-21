@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from crawlutron.config.settings import CrawlerSettings
+
 VALID_POLICY = """schema_version = "2026-06-23"
 
 [hosts]
@@ -35,3 +37,13 @@ def use_policy(monkeypatch, tmp_path: Path, text: str = VALID_POLICY, name: str 
     path = write_policy(tmp_path, text, name)
     monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", str(path))
     return path
+
+
+def settings_for(tmp_path: Path, **env: str) -> CrawlerSettings:
+    """Explicit settings rooted in tmp_path, with optional CRAWLUTRON_* overrides."""
+    mapping = {
+        "CRAWLUTRON_CACHE_DIR": str(tmp_path / "cache"),
+        "CRAWLUTRON_LOG_FILE": str(tmp_path / "logs" / "crawlutron.jsonl"),
+    }
+    mapping.update({f"CRAWLUTRON_{key.upper()}": value for key, value in env.items()})
+    return CrawlerSettings.from_mapping(mapping)

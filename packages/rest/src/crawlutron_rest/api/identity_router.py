@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from fastapi import Request
+
 import crawlutron.models.site_map_response as site_map_response
 from crawlutron.models.error_response import ErrorResponse
 from crawlutron.models.map_request import MapRequest
@@ -82,15 +84,21 @@ async def render(
     caller: CallerDep,
     tracking: TrackingDep,
     admission: AdmissionDep,
+    request: Request,
     settings=settings_dep,
 ) -> UnifiedCrawlResponse:
     requested = len(payload.urls) if payload.urls is not None else 1
+    loaded = request.app.state.configuration.policy_file
     async with request_gate("render_request_rejected", logger=logger, reject=render_rejection):
         async with admission.admit(caller, requested, tracking=tracking):
             # The render door has no policy carrier, so the caller's cookie
             # namespace is bound here -- a keyed harvest never lands in the shared slot.
             async with admission.bound_render_cookie_namespace(caller):
-                return await render_handler(payload, settings=settings)
+                return await render_handler(
+                    payload,
+                    settings=settings,
+                    policy_file_sha256=None if loaded is None else loaded.sha256,
+                )
 
 
 @router.post(

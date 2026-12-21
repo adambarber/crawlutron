@@ -61,8 +61,10 @@ def _install_crawl_raise(monkeypatch, error: Exception) -> None:
     """Make the MCP crawl seam raise through the real EffectContainer."""
     from crawlutron_mcp import handlers
 
-    async def _execute(payload, *, settings, shutdown_event, url_pairs=None, spill_store=None):
-        del payload, settings, shutdown_event, url_pairs, spill_store
+    async def _execute(
+        payload, *, shutdown_event, settings, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        del payload, shutdown_event, settings, url_pairs, spill_store, policy_file_sha256
         raise error
 
     monkeypatch.setattr(handlers, "execute_crawl", _execute)
@@ -119,8 +121,10 @@ async def test_mcp_crawl_timeout_refuses_504_not_empty(async_client, base_url, m
     never an empty successful result."""
     stalled_loop_clock(monkeypatch, jump=50.0, arm_below=26.0)
 
-    async def _hang(payload, *, settings, shutdown_event, url_pairs=None, spill_store=None):
-        _ = payload, settings, shutdown_event, url_pairs, spill_store
+    async def _hang(
+        payload, *, settings, shutdown_event, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        _ = payload, settings, shutdown_event, url_pairs, spill_store, policy_file_sha256
         await asyncio.Event().wait()
 
     monkeypatch.setattr("crawlutron_mcp.handlers.execute_crawl", _hang)
