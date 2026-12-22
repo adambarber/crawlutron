@@ -403,7 +403,6 @@ def _open_span_end(
             nxt = parts[probe]
             if (
                 nxt.kind is _spans.SegmentKind.CONTENT
-                and _leading_delimiter(nxt.text) is None
                 and _assignment_kind(nxt.text) is not AssignmentKind.OPEN
             ):
                 span_end = _colon_value_span_end(parts, probe, sink)

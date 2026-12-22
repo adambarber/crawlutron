@@ -75,6 +75,9 @@ _B_ROWS = (
     ("token = token= SECRET", "[REDACTED]"),
     ("token = \u00a0hello", "[REDACTED]"),
     ("prefix token hello", "prefix token hello"),
+    ("ValueError:token= SECRET", "[REDACTED]"),
+    ("ValueError:Authorization:Bearer SECRET", "[REDACTED]"),
+    ("ValueError:Authorization: Bearer SECRET", "[REDACTED]"),
     ("https%3A%2F%2Fe.test%2Fp%3Ftoken%3DSECRET", "[REDACTED]"),
     ("https%3A%2F%2Fe.test%2Fp=q", "[REDACTED]"),
 )

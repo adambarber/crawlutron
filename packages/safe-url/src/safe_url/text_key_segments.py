@@ -149,7 +149,7 @@ def _segments(text: str) -> list[_Segment]:
                 acc, index, state, segments_absorbed = _absorb_inside_quote(
                     parts, index, state, acc, quote_kinds=_QUOTE_KINDS
                 )
-            if segments_absorbed and (":" in acc or "=" in acc):
+            if segments_absorbed:
                 merged.append(_Segment(SegmentKind.CONTENT, acc))
             else:
                 for j in range(merge_start, index):

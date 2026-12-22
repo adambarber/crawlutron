@@ -121,10 +121,20 @@ def parse_assignment_key(token: str) -> AssignmentToken:
     runs = _top_level_separator_runs(text)
     if not runs:
         return AssignmentToken(AssignmentKind.NONE, None, text)
-    start, end, separator = runs[0]
-    name = _delims._trim_invisible(text[:start], right=True)
-    if separator is Separator.COLON and classify_name(name) is _NameClass.QUIET:
+    # Quiet exception prefixes suppress NAME classification only, never
+    # assignment structure; skip past quiet COLON prefixes.
+    effective_start = 0
+    chosen: tuple[int, int, Separator, str] | None = None
+    for start, end, separator in runs:
+        name = _delims._trim_invisible(text[effective_start:start], right=True)
+        if separator is Separator.COLON and classify_name(name) is _NameClass.QUIET:
+            effective_start = end
+            continue
+        chosen = (start, end, separator, name)
+        break
+    if chosen is None:
         return AssignmentToken(AssignmentKind.NONE, None, text)
+    start, end, separator, name = chosen
     value = _delims._trim_invisible(text[end:], right=False)
     if not value:
         return AssignmentToken(AssignmentKind.OPEN, separator, name)
