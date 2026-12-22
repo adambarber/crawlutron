@@ -6,7 +6,7 @@
   "proof_head_sha": "c0890203331d23f03099af9b735730252cde1368",
   "proof_head_tree": "c2a16446b69278c7e3bf9a6b5dbc7fb6ba06b4c7",
   "method": "Each mutant applied one-at-a-time sequentially in the workspace with pristine byte restore and sha256 verification; control run before mutant; compile/collect classified separately from assertion kills.",
-  "ratchet_moves_scope": "Exhaustive over existing pinned literals, pinned expected-value tables, and recordable test tables changed base->A; generated-doc counters and the zero-value declared-table relocation are named in named_exclusions.",
+  "ratchet_moves_scope": "Mechanical base->A2 census over tests/** module-level pinned literals, pinned expected-value tables, function-returned pinned tables, and changed-line expected literals; every reported delta is recorded below and the census output reports 0 unaccounted deltas; generated-doc counters are named in named_exclusions.",
   "ratchet_moves": {
     "direct_dial_paths": {
       "base": 632,
@@ -142,13 +142,65 @@
         "packages/rest/src/crawlutron_rest/api/explain_router.py:112 (/v1/explain/{request_id})"
       ]
     },
+    "doc_count_claim_live_mcp_tools": {
+      "base": 18,
+      "head": 20,
+      "pin": "tests/invariants/test_doc_count_claims.py:114",
+      "base_line": "tests/invariants/test_doc_count_claims.py:104",
+      "head_line": "tests/invariants/test_doc_count_claims.py:114",
+      "earning": [
+        "packages/mcp/src/crawlutron_mcp/registry.py:156 (explain_url)",
+        "packages/mcp/src/crawlutron_mcp/registry.py:170 (explain_run)"
+      ]
+    },
     "host_policy_entry_table": {
-      "base": "one row: packages/core/src/crawlutron/service/admit_endpoint.py:admit_url",
-      "head": "two rows: packages/core/src/crawlutron/admission/explain_core.py:admit_url and :explain_url",
+      "base": {
+        "row_count": 14,
+        "location": "tests/_host_policy_entry_table.py:13-30",
+        "includes": [
+          "packages/core/src/crawlutron/service/admit_endpoint.py:admit_url"
+        ]
+      },
+      "head": {
+        "row_count": 15,
+        "location": "tests/_host_policy_entry_table.py:13-31",
+        "replaces": {
+          "packages/core/src/crawlutron/service/admit_endpoint.py:admit_url": "packages/core/src/crawlutron/admission/explain_core.py:admit_url"
+        },
+        "adds": [
+          "packages/core/src/crawlutron/admission/explain_core.py:explain_url"
+        ]
+      },
       "pin": "tests/_host_policy_entry_table.py:14-15",
       "earning": [
         "packages/core/src/crawlutron/admission/explain_core.py:199 (admit_url)",
         "packages/core/src/crawlutron/admission/explain_core.py:333 (explain_url)"
+      ]
+    },
+    "host_policy_probe_probes": {
+      "base": {
+        "key_count": 14,
+        "location": "tests/test_host_policy_entry_points.py:318-333",
+        "includes": [
+          "packages/core/src/crawlutron/service/admit_endpoint.py:admit_url"
+        ]
+      },
+      "head": {
+        "key_count": 15,
+        "location": "tests/test_host_policy_entry_points.py:331-347",
+        "replaces": {
+          "packages/core/src/crawlutron/service/admit_endpoint.py:admit_url": "packages/core/src/crawlutron/admission/explain_core.py:admit_url"
+        },
+        "adds": [
+          "packages/core/src/crawlutron/admission/explain_core.py:explain_url"
+        ]
+      },
+      "pin": "tests/test_host_policy_entry_points.py:331-359",
+      "earning": [
+        "tests/test_host_policy_entry_points.py:306 (_probe_admit_core)",
+        "tests/test_host_policy_entry_points.py:318 (_probe_explain_core)",
+        "packages/core/src/crawlutron/admission/explain_core.py:199",
+        "packages/core/src/crawlutron/admission/explain_core.py:333"
       ]
     },
     "PLAIN_ASSERTION_SET": {
@@ -162,14 +214,65 @@
     "declared_surface_ratchet": {
       "base": {
         "key_count": 149,
+        "value_count": 149,
         "location": "tests/invariants/_surface_ratchet.py"
       },
       "head": {
         "key_count": 149,
+        "value_count": 149,
         "location": "tests/invariants/_declared_surface_ratchet.py"
       },
+      "keys_identical": true,
+      "unchanged_value_count": 145,
+      "value_moves": [
+        {
+          "key": "packages/core/src/crawlutron/service/admit_endpoint.py",
+          "base": [3, 2],
+          "head": [1, 1],
+          "base_line": "tests/invariants/_surface_ratchet.py:266",
+          "head_line": "tests/invariants/_declared_surface_ratchet.py:113",
+          "earning": [
+            "packages/core/src/crawlutron/service/admit_endpoint.py:16",
+            "packages/core/src/crawlutron/admission/explain_core.py:199"
+          ]
+        },
+        {
+          "key": "packages/core/src/crawlutron/storage/job_store_read.py",
+          "base": [7, 4],
+          "head": [9, 6],
+          "base_line": "tests/invariants/_surface_ratchet.py:393",
+          "head_line": "tests/invariants/_declared_surface_ratchet.py:240",
+          "earning": [
+            "packages/core/src/crawlutron/storage/job_store_read.py:84",
+            "packages/core/src/crawlutron/storage/job_store_read.py:92"
+          ]
+        },
+        {
+          "key": "packages/mcp/src/crawlutron_mcp/tool_results.py",
+          "base": [6, 6],
+          "head": [7, 7],
+          "base_line": "tests/invariants/_surface_ratchet.py:310",
+          "head_line": "tests/invariants/_declared_surface_ratchet.py:157",
+          "earning": [
+            "packages/mcp/src/crawlutron_mcp/tool_results.py:92"
+          ]
+        },
+        {
+          "key": "packages/sdk/src/crawlutron_sdk/models.py",
+          "base": [27, 0],
+          "head": [29, 0],
+          "base_line": "tests/invariants/_surface_ratchet.py:184",
+          "head_line": "tests/invariants/_declared_surface_ratchet.py:31",
+          "earning": [
+            "packages/sdk/src/crawlutron_sdk/models.py:165",
+            "packages/sdk/src/crawlutron_sdk/models.py:178"
+          ]
+        }
+      ],
+      "pin": "tests/invariants/_declared_surface_keys.py:5; tests/invariants/test_public_surface.py:167-179",
       "frozen_literal_key_count": 149,
       "frozen_literal_matches": true,
+      "frozen_literal_location": "tests/invariants/_declared_surface_keys.py:5",
       "earning": [
         "tests/invariants/_declared_surface_keys.py:1"
       ]
@@ -266,10 +369,6 @@
   },
   "named_exclusions": [
     {
-      "name": "declared_surface_ratchet_relocation",
-      "reason": "149 keys and values are identical base->A; the table relocated from tests/invariants/_surface_ratchet.py to tests/invariants/_declared_surface_ratchet.py with no expected-value delta."
-    },
-    {
       "name": "generated_doc_counters",
       "reason": "docs/test-harness-map.md support-module counters, docs/gate-exemption-live.md walked counters, and docs/module-graph.md are generated from the live tree by scripts.fix_generated_docs_hook; they are derived counters, not hand-pinned expected values."
     }
@@ -281,7 +380,9 @@
     "ANONYMOUS_METERED": 27,
     "_PINNED_TOOL_COUNT": 20,
     "_PINNED_MODEL_COUNT": 24,
-    "_PINNED_FIELD_COUNT": 22
+    "_PINNED_FIELD_COUNT": 22,
+    "declared_surface_ratchet_keys": 149,
+    "doc_count_claim_live_mcp_tools": 20
   },
   "historical_reds": {
     "commit": "6af29e6f21e827ae91d02791575552b8d7a0d13e",
