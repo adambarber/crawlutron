@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+import pytest
+
 from scripts.site.placement import rows, summary_line, tracked_documents
 from tests._walk_primitives import read_file_text
 from tests.chokepoint_paths import REPO_ROOT
@@ -210,6 +212,8 @@ _SYNTHETIC_ROWS = (
 )
 _SYNTHETIC_TRACKED = frozenset(row["path"] for row in _SYNTHETIC_ROWS)
 _VALID_INDEX = "# Index\n\n- [Guide](guide.md)\n- [Testing](testing.md)\n- [README](../README.md)\n"
+_FENCE_GHOST = f"{_INDEX}:7: dead link target docs/ghost.md"
+_FENCE_AFTER = f"{_INDEX}:9: dead link target docs/after.md"
 
 
 def _live_index_text() -> str:
@@ -324,9 +328,54 @@ def test_an_outer_longer_fence_is_not_closed_by_a_shorter_run() -> None:
 def test_a_backtick_fence_hides_a_link_until_it_closes() -> None:
     """A backtick fence hides its ghost link and the post-fence link is flagged."""
     text = _VALID_INDEX + "```\n- [Ghost](ghost.md)\n```\n- [After](after.md)\n"
-    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
-        f"{_INDEX}:9: dead link target docs/after.md"
-    ]
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [_FENCE_AFTER]
+
+
+@pytest.mark.parametrize("opener", ("`", "``"), ids=("one-backtick", "two-backticks"))
+def test_a_short_backtick_run_does_not_open_a_fence(opener: str) -> None:
+    """One- or two-backtick lines are plain text; both surrounding dead links red."""
+    text = _VALID_INDEX + f"{opener}\n- [Ghost](ghost.md)\n{opener}\n- [After](after.md)\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [_FENCE_GHOST, _FENCE_AFTER]
+
+
+def test_a_longer_closing_run_closes_a_shorter_opening_fence() -> None:
+    """A four-backtick close closes a three-backtick opening fence and scanning resumes."""
+    text = _VALID_INDEX + "```\n- [Ghost](ghost.md)\n````\n- [After](after.md)\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [_FENCE_AFTER]
+
+
+def _fence_matrix_expected(open_run: int, close_run: int, *, match: bool) -> list[str]:
+    """Exact offenders for one opener/closer pair against the stable ghost and after lines.
+
+    Runs under three do not open; a 3+ closer after a short opener opens its own fence.
+    """
+    if open_run < 3:
+        return [_FENCE_GHOST, _FENCE_AFTER] if close_run < 3 else [_FENCE_GHOST]
+    return [_FENCE_AFTER] if match and close_run >= open_run else []
+
+
+@pytest.mark.parametrize(
+    ("fence_char", "open_run", "relation", "match"),
+    [
+        (char, run, relation, match)
+        for char in ("`", "~")
+        for run in (1, 2, 3, 4)
+        for relation in ("same", "longer", "shorter")
+        for match in (True, False)
+        if (run, relation) != (1, "shorter")
+    ],
+)
+def test_fence_open_and_close_matrix(fence_char: str, open_run: int, relation: str, match: bool) -> None:
+    """The full opener/closer run matrix over both fence chars pins exact offender lists."""
+    close_run = open_run + {"same": 0, "longer": 1, "shorter": -1}[relation]
+    close_char = fence_char if match else ("~" if fence_char == "`" else "`")
+    text = (
+        _VALID_INDEX
+        + f"{fence_char * open_run}\n- [Ghost](ghost.md)\n"
+        + f"{close_char * close_run}\n- [After](after.md)\n"
+    )
+    expected = _fence_matrix_expected(open_run, close_run, match=match)
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == expected
 
 
 def test_a_foreign_scheme_fails_closed() -> None:
