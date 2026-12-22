@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import threading
 
+from crawlutron.runtime.wake_signal import WakeSignal
+from crawlutron_admit.seams import Signal
+
 __all__ = ["ExtractionGate", "ParseLease"]
 
 #: Explicit abandoned-thread cap: one timed-out parse thread may run with a released slot.
@@ -17,8 +20,9 @@ _ABANDONED_PARSE_ALLOWANCE = 1
 class ExtractionGate:
     """Counting admission over parses, plus live and abandoned parse counts."""
 
-    def __init__(self, capacity: int) -> None:
+    def __init__(self, capacity: int, *, signal: Signal | None = None) -> None:
         self._condition = threading.Condition()
+        self._signal: Signal = signal if signal is not None else WakeSignal()
         self._capacity = capacity
         self._free = capacity
         self._in_flight = 0
@@ -55,11 +59,16 @@ class ExtractionGate:
             self._free -= 1
             return True
 
+    async def wait_for_change(self, timeout: float | None = None) -> bool:
+        """Suspend until a gate transition wakes the signal or ``timeout`` elapses."""
+        return await self._signal.wait(timeout)
+
     def release(self) -> None:
         """Return one slot, never more than the gate handed out."""
         with self._condition:
             self._free = min(self._capacity, self._free + 1)
             self._condition.notify()
+        self._signal.set()
 
     def begin_parse(self) -> None:
         """Record one parse running on a worker thread."""
@@ -78,13 +87,15 @@ class ExtractionGate:
                 return False
             self._abandoned += 1
             self._condition.notify_all()
-            return True
+        self._signal.set()
+        return True
 
     def end_abandoned(self) -> None:
         """Release one abandoned-thread slot when its parse thread ends."""
         with self._condition:
             self._abandoned = max(0, self._abandoned - 1)
             self._condition.notify_all()
+        self._signal.set()
 
     def in_flight(self) -> int:
         """Parses running now, whether or not their awaiter is still waiting."""
@@ -103,6 +114,8 @@ class ExtractionGate:
             self._in_flight = 0
             self._abandoned = 0
             self._condition.notify_all()
+        self._signal.set()
+        self._signal.clear()
 
 
 class ParseLease:

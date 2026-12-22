@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 
 from crawlutron.runtime.pressure_sizing import _seam_signal
@@ -79,3 +80,36 @@ async def test_a_wait_with_no_set_times_out_false() -> None:
     signal = _seam_signal()
     assert await signal.wait(timeout=0.0) is False
     assert await signal.wait(timeout=0.0) is False
+
+
+def test_a_set_after_a_waiter_loop_closed_does_not_raise_in_the_setter() -> None:
+    """Mutant M-closed-loop: resolving a closed waiter loop raises from set()."""
+    signal = _seam_signal()
+    loop = asyncio.new_event_loop()
+    events: list[object] = []
+    loop.set_exception_handler(lambda _loop, context: events.append(context))
+
+    async def _park_once():
+        waiting = asyncio.gather(signal.wait(5.0))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        return waiting
+
+    pending = loop.run_until_complete(_park_once())
+    loop.close()
+    failures: list[BaseException] = []
+
+    def _setter() -> None:
+        try:
+            signal.set()
+        except BaseException as error:
+            failures.append(error)
+
+    thread = threading.Thread(target=_setter)
+    thread.start()
+    thread.join(timeout=5.0)
+    del pending
+    gc.collect()
+    assert not thread.is_alive(), "the setter thread never finished"
+    assert failures == [], f"set() raised into the setter after a waiter loop closed: {failures!r}"
+    assert events == [], f"the closed waiter loop reported an exception: {events!r}"

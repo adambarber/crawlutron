@@ -45,10 +45,6 @@ EXTRACTION_ADMISSION_FLAG = "extraction_admission_timeout"
 #: Flag on the refusal a breached document deadline produces.
 EXTRACTION_DEADLINE_FLAG = "extraction_deadline_exceeded"
 
-#: How long a parked admission wait sleeps before re-checking a saturated gate.
-_ADMISSION_POLL_SECONDS = 0.02
-
-
 #: Parses at once: the one derivation the gate and its pool are sized from.
 _CONCURRENCY = document_extraction_concurrency()
 
@@ -115,7 +111,7 @@ async def reserve_document_slot(
 
 
 async def _reserve_slot_until(expires: float, ceiling: float | None = None) -> DocumentSlot | None:
-    """The admission wait for one budget: the ceiling capped by the time it has left."""
+    """The admission wait: park on the gate signal, re-checking on each wake."""
     if _GATE.abandoned_blocks():
         _abandoned_denied()
         return None
@@ -129,7 +125,7 @@ async def _reserve_slot_until(expires: float, ceiling: float | None = None) -> D
         if left <= 0:
             _admission_denied(allowance)
             return None
-        await asyncio.sleep(min(_ADMISSION_POLL_SECONDS, left))
+        await _GATE.wait_for_change(left)
     return DocumentSlot(_GATE, expires)
 
 

@@ -407,7 +407,7 @@ structurally impossible because the caller holds no ramp reference.
   `max(global_concurrency, ramp*scale)` conflates a maximum with a floor — is
   resolved by **naming the two bounds**: `ramp_floor = global_concurrency`
   (the floor it never decays below) and `ramp_max = 16 × widest ceiling` (the
-  cap the seam pins, `pressure_sizing.py:390-395`). Both are `Count` fields on
+  cap the seam pins, `pressure_sizing.py:328-329`). Both are `Count` fields on
   `PacingPolicy`; decays occur **once per sensing update** and **once per
   release** (an in-flight drop can pull the ramp down).
 - **After stalls and idle periods**: a terminal `AdmissionRefused(

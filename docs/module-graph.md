@@ -543,6 +543,7 @@ graph LR
     runtime_metrics --> storage_safe_db
     runtime_pressure_sizing --> runtime_capacity_sensing
     runtime_pressure_sizing --> runtime_resource_budget
+    runtime_pressure_sizing --> runtime_wake_signal
     runtime_pressure_sizing --> gauge
     runtime_pressure_sizing --> sensing_pressure_gates
     runtime_pressure_sizing --> sensing_pressure_memory
@@ -1368,6 +1369,8 @@ graph LR
     transport_egress_proxy_runtime --> runtime_process_state
     transport_egress_proxy_runtime --> transport_egress_proxy
     transport_egress_proxy_runtime --> host_policy
+    transport_extraction_gate --> runtime_wake_signal
+    transport_extraction_gate --> seams
     transport_extraction_offload --> runtime_pool
     transport_extraction_offload --> runtime_process_state
     transport_extraction_offload --> runtime_resource_budget

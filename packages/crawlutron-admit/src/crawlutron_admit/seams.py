@@ -41,6 +41,5 @@ class Signal(Protocol):
     def clear(self) -> None:
         """Reset so a later ``wait`` does not inherit a set state.
 
-        Edge-triggered signals have no level latch to clear: no-op here.
-        Level-latched ones clear so a waiter after a set genuinely suspends."""
+        Clear also discards a pending edge; parked waiters are left untouched."""
         ...

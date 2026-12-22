@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
-import threading
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -21,6 +18,7 @@ from crawlutron.runtime.resource_budget import (
     doc_worker_count,
     worker_count,
 )
+from crawlutron.runtime.wake_signal import WakeSignal
 from crawlutron_admit import (
     AdmissionGate,
     Bytes,
@@ -39,7 +37,6 @@ from crawlutron_admit import (
     RideCpuWhenFree,
     Sensing,
     SensorBinding,
-    Signal,
     Want,
 )
 from crawlutron_admit.gauge import ResourceGauge as KernelResourceGauge
@@ -261,51 +258,9 @@ class _MonotonicClock:
         return Instant.of(time.monotonic())
 
 
-def _seam_signal() -> Signal:
+def _seam_signal() -> WakeSignal:
     """A fresh Signal for one kernel gate: edge-triggered, cross-thread safe."""
-
-    class _FutureSignal:
-        """Each ``wait`` owns a thread-safe future, so every waiter wakes on its
-        own loop; a ``set`` with no parked waiter is remembered, because the park
-        loop re-decides only after waking and PARK re-checks under the stale bound.
-        """
-
-        def __init__(self) -> None:
-            self._waiters: list[concurrent.futures.Future[bool]] = []
-            self._lock = threading.Lock()
-            self._latched = False
-
-        async def wait(self, timeout: float | None = None) -> bool:
-            waiter: concurrent.futures.Future[bool] = concurrent.futures.Future()
-            with self._lock:
-                if self._latched:
-                    self._latched = False
-                    return True
-                self._waiters.append(waiter)
-            try:
-                return await asyncio.wait_for(asyncio.wrap_future(waiter), timeout)
-            except TimeoutError:
-                return False
-            finally:
-                with self._lock:
-                    if waiter in self._waiters:
-                        self._waiters.remove(waiter)
-
-        def set(self) -> None:
-            with self._lock:
-                waiters = self._waiters[:]
-                self._waiters.clear()
-                if not waiters:
-                    self._latched = True
-                    return
-            for fut in waiters:
-                if fut.set_running_or_notify_cancel():
-                    fut.set_result(True)
-
-        def clear(self) -> None:
-            """No-op: an edge-triggered signal has no level latch to clear."""
-
-    return _FutureSignal()
+    return WakeSignal()
 
 
 def _subgate_limits(gate: _GaugeSurface, which: str, default_target: float, default_hard: float) -> Limits:
