@@ -252,3 +252,24 @@ def test_route_parsers_ignore_tokens_outside_the_table():
         )
         == []
     )
+
+
+_CONTRACT = "docs/references/crawlutron-agent-contract.md"
+
+
+def _contract_mcp_tool_tokens(text: str) -> set[str]:
+    """Backticked tokens in the contract's tools/list roster bullet, methods excluded."""
+    start = text.index("- `tools/list`")
+    end = text.index("with JSON-Schema", start)
+    bullet = text[start:end]
+    return {token for token in bullet.split("`")[1::2] if token and token != "tools/list"}
+
+
+def test_agent_contract_mcp_roster_names_live_explain_tools_and_no_ghosts():
+    """Kills a tools/list roster sentence that omits explain_url/explain_run or
+    invents ghost explain names; full roster is #2274 (search/crawl/map
+    deletion leaves this row green — surviving mutant recorded here)."""
+    live = {spec.name for spec in TOOL_SPECS}
+    tokens = _contract_mcp_tool_tokens(read_doc(_CONTRACT))
+    assert {"explain_url", "explain_run"} <= tokens
+    assert tokens <= live

@@ -5,6 +5,11 @@
   "base_sha": "d3b33b3835cd07353c6ed5998c69a2306edaadd5",
   "proof_head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937",
   "proof_head_tree": "e74187ad5275435064aeaaa5c29b985487d8af09",
+  "delivery_anchors": {
+    "note": "proof_head_sha, proof_head_tree, and historical_reds.commit are branch-local to work/explain and unreachable from main after squash; the delivered squash is 51a2ec6eac9f2ba4d1a82e8daae705a9423629d3 with tree b923aad805c7bb03ff544e81615734e48ac160be.",
+    "delivered_squash_sha": "51a2ec6eac9f2ba4d1a82e8daae705a9423629d3",
+    "delivered_squash_tree": "b923aad805c7bb03ff544e81615734e48ac160be"
+  },
   "method": "Each mutant applied one-at-a-time sequentially in the workspace with pristine byte restore and sha256 verification; control run before mutant; compile/collect classified separately from assertion kills.",
   "ratchet_moves_scope": "Mechanical base->A2 census over tests/** module-level pinned literals, pinned expected-value tables, function-returned pinned tables, and changed-line expected literals; every reported delta is recorded below and the census output reports 0 unaccounted deltas; generated-doc counters are named in named_exclusions.",
   "ratchet_moves": {

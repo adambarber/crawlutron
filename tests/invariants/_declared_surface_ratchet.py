@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-# Former #215 exemptions: their __all__ deliberately does not enumerate every public
-# symbol, so these are counts-only rows pinned at measured counts; only-down from here.
+# Former #215 exemptions: their __all__ omits some public symbols, so these rows pin measured
+# counts; moves need recorded earning evidence, and un-earned growth is a gate breach.
 DECLARED_SURFACE_RATCHET = {
     # #2220 residual: the admission gate and parse lease split off extraction_offload
     # at the 500-line ceiling; they are the shared state its door hands between threads.
@@ -28,6 +28,7 @@ DECLARED_SURFACE_RATCHET = {
     # #879/#2421: 18 -> 20 for CrawlutronGatewayTimeoutError (504 effect_timeout)
     # and CrawlutronInsufficientStorageError (507 retention refusal).
     "packages/sdk/src/crawlutron_sdk/errors.py": (20, 2),
+    # #781 adds ExplainResponse and ExplainRunResponse models.
     "packages/sdk/src/crawlutron_sdk/models.py": (29, 0),
     "packages/core/src/crawlutron/admission/policy.py": (8, 5),
     "packages/rest/src/crawlutron_rest/api/_depends_singletons.py": (2, 0),
@@ -237,6 +238,7 @@ DECLARED_SURFACE_RATCHET = {
     # #552: FrontierQueue is the live queue with an explicit content version, so
     # the persist compares a mutation identity instead of a suffix digest.
     "packages/core/src/crawlutron/storage/job_store_collections.py": (12, 7),
+    # #781 adds warn_job_load_corrupt and read_row_state_for_caller for explain_run.
     "packages/core/src/crawlutron/storage/job_store_read.py": (9, 6),
     # The URL-admission memo's three names are the bound, the size, and the admission.
     "packages/core/src/crawlutron/storage/url_admission_memo.py": (3, 2),

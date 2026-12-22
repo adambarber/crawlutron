@@ -7,6 +7,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from scripts.git_files import run_git
 from tests._ci_contract import workflow_files
 from tests._workflow_documents import _live_documents
 from tests.chokepoint_paths import REPO_ROOT
@@ -381,3 +382,61 @@ def test_codeowners_403_gate_bites_restored_claim() -> None:
     stale = text.replace("The live rulesets API answers", "GitHub rulesets return 403 on")
     offenders = _codeowners_offenders(stale)
     assert any("CODEOWNERS:4:" in hit for hit in offenders), offenders
+
+
+_EXPLAIN_LEDGER = REPO_ROOT / "docs/reviews/explain-verdict-core-mutation-ledger.json"
+_EXPLAIN_LANDING_SUBJECT = "feat(explain): shared admission verdict core and explain API (#781) (#2477)"
+
+
+def _explain_landing_anchors() -> tuple[str, str]:
+    """The delivered squash SHA and tree, resolved live from git history."""
+    output = run_git("log", "--format=%H %T %s", "--grep", _EXPLAIN_LANDING_SUBJECT, "--fixed-strings")
+    assert output is not None
+    matches: set[tuple[str, str]] = set()
+    for line in output.decode().splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and parts[2] == _EXPLAIN_LANDING_SUBJECT:
+            matches.add((parts[0], parts[1]))
+    assert len(matches) == 1, matches
+    return next(iter(matches))
+
+
+def _expected_delivery_note(sha: str, tree: str) -> str:
+    """The ledger note naming the branch-local proof head and durable squash anchors."""
+    return (
+        "proof_head_sha, proof_head_tree, and historical_reds.commit are branch-local to "
+        "work/explain and unreachable from main after squash; the delivered squash is "
+        f"{sha} with tree {tree}."
+    )
+
+
+def _explain_ledger_anchors(text: str) -> dict[str, object]:
+    """Parse the explain mutation ledger and return its delivery-anchor record."""
+    payload = json.loads(text)
+    assert isinstance(payload, dict)
+    anchors = payload.get("delivery_anchors")
+    assert isinstance(anchors, dict)
+    return anchors
+
+
+def test_explain_mutation_ledger_records_durable_delivery_anchors() -> None:
+    """Kills branch-local-only anchors a reader cannot resolve after squash."""
+    sha, tree = _explain_landing_anchors()
+    payload = json.loads(_read(_EXPLAIN_LEDGER))
+    assert _explain_ledger_anchors(_read(_EXPLAIN_LEDGER)) == {
+        "note": _expected_delivery_note(sha, tree),
+        "delivered_squash_sha": sha,
+        "delivered_squash_tree": tree,
+    }
+    assert payload["proof_head_sha"] != sha
+    assert payload["proof_head_tree"] != tree
+
+
+def test_explain_mutation_ledger_truncation_is_a_parse_refusal() -> None:
+    """Kills a tolerant reader that treats truncated JSON as an empty ledger."""
+    truncated_refused = False
+    try:
+        _explain_ledger_anchors(_read(_EXPLAIN_LEDGER).rstrip()[:-1])
+    except json.JSONDecodeError:
+        truncated_refused = True
+    assert truncated_refused

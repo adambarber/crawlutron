@@ -10,8 +10,11 @@ from tests.chokepoint_walks import app_trees, from_imports, plain_imports, read_
 _CORE = REPO_ROOT / "packages/core/src/crawlutron/admission/explain_core.py"
 _ADMIT = REPO_ROOT / "packages/core/src/crawlutron/service/admit_endpoint.py"
 _ROUTER = REPO_ROOT / "packages/rest/src/crawlutron_rest/api/explain_router.py"
+_SAFE_URL_ROOT = REPO_ROOT / "packages/safe-url/src/safe_url/__init__.py"
 
-_VERDICT_PRIMITIVES = frozenset({"_slot_for", "_reason", "host_policy_reason", "host_egress_reason"})
+_VERDICT_PRIMITIVES = frozenset(
+    {"_slot_for", "_reason", "host_policy_reason", "host_egress_reason", "admit_with_reason", "scope_allows"}
+)
 
 
 def _imported_modules(tree: ast.Module) -> set[str]:
@@ -30,6 +33,17 @@ def _imported_names_from(tree: ast.Module, module: str) -> set[str]:
     return {alias.name for node in from_imports(tree) if node.module == module for alias in node.names}
 
 
+def _safe_url_surface_modules() -> frozenset[str]:
+    """The package root plus every safe_url submodule the root re-exports."""
+    root_tree = ast.parse(read_file_text(_SAFE_URL_ROOT))
+    reexported = {
+        node.module
+        for node in from_imports(root_tree)
+        if node.module is not None and (node.module == "safe_url" or node.module.startswith("safe_url."))
+    }
+    return frozenset({"safe_url", *reexported})
+
+
 def _seam_offenders(admit_src: str, router_src: str) -> list[str]:
     """Every bifurcation-law violation in the two door sources."""
     admit_tree = ast.parse(admit_src)
@@ -39,12 +53,14 @@ def _seam_offenders(admit_src: str, router_src: str) -> list[str]:
         offenders.append("admit_endpoint does not import explain_core")
     if "crawlutron.admission.explain_core" not in _imported_modules(router_tree):
         offenders.append("explain_router does not import explain_core")
+    surface = _safe_url_surface_modules()
     for label, tree in (("admit_endpoint", admit_tree), ("explain_router", router_tree)):
         duplicated = _defined_function_names(tree) & _VERDICT_PRIMITIVES
         if duplicated:
             offenders.append(f"{label} defines verdict primitives: {sorted(duplicated)}")
-        for module in ("safe_url.host_policy", "safe_url.normalized_url"):
-            if module in _imported_modules(tree):
+        imported = _imported_modules(tree)
+        for module in sorted(surface):
+            if module in imported:
                 offenders.append(f"{label} imports verdict dependency directly: {module}")
     if "admit_endpoint" in " ".join(_imported_modules(router_tree)):
         offenders.append("explain_router imports admit_endpoint")
@@ -153,3 +169,44 @@ def test_the_seam_detector_bites_on_planted_mutants():
     assert "defines verdict primitives" in " ".join(_seam_offenders(admit_nested, router_good)), (
         "nested _slot_for must be found by the all-depth walk; tree.body-only detector misses it"
     )
+
+
+def test_the_seam_detector_bites_on_safe_url_package_root_imports():
+    """Kills mutant M-b (module lock reverted to the old host_policy/normalized_url pair)."""
+    admit_good = "from crawlutron.admission.explain_core import admit_url\n"
+    router_good = "from crawlutron.admission.explain_core import explain_url\n"
+    cases = (
+        ("admit_endpoint", "from safe_url import admit_with_reason\n", "safe_url"),
+        ("explain_router", "from safe_url import host_policy_reason\n", "safe_url"),
+        ("admit_endpoint", "import safe_url\n", "safe_url"),
+        ("explain_router", "from safe_url.scope_match import scope_allows\n", "safe_url.scope_match"),
+        (
+            "admit_endpoint",
+            "from safe_url.normalized_url import admit_with_reason\n",
+            "safe_url.normalized_url",
+        ),
+    )
+    for label, planted, module in cases:
+        admit_src = admit_good + (planted if label == "admit_endpoint" else "")
+        router_src = router_good + (planted if label == "explain_router" else "")
+        assert _seam_offenders(admit_src, router_src) == [
+            f"{label} imports verdict dependency directly: {module}"
+        ]
+
+
+def test_the_seam_detector_bites_on_duplicated_admit_and_scope_primitives():
+    """Kills mutants M-a and M-c (dropping admit_with_reason or scope_allows from primitives)."""
+    admit_good = "from crawlutron.admission.explain_core import admit_url\n"
+    router_good = "from crawlutron.admission.explain_core import explain_url\n"
+    for primitive in ("admit_with_reason", "scope_allows"):
+        mutant = admit_good + f"def {primitive}(*args, **kwargs):\n    return None\n"
+        assert _seam_offenders(mutant, router_good) == [
+            f"admit_endpoint defines verdict primitives: ['{primitive}']"
+        ]
+
+
+def test_safe_url_surface_modules_derive_from_the_package_root():
+    """Kills mutant M-d (hand-typed surface pair drifting from the package root)."""
+    modules = _safe_url_surface_modules()
+    assert {"safe_url", "safe_url.host_policy", "safe_url.normalized_url", "safe_url.scope_match"} <= modules
+    assert "safe_url.safe_regex" in modules
