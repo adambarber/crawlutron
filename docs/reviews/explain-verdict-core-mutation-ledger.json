@@ -2,9 +2,9 @@
   "pr": 2477,
   "issue": 781,
   "title": "Mutation ledger for PR #2477 explain API closure",
-  "base_sha": "32cc8176edec5e6680b8c4d472782e9792ff25cf",
-  "proof_head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7",
-  "proof_head_tree": "3c31e68e2b6ec2f9161cbd2aaee9527e497feea2",
+  "base_sha": "d3b33b3835cd07353c6ed5998c69a2306edaadd5",
+  "proof_head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937",
+  "proof_head_tree": "e74187ad5275435064aeaaa5c29b985487d8af09",
   "method": "Each mutant applied one-at-a-time sequentially in the workspace with pristine byte restore and sha256 verification; control run before mutant; compile/collect classified separately from assertion kills.",
   "ratchet_moves_scope": "Mechanical base->A2 census over tests/** module-level pinned literals, pinned expected-value tables, function-returned pinned tables, and changed-line expected literals; every reported delta is recorded below and the census output reports 0 unaccounted deltas; generated-doc counters are named in named_exclusions.",
   "ratchet_moves": {
@@ -385,8 +385,8 @@
     "doc_count_claim_live_mcp_tools": 20
   },
   "historical_reds": {
-    "commit": "a77c809e496c5876ceaeb5b2c975ffdc994e39f6",
-    "base_commit": "32cc8176edec5e6680b8c4d472782e9792ff25cf",
+    "commit": "687fd01a381999eaedb42626f983f36e55803dfa",
+    "base_commit": "d3b33b3835cd07353c6ed5998c69a2306edaadd5",
     "reachable_ancestor_of_proof_head": true,
     "round_3_gate_reds": [
       "explain_core:227 dead not_run arm",
@@ -420,7 +420,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "M2",
@@ -440,7 +440,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "M3",
@@ -460,7 +460,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "M4",
@@ -480,7 +480,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "M5",
@@ -500,7 +500,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "F1",
@@ -520,7 +520,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "F2",
@@ -544,7 +544,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R1",
@@ -564,7 +564,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R2",
@@ -584,7 +584,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R3",
@@ -604,7 +604,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R4",
@@ -624,7 +624,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R5",
@@ -644,7 +644,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R6",
@@ -664,7 +664,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "R7",
@@ -684,7 +684,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "S1",
@@ -704,7 +704,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "S2",
@@ -724,7 +724,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "S3",
@@ -744,7 +744,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "S4",
@@ -764,7 +764,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "B1",
@@ -784,7 +784,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "B2",
@@ -804,7 +804,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "X1",
@@ -824,7 +824,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     }
   ],
   "coverage_line_mutants": [
@@ -846,7 +846,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C2",
@@ -866,7 +866,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C3",
@@ -886,7 +886,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C4",
@@ -906,7 +906,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C5",
@@ -926,7 +926,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C6",
@@ -946,7 +946,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C7",
@@ -966,7 +966,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C8",
@@ -986,7 +986,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C9",
@@ -1006,7 +1006,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     },
     {
       "id": "C10",
@@ -1026,7 +1026,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "d81e63d110fce5bdeb28fe1d9dabe04e73642fe7"
+      "head_sha": "48116c191ae8a32078a450cb23494d65d0fd2937"
     }
   ],
   "summary": {
