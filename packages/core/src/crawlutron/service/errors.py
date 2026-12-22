@@ -146,9 +146,31 @@ class QuotaRefusal(DomainError):
 def validation_refusal(
     error: Exception, *, status: int = 422, errors: list[JsonValue] | None = None
 ) -> ValidationRefusal:
-    """The one validation_error triplet: stable message, raw text in structured details."""
+    """The one validation_error triplet: stable message; remedies ride in structured details."""
     detail: JsonValue = errors if errors is not None else [{"msg": str(error)}]
-    return ValidationRefusal("validation_error", VALIDATION_ERROR_MESSAGE, {"errors": detail}, status=status)
+    return ValidationRefusal(
+        "validation_error",
+        _refusal_message(detail if isinstance(detail, list) else []),
+        {"errors": detail},
+        status=status,
+    )
+
+
+def _refusal_message(errors: list[JsonValue]) -> str:
+    """Build the message from the remedies carried by the errors; constant when none."""
+    segments: list[str] = []
+    schema_listing = "; accepted fields are listed in the request schema."
+    for error in errors:
+        if not isinstance(error, dict) or "hint" not in error:
+            continue
+        loc = error.get("loc")
+        field = loc[-1] if isinstance(loc, list) and loc else "?"
+        hint = error["hint"]
+        if hint is not None:
+            segments.append(f"{field!r} is not a field of this request; did you mean {hint!r}?")
+        else:
+            segments.append(f"{field!r} is not a field of this request{schema_listing}")
+    return VALIDATION_ERROR_MESSAGE if not segments else f"{VALIDATION_ERROR_MESSAGE}: " + " ".join(segments)
 
 
 def is_quota_refusal(exc: object) -> bool:

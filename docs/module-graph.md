@@ -2010,9 +2010,11 @@ graph LR
     api_exceptions --> runtime_logging_config
     api_exceptions --> service_error_rendering
     api_exceptions --> service_errors
+    api_exceptions --> service_field_hints
     api_exceptions --> storage_ids
     api_exceptions --> api_security_headers
     api_exceptions --> fastapi
+    api_exceptions --> pydantic
     api_exceptions --> starlette
     api_exempt_route_boot --> api_route_layer
     api_exempt_route_boot --> api_route_walk

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import logging
 from contextvars import ContextVar
-from typing import cast
+from typing import Annotated, cast, get_args, get_origin
 
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from crawlutron.models.error_response import ErrorEnvelope
@@ -29,6 +31,7 @@ from crawlutron.service.errors import (
     DomainError,
     validation_refusal,
 )
+from crawlutron.service.field_hints import accepted_keys_for, nearest_accepted_field
 from crawlutron.storage.ids import new_request_id
 from crawlutron_rest.api.security_headers import SECURITY_HEADERS
 
@@ -94,17 +97,104 @@ def browser_pool_unavailable(message: str | None = None) -> BrowserPoolUnavailab
     return BrowserPoolUnavailable(message)
 
 
+def _strip_annotated(annotation: object) -> object:
+    if get_origin(annotation) is Annotated:
+        return get_args(annotation)[0]
+    return annotation
+
+
+def _unwrap_model(node: object) -> type[BaseModel] | None:
+    if not isinstance(node, dict):
+        return None
+    cls = node.get("cls")
+    if isinstance(cls, type) and issubclass(cls, BaseModel):
+        return cls
+    return _unwrap_model(node.get("schema"))
+
+
+def _model_from_type_adapter(core_schema: dict[str, object]) -> type[BaseModel] | None:
+    cls = _unwrap_model(core_schema)
+    if cls is not None:
+        return cls
+    if core_schema.get("type") != "definitions":
+        return None
+    ref_schema = core_schema.get("schema", {})
+    if not isinstance(ref_schema, dict) or ref_schema.get("type") != "definition-ref":
+        return None
+    ref = str(ref_schema.get("schema_ref", ""))
+    definitions = core_schema.get("definitions")
+    if not isinstance(definitions, list):
+        return None
+    for definition in definitions:
+        if isinstance(definition, dict) and definition.get("ref") == ref:
+            cls = _unwrap_model(definition)
+            if cls is not None:
+                return cls
+    return None
+
+
+def _body_model(request: Request) -> type[BaseModel] | None:
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute):
+        return None
+    for param in route.dependant.body_params:
+        type_adapter = getattr(param, "_type_adapter", None)
+        if type_adapter is None:
+            continue
+        core_schema = getattr(type_adapter, "core_schema", None)
+        if not isinstance(core_schema, dict):
+            continue
+        annotation = _model_from_type_adapter(core_schema)
+        if annotation is not None:
+            return annotation
+    return None
+
+
+def _accepted_keys(model: type[BaseModel], path: list[str] | tuple[str, ...]) -> set[str]:
+    for segment in path:
+        field = model.model_fields.get(segment)
+        if field is None:
+            break
+        candidate = _strip_annotated(field.annotation)
+        if not (isinstance(candidate, type) and issubclass(candidate, BaseModel)):
+            break
+        model = candidate
+    return set(model.model_fields)
+
+
+def _field_hint_for(
+    err: dict[str, object], model: type[BaseModel] | None
+) -> tuple[str | None, tuple[str, ...] | None, bool]:
+    if err.get("type") != "extra_forbidden":
+        return None, None, False
+    loc = err.get("loc")
+    if not isinstance(loc, (list, tuple)) or not loc or loc[0] != "body":
+        return None, None, False
+    offending = loc[-1]
+    if not isinstance(offending, str):
+        return None, None, False
+    keys = _accepted_keys(model, cast("list[str]", list(loc[1:-1]))) if model is not None else set()
+    return nearest_accepted_field(offending, keys), accepted_keys_for(keys), True
+
+
 async def validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Standardize on the ``ErrorResponse`` shape and strip pydantic internals.
 
-    Typed ``Exception`` for Starlette's contravariant handler contract; the isinstance
-    check routes non-pydantic exceptions to the generic envelope, never the attribute access.
+    Extra-field errors carry the nearest accepted field spelling as ``hint`` (and the
+    accepted key set when it is small enough to render); every other error is unchanged.
     """
     if not isinstance(exc, RequestValidationError):
         return _internal_error_response()
-    sanitized: list[JsonValue] = [
-        cast(dict[str, JsonValue], {"loc": err.get("loc"), "msg": err.get("msg")}) for err in exc.errors()
-    ]
+    model = _body_model(request)
+    sanitized: list[JsonValue] = []
+    for err in exc.errors():
+        entry: dict[str, object] = {"loc": list(err.get("loc") or []), "msg": err.get("msg")}
+        hint, accepted, computed = _field_hint_for(cast("dict[str, object]", err), model)
+        if computed:
+            entry["hint"] = hint
+            if accepted is not None:
+                entry["accepted"] = list(accepted)
+        sanitized.append(cast("JsonValue", entry))
     rendered = render_error(validation_refusal(exc, errors=sanitized), ErrorDoor.REST)
     return JSONResponse(status_code=rendered.status, content=rendered.envelope)
 
