@@ -2,56 +2,290 @@
   "pr": 2477,
   "issue": 781,
   "title": "Mutation ledger for PR #2477 explain API closure",
-  "base_sha": "8dbf9fac2c0f0573d4054681a7dd96c0ed7d9977",
-  "proof_head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7",
-  "proof_head_tree": "79eb98d621b24016a5886fbabd2433e8abfd2532",
+  "base_sha": "97daeb7f55c757e9c6417abee1bca24ab16afd4b",
+  "proof_head_sha": "c0890203331d23f03099af9b735730252cde1368",
+  "proof_head_tree": "c2a16446b69278c7e3bf9a6b5dbc7fb6ba06b4c7",
   "method": "Each mutant applied one-at-a-time sequentially in the workspace with pristine byte restore and sha256 verification; control run before mutant; compile/collect classified separately from assertion kills.",
+  "ratchet_moves_scope": "Exhaustive over existing pinned literals, pinned expected-value tables, and recordable test tables changed base->A; generated-doc counters and the zero-value declared-table relocation are named in named_exclusions.",
   "ratchet_moves": {
     "direct_dial_paths": {
       "base": 632,
-      "head": 640
+      "head": 640,
+      "pin": "tests/invariants/test_direct_dial_ratchet.py:418",
+      "earning": [
+        "packages/core/src/crawlutron/admission/explain_core.py:1",
+        "packages/core/src/crawlutron/models/explain_request.py:1",
+        "packages/core/src/crawlutron/models/explain_response.py:1",
+        "packages/core/src/crawlutron/models/explain_run_request.py:1",
+        "packages/core/src/crawlutron/models/explain_run_response.py:1",
+        "packages/core/src/crawlutron/service/explain_run.py:1",
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py:1",
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:1"
+      ]
     },
     "json_loads_paths": {
       "base": 537,
-      "head": 545
+      "head": 545,
+      "pin": "tests/invariants/test_json_loads_chokepoint.py:135",
+      "earning": [
+        "packages/core/src/crawlutron/admission/explain_core.py:1",
+        "packages/core/src/crawlutron/models/explain_request.py:1",
+        "packages/core/src/crawlutron/models/explain_response.py:1",
+        "packages/core/src/crawlutron/models/explain_run_request.py:1",
+        "packages/core/src/crawlutron/models/explain_run_response.py:1",
+        "packages/core/src/crawlutron/service/explain_run.py:1",
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py:1",
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:1"
+      ]
     },
     "plain_assertion_ceiling": {
       "base": 110,
-      "head": 111
+      "head": 111,
+      "pin": "tests/rule_census.py:136",
+      "earning": [
+        "tests/invariants/test_explain_core_seam.py:1",
+        "tests/rule_census.py:50"
+      ]
+    },
+    "ANONYMOUS_METERED": {
+      "base": 25,
+      "head": 27,
+      "pin": "tests/invariants/test_layer_exempt_ratchet.py:156",
+      "earning": [
+        "packages/rest/src/crawlutron_rest/api/route_layer.py:285 (/v1/explain)",
+        "packages/rest/src/crawlutron_rest/api/route_layer.py:291 (/v1/explain/{request_id})"
+      ],
+      "authorization": "scope-completion move recorded in commit A2 body"
+    },
+    "_PINNED_TOOL_COUNT": {
+      "base": 18,
+      "head": 20,
+      "pin": "tests/models/test_numeric_request_surface.py:39",
+      "earning": [
+        "packages/mcp/src/crawlutron_mcp/registry.py:156 (explain_url)",
+        "packages/mcp/src/crawlutron_mcp/registry.py:170 (explain_run)"
+      ]
+    },
+    "_PINNED_MODEL_COUNT": {
+      "base": 22,
+      "head": 24,
+      "pin": "tests/models/test_numeric_request_surface.py:41",
+      "earning": [
+        "packages/core/src/crawlutron/models/explain_request.py:28 (ExplainRequest)",
+        "packages/core/src/crawlutron/models/explain_run_request.py:13 (ExplainRunRequest)"
+      ]
+    },
+    "_PINNED_FIELD_COUNT": {
+      "base": 18,
+      "head": 22,
+      "pin": "tests/models/test_numeric_request_surface.py:42",
+      "earning": [
+        "packages/core/src/crawlutron/models/explain_request.py:43 (max_pages)",
+        "packages/core/src/crawlutron/models/explain_request.py:47 (occupied_pages)",
+        "packages/core/src/crawlutron/models/explain_run_request.py:19 (limit)",
+        "packages/core/src/crawlutron/models/explain_run_request.py:24 (offset)"
+      ]
+    },
+    "_PINNED_ROWS": {
+      "base": 18,
+      "head": 22,
+      "pin": "tests/models/test_numeric_request_surface.py:45",
+      "added": [
+        "('ExplainRequest', 'max_pages')",
+        "('ExplainRequest', 'occupied_pages')",
+        "('ExplainRunRequest', 'limit')",
+        "('ExplainRunRequest', 'offset')"
+      ],
+      "earning": [
+        "tests/models/test_numeric_request_surface.py:57",
+        "tests/models/test_numeric_request_surface.py:58",
+        "tests/models/test_numeric_request_surface.py:59",
+        "tests/models/test_numeric_request_surface.py:60"
+      ]
+    },
+    "_POLICY_CAP_DECLARATIONS": {
+      "base": 1,
+      "head": 3,
+      "pin": "tests/models/test_quota_field_homes.py:20-27",
+      "added": [
+        "('explain_run_response.py', 'max_pages')",
+        "('explain_run_response.py', 'total_pages')"
+      ],
+      "earning": [
+        "packages/core/src/crawlutron/models/explain_run_response.py:79 (max_pages)",
+        "packages/core/src/crawlutron/models/explain_run_response.py:111 (total_pages)"
+      ]
+    },
+    "SDK_KNOB_ROWS": {
+      "base": 10,
+      "head": 12,
+      "pin": "tests/invariants/_facade_tables.py:96-97",
+      "added": [
+        "('GET', '/v1/explain'): url, check_robots, scope, max_pages, occupied_pages",
+        "('GET', '/v1/explain/{request_id}'): request_id, limit, offset"
+      ],
+      "earning": [
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:49-65 (GET /v1/explain)",
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:111-124 (GET /v1/explain/{request_id})"
+      ]
+    },
+    "CLI_EXCLUDED_ROUTES": {
+      "base": 16,
+      "head": 18,
+      "pin": "tests/invariants/_facade_tables.py:119-120",
+      "added": [
+        "('GET', '/v1/explain')",
+        "('GET', '/v1/explain/{request_id}')"
+      ],
+      "earning": [
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:50 (/v1/explain)",
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:112 (/v1/explain/{request_id})"
+      ]
+    },
+    "host_policy_entry_table": {
+      "base": "one row: packages/core/src/crawlutron/service/admit_endpoint.py:admit_url",
+      "head": "two rows: packages/core/src/crawlutron/admission/explain_core.py:admit_url and :explain_url",
+      "pin": "tests/_host_policy_entry_table.py:14-15",
+      "earning": [
+        "packages/core/src/crawlutron/admission/explain_core.py:199 (admit_url)",
+        "packages/core/src/crawlutron/admission/explain_core.py:333 (explain_url)"
+      ]
+    },
+    "PLAIN_ASSERTION_SET": {
+      "base": "without tests/invariants/test_explain_core_seam.py",
+      "head": "adds tests/invariants/test_explain_core_seam.py",
+      "pin": "tests/rule_census.py:50",
+      "earning": [
+        "tests/invariants/test_explain_core_seam.py:1"
+      ]
     },
     "declared_surface_ratchet": {
-      "base_key_count": 149,
-      "head_key_count": 149,
+      "base": {
+        "key_count": 149,
+        "location": "tests/invariants/_surface_ratchet.py"
+      },
+      "head": {
+        "key_count": 149,
+        "location": "tests/invariants/_declared_surface_ratchet.py"
+      },
       "frozen_literal_key_count": 149,
-      "frozen_literal_matches": true
+      "frozen_literal_matches": true,
+      "earning": [
+        "tests/invariants/_declared_surface_keys.py:1"
+      ]
     },
     "explain_surface_ratchet": {
-      "packages/core/src/crawlutron/admission/explain_core.py": [
-        3,
-        3
+      "base": {},
+      "head": {
+        "packages/core/src/crawlutron/admission/explain_core.py": [
+          3,
+          3
+        ],
+        "packages/core/src/crawlutron/service/explain_run.py": [
+          1,
+          1
+        ],
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py": [
+          2,
+          2
+        ],
+        "packages/rest/src/crawlutron_rest/api/explain_router.py": [
+          3,
+          2
+        ]
+      },
+      "pin": "tests/invariants/_explain_surface_ratchet.py:6-15",
+      "earning": [
+        "packages/core/src/crawlutron/admission/explain_core.py:1",
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:1",
+        "packages/core/src/crawlutron/service/explain_run.py:1",
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py:1"
+      ]
+    },
+    "openapi_429_expected_routes": {
+      "base": "quota routes + watch + admit",
+      "head": "adds ('get', '/v1/explain')",
+      "pin": "tests/api/test_openapi_auth_responses.py:62,214-219",
+      "earning": [
+        "packages/rest/src/crawlutron_rest/api/explain_router.py:61 (quota_denials)"
+      ]
+    },
+    "capabilities_feature_set": {
+      "base": "without explain",
+      "head": "adds explain",
+      "pin": "tests/api/test_discovery_payloads.py:82",
+      "earning": [
+        "packages/rest/src/crawlutron_rest/discovery/capabilities.py:123"
+      ]
+    },
+    "mcp_in_process_library_modules": {
+      "base": [
+        "handlers.py",
+        "registry.py",
+        "server.py",
+        "tool_results.py"
       ],
-      "packages/core/src/crawlutron/service/explain_run.py": [
-        1,
-        1
+      "head": [
+        "handlers.py",
+        "explain_doors.py",
+        "registry.py",
+        "server.py",
+        "tool_results.py"
       ],
-      "packages/mcp/src/crawlutron_mcp/explain_doors.py": [
-        2,
-        2
+      "pin": "tests/mcp/test_mcp_app_import_boundary.py:65",
+      "earning": [
+        "packages/mcp/src/crawlutron_mcp/explain_doors.py:1"
+      ]
+    },
+    "mcp_tool_arguments": {
+      "base": "no explain rows",
+      "head": "adds explain_url and explain_run rows",
+      "pin": "tests/mcp/test_mcp_app_tool_matrix.py:42-43",
+      "earning": [
+        "packages/mcp/src/crawlutron_mcp/registry.py:156 (explain_url)",
+        "packages/mcp/src/crawlutron_mcp/registry.py:170 (explain_run)"
+      ]
+    },
+    "host_policy_module_prefixes": {
+      "base": [
+        "crawlutron_rest.api.",
+        "crawlutron_mcp.",
+        "crawlutron.service."
       ],
-      "packages/rest/src/crawlutron_rest/api/explain_router.py": [
-        3,
-        2
+      "head": [
+        "crawlutron_rest.api.",
+        "crawlutron_mcp.",
+        "crawlutron.service.",
+        "crawlutron.admission.explain_core"
+      ],
+      "pin": "tests/invariants/test_host_policy_entry_points.py:27",
+      "earning": [
+        "packages/core/src/crawlutron/admission/explain_core.py:1"
       ]
     }
   },
+  "named_exclusions": [
+    {
+      "name": "declared_surface_ratchet_relocation",
+      "reason": "149 keys and values are identical base->A; the table relocated from tests/invariants/_surface_ratchet.py to tests/invariants/_declared_surface_ratchet.py with no expected-value delta."
+    },
+    {
+      "name": "generated_doc_counters",
+      "reason": "docs/test-harness-map.md support-module counters, docs/gate-exemption-live.md walked counters, and docs/module-graph.md are generated from the live tree by scripts.fix_generated_docs_hook; they are derived counters, not hand-pinned expected values."
+    }
+  ],
   "pins": {
     "direct_dial_paths": 640,
     "json_loads_paths": 545,
-    "plain_assertion_ceiling": 111
+    "plain_assertion_ceiling": 111,
+    "ANONYMOUS_METERED": 27,
+    "_PINNED_TOOL_COUNT": 20,
+    "_PINNED_MODEL_COUNT": 24,
+    "_PINNED_FIELD_COUNT": 22
   },
   "historical_reds": {
-    "commit": "c804e09e586b3f43d7d4c88959dbca368a3a4f93",
-    "base_commit": "8dbf9fac2c0f0573d4054681a7dd96c0ed7d9977",
+    "commit": "6af29e6f21e827ae91d02791575552b8d7a0d13e",
+    "base_commit": "97daeb7f55c757e9c6417abee1bca24ab16afd4b",
     "reachable_ancestor_of_proof_head": true,
     "round_3_gate_reds": [
       "explain_core:227 dead not_run arm",
@@ -85,7 +319,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "M2",
@@ -105,7 +339,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "M3",
@@ -125,7 +359,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "M4",
@@ -145,7 +379,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "M5",
@@ -165,7 +399,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "F1",
@@ -185,7 +419,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "F2",
@@ -209,7 +443,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R1",
@@ -229,7 +463,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R2",
@@ -243,13 +477,13 @@
       "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
       "first_assertion": "E       AssertionError: assert (Violation(do...t line 209'),) == ()",
       "classification": "KILLED",
-      "restore_sha256": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d",
+      "restore_sha256": "fd99ced71ae0d87af0a720bda1b42c15e526ec0d70bc90dda29ab14e75af2678",
       "restore_hashes": {
-        "README.md": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d"
+        "README.md": "fd99ced71ae0d87af0a720bda1b42c15e526ec0d70bc90dda29ab14e75af2678"
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R3",
@@ -263,13 +497,13 @@
       "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
       "first_assertion": "E       assert (Violation(do...od 'FETCH'\"),) == ()",
       "classification": "KILLED",
-      "restore_sha256": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d",
+      "restore_sha256": "fd99ced71ae0d87af0a720bda1b42c15e526ec0d70bc90dda29ab14e75af2678",
       "restore_hashes": {
-        "README.md": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d"
+        "README.md": "fd99ced71ae0d87af0a720bda1b42c15e526ec0d70bc90dda29ab14e75af2678"
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R4",
@@ -283,13 +517,13 @@
       "failing_node": "tests/invariants/test_doc_count_claims.py::test_doc_route_tables_match_live_openapi_roster",
       "first_assertion": "E       assert [\"README.md e...ET /health']\"] == []",
       "classification": "KILLED",
-      "restore_sha256": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d",
+      "restore_sha256": "fd99ced71ae0d87af0a720bda1b42c15e526ec0d70bc90dda29ab14e75af2678",
       "restore_hashes": {
-        "README.md": "e1e2efa684f0a4a543e45e8224d5420b8d7c64f3b59794b48e6973836edecd3d"
+        "README.md": "fd99ced71ae0d87af0a720bda1b42c15e526ec0d70bc90dda29ab14e75af2678"
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R5",
@@ -309,7 +543,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R6",
@@ -329,7 +563,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "R7",
@@ -349,7 +583,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "S1",
@@ -369,7 +603,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "S2",
@@ -389,7 +623,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "S3",
@@ -409,7 +643,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "S4",
@@ -429,7 +663,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "B1",
@@ -449,7 +683,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "B2",
@@ -469,7 +703,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "X1",
@@ -489,7 +723,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     }
   ],
   "coverage_line_mutants": [
@@ -511,7 +745,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C2",
@@ -531,7 +765,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C3",
@@ -551,7 +785,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C4",
@@ -571,7 +805,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C5",
@@ -591,7 +825,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C6",
@@ -611,7 +845,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C7",
@@ -631,7 +865,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C8",
@@ -651,7 +885,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C9",
@@ -671,7 +905,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     },
     {
       "id": "C10",
@@ -691,7 +925,7 @@
       },
       "restore_ok": true,
       "control": "passed",
-      "head_sha": "a9d8896325e6534bfed31d512fb233a0a09adfa7"
+      "head_sha": "c0890203331d23f03099af9b735730252cde1368"
     }
   ],
   "summary": {
