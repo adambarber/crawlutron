@@ -214,8 +214,8 @@ def test_telemetry_doc_sinkholes_match_compose():
     assert _live_telemetry_offenders() == [], "; ".join(_live_telemetry_offenders())
 
 
-def test_telemetry_sinkhole_detector_bites_missing_sink(tmp_path: pathlib.Path):
-    """T1: compose drops settings-win while the doc still names it."""
+def test_telemetry_sinkhole_detector_bites_missing_sink():
+    """M-T-COMPOSE-DROP-SINK: T1 - compose drops settings-win sink while doc names it -> offender."""
     doc_text = _read(_TELEMETRY)
     assert host_in_text(doc_text.replace("`", ""), "settings-win.data.microsoft.com")
     compose_hosts = tuple(
@@ -228,8 +228,8 @@ def test_telemetry_sinkhole_detector_bites_missing_sink(tmp_path: pathlib.Path):
     ), offenders
 
 
-def test_telemetry_sinkhole_detector_bites_ghost_sink(tmp_path: pathlib.Path):
-    """T2: doc adds a ghost sinkhole not in compose."""
+def test_telemetry_sinkhole_detector_bites_ghost_sink():
+    """M-T-DOC-GHOST-SINK: T2 - doc adds ghost sinkhole not in compose -> offender."""
     text = _read(_TELEMETRY) + "`ghost.events.data.microsoft.com`\n"
     offenders = _telemetry_offenders(text, _compose_crawlutron_extra_hosts())
     assert any(
@@ -248,7 +248,8 @@ def test_telemetry_sinkhole_detector_ignores_substring_look_alike(tmp_path: path
     assert expected not in offenders, offenders
 
 
-def test_telemetry_sinkhole_detector_bites_no_sinkholes(tmp_path: pathlib.Path):
+def test_telemetry_sinkhole_detector_bites_no_sinkholes():
+    """M-T-DOC-EMPTY-SINKS: doc documents no sinkholes -> offender."""
     text = _read(_TELEMETRY)
     for host in _SINKHOSTS:
         text = text.replace("`" + host + "`", "")
@@ -256,7 +257,8 @@ def test_telemetry_sinkhole_detector_bites_no_sinkholes(tmp_path: pathlib.Path):
     assert any(f"{_TELEMETRY}: documents no sinkholes" in o for o in offenders), offenders
 
 
-def test_telemetry_detector_bites_absent_dep_claim(tmp_path: pathlib.Path):
+def test_telemetry_detector_bites_absent_dep_claim():
+    """M-T-ABSENT-DEP-CLAIM: doc restores absent dependency claim -> offender."""
     text = _read(_TELEMETRY) + "\nORT_DISABLE_TELEMETRY=1 is baked into the runtime image\n"
     offenders = _telemetry_offenders(text, _compose_crawlutron_extra_hosts())
     assert any("restores absent dependency claim 'ORT_DISABLE_TELEMETRY'" in o for o in offenders), offenders
@@ -313,7 +315,8 @@ def test_compose_declares_crawlutron_extra_hosts():
     assert _live_compose_offenders() == [], "; ".join(_live_compose_offenders())
 
 
-def test_compose_no_extra_hosts_detector_bites(tmp_path: pathlib.Path):
+def test_compose_no_extra_hosts_detector_bites():
+    """M-M-COMPOSE-DEAD-END: compose declares no extra_hosts sinkholes -> offender."""
     offenders = _compose_offenders(())
     assert offenders == [f"{_COMPOSE}: crawlutron service declares no extra_hosts sinkholes"]
 
@@ -331,18 +334,20 @@ def test_manual_plan_detector_bites_crawlutron_deploy(tmp_path: pathlib.Path):
     assert any("omits api-ingress port publishing" in o for o in offenders), offenders
 
 
-def test_manual_plan_detector_bites_stale_counts(tmp_path: pathlib.Path):
+def test_manual_plan_detector_bites_stale_counts():
+    """M-M-STALE-COUNTS-DEFAULTS: stale counts plus missing camoufox step -> offender."""
     text = (
         "10 endpoints, 4 extractions, max_retries=2, max_discovered_links=250.\n"
         "See the Dockerfile stages builder, camoufox-binary, runtime-base, development, runtime.\n"
     )
     offenders = _manual_plan_offenders(text, _dockerfile_stages())
-    # '12 tools'/'12-tool' count as one token family; expect at least one offender per
-    # distinct surface that appears: endpoints, extractions, max_retries, max_links, camoufox step.
+    # 4 stale-count offenders (endpoints, extractions, max_retries=2, max_discovered_links=250)
+    # plus 1 missing scripts/camoufox_offline_fetch.py offender = 5 total.
     assert len(offenders) >= 5, offenders
 
 
-def test_manual_plan_detector_bites_missing_camoufox_step(tmp_path: pathlib.Path):
+def test_manual_plan_detector_bites_missing_camoufox_step():
+    """M-M-CAMOUFOX-STEP: plan uses python -m camoufox fetch -> offender."""
     text = (
         "Fetch with python -m camoufox fetch as appuser.\n"
         "Stages: builder, camoufox-binary, runtime-base, development, runtime.\n"
@@ -352,7 +357,8 @@ def test_manual_plan_detector_bites_missing_camoufox_step(tmp_path: pathlib.Path
     assert any("image-build Camoufox offender" in o for o in offenders), offenders
 
 
-def test_manual_plan_detector_bites_ghost_route(tmp_path: pathlib.Path):
+def test_manual_plan_detector_bites_ghost_route():
+    """M-M-GHOST-ROUTE: plan names ghost route /v1/ghost -> offender."""
     text = "GET /v1/ghost returns the capability.\n"
     offenders = _manual_plan_offenders(text, _dockerfile_stages())
     assert any("names ghost route /v1/ghost" in o for o in offenders), offenders
