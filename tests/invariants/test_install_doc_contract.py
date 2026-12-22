@@ -122,11 +122,19 @@ def _live_mcp_tool_names() -> frozenset[str]:
 
 
 def _doc_host_mentions(text: str) -> list[str]:
-    """Microsoft-analytics host tokens the doc mentions, in first-seen order."""
+    """Microsoft-analytics host tokens in first-seen order.
+
+    Structured host-label match: strip punctuation, split labels, require
+    >=3 labels ending microsoft.com/visualstudio.com; no substring match."""
     found: list[str] = []
     for chunk in text.replace("`", " ").split():
-        if (".microsoft.com" in chunk or ".visualstudio.com" in chunk) and chunk not in found:
-            found.append(chunk)
+        token = chunk.strip(".,:;()[]<>\"'")
+        labels = token.split(".")
+        if len(labels) < 3:
+            continue
+        if (labels[-2], labels[-1]) in {("microsoft", "com"), ("visualstudio", "com")}:
+            if token not in found:
+                found.append(token)
     return found
 
 
@@ -246,6 +254,48 @@ def test_telemetry_detector_bites_absent_dep_claim(tmp_path: pathlib.Path):
 def test_telemetry_detector_quiet_on_live_doc(tmp_path: pathlib.Path):
     offenders = _telemetry_offenders(_read(_TELEMETRY), _compose_crawlutron_extra_hosts())
     assert not offenders, "; ".join(offenders)
+
+
+def test_doc_host_mentions_matches_real_subdomains():
+    """Structured predicate matches real Microsoft-analytics subdomains."""
+    text = (
+        "`mobile.events.data.microsoft.com` "
+        "`ghost.events.data.microsoft.com` "
+        "`dc.services.visualstudio.com` "
+        "`rt.services.visualstudio.com`\n"
+    )
+    mentions = _doc_host_mentions(text)
+    assert mentions == [
+        "mobile.events.data.microsoft.com",
+        "ghost.events.data.microsoft.com",
+        "dc.services.visualstudio.com",
+        "rt.services.visualstudio.com",
+    ], mentions
+
+
+def test_doc_host_mentions_rejects_hostile_near_misses():
+    """Hostile near-misses are NOT matched: no substring domain matching."""
+    text = (
+        "evil-microsoft.com microsoft.com.evil microsooft.com "
+        "notmicrosoft.com xmicrosoft.com microsoftcom.evil\n"
+    )
+    assert _doc_host_mentions(text) == [], _doc_host_mentions(text)
+
+
+def test_doc_host_mentions_requires_at_least_three_labels():
+    """Bare two-label hosts (microsoft.com) are not host tokens."""
+    assert _doc_host_mentions("microsoft.com visualstudio.com\n") == []
+    # But a real three-label subdomain is matched.
+    assert _doc_host_mentions("api.microsoft.com\n") == ["api.microsoft.com"]
+
+
+def test_doc_host_mentions_strips_token_punctuation():
+    """Trailing/leading punctuation does not break host-label matching."""
+    text = "(ghost.events.data.microsoft.com), dc.services.visualstudio.com;"
+    assert _doc_host_mentions(text) == [
+        "ghost.events.data.microsoft.com",
+        "dc.services.visualstudio.com",
+    ]
 
 
 def test_compose_declares_crawlutron_extra_hosts():
