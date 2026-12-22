@@ -2341,11 +2341,13 @@ graph LR
     text_key_segments --> text_delimiters
     text_key_segments --> text_spans
     text_keys --> text_key_segments
+    text_redaction --> _url_syntax
+    text_redaction --> projection
     text_redaction --> redaction_outcome
     text_redaction --> secret_name_opinion
-    text_redaction --> text_redaction_spans
+    text_redaction --> text_delimiters
+    text_redaction --> text_span_model
     text_redaction --> text_spans
-    text_redaction --> text_tokens
     text_redaction_spans --> _url_syntax
     text_redaction_spans --> projection
     text_redaction_spans --> redaction_outcome
@@ -2353,8 +2355,8 @@ graph LR
     text_redaction_spans --> text_delimiters
     text_redaction_spans --> text_spans
     text_redaction_spans --> text_tokens
+    text_span_model --> secret_name_opinion
     text_span_model --> text_delimiters
-    text_span_model --> text_spans
     text_spans --> secret_name_opinion
     text_spans --> text_delimiters
     text_tokens --> secret_name_opinion
