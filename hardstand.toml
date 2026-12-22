@@ -147,6 +147,18 @@ timeout = "600s"
 run = 'bash "$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/refresh_branch.sh" && git push --force-with-lease origin HEAD'
 
 [[actions]]
+name = "commit"
+kind = "exec"
+env = ["PATH", "PYTHONPATH", "PYTEST_WORKER_CAP", "GATE_FANOUT_WALL_SECONDS"]
+timeout = "1800s"
+# #1213: the message is read from .git/ so no tracking artifact or .gitignore
+# surface is added. The battery runs INSIDE the hook chain, so this action's
+# budget covers the battery plus every static gate; it sits above the door's
+# fan-out wall so the wall, not the action, names a hung child. Being above the
+# wall is not a relaxed gate: the wall still kills the child at its own bound.
+run = 'git commit -F "$(git rev-parse --git-dir)/commit-message"'
+
+[[actions]]
 name = "pytest"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "PYTEST_WORKER_CAP"]
