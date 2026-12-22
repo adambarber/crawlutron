@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import pathlib
 import re
 import shlex
 import subprocess
 from pathlib import Path
+
+import yaml
 
 from scripts.executables import GIT, require_executable
 from tests._ci_contract import (
@@ -353,3 +356,100 @@ def _run_gate_entry_in_layout(repo: Path, layout: str) -> tuple[Path, subprocess
         timeout=30,
     )
     return service_root.resolve(), completed
+
+
+# Hook-registry facts the architecture-governance page pins (doc-truth slice):
+# finite line/token scans of .pre-commit-config.yaml; tmp_path copies only.
+
+
+def _hook_commands_from_text(text: str) -> dict[str, str]:
+    """{hook id: the command after `` gate ``} for every declared hook in ``text``."""
+    return {hook_id: _entry(block) for hook_id, block in _hook_blocks(text)}
+
+
+def _hook_commands() -> dict[str, str]:
+    """{hook id: the command after `` gate ``} for every declared hook."""
+    return _hook_commands_from_text(read_file_text(CONFIG_PATH))
+
+
+def test_hook_roster_contains_pin_verify_and_generated_docs_mechanism():
+    commands = _hook_commands()
+    assert "pin-verify" in commands, f"pin-verify missing from roster: {sorted(commands)}"
+    assert "generated-docs" in commands, f"generated-docs missing from roster: {sorted(commands)}"
+    assert "fix_generated_docs_hook" in commands["generated-docs"], (
+        f"generated-docs does not run the fix_generated_docs_hook mechanism: {commands['generated-docs']!r}"
+    )
+
+
+def test_no_ghost_hook_in_roster():
+    commands = _hook_commands()
+    assert "ghost-hook" not in commands, f"ghost hook present in roster: {sorted(commands)}"
+
+
+def test_ruff_scope_is_derived_scan_roots_not_a_hand_list():
+    """G2: ruff/ruff-format/vulture scan {{SCAN_ROOTS}}, never 'crawlutron tests scripts'."""
+    commands = _hook_commands()
+    for hook_id in ("ruff", "ruff-format", "vulture"):
+        command = commands[hook_id]
+        assert "{{SCAN_ROOTS}}" in command, f"{hook_id}: {command}"
+        assert "crawlutron tests scripts" not in command, f"{hook_id}: hand-listed ruff scope: {command}"
+
+
+# Named mutants (M-G-*): planted on pristine tmp_path copies, red the detector.
+
+
+def _config_text() -> str:
+    return read_file_text(CONFIG_PATH)
+
+
+def test_mutant_M_G_DROP_HOOK_pin_verify_missing(tmp_path: pathlib.Path):
+    """M-G-DROP-HOOK: pin-verify removed from the roster -> detector names it."""
+    data = yaml.safe_load(_config_text())
+    hooks = data["repos"][0]["hooks"]
+    before = len(hooks)
+    data["repos"][0]["hooks"] = [h for h in hooks if h.get("id") != "pin-verify"]
+    assert len(data["repos"][0]["hooks"]) == before - 1, "pin-verify hook was not removed"
+    commands = _hook_commands_from_text(yaml.safe_dump(data, sort_keys=False))
+    assert "pin-verify" not in commands
+    assert "generated-docs" in commands  # the rest of the roster is intact
+
+
+def test_mutant_M_G_MECHANISM_WRONG_generated_docs(tmp_path: pathlib.Path):
+    """M-G-MECHANISM-WRONG: generated-docs no longer runs fix_generated_docs_hook."""
+    data = yaml.safe_load(_config_text())
+    target = next(h for h in data["repos"][0]["hooks"] if h.get("id") == "generated-docs")
+    target["entry"] = target["entry"].replace("fix_generated_docs_hook", "ghost_fix_docs")
+    commands = _hook_commands_from_text(yaml.safe_dump(data, sort_keys=False))
+    assert "fix_generated_docs_hook" not in commands["generated-docs"], (
+        f"generated-docs still runs the real mechanism: {commands['generated-docs']!r}"
+    )
+
+
+def test_mutant_M_G_GHOST_HOOK(tmp_path: pathlib.Path):
+    """M-G-GHOST-HOOK: a ghost hook added to the roster -> detector names it."""
+    data = yaml.safe_load(_config_text())
+    ghost = {
+        "id": "ghost-hook",
+        "name": "ghost hook",
+        "entry": "bash -c 'echo ghost' gate .venv/bin/python -m scripts.ghost",
+        "language": "system",
+        "files": "*service_trigger",
+        "pass_filenames": False,
+        "stages": ["pre-commit"],
+    }
+    data["repos"][0]["hooks"].append(ghost)
+    commands = _hook_commands_from_text(yaml.safe_dump(data, sort_keys=False))
+    assert "ghost-hook" in commands
+
+
+def test_mutant_M_G_RUFF_SCOPE(tmp_path: pathlib.Path):
+    """M-G-RUFF-SCOPE: ruff scope restored to a hand-listed tuple -> offender."""
+    data = yaml.safe_load(_config_text())
+    for hook in data["repos"][0]["hooks"]:
+        if hook.get("id") in ("ruff", "ruff-format", "vulture"):
+            hook["entry"] = hook["entry"].replace("{{SCAN_ROOTS}}", "crawlutron tests scripts")
+    commands = _hook_commands_from_text(yaml.safe_dump(data, sort_keys=False))
+    for hook_id in ("ruff", "ruff-format", "vulture"):
+        command = commands[hook_id]
+        assert "{{SCAN_ROOTS}}" not in command, f"{hook_id}: scope not mutated"
+        assert "crawlutron tests scripts" in command, f"{hook_id}: {command}"

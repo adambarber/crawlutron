@@ -116,7 +116,7 @@ route gate, which is why the same defect keeps reappearing at a new call site.
 
 | # | Property (stated as a rule) | Owner | Seam | Gate | Status |
 |---|---|---|---|---|---|
-| G1 | The service sends no telemetry, and no dependency may introduce one | dependency configuration | config | `docs/references/crawlutron-telemetry.md` documents the posture; no mechanical gate | `PARTIAL` — documentation, not enforcement |
+| G1 | The service sends no telemetry, and no dependency may introduce one | dependency configuration | config | `docs/references/crawlutron-telemetry.md` documents the posture; the mechanical test parses `docker-compose.yml` and asserts the six `crawlutron.extra_hosts` sinkhosts map to `0.0.0.0`; no dependency allowlist gate yet | `PARTIAL` — sinkhole chokepoint test named; dependency allowlist not added |
 | G2 | Custom safety predicates have exactly one owner and one exit path; a standard linter must not reimplement them | `tests/invariants/` | config | architecture convention; registry integrity for properties | `PARTIAL` — not mechanically enforced |
 | G3 | No inline suppression of the style gate | ruff config | config | `RUF100` is selected, so a `# noqa` that suppresses nothing is a lint error; the tree holds zero `# noqa` comments | `ENFORCED` |
 

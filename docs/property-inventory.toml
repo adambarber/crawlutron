@@ -907,9 +907,9 @@ owner = "dependency configuration"
 
 seam = "config"
 
-gate = "`docs/references/crawlutron-telemetry.md` documents the posture; no mechanical gate"
+gate = "`docs/references/crawlutron-telemetry.md` documents the posture; the mechanical test parses `docker-compose.yml` and asserts the six `crawlutron.extra_hosts` sinkhosts map to `0.0.0.0`; no dependency allowlist gate yet"
 
-status = "`PARTIAL` — documentation, not enforcement"
+status = "`PARTIAL` — sinkhole chokepoint test named; dependency allowlist not added"
 
 
 
