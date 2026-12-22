@@ -2,7 +2,7 @@
 
 One line per support module under `tests/`. Derived from the live tree: the roster is a walk of `tests/` for support modules, and each purpose is that module's own first docstring line. Re-render with `.venv/bin/python -m scripts.site.test_harness_map --render`.
 
-The tree holds **266** support modules in **19** directories.
+The tree holds **267** support modules in **19** directories.
 This page is a directory of what the harness already owns, not a tutorial — see
 `docs/testing.md` for the design "why".
 
@@ -256,6 +256,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_env_knobs` | The environment-knob walk the documentation gates share. |
 | `_explain_surface_ratchet` | Feature #781 surface ratchet rows for the explain doors and shared verdict seam. |
 | `_facade_tables` | The facade knob-parity derivation owner: ONE OpenAPI-derived enumeration and the shared exclusion tables the three clause modules consume. |
+| `_hook_roster_gate` | Shared roster-guard oracles for the pre-commit hook chain (#476 support surface). |
 | `_layer_skips` | The layer gate's admission tables, split out to hold the 500-line ceiling. |
 | `_lifecycle_census` | Detector core for the lifecycle census: the walk, the three detectors, and probe helpers. |
 | `_lifecycle_door` | The lifecycle door plane: which paths are doors, and who consumes their cancel/shutdown. |

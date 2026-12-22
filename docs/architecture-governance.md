@@ -6,7 +6,7 @@ This page documents the rule framework, the bite-proof discipline, the
 pre-commit hook chain, and the invariant suite — each grounded in the live
 tree.
 
-## Rule framework (tests/invariants/, tests/rules)
+## Rule framework (tests/invariants/)
 
 Every rule is declared as a `Rule` whose detector body keys on names the app
 tree defines, plus a proof thunk that must fire. The suite derives every
@@ -36,15 +36,16 @@ compares against are collected and checked against `app_names()`
 
 ## Pre-commit hook chain (.pre-commit-config.yaml)
 
-Fifteen hooks are declared. Twelve run whole-tree through
+Fifteen hooks are declared. Eleven run whole-tree through
 `scripts/gate_fanout.py`, which starts a gate child for every gate and lets each
 hook wait only on its own child, so wall time is the slowest gate, not the sum;
 each child is hard-killed at the door's wall (`GATE_FANOUT_WALL_SECONDS`, 420 s
 by default, read per call). A local run fans out to every gate; a CI job
 (`GITHUB_ACTIONS` set) spawns only the hook it asked for, because it runs one
-hook in a fresh status dir. Three hooks invoke their gate directly rather than
+hook in a fresh status dir. Four hooks invoke their gate directly rather than
 through the fanout: `index` → `scripts.index_gate`, `generated-docs` →
-`scripts.fix_generated_docs_hook`, `commit-citation` → `scripts.commit_citation_gate`.
+`scripts.fix_generated_docs_hook`, `pin-verify` → `scripts.pin_verify`,
+`commit-citation` → `scripts.commit_citation_gate`.
 
 The `ruff`, `ruff-format` and `vulture` hooks scan `{{SCAN_ROOTS}}`, which is
 derived from `utils.paths.scan_roots` — the derived surface, never a hand-listed
@@ -58,13 +59,13 @@ decides "should this scan run" rather than "which files this hook reads."
 - `ruff` — whole-tree style/safety lint; inline `noqa` is banned by project rule (hook: `ruff`, gate_fanout, scope `{{SCAN_ROOTS}}`).
 - `ruff-format` — formatter as a gate; `check` reports drift instead of rewriting (hook: `ruff-format`, gate_fanout, scope `{{SCAN_ROOTS}}`).
 - `basedpyright` — whole tree, zero annotation lies, fails close (hook: `basedpyright`, gate_fanout).
-- `jscpd` — at 2 lines / 30 tokens, threshold 0; zero copy/clone tolerance, no exemption path (hook: `jscpd`, gate_fanout, scope `{{SCAN_ROOTS}}`).
+- `jscpd` — at 2 lines / 30 tokens, threshold 0; zero copy/clone tolerance, no exemption path (hook: `jscpd`, gate_fanout; jscpd_gate `all` scans the whole tree itself, not via `{{SCAN_ROOTS}}`).
 - `mypy` — `mypy.ini`'s `files` is the scope (hook: `mypy`, gate_fanout).
 - `vulture` — dead code, min-confidence 90, zero tolerance, no ignore-names/excludes/whitelist (hook: `vulture`, gate_fanout, scope `{{SCAN_ROOTS}}`).
 - `actionlint` — whole-workflow lint, zero tolerance (hook: `actionlint`, gate_fanout).
 - `lock` — `uv lock --check`, manifest and lock agree (hook: `lock`, gate_fanout).
 - `zizmor` — whole-tree workflow audit, zero tolerance (hook: `zizmor`, gate_fanout).
-- `pin-verify` — registry check, offline; `pin-verify refresh` peels tags upstream (hook: `pin-verify`, gate_fanout).
+- `pin-verify` — registry check, offline; `pin-verify refresh` peels tags upstream (hook: `pin-verify`, direct).
 - `workflow-input` — workflow input drift (hook: `workflow-input`, gate_fanout).
 - `commit-citation` (commit-msg) — every commit message cites an issue, carries no `Co-authored-by:` trailer, and is not authored by a probe identity (`example.invalid`/`example.test`) (hook: `scripts.commit_citation_gate`, direct).
 - `battery` — the full randomized test suite as commit admission control; exactly ONE pytest child runs at pre-commit and it covers the whole collected suite (hook: `battery`, gate_fanout).

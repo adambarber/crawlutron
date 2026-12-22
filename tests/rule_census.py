@@ -65,6 +65,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_harness_doubles.py",
         "tests/invariants/test_harness_middleware_parity.py",
         "tests/invariants/test_host_policy_entry_points.py",
+        "tests/invariants/test_hook_roster_gate.py",
         "tests/invariants/test_install_doc_contract.py",
         "tests/invariants/test_invariants_marker_scope.py",
         "tests/invariants/test_job_runner_reset_isolation.py",
@@ -134,7 +135,7 @@ PLAIN_ASSERTION_SET = frozenset(
 
 #: Class-B census: down only, except a new module's named row (latest: the #781
 #: explain-core seam lock + docs index guard; tests/test_rules.py pins the ceiling.
-PLAIN_ASSERTION_CEILING = 112
+PLAIN_ASSERTION_CEILING = 113
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

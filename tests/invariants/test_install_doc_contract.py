@@ -144,7 +144,7 @@ def _telemetry_offenders(telemetry_text: str, compose_hosts: tuple[str, ...]) ->
     compose_hosts_set = {_host_of(entry) for entry in compose_hosts}
     # The six known sinkhosts the doc should list must each be sinkholed in compose.
     for host in _SINKHOSTS:
-        if host in telemetry_text and host not in compose_hosts_set:
+        if host in _doc_host_mentions(telemetry_text) and host not in compose_hosts_set:
             offenders.append(f"{_TELEMETRY}: sinkhole missing from docker-compose.yml: {host}")
     # Any other Microsoft-analytics host the doc mentions must be sinkholed too.
     for host in _doc_host_mentions(telemetry_text):
@@ -235,6 +235,17 @@ def test_telemetry_sinkhole_detector_bites_ghost_sink(tmp_path: pathlib.Path):
     assert any(
         "sinkhole not in docker-compose.yml: ghost.events.data.microsoft.com" in o for o in offenders
     ), offenders
+
+
+def test_telemetry_sinkhole_detector_ignores_substring_look_alike(tmp_path: pathlib.Path):
+    """Kills the substring mutant: a sinkhost in a longer token is not a host-label match."""
+    doc_text = "`settings-win.data.microsoft.com.evil`\n"
+    compose_hosts = tuple(
+        entry for entry in _compose_crawlutron_extra_hosts() if "settings-win.data.microsoft.com" not in entry
+    )
+    offenders = _telemetry_offenders(doc_text, compose_hosts)
+    expected = f"{_TELEMETRY}: sinkhole missing from docker-compose.yml: settings-win.data.microsoft.com"
+    assert expected not in offenders, offenders
 
 
 def test_telemetry_sinkhole_detector_bites_no_sinkholes(tmp_path: pathlib.Path):
