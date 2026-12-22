@@ -2353,6 +2353,8 @@ graph LR
     text_redaction_spans --> text_delimiters
     text_redaction_spans --> text_spans
     text_redaction_spans --> text_tokens
+    text_span_model --> text_delimiters
+    text_span_model --> text_spans
     text_spans --> secret_name_opinion
     text_spans --> text_delimiters
     text_tokens --> secret_name_opinion
