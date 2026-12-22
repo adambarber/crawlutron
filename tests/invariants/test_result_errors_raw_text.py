@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import pathlib
 
-from tests._error_door_trees import error_door_paths, error_door_trees
+from tests._error_door_trees import error_door_paths
 from tests.chokepoint_walks import named_calls_to_any, offender_at, resolved_expr_name
 from tests.rules import Bites, Registry, Rule
 
@@ -96,7 +96,7 @@ NO_RAW_EXCEPTION_TEXT_IN_RESULT_ERROR_FIELD = Rule(
     find=_raw_wire_text_offenders,
     kwargs_for=lambda relative: {"sinks": _RESULT_ERROR_SINKS, "field": "error"},
     summary="classify via classify_error_code, never raw exception text",
-    scope=error_door_trees,
+    scope=error_door_paths,
     surface=_ERROR_DOOR_SURFACE_PATHS,
     bite=lambda: (
         # ``str(exc)`` on a direct result construction, and the same through the sanctioned primitive -- both
@@ -140,7 +140,7 @@ NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
     find=_raw_wire_text_offenders,
     kwargs_for=lambda relative: {"sinks": _TOOL_ERROR_SINKS, "field": "text", "named_arg": True},
     summary="route ValueError through the renderer, never raw str(error) in ToolResult.text",
-    scope=error_door_trees,
+    scope=error_door_paths,
     surface=_ERROR_DOOR_SURFACE_PATHS,
     bite=lambda: (
         Bites(

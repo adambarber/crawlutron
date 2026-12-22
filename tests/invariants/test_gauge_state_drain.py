@@ -9,7 +9,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import ADMISSION_ROOT
-from tests.chokepoint_walks import assignment_targets, offender_at, tree_paths_under, trees_under
+from tests.chokepoint_walks import assignment_targets, offender_at, tree_paths_under
 from tests.rules import Bites, Registry, Rule
 
 _GAUGE_STATE_SURFACE_PATHS = tree_paths_under(ADMISSION_ROOT)
@@ -50,7 +50,7 @@ GAUGE_STATE_IS_RETIRED = Rule(
     name="gauge-state-is-retired",
     find=_gauge_state_offenders,
     summary=_RETIRED,
-    scope=lambda *, exclude: trees_under(ADMISSION_ROOT),
+    scope=lambda *, exclude: tree_paths_under(ADMISSION_ROOT),
     surface=_GAUGE_STATE_SURFACE_PATHS,
     bite=lambda: Bites(_BITE, marker=_DEAD_NAME, count=3),
     clean=lambda: (

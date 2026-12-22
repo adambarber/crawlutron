@@ -16,11 +16,10 @@ from tests._walk_primitives import (
     parsed_source,
     python_bearing_roots,
     tree_paths_under,
-    trees_under,
 )
 from tests._walk_resolution import resolved_call_name, resolved_expr_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import app_python_files, app_trees, call_nodes
+from tests.chokepoint_walks import app_python_files, call_nodes
 from tests.invariants._shared import assert_ratchet_within
 from tests.rules import Bites, Registry, Rule
 
@@ -58,11 +57,10 @@ _DIRECT_DIAL_SURFACE_PATHS = app_python_files() + tuple(
 )
 
 
-def _governed_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """App trees plus the derived scripts root, through one shared walk."""
-    return app_trees(exclude=exclude) + tuple(
-        (path, tree) for root in _SCRIPT_ROOTS for path, tree in trees_under(root)
-    )
+def _governed_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+    """Every app module path plus derived scripts root; path-only, no parse."""
+    _ = exclude
+    return app_python_files() + tuple(path for root in _SCRIPT_ROOTS for path in tree_paths_under(root))
 
 
 #: Raw public dials: socket construction/creation and the connect method.
@@ -156,7 +154,7 @@ def _direct_dial_offenders(tree, path) -> list[str]:
 DIRECT_DIAL = Rule(
     name="direct-dial-ratchet",
     find=_direct_dial_offenders,
-    scope=_governed_trees,
+    scope=_governed_paths,
     surface=_DIRECT_DIAL_SURFACE_PATHS,
     bite=lambda: Bites("client = httpx.AsyncClient()\n", marker=_MARKER),
     summary="new outbound dial sites must be routed through the loopback proxy door",

@@ -52,23 +52,6 @@ def surface_paths() -> tuple[pathlib.Path, ...]:
     return tuple(REPO_ROOT / name for name, _blob in _index_entries(homes))
 
 
-@lru_cache(maxsize=4)
-def test_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """One shared read-only tree per COMMITTED module in every test home.
-
-    The worktree is shared with sibling xdist workers, so a file caught mid-write
-    would reach the parser half-written; the index is the content the run judges.
-    """
-    homes = tuple(home.relative_to(REPO_ROOT).as_posix() for home in _test_homes())
-    trees = tuple(
-        (path, canonical_tree_from_source(path, source))
-        for path, source in _index_sources(_index_entries(homes))
-    )
-    if not trees:
-        raise AssertionError("the timing surface enumerated no committed test modules: a vacuous pass")
-    return trees
-
-
 def _index_entries(homes: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
     """``(path, blob)`` for every tracked Python file under a test home."""
     listing = run_git("ls-files", "-sz", root=REPO_ROOT)
@@ -105,9 +88,29 @@ def _index_sources(entries: tuple[tuple[str, str], ...]) -> tuple[tuple[pathlib.
     return tuple(sources)
 
 
-def scope(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """The gate's surface: every test-home module, minus a rule's own owner basenames."""
-    return tuple((path, tree) for path, tree in test_trees() if path.name not in exclude)
+@lru_cache(maxsize=4)
+def test_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
+    """One shared read-only tree per COMMITTED module in every test home.
+
+    The worktree is shared with sibling xdist workers, so a file caught mid-write
+    would reach the parser half-written; the index is the content the run judges.
+    """
+    homes = tuple(home.relative_to(REPO_ROOT).as_posix() for home in _test_homes())
+    trees = tuple(
+        (path, canonical_tree_from_source(path, source))
+        for path, source in _index_sources(_index_entries(homes))
+    )
+    if not trees:
+        raise AssertionError("the timing surface enumerated no committed test modules: a vacuous pass")
+    return trees
+
+
+def scope(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
+    """The gate's surface: every committed test-home module as (path, tree) pairs,
+    minus a rule's own owner basenames. Trees come from the committed index, not
+    the worktree, so detection is stable across uncommitted edits."""
+    skip = frozenset(exclude)
+    return tuple((path, tree) for path, tree in test_trees() if path.name not in skip)
 
 
 def assignments(fn: ast.AST) -> Iterator[tuple[str, ast.expr | None]]:

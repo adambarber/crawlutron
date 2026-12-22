@@ -11,7 +11,7 @@ import pathlib
 
 import pytest
 
-from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source, trees_under
+from tests._walk_primitives import canonical_tree, declared_root_files, parsed_source
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import call_nodes, imported_module_names, string_argument
 from tests.invariants._cache_walk_probe import assert_rule_scope_reuses_warm_trees, spy_path_reads
@@ -65,12 +65,10 @@ def _live_imports() -> dict[str, frozenset[str]]:
     return live
 
 
-def _scripts_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """Every declared scripts module with its canonical tree; no owner file is exempt."""
+def _scripts_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+    """Every declared scripts module path; path-only, no parse."""
     del exclude
-    paths = declared_root_files("scripts")
-    trees = dict(trees_under(_SCRIPTS))
-    return tuple((path, trees[path]) for path in paths)
+    return declared_root_files("scripts")
 
 
 def _unledgered_imports(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -87,7 +85,7 @@ SCRIPTS_IMPORT_BOUNDARY = Rule(
         "a scripts/ module imports the test tree; host the helper in scripts/ or utils/ "
         "and keep any ledger row down only"
     ),
-    scope=_scripts_trees,
+    scope=_scripts_paths,
     surface=declared_root_files("scripts"),
     proof_path=_SCRIPTS / "_synthetic.py",
     bite=lambda: ("from tests._walk_primitives import discovered_files\n",),

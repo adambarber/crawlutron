@@ -17,7 +17,6 @@ from tests.invariants._clock_family import (
     from_imports,
     from_time_imports,
     suite_paths,
-    suite_trees,
     wall_read,
 )
 from tests.rules import Bites, Registry, Rule, Silent
@@ -110,7 +109,7 @@ TESTS_DEFINE_NO_LOCAL_CLOCKS = Rule(
     find=lambda tree, path: (
         list(_local_clock_offenders(tree, path)) + list(_bound_clock_offenders(tree, path))
     ),
-    scope=lambda *, exclude: suite_trees(),
+    scope=lambda *, exclude: suite_paths(),
     surface=_SUITE_PATHS,
     summary=(
         "every clock-like symbol in tests/** is defined in or re-exported from"

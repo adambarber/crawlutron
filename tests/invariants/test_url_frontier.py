@@ -7,7 +7,6 @@ import pathlib
 
 from tests.chokepoint_walks import (
     app_python_files,
-    app_trees,
     callable_defs,
     functions,
     nodes_of,
@@ -312,7 +311,7 @@ NORMALIZE_OR_NONE_IS_NOT_REINLINED = Rule(
         "one wrapper every door must share"
     ),
     # The chokepoint's own definition is the sanctioned site.
-    scope=lambda *, exclude: app_trees(exclude=frozenset({"normalized_url.py"})),
+    scope=lambda *, exclude: app_python_files(exclude=frozenset({"normalized_url.py"})),
     surface=_URL_FRONTIER_SURFACE_PATHS,
     bite=lambda: Bites(
         "def f(u, p):\n"

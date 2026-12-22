@@ -6,7 +6,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import attribute_reads, from_imports, plain_imports, tree_paths_under, trees_under
+from tests.chokepoint_walks import attribute_reads, from_imports, plain_imports, tree_paths_under
 from tests.rules import Bites, Registry, Rule
 
 _STORE_DOUBLES_DOOR = "tests._job_store_doubles"
@@ -80,7 +80,7 @@ STORE_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "tests._job_store_doubles; the offload module retired, so a second "
         "home for these doubles is the drift #844 consolidated"
     ),
-    scope=lambda *, exclude: trees_under(_TEST_DIR),
+    scope=lambda *, exclude: tree_paths_under(_TEST_DIR),
     surface=_TEST_DIR_STORE_PATHS,
     bite=lambda: (
         "from tests.api._offload_doubles import LoopGuardJobStore\n",

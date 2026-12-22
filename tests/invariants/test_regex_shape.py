@@ -12,7 +12,7 @@ from tests._walk_primitives import offender_at
 from tests._walk_readers import call_nodes
 from tests._walk_resolution import resolved_call_name, string_argument
 from tests.chokepoint_paths import APP_ROOTS
-from tests.chokepoint_walks import tree_paths_under, trees_under
+from tests.chokepoint_walks import tree_paths_under
 from tests.rules import Registry, Rule, Trips
 
 #: A simple bracketed character class [ ... ].
@@ -228,8 +228,8 @@ REGEX_SHAPE_RULE = Rule(
         "are analysed at their innermost body. Fix: exclude whitespace, e.g. "
         "[^<\\s]+ instead of [^<]+."
     ),
-    scope=lambda *, exclude: (
-        (path, tree) for root in APP_ROOTS for path, tree in trees_under(root) if path.name not in exclude
+    scope=lambda *, exclude: tuple(
+        path for root in APP_ROOTS for path in tree_paths_under(root) if path.name not in exclude
     ),
     surface=REGEX_SHAPE_SURFACE,
     bite=lambda: (

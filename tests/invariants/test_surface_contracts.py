@@ -10,7 +10,6 @@ import typing
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
 from tests.chokepoint_walks import (
     app_python_files,
-    app_trees,
     call_nodes,
     calls_to_any,
     functions,
@@ -58,7 +57,7 @@ DDL_IS_CONFINED_TO_THE_MIGRATIONS_PACKAGE = Rule(
         "schema change that ships without a migration"
     ),
     # The scan needs every module including the sanctioned wrappers, not the default SANCTIONED exclusion.
-    scope=lambda *, exclude: app_trees(exclude=frozenset()),
+    scope=lambda *, exclude: app_python_files(exclude=frozenset()),
     surface=_DDL_SURFACE_PATHS,
     bite=lambda: Bites(
         "def bypass(conn):\n"

@@ -22,6 +22,8 @@ from tests.invariants._mask_corpus import (
 )
 from tests.rules import Bites, Registry, Rule
 
+_MESSAGE = "a masking loop rebuilds the line once per match; slice into a list and join once"
+
 
 class _DeferredPaths:
     """A declared surface that parses the app tree only when a test reads it."""
@@ -35,8 +37,6 @@ class _DeferredPaths:
             self._loaded = tuple(path for path, _ in self._load())
         return iter(self._loaded)
 
-
-_MESSAGE = "a masking loop rebuilds the line once per match; slice into a list and join once"
 
 #: The masking door the rule governs: the module defining this function, derived by symbol.
 _MASKING_SYMBOL = "masked_text"

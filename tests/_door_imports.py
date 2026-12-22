@@ -6,16 +6,11 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import from_imports, tree_paths_under, trees_under
+from tests.chokepoint_walks import from_imports, tree_paths_under
 
 TESTS_DIR = REPO_ROOT / "tests"
 TESTS_DIR_PATHS = tree_paths_under(TESTS_DIR)
 TESTS_PROOF_PATH = REPO_ROOT / "tests" / "_synthetic.py"
-
-
-def door_tree_scope(*, exclude: frozenset[str]):
-    """Every tree under tests/, minus the declared basename excludes."""
-    return trees_under(TESTS_DIR)
 
 
 def home_import_offenders(
@@ -81,7 +76,6 @@ def surface_import_offenders(
 __all__ = [
     "TESTS_DIR_PATHS",
     "TESTS_PROOF_PATH",
-    "door_tree_scope",
     "governed_import_offenders",
     "home_import_offenders",
     "surface_import_offenders",

@@ -15,23 +15,17 @@ from crawlutron.storage.safe_db import read_txn_depth, txn_read
 from tests import _walk_doors as _dw
 from tests import _walk_primitives as _wp
 from tests import _walk_readers as _wr
-from tests import chokepoint_walks as _cw
 from tests._walk_primitives import import_roots
 from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import tree_paths_under
 
 _READ_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path in tree_paths_under(root))
-from tests.rules import Registry, Rule
+from tests.rules import Registry, Rule, app_paths
 
 _READ_METHODS = frozenset({"execute", "executemany"})
 _READ_KEYWORDS = frozenset({"select", "pragma", "with", "explain"})
 _READ_DOOR = frozenset({"txn_read", "txn_write", "in_txn"})
 
-#: sqlite_store.py: PRAGMAs on `conn` before any door can exist.
-#: safe_db.py: `_exec` executes caller-supplied SQL; its callers own the door.
-_SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
-#: Import roots in import_roots() that APP_ROOTS does not walk yet; each row
-#: carries a true reason and dies with it (#1697 widens APP_ROOTS when it lands).
 OUTSIDE_APP_ROOTS: dict[str, str] = {
     "crawlutron_sdk": "consumer-facing client library, not an app surface the read door governs",
 }
@@ -79,12 +73,7 @@ READ_DOOR_RULE = Rule(
         "decidable SQL: literal, f-string literal prefix, module/function-constant name; "
         "an undecidable operand outside a door is reported, not skipped"
     ),
-    scope=lambda *, exclude: (
-        (path, tree)
-        for root in APP_ROOTS
-        for path, tree in _cw.trees_under(root)
-        if "migrations" not in path.parts and path.name not in _SCOPE_EXCLUDE
-    ),
+    scope=app_paths,
     surface=_READ_DOOR_SURFACE_PATHS,
     bite=lambda: (
         'conn.execute("SELECT a FROM b")\n',

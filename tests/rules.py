@@ -9,9 +9,12 @@ import ast
 import pathlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from typing import cast
 
-from tests.chokepoint_paths import APP_ROOT, relative_posix
-from tests.chokepoint_walks import app_trees
+from scripts.walk_primitives import warm_tree
+from tests._walk_trees import app_python_files
+from tests.chokepoint_paths import APP_ROOT, APP_ROOTS, relative_posix
+from tests.chokepoint_walks import tree_paths_under
 
 #: Where a bite proof's synthetic module is pretended to live.
 _SYNTHETIC = APP_ROOT / "_synthetic.py"
@@ -96,6 +99,21 @@ def _relative(path: pathlib.Path) -> str:
         return path.as_posix()
 
 
+#: Module base names excluded from every app scope: the door implementations themselves.
+_SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
+
+
+def app_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+    """Every app module path minus migrations and the rule's exempt basenames; path-only."""
+    skip = frozenset(exclude) | _SCOPE_EXCLUDE
+    return tuple(
+        path
+        for root in APP_ROOTS
+        for path in tree_paths_under(root)
+        if "migrations" not in path.parts and path.name not in skip
+    )
+
+
 def _bound(cell) -> object:
     """The value a closure cell holds, or _UNBOUND when it was never bound.
 
@@ -131,7 +149,7 @@ class Rule:
     proof_path: pathlib.Path = _SYNTHETIC
     #: What a detector may legitimately inspect is passed as ``(*, exclude)``, so the ``...`` is load-bearing:
     #: a positional reading rejected every scope in the tree.
-    scope: Callable[..., Iterable[tuple[pathlib.Path, ast.Module]]] | None = None
+    scope: Callable[..., Iterable[pathlib.Path | tuple[pathlib.Path, ast.Module]]] | None = None
     #: The surface this rule claims; None declares equality with its walked
     #: scope, never a hand-typed path list (#906).
     surface: Iterable[pathlib.Path] | None = None
@@ -165,11 +183,21 @@ class Rule:
         )
 
     def trees(self) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-        """The tree this rule governs, with its own owner exemptions applied.
+        """The tree this rule governs, with owner exemptions applied.
 
-        One definition rather than calls at each site; built here as a tuple so a
-        caller re-reads the same trees even if the files move underneath."""
-        trees = tuple((self.scope or app_trees)(exclude=self.excludes))
+        Scope returns paths; trees are warmed from those paths here. A content-filtered
+        scope may return (path, tree) pairs directly."""
+        scope = self.scope or app_python_files
+        walked = list(scope(exclude=self.excludes))
+        if (
+            walked
+            and isinstance(walked[0], tuple)
+            and len(walked[0]) == 2
+            and isinstance(walked[0][1], ast.Module)
+        ):
+            trees = tuple(cast(tuple[pathlib.Path, ast.Module], item) for item in walked)
+        else:
+            trees = tuple((path, warm_tree(path)) for path in cast(Iterable[pathlib.Path], walked))
         if not trees and not self.allow_empty:
             raise AssertionError(
                 f"{self.name}: Rule.trees() is empty -- the rule's walk yields nothing. "

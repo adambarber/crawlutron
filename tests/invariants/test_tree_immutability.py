@@ -236,7 +236,7 @@ MIRRORED_SCRATCH_TREE = (
 TESTS_MUST_NOT_MUTATE_APP = Rule(
     name="tests-do-not-mutate-app",
     find=_app_tree_mutation_offenders,
-    scope=_tests_tree,
+    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
     surface=_TESTS_TREE_IMMUTABILITY_PATHS,
     summary=(
         "mirror the path shape under tmp_path and point the code under test at the mirror: "

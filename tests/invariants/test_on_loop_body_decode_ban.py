@@ -16,7 +16,6 @@ from tests._walk_primitives import (
     parent_map,
     python_bearing_roots,
     tree_paths_under,
-    trees_under,
 )
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import call_offenders, offender_at, resolved_call_name
@@ -82,13 +81,14 @@ def _sync_decode_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     return found
 
 
-def _scanned_modules(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """Every module under a python-bearing root; test homes are spared by the detector."""
+def _scanned_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+    """Every module path under a python-bearing root; path-only, no parse."""
+    skip = frozenset(exclude)
     return tuple(
-        (path, tree)
+        path
         for root in python_bearing_roots()
-        for path, tree in trees_under(REPO_ROOT / root)
-        if path.name not in exclude
+        for path in tree_paths_under(REPO_ROOT / root)
+        if path.name not in skip
     )
 
 
@@ -112,7 +112,7 @@ def _door_is_armed() -> None:
 NO_SYNC_DECODE_ON_THE_LOOP = Rule(
     name="no-sync-body-decode-on-the-loop",
     find=_sync_decode_offenders,
-    scope=_scanned_modules,
+    scope=_scanned_paths,
     surface=_SURFACE_PATHS,
     premise=_door_is_armed,
     summary=(

@@ -11,7 +11,7 @@ from scripts.module_graph import IMPORT_ROOTS, _runtime_imports, build_graph
 from tests._walk_primitives import offender_at
 from tests._walk_readers import call_nodes
 from tests.chokepoint_paths import APP_ROOT, REPO_ROOT
-from tests.chokepoint_walks import tree_paths_under, trees_under
+from tests.chokepoint_walks import tree_paths_under
 from tests.invariants._cache_walk_probe import assert_rule_scope_reuses_warm_trees, spy_path_reads
 from tests.invariants._layer_skips import (
     ALLOWED_SETTINGS as _ALLOWED_SETTINGS,
@@ -80,7 +80,7 @@ _MODELS_VOCAB_SURFACE_PATHS = _MODELS_VOCAB_PATHS
 def _scope_for(roots: tuple[pathlib.Path, ...]):
     def scope(*, exclude: frozenset[str] = frozenset()):
         _ = exclude
-        return tuple(pair for root in roots for pair in trees_under(root))
+        return tuple(path for root in roots for path in tree_paths_under(root))
 
     return scope
 

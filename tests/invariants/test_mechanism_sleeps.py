@@ -7,7 +7,7 @@ import ast
 import pathlib
 
 from tests.chokepoint_paths import TESTS_DIR
-from tests.chokepoint_walks import attribute_call_on, offender_at, tree_paths_under, trees_under
+from tests.chokepoint_walks import attribute_call_on, offender_at, tree_paths_under
 from tests.invariants._clock_family import marker_spelled
 from tests.rules import Bites, Registry, Rule
 
@@ -161,7 +161,7 @@ MECHANISM_SLEEPS_CARRY_THE_MARKER = Rule(
         " autouse fast_sleeps fixture; a sleep that IS the mechanism needs"
         " @pytest.mark.real_sleeps or an Event-based hold"
     ),
-    scope=lambda *, exclude: trees_under(TESTS_DIR),
+    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
     surface=_MECHANISM_SLEEPS_TESTS_PATHS,
     proof_path=TESTS_DIR / "_synthetic.py",
     bite=lambda: (

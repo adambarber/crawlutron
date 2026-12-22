@@ -13,14 +13,10 @@ from tests._walk_doors import conn_callee, inside_door, sql_operand
 from tests._walk_primitives import enclosing_function, offender_at, parent_map
 from tests._walk_readers import attribute_calls
 from tests.chokepoint_paths import APP_ROOTS
-from tests.chokepoint_walks import tree_paths_under, trees_under
-from tests.rules import Registry, Rule
+from tests.chokepoint_walks import tree_paths_under
+from tests.rules import Registry, Rule, app_paths
 
 _WRITE_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path in tree_paths_under(root))
-
-#: sqlite_store.py PRAGMAs precede any door; safe_db.py `_exec` runs caller SQL.
-#: Named exclusions with written reasons, never a widened skip.
-_SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
 
 _WRITE_METHODS = frozenset({"execute", "executemany", "commit", "rollback", "executescript"})
 _WRITE_KEYWORDS = frozenset({"insert", "update", "delete", "begin"})
@@ -79,12 +75,7 @@ WRITE_DOOR_RULE = Rule(
         "and is not reported (the read door owns that surface); "
         "txn_read is a read door and admits no write accounting"
     ),
-    scope=lambda *, exclude: (
-        (path, tree)
-        for root in APP_ROOTS
-        for path, tree in trees_under(root)
-        if "migrations" not in path.parts and path.name not in _SCOPE_EXCLUDE
-    ),
+    scope=app_paths,
     surface=_WRITE_DOOR_SURFACE_PATHS,
     bite=lambda: (
         'conn.execute("UPDATE t SET x = 1")\n',

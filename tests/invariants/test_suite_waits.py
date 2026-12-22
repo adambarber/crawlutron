@@ -8,7 +8,7 @@ import pathlib
 
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at, single_target_name_assignments
-from tests.invariants._clock_family import dotted_name, from_imports, module_roots, suite_paths, suite_trees
+from tests.invariants._clock_family import dotted_name, from_imports, module_roots, suite_paths
 from tests.rules import Bites, Registry, Rule, Silent
 
 _TESTS_ROOT = REPO_ROOT / "tests"
@@ -78,7 +78,7 @@ def _unbounded_wait_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]
 SUITE_WAITS_ARE_BOUNDED = Rule(
     name="suite-waits-are-bounded",
     find=_unbounded_wait_offenders,
-    scope=lambda *, exclude: suite_trees(),
+    scope=lambda *, exclude: suite_paths(),
     surface=_SUITE_PATHS,
     summary=(
         "a test-tree asyncio.wait passes a timeout: the hang guard must fire on the "

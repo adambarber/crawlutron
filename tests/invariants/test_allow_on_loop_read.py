@@ -15,7 +15,6 @@ from tests._walk_primitives import (
     offender_at,
     parent_map,
     tree_paths_under,
-    trees_under,
 )
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import call_nodes
@@ -58,8 +57,8 @@ ALLOW_ON_LOOP_READ_RULE = Rule(
         "allow_on_loop_read() is the read facility; the only live caller is its "
         "own test at packages/core/tests/storage/test_safe_db.py"
     ),
-    scope=lambda *, exclude: (
-        (path, tree) for root in SCAN_ROOTS for path, tree in trees_under(REPO_ROOT / root)
+    scope=lambda *, exclude: tuple(
+        path for root in SCAN_ROOTS for path in tree_paths_under(REPO_ROOT / root)
     ),
     surface=_ALLOW_ON_LOOP_READ_SURFACE_PATHS,
     bite=lambda: ("allow_on_loop_read()\n", "safe_db.allow_on_loop_read()\n"),

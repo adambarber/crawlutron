@@ -97,7 +97,6 @@ from tests._walk_trees import (
     app_trees,
     functions,
     offenders_over_functions,
-    trees_excluding,
 )
 
 __all__ = [
@@ -177,7 +176,6 @@ __all__ = [
     "subscript_reads",
     "target_names",
     "tree_paths_under",
-    "trees_excluding",
     "trees_under",
     "try_blocks",
     "unannotated_writes",

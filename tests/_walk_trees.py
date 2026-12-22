@@ -3,7 +3,7 @@
 import ast
 import pathlib
 import tokenize
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from functools import lru_cache
 
 from tests._walk_primitives import _narrow, trees_under
@@ -12,15 +12,6 @@ from tests.chokepoint_paths import APP_ROOTS, relative_posix
 # crawlutron/safety/safe_regex.py is the sanctioned regex wrapper (the third-party `regex`
 # engine); only the regex-engine-import rule excludes it, never a walk default.
 SANCTIONED = frozenset({"safe_regex.py"})
-
-
-def trees_excluding(root: pathlib.Path, *sanctioned: str) -> Iterator[tuple[pathlib.Path, ast.Module]]:
-    """``trees_under`` without the named files.
-
-    Exemptions used to be a ``continue`` per detector, so a forgotten one
-    flagged the file the rule carves out; the exemption belongs to the walk."""
-    skip = frozenset(sanctioned)
-    return ((path, tree) for path, tree in trees_under(root) if path.name not in skip)
 
 
 def functions(root: ast.AST) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:

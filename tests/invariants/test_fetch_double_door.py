@@ -11,11 +11,12 @@ import pathlib
 from tests._door_imports import (
     TESTS_DIR_PATHS,
     TESTS_PROOF_PATH,
-    door_tree_scope,
     governed_import_offenders,
     home_import_offenders,
     surface_import_offenders,
 )
+from tests.chokepoint_paths import TESTS_DIR
+from tests.chokepoint_walks import tree_paths_under
 from tests.rules import Registry, Rule
 
 #: The one door every fetch double imports through.
@@ -77,7 +78,7 @@ FETCH_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "door owns the behavior, so a new file importing from elsewhere is the "
         "harness-sprawl defect the chokepoint exists to make obvious"
     ),
-    scope=door_tree_scope,
+    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
     surface=TESTS_DIR_PATHS,
     bite=lambda: (
         # A moved-away sibling module is still a second home.
@@ -106,7 +107,7 @@ DOOR_SURFACE_IS_EXACTLY_THE_TWO_CONSTRUCTIONS = Rule(
         "surface; a new public constructor on the door is forbidden, so the small "
         "answer closure belongs at the site"
     ),
-    scope=door_tree_scope,
+    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
     surface=TESTS_DIR_PATHS,
     bite=lambda: (
         "from tests._fetch_doubles import scripted_fetcher\n",
@@ -141,7 +142,7 @@ STAGED_TRANSPORT_DOUBLES_IMPORT_ONLY_THROUGH_THE_DOOR = Rule(
         "tests._http_fetch_doubles) directly; the fetch door re-exports those "
         "doubles, so the import names tests._fetcher_factories instead"
     ),
-    scope=door_tree_scope,
+    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
     surface=TESTS_DIR_PATHS,
     # The door itself re-exports the staged doubles; its own body is not a caller.
     skip=frozenset({"tests/_fetcher_factories.py"}),

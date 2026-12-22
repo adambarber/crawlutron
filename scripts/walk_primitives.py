@@ -297,10 +297,10 @@ def trees_under(directory: pathlib.Path) -> tuple[tuple[pathlib.Path, ast.Module
 
     Warm calls reuse live weak-indexed trees until ``clear_tree_cache`` (content or
     path changes need that reset); this module retains no AST beyond the parse cache."""
-    return tuple((path, _warm_tree(path)) for path in _tree_paths_under(directory))
+    return tuple((path, warm_tree(path)) for path in _tree_paths_under(directory))
 
 
-def _warm_tree(path: pathlib.Path) -> ast.Module:
+def warm_tree(path: pathlib.Path) -> ast.Module:
     """The live canonical tree for ``path`` without a read, else a fresh read-backed tree."""
     live = _TREES_BY_PATH.get(path)
     if live is not None:
