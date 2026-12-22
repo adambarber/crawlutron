@@ -172,7 +172,7 @@ def _index_offenders(
             offenders.append(f"{_INDEX}:{link.line}: unsupported link scheme: {link.target}")
             continue
         path = _strip_fragment(link.target)
-        if not path or path.startswith("#"):
+        if not path:
             continue
         if path.endswith("/"):
             offenders.append(f"{_INDEX}:{link.line}: non-file link target: {link.target}")
@@ -305,6 +305,28 @@ def test_a_tilde_fence_hides_link_like_text() -> None:
     """Link-shaped text inside a ~~~ fence is ignored beside the ``` fence form."""
     text = _VALID_INDEX + "~~~\n- [Ghost](ghost.md)\n~~~\n"
     assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == []
+
+
+def test_a_mismatched_fence_close_does_not_close_and_scanning_resumes() -> None:
+    """An inner ~~~ cannot close a ``` fence; the post-fence link is still scanned."""
+    text = _VALID_INDEX + "```\n~~~\n- [Ghost](ghost.md)\n```\n- [After](after.md)\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
+        f"{_INDEX}:10: dead link target docs/after.md"
+    ]
+
+
+def test_an_outer_longer_fence_is_not_closed_by_a_shorter_run() -> None:
+    """A four-backtick fence keeps a three-backtick line and its link hidden."""
+    text = _VALID_INDEX + "````\n```\n- [Ghost](ghost.md)\n````\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == []
+
+
+def test_a_backtick_fence_hides_a_link_until_it_closes() -> None:
+    """A backtick fence hides its ghost link and the post-fence link is flagged."""
+    text = _VALID_INDEX + "```\n- [Ghost](ghost.md)\n```\n- [After](after.md)\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
+        f"{_INDEX}:9: dead link target docs/after.md"
+    ]
 
 
 def test_a_foreign_scheme_fails_closed() -> None:
