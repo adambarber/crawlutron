@@ -86,6 +86,13 @@ def test_cycles_exact_planted_two_module_path() -> None:
     assert found == [["a", "b", "a"]], found
 
 
+def test_canonical_cycle_fallback_keeps_a_start_pair_for_a_non_connected_component() -> None:
+    """A defensive component that finds no closing edge still renders the start pair."""
+    from scripts import module_graph_cycles
+
+    assert module_graph_cycles._canonical_cycle(["b", "a"], {}) == ["a", "a"]
+
+
 def test_cycles_acyclic_graph_is_empty() -> None:
     """A line graph with no back edge reports no cycles."""
     assert cycles({"a": {"b"}, "b": {"c"}, "c": set()}) == []
