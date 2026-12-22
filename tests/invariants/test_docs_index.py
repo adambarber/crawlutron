@@ -42,50 +42,89 @@ def _is_malformed_target(target: str) -> bool:
     return any(char.isspace() for char in candidate)
 
 
-def _parse_inline_links(text: str) -> tuple[list[_Link], list[tuple[int, str]]]:
-    """Scan inline links with a finite character walk; code spans and fences are skipped."""
+def _fence_opening(stripped: str) -> tuple[str, int] | None:
+    """The fence character and run length when a line starts a ``` or ~~~ fence."""
+    if not stripped or stripped[0] not in ("`", "~"):
+        return None
+    fence_char = stripped[0]
+    run = 0
+    while run < len(stripped) and stripped[run] == fence_char:
+        run += 1
+    return (fence_char, run) if run >= 3 else None
+
+
+def _scan_line(line: str, line_number: int) -> tuple[list[_Link], list[tuple[int, str]]]:
+    """Scan one non-fence line for inline links, skipping images and code spans."""
     links: list[_Link] = []
     problems: list[tuple[int, str]] = []
-    in_fence = False
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char == "\\":
+            index += 2
             continue
-        if in_fence:
+        if char == "`":
+            index = _code_span_end(line, index)
             continue
-        index = 0
-        while index < len(line):
-            char = line[index]
-            if char == "\\":
-                index += 2
+        if char == "!" and index + 1 < len(line) and line[index + 1] == "[":
+            close = line.find("]", index + 2)
+            if close >= 0 and close + 1 < len(line) and line[close + 1] == "(":
+                end = line.find(")", close + 2)
+                if end < 0:
+                    problems.append((line_number, "unclosed inline link"))
+                    break
+                index = end + 1
                 continue
-            if char == "`":
-                index = _code_span_end(line, index)
-                continue
-            if char != "[":
-                index += 1
-                continue
-            close = line.find("]", index + 1)
-            if close < 0 or close + 1 >= len(line) or line[close + 1] != "(":
-                index += 1
-                continue
-            end = line.find(")", close + 2)
-            if end < 0:
-                problems.append((line_number, "unclosed inline link"))
-                break
-            target = line[close + 2 : end]
-            if _is_malformed_target(target):
-                problems.append((line_number, "malformed inline link"))
-            else:
-                links.append(_Link(line_number, line[index + 1 : close], target))
-            index = end + 1
+        if char != "[":
+            index += 1
+            continue
+        close = line.find("]", index + 1)
+        if close < 0 or close + 1 >= len(line) or line[close + 1] != "(":
+            index += 1
+            continue
+        end = line.find(")", close + 2)
+        if end < 0:
+            problems.append((line_number, "unclosed inline link"))
+            break
+        target = line[close + 2 : end]
+        if _is_malformed_target(target):
+            problems.append((line_number, "malformed inline link"))
+        else:
+            links.append(_Link(line_number, line[index + 1 : close], target))
+        index = end + 1
     return links, problems
 
 
-def _is_external(target: str) -> bool:
-    """Whether a link target is an absolute URL or mail address outside the tree."""
+def _parse_inline_links(text: str) -> tuple[list[_Link], list[tuple[int, str]]]:
+    """Scan inline links with a finite character walk; code spans, images, and fences are skipped."""
+    links: list[_Link] = []
+    problems: list[tuple[int, str]] = []
+    fence: tuple[str, int] | None = None
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        opening = _fence_opening(stripped)
+        if fence is not None:
+            if opening is not None and opening[0] == fence[0] and opening[1] >= fence[1]:
+                fence = None
+            continue
+        if opening is not None:
+            fence = opening
+            continue
+        line_links, line_problems = _scan_line(line, line_number)
+        links.extend(line_links)
+        problems.extend(line_problems)
+    return links, problems
+
+
+def _is_quiet_external(target: str) -> bool:
+    """Whether a link target is an allowed absolute URL, mail address, or anchor."""
     lowered = target.lower()
-    return lowered.startswith(("http://", "https://", "mailto:", "//")) or "://" in lowered
+    return lowered.startswith(("http://", "https://", "mailto:", "//")) or lowered.startswith("#")
+
+
+def _has_foreign_scheme(target: str) -> bool:
+    """Whether a target names an explicit scheme other than http(s) or mailto."""
+    return "://" in target and not target.lower().startswith(("http://", "https://", "//"))
 
 
 def _strip_fragment(target: str) -> str:
@@ -98,8 +137,8 @@ def _strip_fragment(target: str) -> str:
 
 
 def _resolve_from_docs(target: str) -> str | None:
-    """Resolve a docs-relative link to a repo path, or None when it escapes the root."""
-    parts = ["docs"]
+    """Resolve a docs-relative or root-absolute link to a repo path, or None on escape."""
+    parts = [] if target.startswith("/") else ["docs"]
     for part in target.split("/"):
         if part in ("", "."):
             continue
@@ -127,10 +166,16 @@ def _index_offenders(
     offenders = [f"{_INDEX}:{line}: {message}" for line, message in problems]
     linked: set[str] = set()
     for link in links:
-        if _is_external(link.target):
+        if _is_quiet_external(link.target):
+            continue
+        if _has_foreign_scheme(link.target):
+            offenders.append(f"{_INDEX}:{link.line}: unsupported link scheme: {link.target}")
             continue
         path = _strip_fragment(link.target)
-        if not path:
+        if not path or path.startswith("#"):
+            continue
+        if path.endswith("/"):
+            offenders.append(f"{_INDEX}:{link.line}: non-file link target: {link.target}")
             continue
         resolved = _resolve_from_docs(path)
         if resolved is None:
@@ -223,6 +268,50 @@ def test_a_root_relative_shortcut_resolves_under_docs() -> None:
     assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
         f"{_INDEX}:4: dead link target docs/docs/testing.md",
         f"{_INDEX}: published document is not linked: docs/testing.md",
+    ]
+
+
+def test_a_leading_slash_resolves_from_the_repo_root() -> None:
+    """Leading-slash /testing.md is dead repo-root testing.md; /README.md is valid."""
+    dead = _VALID_INDEX.replace("(testing.md)", "(/testing.md)", 1)
+    assert _index_offenders(dead, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
+        f"{_INDEX}:4: dead link target testing.md",
+        f"{_INDEX}: published document is not linked: docs/testing.md",
+    ]
+    root_valid = _VALID_INDEX.replace("(../README.md)", "(/README.md)", 1)
+    assert _index_offenders(root_valid, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == []
+
+
+def test_a_trailing_slash_is_a_non_file_target() -> None:
+    """A directory-shaped target gets its own non-file refusal, not traversal wording."""
+    text = _VALID_INDEX.replace("(testing.md)", "(testing.md/)", 1)
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
+        f"{_INDEX}:4: non-file link target: testing.md/",
+        f"{_INDEX}: published document is not linked: docs/testing.md",
+    ]
+
+
+def test_an_image_embed_does_not_satisfy_a_published_link() -> None:
+    """An image-only embed is skipped; an escaped bang leaves a real link quiet."""
+    image_only = _VALID_INDEX.replace("- [Guide](guide.md)", "- ![Test](guide.md)", 1)
+    assert _index_offenders(image_only, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
+        f"{_INDEX}: published document is not linked: docs/guide.md"
+    ]
+    escaped = _VALID_INDEX.replace("- [Guide](guide.md)", "- \\![Guide](guide.md)", 1)
+    assert _index_offenders(escaped, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == []
+
+
+def test_a_tilde_fence_hides_link_like_text() -> None:
+    """Link-shaped text inside a ~~~ fence is ignored beside the ``` fence form."""
+    text = _VALID_INDEX + "~~~\n- [Ghost](ghost.md)\n~~~\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == []
+
+
+def test_a_foreign_scheme_fails_closed() -> None:
+    """A relative-looking ftp:// target is refused rather than skipped as external."""
+    text = _VALID_INDEX + "- [Ftp](ftp://testing.md)\n"
+    assert _index_offenders(text, _SYNTHETIC_ROWS, _SYNTHETIC_TRACKED) == [
+        f"{_INDEX}:6: unsupported link scheme: ftp://testing.md"
     ]
 
 

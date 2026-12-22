@@ -132,7 +132,7 @@ PLAIN_ASSERTION_SET = frozenset(
 )
 
 #: Class-B census: down only, except a new module's named row (latest: the
-#: invariants marker scope rows). tests/test_rules.py pins the ceiling.
+#: documentation index guard). tests/test_rules.py pins the ceiling.
 PLAIN_ASSERTION_CEILING = 111
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
