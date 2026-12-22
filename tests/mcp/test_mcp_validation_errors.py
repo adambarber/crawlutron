@@ -33,5 +33,4 @@ async def test_crawl_tool_mistyped_argument_names_nearest_field():
     """A mistyped crawl argument names the nearest accepted field instead of dead-ending."""
     result = await handle_mcp_call("crawl", {"url": "https://example.com/", "urll": "https://example.com/"})
     text = _mcp_error_text(result)
-    assert "urll" in text
-    assert "did you mean 'url'" in text
+    assert text == "urll: Extra inputs are not permitted; did you mean 'url'?"

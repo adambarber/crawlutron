@@ -26,6 +26,9 @@ __all__ = [
 #: suggestion is offered; below it nothing is invented.
 FIELD_HINT_THRESHOLD: float = 0.5
 
+#: Rendering bound: accepted key sets larger than this are not rendered into the
+#: wire; callers are pointed at --help/OpenAPI. Hardcoded display cap, not a size knob.
+
 
 @dataclass(frozen=True)
 class HintEntry:
@@ -49,40 +52,83 @@ def nearest_accepted_field(
 
 
 def accepted_keys_for(accepted: Iterable[str]) -> tuple[str, ...] | None:
-    """The accepted keys to render, sorted, or None when over the rendering bound.
+    """The accepted keys to render, sorted, or None over the rendering bound of 8.
 
-    The bound is a module-level constant, not a per-call size knob: a knob that only
-    sets a SIZE is a defect (#2305).
+    Larger sets point callers at --help / the OpenAPI schema. Hardcoded display cap,
+    not a size knob: sizes are sensed from resources, not configured (#2305).
     """
     keys = tuple(sorted(accepted))
     return keys if len(keys) <= 8 else None
 
 
-def _strip_annotation(annotation: object) -> type[BaseModel] | None:
-    """Unwrap ``Annotated``/``Optional``/``Union`` to the underlying model, if any."""
+def _model_of_annotation(annotation: object) -> type[BaseModel] | None:
+    """Resolve one annotation to the model it names, unwrapping containers."""
     origin = get_origin(annotation)
     if origin is Annotated:
-        return _strip_annotation(get_args(annotation)[0])
+        return _model_of_annotation(get_args(annotation)[0])
     if origin is not None and origin in (types.UnionType, typing.Union):
         for arg in get_args(annotation):
-            candidate = _strip_annotation(arg)
-            if isinstance(candidate, type) and issubclass(candidate, BaseModel):
+            candidate = _model_of_annotation(arg)
+            if candidate is not None:
                 return candidate
+        return None
+    if origin is dict:
+        args = get_args(annotation)
+        if len(args) == 2:
+            return _model_of_annotation(args[1])
+        return None
+    if origin is Mapping:
+        args = get_args(annotation)
+        if len(args) == 2:
+            return _model_of_annotation(args[1])
+        return None
+    if origin in (list, tuple):
+        args = get_args(annotation)
+        if args:
+            return _model_of_annotation(args[0])
+        return None
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return annotation
     return None
 
 
+def _is_container_of_model(annotation: object) -> bool:
+    """True when ``annotation`` is ``list[Model]``, ``dict[str, Model]``, etc."""
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _is_container_of_model(get_args(annotation)[0])
+    if origin is dict:
+        args = get_args(annotation)
+        return len(args) == 2 and _model_of_annotation(args[1]) is not None
+    if origin is Mapping:
+        args = get_args(annotation)
+        return len(args) == 2 and _model_of_annotation(args[1]) is not None
+    if origin in (list, tuple):
+        args = get_args(annotation)
+        return bool(args) and _model_of_annotation(args[0]) is not None
+    return False
+
+
 def _accepted_keys(model: type[BaseModel], path: Iterable[str]) -> set[str]:
-    """Descend the model along ``path``; the accepted keys of the reached model."""
-    for segment in path:
+    """Accepted keys of the model reached by walking ``path``.
+
+    Unwraps annotations and descends into model/nested-model fields, skipping
+    container keys; returns the empty set when the path leaves the model surface.
+    """
+    segments = list(path)
+    index = 0
+    while index < len(segments):
+        segment = segments[index]
         field = model.model_fields.get(segment)
         if field is None:
-            break
-        candidate = _strip_annotation(field.annotation)
-        if not (isinstance(candidate, type) and issubclass(candidate, BaseModel)):
-            break
+            return set()
+        candidate = _model_of_annotation(field.annotation)
+        if candidate is None:
+            return set()
         model = candidate
+        index += 1
+        if index < len(segments) and _is_container_of_model(field.annotation):
+            index += 1  # next segment is a container key / index, not a field
     return set(model.model_fields)
 
 

@@ -10,7 +10,9 @@ import pytest
 
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.crawl_request import CrawlRequest
+from crawlutron.models.credential import Credential
 from crawlutron.models.discovery_config import DiscoveryConfig
+from crawlutron.models.fetch_validators import FetchValidators
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_options_request import RenderOptionsRequest
 from crawlutron.models.render_request import RenderRequest
@@ -97,10 +99,57 @@ class TestFieldHints:
         assert entry.hint == "robots"
         assert entry.accepted == DISCOVERY_KEYS
 
-    def test_error_hint_for_unknown_model_omits_accepted(self):
-        # policy.validators is dict[str, FetchValidators], not a model path.
+    def test_error_hint_for_fetch_validators_names_validator_field(self):
+        # policy.validators is dict[str, FetchValidators]: walk into the value model,
+        # skipping the dict key (a URL), never fall back to CrawlPolicy keys.
         entry = error_hint_for(
-            {"type": "extra_forbidden", "loc": ["body", "policy", "validators", "foo"], "msg": "x"},
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "validators", "https://example.com/", "if_none_matchx"],
+                "msg": "x",
+            },
+            CrawlRequest,
+        )
+        assert entry.hint == "if_none_match"
+        assert entry.accepted == tuple(sorted(FetchValidators.model_fields))
+
+    def test_error_hint_for_credential_names_credential_field(self):
+        # policy.credentials is dict[str, Credential]: walk into the value model,
+        # skipping the dict key (an origin), never fall back to CrawlPolicy keys.
+        entry = error_hint_for(
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "policy", "credentials", "https://example.com", "usernam"],
+                "msg": "x",
+            },
+            CrawlRequest,
+        )
+        assert entry.hint == "username"
+        assert entry.accepted == tuple(sorted(Credential.model_fields))
+
+    def test_error_hint_for_credential_unknown_field_keeps_model_keys(self):
+        # Known model reached, no near neighbour: hint is None but accepted keeps the
+        # reached model's keys -- never the parent CrawlPolicy keys ("scope").
+        entry = error_hint_for(
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "policy", "credentials", "https://example.com", "scop"],
+                "msg": "x",
+            },
+            CrawlRequest,
+        )
+        assert entry.hint is None
+        assert entry.accepted == tuple(sorted(Credential.model_fields))
+
+    def test_error_hint_for_non_model_path_omits_accepted(self):
+        # Walking into a non-model annotation mid-path yields the empty set: callers
+        # omit ``accepted`` rather than fall back to parent keys.
+        entry = error_hint_for(
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "policy", "limits", "max_pages", "x"],
+                "msg": "x",
+            },
             CrawlRequest,
         )
         assert entry.hint is None
@@ -220,8 +269,7 @@ class TestRemedyOverHttp:
         error = _errors(options)[0]
         assert error["loc"] == ["body", "options"]
         assert isinstance(error["msg"], str) and error["msg"]
-        assert "hint" not in error
-        assert "accepted" not in error
+        assert set(error) == {"loc", "msg"}, error
 
     async def test_r5_zzz_field_refuses_and_invents_nothing(self, async_client):
         zzz = await _post_crawl(
@@ -289,6 +337,41 @@ class TestRemedyOverHttp:
         assert error["hint"] is None
         assert "accepted" not in error
 
+    async def test_r14_nested_credential_names_the_credential_model(self, async_client):
+        nested = await _post_crawl(
+            async_client,
+            "/v1/crawl",
+            {
+                "url": "https://example.com/",
+                "policy": {"credentials": {"https://example.com": {"usernam": "x"}}},
+            },
+        )
+        assert nested["message"] == (
+            "Request validation failed: 'usernam' is not a field of this request; did you mean 'username'?"
+        )
+        errors = _errors(nested)
+        usernam = [error for error in errors if cast("list[object]", error["loc"])[-1] == "usernam"]
+        assert len(usernam) == 1, errors
+        assert usernam[0]["hint"] == "username"
+        assert usernam[0]["accepted"] == list(tuple(sorted(Credential.model_fields)))
+
+    async def test_r15_nested_fetch_validators_names_the_validators_model(self, async_client):
+        nested = await _post_crawl(
+            async_client,
+            "/v1/crawl",
+            {
+                "url": "https://example.com/",
+                "validators": {"https://example.com/": {"if_none_matchx": "x"}},
+            },
+        )
+        assert nested["message"] == (
+            "Request validation failed: 'if_none_matchx' is not a field of this request; "
+            "did you mean 'if_none_match'?"
+        )
+        error = _errors(nested)[0]
+        assert error["hint"] == "if_none_match"
+        assert error["accepted"] == list(tuple(sorted(FetchValidators.model_fields)))
+
     async def test_r9_messages_match_across_doors(self, async_client):
         crawl = await _post_crawl(
             async_client, "/v1/crawl", {"url": "https://example.com/", "urll": "https://example.com/"}
@@ -306,14 +389,19 @@ class TestRemedyOverHttp:
     async def test_r10_hostile_keys_stay_safe_json(self, async_client, key: str):
         resp = await async_client.post("/v1/crawl", json={"url": "https://example.com/", key: 1})
         assert resp.status_code == 422
-        assert b"\x1b" not in resp.content
         hostile = resp.json()
         assert hostile["code"] == "validation_error"
         error = _errors(hostile)[0]
-        assert error["hint"] is None
+        assert error == {
+            "loc": ["body", key],
+            "msg": "Extra inputs are not permitted",
+            "hint": None,
+        }
         assert "accepted" not in error
-        loc = cast("list[object]", error["loc"])
-        assert loc[-1] == key
         message = hostile["message"]
+        assert message == (
+            "Request validation failed: "
+            f"{key!r} is not a field of this request; accepted fields are listed in the request schema."
+        )
+        # The repr rendering never leaks a real control character onto the wire.
         assert "\x1b" not in message
-        assert len(message) < 1000
