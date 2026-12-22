@@ -31,6 +31,8 @@ logs/
 .dynamic-task-debug/
 .dynamic-task-logs/
 coverage_reports/
+# The documentation site's built output; rebuilt fresh from the registry.
+_site/
 # /cache/ anchors to the repo root: bare `cache/` would gitignore
 # .github/action-snapshots/actions/cache/, but vendored snapshots are tracked.
 /cache/
