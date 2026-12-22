@@ -15,6 +15,8 @@ from safe_url.normalized_url import NormalizedUrl
 from tests._fetch_doubles import FetcherDouble
 from tests._fetch_outcome import FetchFailed
 from tests._fetcher_factories import (
+    _capture_join_bound,
+    isolated_probe_join_timeout,
     isolated_process,
     isolated_queue,
     join_or_kill,
@@ -86,7 +88,7 @@ class TestHttpStrategyEdges:
         worker = isolated_process(outcome_worker, (url, 10, 50 * 1024 * 1024, out_queue))
         try:
             worker.start()
-            join_or_kill(worker, 10.0, "the cffi fetcher on a normal response")
+            join_or_kill(worker, isolated_probe_join_timeout(), "the cffi fetcher on a normal response")
         finally:
             server.shutdown()
             server.server_close()
@@ -97,6 +99,17 @@ class TestHttpStrategyEdges:
         assert isinstance(outcome, _HttpFetchResult), f"cffi fetch failed in the subprocess: {outcome}"
         assert outcome.status_code == 200
 
+    def test_the_spawned_fetcher_join_receives_the_derived_probe_bound(self, monkeypatch):
+        """Mutant killer: reverting the sibling join to a flat 10.0 reds the recorded derived bound."""
+        recorded = _capture_join_bound(
+            monkeypatch,
+            "tests.test_http_strategy_edges.join_or_kill",
+            "tests.test_http_strategy_edges.isolated_probe_join_timeout",
+            7.5,
+        )
+        self.test_impersonating_fetcher_response()
+        assert recorded == [7.5]
+
     def test_the_isolated_fetch_reports_the_result_rather_than_its_status(self, monkeypatch):
         """A served page fetched by the real fetcher in its own interpreter: what comes
         back must BE the production result -- a re-encoding with an ``ok`` flag could not
@@ -106,7 +119,7 @@ class TestHttpStrategyEdges:
         server = spawn_threaded_server(_Handler)
         url = f"http://127.0.0.1:{server.server_port}/"
         try:
-            outcome = real_cffi_fetch_outcome(url, join_timeout=10.0)
+            outcome = real_cffi_fetch_outcome(url)
         finally:
             server.shutdown()
             server.server_close()

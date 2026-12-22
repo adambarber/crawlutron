@@ -58,6 +58,7 @@ from tests._transport_doubles import (
     allow_scripted_egress,
     dispatching_transport_client,
     dns_resolutions,
+    isolated_probe_join_timeout,
     isolated_process,
     isolated_queue,
     join_or_kill,
@@ -74,6 +75,20 @@ from tests._transport_doubles import (
 from tests._transport_doubles import (
     _void_store_cookies as _void_store_cookies,
 )
+
+
+def _capture_join_bound(monkeypatch, join_target: str, floor_target: str, floor_value: float) -> list[float]:
+    """Stub join_or_kill to record each bound; shared so two test files do not
+    clone the stub (jscpd zero-clone floor)."""
+    recorded: list[float] = []
+
+    def _stub(worker, join_timeout, what, measured=""):
+        recorded.append(join_timeout)
+        worker.join()
+
+    monkeypatch.setattr(join_target, _stub)
+    monkeypatch.setattr(floor_target, lambda floor=floor_value: floor)
+    return recorded
 
 
 def strategy_context(
@@ -256,6 +271,7 @@ __all__ = [
     "ScriptedClient",
     "ScriptedTransport",
     "_PinnedClient",
+    "_capture_join_bound",
     "_spawn_fetch",
     "allow_scripted_egress",
     "build_payload",
@@ -270,6 +286,7 @@ __all__ = [
     "fake_fetcher",
     "invoke_browser_strategy",
     "invoke_http_strategy",
+    "isolated_probe_join_timeout",
     "isolated_process",
     "isolated_queue",
     "join_or_kill",

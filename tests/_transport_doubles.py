@@ -296,10 +296,7 @@ class ParkedResolver:
         assert self._all_entered.wait(timeout=5.0), "parked workers never reached the resolver"
         # Registration lands on the caller thread just after submit: yield to the
         # state with a real wait (fast_sleeps turns time.sleep into a no-op).
-        wait_until(
-            lambda: pinned_dns.dns_in_flight_resolves() >= count,
-            "parked workers never registered",
-        )
+        wait_until(lambda: pinned_dns.dns_in_flight_resolves() >= count, "parked workers never registered")
 
     def release(self, pinned_dns) -> None:
         """Let every parked worker return, and wait until the registry drains."""
@@ -311,10 +308,7 @@ class ParkedResolver:
             assert not worker.is_alive(), "a parked worker did not finish inside the hang guard"
         # The joins prove OUR workers landed; the registry is shared, so wait
         # the drain to the exact zero with a real yield, never a GIL-holding poll.
-        wait_until(
-            lambda: pinned_dns.dns_in_flight_resolves() == 0,
-            "parked workers never left the registry",
-        )
+        wait_until(lambda: pinned_dns.dns_in_flight_resolves() == 0, "parked workers never left the registry")
 
 
 def patch_http_fetcher_transport(
@@ -373,7 +367,7 @@ def outcome_worker(
     out_queue.put(_genuine_cffi_outcome(url, timeout_seconds, max_content_length))
 
 
-def join_or_kill(worker: BaseProcess, join_timeout: float, what: str) -> None:
+def join_or_kill(worker: BaseProcess, join_timeout: float, what: str, measured: str = "") -> None:
     """Wait ``join_timeout`` for ``worker``; kill it and fail if still running.
 
     A bare ``join(timeout)`` returns and the wedged child keeps running; written
@@ -382,16 +376,18 @@ def join_or_kill(worker: BaseProcess, join_timeout: float, what: str) -> None:
     if worker.is_alive():
         worker.terminate()
         worker.join()
-        pytest.fail(f"{what} was still running {join_timeout}s after the join")
+        pytest.fail(f"{what} was still running {join_timeout:.2f}s after the join{measured}")
 
 
 def run_isolated_probe(target: Callable[[], None], what: str) -> None:
-    """Run a daemon child probe; kill it and fail by name if it outlives the hang guard."""
+    """Run a daemon child probe; kill it and fail by name if it outlives the derived guard."""
+    bound = isolated_probe_join_timeout()
+    assert bound < 120.0, f"probe bound {bound:.2f}s exceeds the 120s pytest timeout"
     worker = isolated_process(target)
     worker.daemon = True
     worker.start()
     try:
-        join_or_kill(worker, HANG_GUARD_SECONDS, what)
+        join_or_kill(worker, bound, what, f" (child floor {_measured_child_floor_seconds():.2f}s)")
     finally:
         if worker.is_alive():
             worker.kill()
@@ -402,6 +398,7 @@ def run_isolated_probe(target: Callable[[], None], what: str) -> None:
 #: Inherited from the flat join_timeout=8.0 this work deleted: the factor scales the
 #: measured boot floor (the load-sensitive cost) while the door's wait bound is added whole.
 _GUARD_FACTOR = 8.0
+_ISOLATED_PROBE_INNER_WAIT_SECONDS = 2.0 * HANG_GUARD_SECONDS  # the child's two declared inner waits
 #: The closed port the floor probe dials: connection refused, no fetch work.
 _FLOOR_PROBE_URL = "http://127.0.0.1:1/"
 #: The measuring child's own bound: fixed and generous, never self-derived.
@@ -422,6 +419,11 @@ def _measured_child_floor_seconds() -> float:
     worker.start()
     join_or_kill(worker, _FLOOR_PROBE_JOIN_SECONDS, "the child floor probe")
     return time.monotonic() - started
+
+
+def isolated_probe_join_timeout() -> float:
+    """Spawned-probe join bound: measured floor times the factor plus the child's declared inner waits."""
+    return _measured_child_floor_seconds() * _GUARD_FACTOR + _ISOLATED_PROBE_INNER_WAIT_SECONDS
 
 
 def real_cffi_fetch_outcome(
@@ -483,6 +485,7 @@ __all__ = [
     "ScriptedClient",
     "allow_scripted_egress",
     "dispatching_transport_client",
+    "isolated_probe_join_timeout",
     "isolated_process",
     "isolated_queue",
     "join_or_kill",
