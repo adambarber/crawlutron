@@ -720,6 +720,7 @@ graph LR
     service_explain_run --> vocabulary_taxonomy
     service_explain_run --> pydantic
     service_explain_run --> address_class
+    service_field_hints --> pydantic
     service_job_batch --> admission_admission
     service_job_batch --> admission_admission_links
     service_job_batch --> admission_occupied
@@ -1875,6 +1876,7 @@ graph LR
     crawlutron_mcp_server --> runtime_logging_config
     crawlutron_mcp_server --> service_error_rendering
     crawlutron_mcp_server --> service_errors
+    crawlutron_mcp_server --> service_field_hints
     crawlutron_mcp_server --> constants
     crawlutron_mcp_server --> handlers
     crawlutron_mcp_server --> protocol

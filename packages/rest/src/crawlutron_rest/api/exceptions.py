@@ -6,8 +6,9 @@ Extracted from ``crawlutron/main.py`` so the FastAPI app factory stays thin.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from contextvars import ContextVar
-from typing import Annotated, cast, get_args, get_origin
+from typing import cast
 
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -31,7 +32,7 @@ from crawlutron.service.errors import (
     DomainError,
     validation_refusal,
 )
-from crawlutron.service.field_hints import accepted_keys_for, nearest_accepted_field
+from crawlutron.service.field_hints import error_hint_for
 from crawlutron.storage.ids import new_request_id
 from crawlutron_rest.api.security_headers import SECURITY_HEADERS
 
@@ -97,13 +98,8 @@ def browser_pool_unavailable(message: str | None = None) -> BrowserPoolUnavailab
     return BrowserPoolUnavailable(message)
 
 
-def _strip_annotated(annotation: object) -> object:
-    if get_origin(annotation) is Annotated:
-        return get_args(annotation)[0]
-    return annotation
-
-
 def _unwrap_model(node: object) -> type[BaseModel] | None:
+    """Follow ``function-after``/wrapper schema nodes to the model class under ``cls``."""
     if not isinstance(node, dict):
         return None
     cls = node.get("cls")
@@ -113,6 +109,7 @@ def _unwrap_model(node: object) -> type[BaseModel] | None:
 
 
 def _model_from_type_adapter(core_schema: dict[str, object]) -> type[BaseModel] | None:
+    """Resolve the body model class from a FastAPI body param's TypeAdapter core schema."""
     cls = _unwrap_model(core_schema)
     if cls is not None:
         return cls
@@ -150,38 +147,11 @@ def _body_model(request: Request) -> type[BaseModel] | None:
     return None
 
 
-def _accepted_keys(model: type[BaseModel], path: list[str] | tuple[str, ...]) -> set[str]:
-    for segment in path:
-        field = model.model_fields.get(segment)
-        if field is None:
-            break
-        candidate = _strip_annotated(field.annotation)
-        if not (isinstance(candidate, type) and issubclass(candidate, BaseModel)):
-            break
-        model = candidate
-    return set(model.model_fields)
-
-
-def _field_hint_for(
-    err: dict[str, object], model: type[BaseModel] | None
-) -> tuple[str | None, tuple[str, ...] | None, bool]:
-    if err.get("type") != "extra_forbidden":
-        return None, None, False
-    loc = err.get("loc")
-    if not isinstance(loc, (list, tuple)) or not loc or loc[0] != "body":
-        return None, None, False
-    offending = loc[-1]
-    if not isinstance(offending, str):
-        return None, None, False
-    keys = _accepted_keys(model, cast("list[str]", list(loc[1:-1]))) if model is not None else set()
-    return nearest_accepted_field(offending, keys), accepted_keys_for(keys), True
-
-
 async def validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Standardize on the ``ErrorResponse`` shape and strip pydantic internals.
 
-    Extra-field errors carry the nearest accepted field spelling as ``hint`` (and the
-    accepted key set when it is small enough to render); every other error is unchanged.
+    Extra-field errors carry the nearest accepted field spelling as ``hint``; every other
+    error is unchanged.
     """
     if not isinstance(exc, RequestValidationError):
         return _internal_error_response()
@@ -189,11 +159,11 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
     sanitized: list[JsonValue] = []
     for err in exc.errors():
         entry: dict[str, object] = {"loc": list(err.get("loc") or []), "msg": err.get("msg")}
-        hint, accepted, computed = _field_hint_for(cast("dict[str, object]", err), model)
-        if computed:
-            entry["hint"] = hint
-            if accepted is not None:
-                entry["accepted"] = list(accepted)
+        if err.get("type") == "extra_forbidden":
+            hint_entry = error_hint_for(cast("Mapping[str, object]", err), model)
+            entry["hint"] = hint_entry.hint
+            if hint_entry.accepted is not None:
+                entry["accepted"] = list(hint_entry.accepted)
         sanitized.append(cast("JsonValue", entry))
     rendered = render_error(validation_refusal(exc, errors=sanitized), ErrorDoor.REST)
     return JSONResponse(status_code=rendered.status, content=rendered.envelope)

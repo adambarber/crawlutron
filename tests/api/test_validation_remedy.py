@@ -1,65 +1,36 @@
 """Mistyped request fields are refused with the nearest accepted field (#2305).
 
-POST /v1/crawl and POST /v1/render share one validation seam.
+POST /v1/crawl and POST /v1/render share one validation seam; MCP tool arguments go
+through the same seam.
 """
 
-from typing import NotRequired, TypedDict, cast
+from typing import cast
 
 import pytest
 
+from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
+from crawlutron.models.crawl_request import CrawlRequest
+from crawlutron.models.discovery_config import DiscoveryConfig
 from crawlutron.models.json_value import JsonValue
+from crawlutron.models.render_options_request import RenderOptionsRequest
+from crawlutron.models.render_request import RenderRequest
+from crawlutron.service.error_rendering import ErrorDoor, render_error
 from crawlutron.service.errors import validation_refusal
 from crawlutron.service.field_hints import (
-    FieldSuggestion,
-    SuggestionPolicy,
     accepted_keys_for,
+    error_hint_for,
     nearest_accepted_field,
-    suggest_fields,
 )
 
-CRAWL_KEYS = (
-    "url",
-    "urls",
-    "policy",
-    "validators",
-    "async_mode",
-    "webhook_url",
-    "output_format",
-    "changed_since",
-    "baseline_request_id",
-)
-
-#: One offending error payload, declared once so the typing budget walks a declared
-#: record instead of an undeclared Any dict; hint/accepted are NotRequired.
+#: Accepted keys derived from the live model, never hand-typed.
+CRAWL_KEYS = tuple(sorted(CrawlRequest.model_fields))
+POLICY_LIMITS_KEYS = tuple(sorted(CrawlPolicyLimits.model_fields))
+RENDER_OPTIONS_KEYS = tuple(sorted(RenderOptionsRequest.model_fields))
+DISCOVERY_KEYS = tuple(sorted(DiscoveryConfig.model_fields))
 
 
-class _ErrorPayload(TypedDict, total=False):
-    loc: list[str | int]
-    msg: str
-    hint: NotRequired[str | None]
-    accepted: NotRequired[list[str]]
-
-
-#: One refusal envelope's shape is the wire contract; not declared as a TypedDict so
-#: this test module never redeclares the production ErrorResponse field set.
-class _ErrorDetails(TypedDict):
-    errors: list[_ErrorPayload]
-
-
-_URLL_ERROR: _ErrorPayload = {
-    "loc": ["body", "urll"],
-    "msg": "Extra inputs are not permitted",
-    "hint": "url",
-}
-_ZZZ_ERROR: _ErrorPayload = {
-    "loc": ["body", "zzz_field"],
-    "msg": "Extra inputs are not permitted",
-    "hint": None,
-}
-
-
-def _errors(body: dict[str, object]) -> list[_ErrorPayload]:
-    details = cast("dict[str, list[_ErrorPayload]]", body["details"])
+def _errors(body: dict[str, object]) -> list[dict[str, object]]:
+    details = cast("dict[str, list[dict[str, object]]]", body["details"])
     return details["errors"]
 
 
@@ -77,14 +48,7 @@ class TestFieldHints:
         assert nearest_accepted_field("urll", CRAWL_KEYS) == "url"
 
     def test_nearest_names_max_pages(self):
-        assert nearest_accepted_field("max_pagess", ("max_pages", "timeout_seconds")) == "max_pages"
-
-    def test_two_typos_in_one_body_both_named(self):
-        suggestions = suggest_fields(("urll", "outpu_format"), CRAWL_KEYS)
-        assert suggestions == (
-            FieldSuggestion(field="urll", hint="url", accepted=None),
-            FieldSuggestion(field="outpu_format", hint="output_format", accepted=None),
-        )
+        assert nearest_accepted_field("max_pagess", POLICY_LIMITS_KEYS) == "max_pages"
 
     def test_no_near_neighbor_invents_nothing(self):
         assert nearest_accepted_field("zzz_field", CRAWL_KEYS) is None
@@ -97,14 +61,54 @@ class TestFieldHints:
         assert nearest_accepted_field("abcd", ("xycd",), threshold=0.5) == "xycd"
         assert nearest_accepted_field("abcd", ("xycd",), threshold=0.5000001) is None
 
-    def test_suggestion_policy_is_the_typed_policy(self):
-        assert SuggestionPolicy.NEAREST == "nearest"
-
     def test_accepted_keys_rendered_only_up_to_the_limit(self):
-        many = {f"field_{index}" for index in range(9)}
+        many = CRAWL_KEYS
+        assert len(many) > 8
         assert accepted_keys_for(many) is None
-        few = {f"field_{index}" for index in range(8)}
-        assert accepted_keys_for(few) == tuple(sorted(few))
+        few = CRAWL_KEYS[:8]
+        assert accepted_keys_for(few) == few
+
+    def test_error_hint_for_extra_names_nearest(self):
+        entry = error_hint_for({"type": "extra_forbidden", "loc": ["body", "urll"], "msg": "x"}, CrawlRequest)
+        assert entry.hint == "url"
+        assert entry.accepted is None
+
+    def test_error_hint_for_nested_render_options(self):
+        entry = error_hint_for(
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "options", "timeout_secondsx"],
+                "msg": "x",
+            },
+            RenderRequest,
+        )
+        assert entry.hint == "timeout_seconds"
+        assert entry.accepted == RENDER_OPTIONS_KEYS
+
+    def test_error_hint_for_nested_policy_discovery(self):
+        entry = error_hint_for(
+            {
+                "type": "extra_forbidden",
+                "loc": ["body", "policy", "discovery", "robotsx"],
+                "msg": "x",
+            },
+            CrawlRequest,
+        )
+        assert entry.hint == "robots"
+        assert entry.accepted == DISCOVERY_KEYS
+
+    def test_error_hint_for_unknown_model_omits_accepted(self):
+        # policy.validators is dict[str, FetchValidators], not a model path.
+        entry = error_hint_for(
+            {"type": "extra_forbidden", "loc": ["body", "policy", "validators", "foo"], "msg": "x"},
+            CrawlRequest,
+        )
+        assert entry.hint is None
+        assert entry.accepted is None
+
+    def test_error_hint_for_non_extra_returns_empty(self):
+        assert error_hint_for({"type": "missing", "loc": ["body", "x"]}, CrawlRequest).hint is None
+        assert error_hint_for({"type": "missing", "loc": ["body", "x"]}, CrawlRequest).accepted is None
 
 
 class TestValidationRefusalUnit:
@@ -137,18 +141,31 @@ class TestValidationRefusalUnit:
             ValueError("x"),
             errors=cast("list[JsonValue]", [_URLL_ERROR, _ZZZ_ERROR]),
         )
-        details: _ErrorDetails = cast("_ErrorDetails", refused.details)
-        errors_list: list[_ErrorPayload] = details["errors"]
+        details = cast("dict[str, object]", refused.details)
+        errors_list: list[dict[str, object]] = cast("list[dict[str, object]]", details["errors"])
         for error in errors_list:
             assert set(error) <= {"loc", "msg", "hint", "accepted"}, error
         assert "pydantic" not in refused.message
         assert errors_list[1]["hint"] is None
 
-    def test_identical_input_renders_identically_for_every_door(self):
-        errors = cast("list[JsonValue]", [_URLL_ERROR])
-        first = validation_refusal(ValueError("x"), errors=errors)
-        second = validation_refusal(ValueError("x"), errors=errors)
-        assert (first.message, first.details) == (second.message, second.details)
+
+class TestRenderErrorParity:
+    """A hint-carrying refusal renders identically through REST/MCP/CLI/SDK."""
+
+    def test_validation_refusal_renders_identically_across_all_four_doors(self):
+        error = validation_refusal(ValueError("x"), errors=cast("list[JsonValue]", [_URLL_ERROR]))
+        rendered = {door: render_error(error, door) for door in ErrorDoor}
+        assert len(rendered) == 4
+        base = rendered[ErrorDoor.REST]
+        for door, value in rendered.items():
+            assert value.code == base.code, door
+            assert value.status == base.status, door
+            assert value.message == base.message, door
+            assert value.details == base.details, door
+
+
+_URLL_ERROR = {"loc": ["body", "urll"], "msg": "Extra inputs are not permitted", "hint": "url"}
+_ZZZ_ERROR = {"loc": ["body", "zzz_field"], "msg": "Extra inputs are not permitted", "hint": None}
 
 
 class TestRemedyOverHttp:
@@ -203,8 +220,8 @@ class TestRemedyOverHttp:
         error = _errors(options)[0]
         assert error["loc"] == ["body", "options"]
         assert isinstance(error["msg"], str) and error["msg"]
-        assert error.get("hint") is None
-        assert error.get("accepted") is None
+        assert "hint" not in error
+        assert "accepted" not in error
 
     async def test_r5_zzz_field_refuses_and_invents_nothing(self, async_client):
         zzz = await _post_crawl(
@@ -231,6 +248,47 @@ class TestRemedyOverHttp:
         assert error["hint"] == "url"
         assert error["accepted"] == ["options", "url", "urls"]
 
+    async def test_r11_nested_render_options_names_the_options_model(self, async_client):
+        nested = await _post_crawl(
+            async_client,
+            "/v1/render",
+            {"url": "https://example.com/", "options": {"timeout_secondsx": 5}},
+        )
+        assert nested["message"] == (
+            "Request validation failed: 'timeout_secondsx' is not a field of this request; "
+            "did you mean 'timeout_seconds'?"
+        )
+        error = _errors(nested)[0]
+        assert error["hint"] == "timeout_seconds"
+        assert error["accepted"] == list(RENDER_OPTIONS_KEYS)
+
+    async def test_r12_nested_policy_discovery_names_the_discovery_model(self, async_client):
+        nested = await _post_crawl(
+            async_client,
+            "/v1/crawl",
+            {"url": "https://example.com/", "policy": {"discovery": {"robotsx": True}}},
+        )
+        assert nested["message"] == (
+            "Request validation failed: 'robotsx' is not a field of this request; did you mean 'robots'?"
+        )
+        error = _errors(nested)[0]
+        assert error["hint"] == "robots"
+        assert error["accepted"] == list(DISCOVERY_KEYS)
+
+    async def test_r13_policy_unknown_field_omits_accepted(self, async_client):
+        nested = await _post_crawl(
+            async_client,
+            "/v1/crawl",
+            {"url": "https://example.com/", "policy": {"zzz_field": 1}},
+        )
+        assert nested["message"] == (
+            "Request validation failed: 'zzz_field' is not a field of this request; "
+            "accepted fields are listed in the request schema."
+        )
+        error = _errors(nested)[0]
+        assert error["hint"] is None
+        assert "accepted" not in error
+
     async def test_r9_messages_match_across_doors(self, async_client):
         crawl = await _post_crawl(
             async_client, "/v1/crawl", {"url": "https://example.com/", "urll": "https://example.com/"}
@@ -251,4 +309,11 @@ class TestRemedyOverHttp:
         assert b"\x1b" not in resp.content
         hostile = resp.json()
         assert hostile["code"] == "validation_error"
-        assert _errors(hostile)[0]["hint"] is None
+        error = _errors(hostile)[0]
+        assert error["hint"] is None
+        assert "accepted" not in error
+        loc = cast("list[object]", error["loc"])
+        assert loc[-1] == key
+        message = hostile["message"]
+        assert "\x1b" not in message
+        assert len(message) < 1000

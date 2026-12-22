@@ -16,13 +16,22 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron_mcp.handlers import DoorBinding, DoorKind
 from crawlutron_mcp.handlers import dispatch as tool_dispatch
 from crawlutron_mcp.registry import TOOLS_BY_NAME
-from crawlutron_mcp.server import handle_mcp_request
 from tests._app_factory import serve_fresh_app
 from tests._explain_fixtures import ADMITTED_URL, install_robots_loader, page_record, seed_job
-from tests.mcp._tool_calls import META, PROTOCOL
+from tests.mcp._tool_calls import handle_mcp_call
 
 if TYPE_CHECKING:
     from crawlutron.service.caller_auth import CallerQuotaAdmission
+
+
+def _mcp_door_kwargs(app) -> dict[str, object]:
+    """The shared door kwargs every MCP call passes through."""
+    return {
+        "settings": app.state.crawler_settings,
+        "shutdown_event": None,
+        "job_store": app.state.job_store,
+        "result_store": getattr(app.state, "result_store", None),
+    }
 
 
 async def _dispatch(app, name: str, payload, **door):
@@ -40,30 +49,7 @@ async def _dispatch(app, name: str, payload, **door):
 
 async def _raw_mcp_call(app, name: str, arguments: dict[str, JsonValue]):
     """One raw JSON-RPC tools/call through the public MCP request door."""
-    body: dict[str, JsonValue] = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": name, "arguments": arguments, "_meta": META},
-    }
-    settings = app.state.crawler_settings
-    job_store = app.state.job_store
-    result_store = getattr(app.state, "result_store", None)
-    status, payload = await handle_mcp_request(
-        body,
-        protocol_version_header=PROTOCOL,
-        method_header="tools/call",
-        name_header=name,
-        settings=settings,
-        shutdown_event=None,
-        job_store=job_store,
-        result_store=result_store,
-    )
-    assert status == 200
-    assert isinstance(payload, dict)
-    result = payload["result"]
-    assert isinstance(result, dict)
-    return result
+    return await handle_mcp_call(name, arguments, **_mcp_door_kwargs(app))
 
 
 async def test_tool_registry_anchors_the_rest_routes():

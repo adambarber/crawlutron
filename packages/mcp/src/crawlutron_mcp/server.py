@@ -6,14 +6,16 @@ One implementation serves both doors: the stdio app and the HTTP endpoint.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import NoReturn, cast
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.error_rendering import MachineCode, redact_urls_in_text
 from crawlutron.service.errors import ValidationRefusal
+from crawlutron.service.field_hints import error_hint_for
 from crawlutron_mcp.constants import (
     CACHE_SCOPE,
     DEFAULT_TTL_MS,
@@ -38,7 +40,7 @@ from crawlutron_mcp.protocol import (
     tool_arguments,
     validate_meta,
 )
-from crawlutron_mcp.tool_results import bounded_echo
+from crawlutron_mcp.tool_results import bounded_echo, validation_message
 
 logger = logging.getLogger(__name__)
 
@@ -276,6 +278,28 @@ def _unknown_method(request_id: int | str) -> dict[str, JsonValue]:
     )
 
 
+def _refusal_for_validation_error(
+    error: ValidationError, request_model: type[BaseModel]
+) -> ValidationRefusal:
+    """Build one tool-error refusal for a pydantic validation error, carrying the
+    nearest-accepted-field remedy derived by the shared typed core owner."""
+    entries: list[dict[str, object]] = []
+    hint_texts: list[str] = []
+    for err in error.errors():
+        entry: dict[str, object] = {"msg": err.get("msg")}
+        hint_entry = error_hint_for(cast("Mapping[str, object]", err), request_model)
+        if hint_entry.hint is not None:
+            entry["hint"] = hint_entry.hint
+            hint_texts.append(f"did you mean {hint_entry.hint!r}?")
+        if hint_entry.accepted is not None:
+            entry["accepted"] = list(hint_entry.accepted)
+        entries.append(entry)
+    message = validation_message(error)
+    if hint_texts:
+        message = f"{message}; " + " ".join(hint_texts)
+    return ValidationRefusal("validation_error", message, {"errors": cast("list[JsonValue]", entries)})
+
+
 async def call_tool(
     request_id: int | str,
     body: dict[str, JsonValue],
@@ -287,7 +311,7 @@ async def call_tool(
     """Invoke one declared tool; the door environment forwards to dispatch."""
     from crawlutron_mcp.handlers import dispatch
     from crawlutron_mcp.registry import TOOLS_BY_NAME
-    from crawlutron_mcp.tool_results import tool_error_result, validation_message
+    from crawlutron_mcp.tool_results import tool_error_result
 
     params = body
 
@@ -303,15 +327,12 @@ async def call_tool(
         return error_response(request_id, INVALID_PARAMS, "Tool arguments must be an object")
     try:
         payload = spec.request_model(**arguments)
-    except (ValidationError, ValueError) as error:
+    except ValidationError as error:
         # Every tool is admitted through its request model; a pydantic error is a tool error.
-        result = tool_error_result(
-            ValidationRefusal(
-                "validation_error",
-                validation_message(error),
-                {"errors": [{"msg": str(error)}]},
-            )
-        )
+        result = tool_error_result(_refusal_for_validation_error(error, spec.request_model))
+    except ValueError as error:
+        # A non-pydantic ValueError carries no model context: no remedy, no hint.
+        result = tool_error_result(ValidationRefusal("validation_error", validation_message(error)))
     else:
         result = await dispatch(
             spec, payload, settings=settings, shutdown_event=shutdown_event, container=container, **door

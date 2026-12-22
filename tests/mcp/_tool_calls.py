@@ -9,6 +9,7 @@ import httpx
 import pytest
 from typing_extensions import TypedDict
 
+from crawlutron_mcp.server import handle_mcp_request
 from crawlutron_mcp.transport import ServiceRefusal
 from crawlutron_mcp_app.http_transport import HttpServiceTransport
 from crawlutron_sdk.wire import Endpoint
@@ -43,6 +44,7 @@ __all__ = [
     "PROTOCOL",
     "ToolStructured",
     "anonymous_tool_call",
+    "handle_mcp_call",
     "issue_key",
     "service_refusal_text",
     "tool_call",
@@ -154,3 +156,36 @@ async def tool_error_text(
     result = await tool_call(client, tool, arguments, key=key)
     assert result["isError"] is True, result
     return str(result["content"][0]["text"])
+
+
+async def handle_mcp_call(
+    name: str,
+    arguments: dict[str, JsonValue],
+    *,
+    settings=None,
+    shutdown_event=None,
+    job_store=None,
+    result_store=None,
+) -> dict[str, JsonValue]:
+    """One in-process tools/call through handle_mcp_request; returns the parsed result."""
+    body: dict[str, JsonValue] = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments, "_meta": META},
+    }
+    status, payload = await handle_mcp_request(
+        body,
+        protocol_version_header=PROTOCOL,
+        method_header="tools/call",
+        name_header=name,
+        settings=settings,
+        shutdown_event=shutdown_event,
+        job_store=job_store,
+        result_store=result_store,
+    )
+    assert status == 200
+    assert isinstance(payload, dict)
+    result = payload["result"]
+    assert isinstance(result, dict)
+    return result
