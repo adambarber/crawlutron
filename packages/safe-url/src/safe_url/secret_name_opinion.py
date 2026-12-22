@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from html import unescape
 
-__all__ = ["NameSink", "SECRET_NAME_ROSTER", "is_secret_name", "name_segments"]
+__all__ = ["NameSink", "SECRET_NAME_ROSTER", "classify_name", "is_secret_name", "name_segments"]
 
 _WINDOW_SEGMENTS = 2
 _NAME_DECODE_ROUNDS = 16
@@ -33,20 +33,15 @@ class _NameClass(StrEnum):
 
 
 def _is_builtin_exception(name: str) -> bool:
-    """True when ``name`` resolves to a builtin ``BaseException`` subclass.
-
-    ``KeyError``, ``UnicodeDecodeError`` and friends are traceback class names,
-    not credentials, so a colon after them is quiet prose, not a header.
-    """
+    """True when ``name`` resolves to a builtin ``BaseException`` subclass."""
     candidate = getattr(builtins, name, None)
     return isinstance(candidate, type) and issubclass(candidate, BaseException)
 
 
 def classify_name(name: str) -> _NameClass:
-    """Classify one separator-adjacent name as quiet traceback class or secret pair.
+    """Classify one name as quiet traceback class or secret pair candidate.
 
-    Builtin exception classes are quiet; everything else is a pair candidate and
-    falls through to the shared :func:`is_secret_name` opinion.
+    Builtin exception classes are quiet; everything else falls through to ``is_secret_name``.
     """
     if _is_builtin_exception(name):
         return _NameClass.QUIET
@@ -231,10 +226,11 @@ def is_secret_name(name: str, *, sink: NameSink = NameSink.LOG) -> bool:
     joined = normalized.joined
     if sink is NameSink.LOG:
         if joined.isascii():
-            if any(map(joined.__contains__, _LOG_NAME_SUBSTRINGS)):
+            if any(len(word) <= len(joined) and joined.__contains__(word) for word in _LOG_NAME_SUBSTRINGS):
                 return True
             if normalized.squashed != joined and any(
-                map(normalized.squashed.__contains__, _SQUASHED_LOG_WORDS)
+                len(word) <= len(normalized.squashed) and normalized.squashed.__contains__(word)
+                for word in _SQUASHED_LOG_WORDS
             ):
                 return True
         else:

@@ -10,11 +10,11 @@ import argparse
 import ast
 import pathlib
 import sys
-from collections import defaultdict, deque
-from collections.abc import Iterable, Iterator, Mapping
+from collections import defaultdict
 from functools import cache
 
 from scripts.generated_document import checker
+from scripts.module_graph_cycles import cycles
 from scripts.site.entry import run_as_program
 from utils.paths import REPO_ROOT
 from utils.site_model import SiteRefusal
@@ -115,10 +115,8 @@ def _resolve(name: str, package_ok: bool = True) -> str | None:
 
 
 def _imports(tree: ast.AST) -> set[str]:
-    """Runtime import targets of one module tree.
-
-    Imports under ``if TYPE_CHECKING`` are excluded: a type-only import is not a
-    runtime dependency, and a cycle that exists only there is a phantom.
+    """Runtime import targets of one module tree. Imports under ``if TYPE_CHECKING``
+    are excluded (type-only imports are not runtime dependencies).
     """
     return _resolved(_runtime_imports(tree))
 
@@ -195,106 +193,6 @@ def build_graph() -> tuple[dict[str, set[str]], dict[str, set[str]]]:
         for target in targets:
             importers[target].add(name)
     return modules, importers
-
-
-def cycles(modules: Mapping[str, Iterable[str]]) -> list[list[str]]:
-    """One canonical simple cycle per cyclic SCC, in linear O(V+E) time.
-
-    ``modules`` maps each module to an iterable of its import targets; targets
-    are deduped and only edges between known modules are followed. A cyclic SCC
-    is one with more than one member, or a single member with a self-edge. Each
-    reported cycle is a simple path ``[n0, ..., nk, n0]`` that starts at the
-    smallest member of its SCC and walks sorted edges, so the output is fully
-    deterministic. The exhaustive elementary-cycle DFS is intentionally gone:
-    it was exponential and timed out the CI cycle gate.
-    """
-    adjacency = {
-        name: sorted({target for target in targets if target in modules}) for name, targets in modules.items()
-    }
-
-    index_of: dict[str, int] = {}
-    lowlink: dict[str, int] = {}
-    on_stack: set[str] = set()
-    tarjan_stack: list[str] = []
-    counter = 0
-    found: list[list[str]] = []
-
-    for seed in sorted(modules):
-        if seed in index_of:
-            continue
-        index_of[seed] = lowlink[seed] = counter
-        counter += 1
-        tarjan_stack.append(seed)
-        on_stack.add(seed)
-        work: list[tuple[str, Iterator[str]]] = [(seed, iter(adjacency[seed]))]
-        while work:
-            node, neighbors = work[-1]
-            descended = False
-            for nxt in neighbors:
-                if nxt not in index_of:
-                    index_of[nxt] = lowlink[nxt] = counter
-                    counter += 1
-                    tarjan_stack.append(nxt)
-                    on_stack.add(nxt)
-                    work.append((nxt, iter(adjacency[nxt])))
-                    descended = True
-                    break
-                if nxt in on_stack:
-                    lowlink[node] = min(lowlink[node], index_of[nxt])
-            if descended:
-                continue
-            work.pop()
-            if work:
-                parent = work[-1][0]
-                lowlink[parent] = min(lowlink[parent], lowlink[node])
-            if lowlink[node] == index_of[node]:
-                component: list[str] = []
-                while True:
-                    member = tarjan_stack.pop()
-                    on_stack.discard(member)
-                    component.append(member)
-                    if member == node:
-                        break
-                if _is_cyclic(component, adjacency):
-                    found.append(_canonical_cycle(component, adjacency))
-
-    found.sort(key=lambda cycle: (cycle[0], cycle))
-    return found
-
-
-def _is_cyclic(component: list[str], adjacency: dict[str, list[str]]) -> bool:
-    """An SCC is cyclic when it has several members or a self-edge."""
-    if len(component) > 1:
-        return True
-    node = component[0]
-    return node in adjacency.get(node, ())
-
-
-def _canonical_cycle(component: list[str], adjacency: dict[str, list[str]]) -> list[str]:
-    """The shortest simple cycle through the smallest member of ``component``."""
-    start = min(component)
-    component_set = set(component)
-    parent: dict[str, str | None] = {start: None}
-    queue = deque([start])
-    while queue:
-        u = queue.popleft()
-        for v in sorted(adjacency.get(u, ())):
-            if v not in component_set:
-                continue
-            if v == start:
-                path: list[str] = []
-                cursor: str | None = u
-                while cursor is not None:
-                    path.append(cursor)
-                    cursor = parent[cursor]
-                path.reverse()
-                return path + [start]
-            if v not in parent:
-                parent[v] = u
-                queue.append(v)
-    # An SCC is strongly connected, so a cycle always exists; keep the path
-    # well typed even if the walk above somehow found nothing.
-    return [start, start]
 
 
 def report(modules: dict[str, set[str]], importers: dict[str, set[str]]) -> None:

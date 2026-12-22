@@ -98,7 +98,6 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_manifest_contract` | Manifest and dependency derivation helpers moved out of _ci_contract.py to hold the file-size gate. |
 | `_map_render_helpers` | Shared test-client helper for the map/render quota doors. |
 | `_marker_scope_harness` | Shared subprocess collection harness for directory marker scope contracts. |
-| `_mask_oracle` | The pre-rewrite ``masked_text`` algorithm, frozen as an oracle: verbatim from ``packages/core/src/crawlutron/console.py`` at ``40be4e3bd``, so the one-pass version is proven against the shipped behaviour rather than a re-derivation. |
 | `_mcp_wire_helpers` | MCP wire-shape helpers shared by the MCP test suites. |
 | `_member_manifest` | Strict typed projection of a workspace member manifest. |
 | `_metrics_budget_ledger` | Hermetic budget ledger for the metrics gates (#253). |
@@ -114,13 +113,14 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_policy_file_cases` | Shared policy-file fixture text and writer for the policy-file tests. |
 | `_policy_harnesses` | An app over the crawl and policy routers with stores the test owns. |
 | `_pool_harnesses` | Adapt a zero-argument fake factory to the ``build(settings)`` builder contract. |
-| `_probe_counters` | Timing-free probe counters: a wall-clock bound measures the host, these measure work. ``ProbedPath`` records the span each ``find`` scans; ``ProbedText`` adds every character and slice read, so a bound on the counter is a statement about… |
+| `_probe_counters` | Timing-free trace work ledger: count safe-url Python line events; test frames untraced. |
 | `_profile_doubles` | A request-profile double whose value set flips after its first resolution. |
 | `_publication_harness` | Shared async-publication harness: envelopes, retirement executes, and runner drive. |
 | `_quota_harness` | One keyed-service test client: a per-request register, key admin, and one browser. |
 | `_ratchet` | The ratchet funnel: every budget gate supplies its own budgets, collector and prose, and gets back the work-list, not-exceeded/tight/deterministic assertions and a whole-tree proof -- written once, not five copies. ``Offender`` stays… |
 | `_read_door_helpers` | Shared assertions and work-drivers for the read-door test modules. |
 | `_recursive_harnesses` | Harnesses for driving ``run_recursive_crawl`` from a test: a dispatch test is about at most four of twenty keywords, so ``drive_recursive_crawl`` binds the uncontested defaults against production's own signature rather than restating it. |
+| `_redaction_helpers` | Shared assertion helpers for redaction door and component test matrices. |
 | `_redirect_walk_harness` | Shared single-hop scripted redirect walk for transport tests. |
 | `_redirect_walker_helpers` | Shared doubles and walk runners for the RedirectWalker test modules. |
 | `_release_git` | Hermetic git environment for release-script scratch repositories. |
@@ -281,6 +281,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_surface_ratchet` | The public-surface ratchets the public-surface gates read. |
 | `_surface_ratchet_extract` | Extract-package rows of the public-surface owner ratchet, split at the 500-line ceiling. |
 | `_timing_surface` | The shared surface of the no-time-as-oracle gates (#1608). |
+| `_typed_url_surface_ratchet` | Surface budgets for the typed URL parser, outcome model and refusal formatter (#2435). |
 | `_webhook_url_doors` | Where a webhook credential can escape: the AST machinery behind the door rule. |
 
 ## tests/makefile/

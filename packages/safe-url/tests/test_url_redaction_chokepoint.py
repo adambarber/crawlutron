@@ -284,6 +284,12 @@ def test_mask_path_masks_non_empty_path_and_keeps_root() -> None:
 
 _TEXT_SECRET_ROWS = (
     ("see https://e.test/p?token=SECRET now", "see [REDACTED] now"),
+    ("https://e.test/p?token: SECRET next", "[REDACTED]"),
+    ("https://e.test/p#token: SECRET next", "[REDACTED]"),
+    ("https://e.test/p?page=2&token: SECRET next", "[REDACTED]"),
+    ("/nonexistent/p;token=SECRETVAL: policy files", "[REDACTED] policy files"),
+    ("/nonexistent/p%3Btoken%3DSECRETVAL: policy files", "[REDACTED] policy files"),
+    ("/p?token-: SECRET", "[REDACTED]"),
     ("token=SECRET?tail", "[REDACTED]"),
     ("token=SECRET?tail&page=2", "[REDACTED]"),
     ("a=1&token=SECRET?tail&page=2", "[REDACTED]"),

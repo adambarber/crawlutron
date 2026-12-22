@@ -150,10 +150,26 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/safe-url/src/safe_url/scope_match.py": (1, 1),
     # #1995: mask_urls_for_display is the caller-visible door's own name, separate from the
     # log door, so a terminal/body sink cannot reach a formatter-only escape switch.
-    "packages/safe-url/src/safe_url/url_redaction.py": (5, 5),
+    "packages/safe-url/src/safe_url/url_redaction.py": (5, 4),
     # #1951: one secret-name opinion shared by the log door and the caller-visible door;
     # the roster, the segmentation and the sink enum live here, nowhere else.
-    "packages/safe-url/src/safe_url/secret_name_opinion.py": (4, 2),
+    "packages/safe-url/src/safe_url/secret_name_opinion.py": (5, 3),
+    # #2455: typed delimiter/assignment model; text_keys re-exports text_key_segments
+    # segmenter for the quoted-key whitespace span fix (#2435).
+    "packages/safe-url/src/safe_url/text_delimiters.py": (5, 0),
+    "packages/safe-url/src/safe_url/text_spans.py": (10, 1),
+    "packages/safe-url/src/safe_url/text_tokens.py": (0, 0),
+    "packages/safe-url/src/safe_url/text_redaction.py": (2, 0),
+    "packages/safe-url/src/safe_url/text_redaction_spans.py": (0, 0),
+    "packages/safe-url/src/safe_url/text_key_segments.py": (0, 0),
+    "packages/safe-url/src/safe_url/text_keys.py": (0, 0),
+    # #2455: safe-url URL syntax module.
+    "packages/safe-url/src/safe_url/_url_syntax.py": (12, 6),
+    "packages/safe-url/src/safe_url/credential.py": (1, 1),
+    "packages/safe-url/src/safe_url/projection.py": (2, 2),
+    "packages/safe-url/src/safe_url/redaction_outcome.py": (10, 4),
+    "packages/safe-url/src/safe_url/url_admission.py": (6, 2),
+    "packages/safe-url/src/safe_url/url_identity.py": (7, 2),
     **EXTRACT_OWNER_RATCHET,
     **EXPLAIN_OWNER_SURFACE_RATCHET,
     "packages/core/src/crawlutron/storage/archive_sink.py": (3, 2),
