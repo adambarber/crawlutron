@@ -26,7 +26,6 @@ kept for maintainers and not linked from this page.
 ## Architecture and guarantees
 
 - [SSRF and egress architecture](architecture-ssrf.md)
-- [Governance and gates architecture](architecture-governance.md)
 - [Safety property inventory](property-inventory.md)
 - [Module graph](module-graph.md)
 

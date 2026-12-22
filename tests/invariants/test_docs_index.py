@@ -242,7 +242,8 @@ def test_live_ledger_promotes_the_index_and_audience_documents() -> None:
     )
     for path in promoted:
         assert statuses[path] == PUBLISHED, path
-    assert summary_line() == "# 70 tracked markdown documents: 30 published, 40 internal."
+    assert statuses["docs/architecture-governance.md"] == INTERNAL
+    assert summary_line() == "# 70 tracked markdown documents: 29 published, 41 internal."
 
 
 def test_valid_index_is_quiet() -> None:
