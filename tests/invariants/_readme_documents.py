@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -34,6 +36,93 @@ _UNRUNNABLE_KINDS = frozenset(
 
 #: The need kinds a row may claim; a typo is a red, so the table is checkable.
 _NEED_KINDS = _UNRUNNABLE_KINDS | {"live-service"}
+
+#: The fence languages a reader is meant to run, so they are claims about the tree.
+_SHELL_LANGUAGES = frozenset({"sh", "bash", "shell", "zsh"})
+_FENCE = re.compile(r"^```\s*([A-Za-z0-9+#_.-]*)\s*$")
+_TRAILING_COMMENT = re.compile(r"\s+#.*$")
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+@dataclass(frozen=True)
+class _Fence:
+    """One fenced block: its info string, opening line, and numbered body."""
+
+    language: str
+    start: int
+    body: tuple[tuple[int, str], ...]
+
+
+@dataclass(frozen=True)
+class _Command:
+    """One fenced shell command, comment-stripped and continuation-joined."""
+
+    document: str
+    line: int
+    text: str
+
+    @property
+    def at(self) -> str:
+        """``document:line`` as a reader or a reviewer would cite it."""
+        return f"{self.document}:{self.line}"
+
+    @property
+    def tokens(self) -> list[str]:
+        """The shell words, split the way a shell would split them."""
+        return shlex.split(self.text)
+
+    @property
+    def head(self) -> str:
+        """The program the line runs, past any leading ``NAME=value`` assignment."""
+        return next((token for token in self.tokens if not _ASSIGNMENT.match(token)), "")
+
+    @property
+    def args(self) -> list[str]:
+        """Everything after the program name."""
+        tokens = self.tokens
+        index = next(i for i, token in enumerate(tokens) if not _ASSIGNMENT.match(token))
+        return tokens[index + 1 :]
+
+
+def _fences(text: str) -> list[_Fence]:
+    """Every fenced block in a document, with 1-based line numbers, in order."""
+    fences: list[_Fence] = []
+    language: str | None = None
+    start = 0
+    body: list[tuple[int, str]] = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        opener = _FENCE.match(raw)
+        if opener is not None:
+            if language is None:
+                language, start, body = opener.group(1), number, []
+            else:
+                fences.append(_Fence(language, start, tuple(body)))
+                language = None
+            continue
+        if language is not None:
+            body.append((number, raw))
+    return fences
+
+
+def _commands(document: str, text: str) -> list[_Command]:
+    """Every shell command a document fences, comment-stripped and joined."""
+    commands: list[_Command] = []
+    for fence in _fences(text):
+        if fence.language not in _SHELL_LANGUAGES:
+            continue
+        pending: list[str] = []
+        first = 0
+        for number, raw in fence.body:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if not pending:
+                first = number
+            pending.append(line[:-1].strip() if line.endswith("\\") else line)
+            if not line.endswith("\\"):
+                commands.append(_Command(document, first, _TRAILING_COMMENT.sub("", " ".join(pending))))
+                pending = []
+    return commands
 
 
 @dataclass(frozen=True)
@@ -117,7 +206,7 @@ _NEEDS_ENVIRONMENT: tuple[_Needs, ...] = (
     ),
     _Needs(
         "README.md",
-        "docker run -d --name crawlutron -p 8765:8765 -e CRAWLUTRON_HOST=0.0.0.0"
+        "docker run -d --name crawlutron -p 127.0.0.1:8765:8765 -e CRAWLUTRON_HOST=0.0.0.0"
         " ghcr.io/adambarber/crawlutron:latest",
         "docker: needs a docker daemon; the stub only checks the command line",
     ),

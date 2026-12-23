@@ -49,7 +49,7 @@ on localhost; keyless callers use a bounded shared identity.
 
 ```bash
 docker pull ghcr.io/adambarber/crawlutron:latest
-docker run -d --name crawlutron -p 8765:8765 -e CRAWLUTRON_HOST=0.0.0.0 ghcr.io/adambarber/crawlutron:latest
+docker run -d --name crawlutron -p 127.0.0.1:8765:8765 -e CRAWLUTRON_HOST=0.0.0.0 ghcr.io/adambarber/crawlutron:latest
 curl --retry-connrefused --retry 30 --retry-delay 1 -fsS http://127.0.0.1:8765/health > /dev/null
 
 curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
@@ -142,6 +142,8 @@ authenticate as a keyed caller: jobs and results created under a key are
 readable only under that key, and key issuance/revocation is operator-gated
 (`CRAWLUTRON_KEY_ADMIN_TOKEN` via `/v1/keys`). Keyless requests use bounded
 default quotas as the shared anonymous identity, not as an authenticated tenant.
+
+If you must expose the service beyond loopback, place an authenticating reverse proxy in front of it and never publish the raw port -- the quickstart binds 127.0.0.1:8765 on purpose.
 
 Key verification is rate-limited (#653): five consecutive failures with the
 same presented credential trip a 60-second cooldown, and further attempts get

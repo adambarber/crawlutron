@@ -95,6 +95,7 @@ PLAIN_ASSERTION_SET = frozenset(
         "tests/invariants/test_public_surface.py",
         "tests/invariants/test_readme_command_contract.py",
         "tests/invariants/test_readme_port_contract.py",
+        "tests/invariants/test_readme_publish_contract.py",
         "tests/invariants/test_registry.py",
         "tests/invariants/test_registry_bool_env.py",
         "tests/invariants/test_registry_cross_module.py",
@@ -135,7 +136,7 @@ PLAIN_ASSERTION_SET = frozenset(
 
 #: Class-B census: down only, except a new module's named row (latest: the #781
 #: explain-core seam lock + docs index guard; tests/test_rules.py pins the ceiling.
-PLAIN_ASSERTION_CEILING = 113
+PLAIN_ASSERTION_CEILING = 114
 
 #: Class C: file-reading detector invariants (Rule without Registry), admitted by #1474.
 #: Named, down only: a new one needs its relative path here and the ceiling lowered.

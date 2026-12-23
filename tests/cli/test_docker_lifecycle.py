@@ -242,7 +242,7 @@ def test_the_quickstart_docker_run_publishes_a_reachable_port():
     path = REPO_ROOT / "README.md"
     text = discovered_files(path.parent, path.name, include_content=True)[path]
     line = next(row for row in text.splitlines() if row.startswith("docker run"))
-    assert "-p 8765:8765" in line, line
+    assert "-p 127.0.0.1:8765:8765" in line, line
     assert "-e CRAWLUTRON_HOST=0.0.0.0" in line, line
 
 

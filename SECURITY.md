@@ -159,9 +159,10 @@ https-only (#651): both webhook doors refuse `http://` callback targets.
 
 - Never expose this service to the public internet without authentication,
   rate-limiting, and a concurrency cap on a per-client basis.
-- Keep `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=0` in production; loopback
-  exemption is local-dev only. Setting it logs a `SSRF private-target guard
-  DISABLED` WARNING at first use; treat that line in your logs as a finding.
+- Keep `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=0` in production; the service is
+  loopback-default and this exemption is local-dev only. Setting it logs a
+  `SSRF private-target guard DISABLED` WARNING at first use; treat that line
+  in your logs as a finding.
 - Keep `CRAWLUTRON_COOKIE_PERSISTENCE_ENABLED=false` unless you
   understand the cross-tenant cookie-leak risk. Keyed crawls are always
   namespaced to their key id; anonymous crawls share one bounded jar and may
