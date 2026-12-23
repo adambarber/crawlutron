@@ -102,7 +102,9 @@ def test_every_docker_publish_is_loopback_bound() -> None:
 
 
 def test_publish_gate_bites_stale_all_interfaces_port() -> None:
-    # M-ALL-IFACES-ACCEPT: `-p 8765:8765` has host side `8765`, no loopback prefix
+    """M-ALL-IFACES-ACCEPT: `-p 8765:8765` host side `8765`, no loopback prefix.
+    M-PORT-NUMBER-ONLY: keys only on container port == SERVICE_PORT, ignores host.
+    """
     documents = {"fake/README.md": "```sh\ndocker run -d -p 8765:8765 img\n```\n"}
     expected = [
         "fake/README.md:2: publishes port 8765 on all interfaces; host side must be 127.0.0.1 or localhost"
@@ -111,7 +113,9 @@ def test_publish_gate_bites_stale_all_interfaces_port() -> None:
 
 
 def test_publish_gate_bites_zero_dot_zero_quickstart() -> None:
-    # M-ZERO-DOT-ZERO-ACCEPT: explicit 0.0.0.0 host is an all-interface quickstart
+    """M-ZERO-DOT-ZERO-ACCEPT: explicit 0.0.0.0 host is an all-interface quickstart.
+    M-PORT-NUMBER-ONLY: keys only on container port == SERVICE_PORT, ignores host.
+    """
     documents = {"fake/README.md": "```sh\ndocker run -d -p 0.0.0.0:8765:8765 img\n```\n"}
     expected = ["fake/README.md:2: publishes on 0.0.0.0; use 127.0.0.1 or localhost"]
     assert _publish_offenders(documents) == expected
@@ -124,7 +128,7 @@ def test_publish_gate_quiet_on_loopback_ip() -> None:
 
 
 def test_publish_gate_quiet_on_loopback_name() -> None:
-    # M-LOCALHOST-MISSED: `localhost` is a loopback host and stays quiet
+    """M-LOCALHOST-MISSED: gate only recognizes 127.0.0.1, not localhost."""
     documents = {"fake/README.md": "```sh\ndocker run -d -p localhost:8765:8765 img\n```\n"}
     assert _publish_offenders(documents) == []
 
@@ -136,7 +140,7 @@ def test_publish_gate_bites_publish_all() -> None:
 
 
 def test_publish_gate_bites_uppercase_docker_run() -> None:
-    # M-UPPERCASE-BYPASS: `DOCKER RUN -p 8765:8765` must not bypass case matching
+    """M-UPPERCASE-BYPASS: `DOCKER RUN -p 8765:8765` must not bypass case matching."""
     documents = {"fake/README.md": "```sh\nDOCKER RUN -d -p 8765:8765 img\n```\n"}
     expected = [
         "fake/README.md:2: publishes port 8765 on all interfaces; host side must be 127.0.0.1 or localhost"
@@ -145,7 +149,7 @@ def test_publish_gate_bites_uppercase_docker_run() -> None:
 
 
 def test_publish_gate_bites_publish_all_forms() -> None:
-    # M-UPPERCASE-BYPASS: `--PUBLISH-ALL` and joined `-p8765:8765` must not bypass
+    """M-UPPERCASE-BYPASS: `--PUBLISH-ALL` and joined `-p8765:8765` must not bypass."""
     documents = {
         "fake/README.md": (
             "```sh\ndocker run -d --PUBLISH-ALL img\n```\n```sh\ndocker run -d -p8765:8765 img\n```\n"
