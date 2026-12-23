@@ -5,12 +5,15 @@ Extracted from ``crawlutron/main.py`` so the FastAPI app factory stays thin.
 
 from __future__ import annotations
 
+import inspect
 import logging
+import types
 from contextvars import ContextVar
-from typing import cast
+from typing import Annotated, cast, get_args, get_origin, get_type_hints
 
 from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.params import Depends
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ValidationError
@@ -20,7 +23,6 @@ from crawlutron.models.error_response import ErrorEnvelope
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.error_rendering import (
-    ErrorDoor,
     error_envelope,
     redact_urls_in_text,
     render_error,
@@ -29,9 +31,10 @@ from crawlutron.service.errors import (
     BROWSER_POOL_MESSAGE,
     BrowserPoolUnavailable,
     DomainError,
+    ErrorDoor,
     validation_refusal,
 )
-from crawlutron.service.field_hints import validation_refusal_for
+from crawlutron.service.field_hints import LocRoot, validation_refusal_for
 from crawlutron.storage.ids import new_request_id
 from crawlutron_rest.api.security_headers import SECURITY_HEADERS
 
@@ -97,53 +100,45 @@ def browser_pool_unavailable(message: str | None = None) -> BrowserPoolUnavailab
     return BrowserPoolUnavailable(message)
 
 
-def _unwrap_model(node: object) -> type[BaseModel] | None:
-    """Follow ``function-after``/wrapper schema nodes to the model class under ``cls``."""
-    if not isinstance(node, dict):
-        return None
-    cls = node.get("cls")
-    if isinstance(cls, type) and issubclass(cls, BaseModel):
-        return cls
-    return _unwrap_model(node.get("schema"))
-
-
-def _model_from_type_adapter(core_schema: dict[str, object]) -> type[BaseModel] | None:
-    """Resolve the body model class from a FastAPI body param's TypeAdapter core schema."""
-    cls = _unwrap_model(core_schema)
-    if cls is not None:
-        return cls
-    if core_schema.get("type") != "definitions":
-        return None
-    ref_schema = core_schema.get("schema", {})
-    if not isinstance(ref_schema, dict) or ref_schema.get("type") != "definition-ref":
-        return None
-    ref = str(ref_schema.get("schema_ref", ""))
-    definitions = core_schema.get("definitions")
-    if not isinstance(definitions, list):
-        return None
-    for definition in definitions:
-        if isinstance(definition, dict) and definition.get("ref") == ref:
-            cls = _unwrap_model(definition)
-            if cls is not None:
-                return cls
-    return None
+def _annotation_and_metadata(annotation: object) -> tuple[object, tuple[object, ...]]:
+    """Unwrap nested ``Annotated`` aliases into the base annotation plus its metadata."""
+    metadata: list[object] = []
+    current = annotation
+    while get_origin(current) is Annotated:
+        args = get_args(current)
+        current = args[0]
+        metadata.extend(args[1:])
+    return current, tuple(metadata)
 
 
 def _body_model(request: Request) -> type[BaseModel] | None:
+    """The endpoint's single ``BaseModel``-annotated body parameter, or None."""
     route = request.scope.get("route")
     if not isinstance(route, APIRoute):
         return None
-    for param in route.dependant.body_params:
-        type_adapter = getattr(param, "_type_adapter", None)
-        if type_adapter is None:
+    signature = inspect.signature(route.endpoint)
+    annotations = {
+        name: parameter.annotation
+        for name, parameter in signature.parameters.items()
+        if parameter.annotation is not inspect.Parameter.empty
+    }
+    holder = types.SimpleNamespace(
+        __annotations__=annotations,
+        __globals__=getattr(route.endpoint, "__globals__", {}),
+    )
+    hints = get_type_hints(holder, include_extras=True)
+    candidates: list[type[BaseModel]] = []
+    for name, parameter in signature.parameters.items():
+        annotation = hints.get(name)
+        if annotation is None or isinstance(parameter.default, Depends):
             continue
-        core_schema = getattr(type_adapter, "core_schema", None)
-        if not isinstance(core_schema, dict):
+        base, metadata = _annotation_and_metadata(annotation)
+        if not (isinstance(base, type) and issubclass(base, BaseModel)):
             continue
-        annotation = _model_from_type_adapter(core_schema)
-        if annotation is not None:
-            return annotation
-    return None
+        if any(isinstance(item, Depends) for item in metadata):
+            continue
+        candidates.append(base)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 async def validation_exception_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -155,7 +150,7 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
     if not isinstance(exc, RequestValidationError):
         return _internal_error_response()
     model = _body_model(request)
-    refusal = validation_refusal_for(cast(ValidationError, exc), model)
+    refusal = validation_refusal_for(cast(ValidationError, exc), model, root=LocRoot.BODY)
     rendered = render_error(refusal, ErrorDoor.REST)
     return JSONResponse(status_code=rendered.status, content=rendered.envelope)
 

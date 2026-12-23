@@ -13,8 +13,7 @@ from pydantic import ValidationError
 from crawlutron.models.json_value import JsonValue
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
 from crawlutron.service.error_rendering import MachineCode, redact_urls_in_text
-from crawlutron.service.errors import ValidationRefusal
-from crawlutron.service.field_hints import validation_refusal_for
+from crawlutron.service.field_hints import LocRoot, validation_refusal_for
 from crawlutron_mcp.constants import (
     CACHE_SCOPE,
     DEFAULT_TTL_MS,
@@ -39,7 +38,7 @@ from crawlutron_mcp.protocol import (
     tool_arguments,
     validate_meta,
 )
-from crawlutron_mcp.tool_results import bounded_echo, validation_message
+from crawlutron_mcp.tool_results import bounded_echo
 
 logger = logging.getLogger(__name__)
 
@@ -306,10 +305,7 @@ async def call_tool(
         payload = spec.request_model(**arguments)
     except ValidationError as error:
         # Every tool is admitted through its request model; a pydantic error is a tool error.
-        result = tool_error_result(validation_refusal_for(error, spec.request_model))
-    except ValueError as error:
-        # A non-pydantic ValueError carries no model context: no remedy, no hint.
-        result = tool_error_result(ValidationRefusal("validation_error", validation_message(error)))
+        result = tool_error_result(validation_refusal_for(error, spec.request_model, root=LocRoot.MODEL))
     else:
         result = await dispatch(
             spec, payload, settings=settings, shutdown_event=shutdown_event, container=container, **door

@@ -240,11 +240,11 @@ class TestDiscoveryAndRenderApi:
     async def test_validation_error_message_is_stable_across_all_doors(self):
         """One validation_error message with structured errors at every door."""
         from crawlutron.service import errors as domain_errors
-        from crawlutron.service.error_rendering import ErrorDoor, render_error
+        from crawlutron.service.error_rendering import render_error
+        from crawlutron.service.errors import VALIDATION_ERROR_MESSAGE, ErrorDoor
         from crawlutron_rest.api.exceptions import validation_http_error
 
         error = ValueError("bad-url")
-        from crawlutron.service.errors import VALIDATION_ERROR_MESSAGE
 
         assert validation_http_error(error).detail == {
             "code": "validation_error",

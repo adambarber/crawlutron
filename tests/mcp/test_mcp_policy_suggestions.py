@@ -133,7 +133,7 @@ class TestPolicySuggestionsAuth:
         assert isinstance(content, list) and content, result
         first = content[0]
         assert isinstance(first, dict), first
-        assert "an API key is required for policy_suggestions" in str(first["text"]), result
+        assert str(first["text"]) == "Request validation failed"
 
 
 class TestPolicySuggestionsDiscovery:

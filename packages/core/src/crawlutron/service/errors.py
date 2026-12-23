@@ -5,7 +5,10 @@ triplet verbatim — one exception family, no envelope construction below api.
 
 from __future__ import annotations
 
+from enum import StrEnum, auto
+
 from crawlutron.models.json_value import JsonValue
+from safe_url.url_redaction import mask_urls_for_display
 
 __all__ = [
     "AuthRefusal",
@@ -14,6 +17,7 @@ __all__ = [
     "CapacityExceeded",
     "CookieNamespaceRefusal",
     "DomainError",
+    "ErrorDoor",
     "JobNotFound",
     "JobStateConflict",
     "KeyVerifyThrottled",
@@ -27,9 +31,9 @@ __all__ = [
     "WatchLimitExceeded",
     "WatchNotFound",
     "is_quota_refusal",
-    "refusal_message",
     "replay_retention_refusal",
     "result_store_refusal",
+    "validation_message_for",
     "validation_refusal",
 ]
 
@@ -41,6 +45,15 @@ QUOTA_EXCEEDED_MESSAGE = "Caller quota exceeded; the configured limit was reache
 
 #: One validation_error message; the raw error text rides in structured details.
 VALIDATION_ERROR_MESSAGE = "Request validation failed"
+
+
+class ErrorDoor(StrEnum):
+    """The four surfaces that render one typed refusal."""
+
+    REST = auto()
+    MCP = auto()
+    CLI = auto()
+    SDK = auto()
 
 
 class DomainError(Exception):
@@ -148,30 +161,47 @@ def validation_refusal(
     error: Exception, *, status: int = 422, errors: list[JsonValue] | None = None
 ) -> ValidationRefusal:
     """The one validation_error triplet: stable message; remedies ride in structured details."""
-    detail: JsonValue = errors if errors is not None else [{"msg": str(error)}]
+    entries: list[JsonValue] = errors if errors is not None else [{"msg": str(error)}]
     return ValidationRefusal(
         "validation_error",
-        refusal_message(detail if isinstance(detail, list) else []),
-        {"errors": detail},
+        validation_message_for(entries, ErrorDoor.REST),
+        {"errors": entries},
         status=status,
     )
 
 
-def refusal_message(errors: list[JsonValue]) -> str:
-    """Build the message from the remedies carried by the errors; constant when none."""
-    segments: list[str] = []
+def validation_message_for(entries: list[JsonValue], door: ErrorDoor) -> str:
+    """One message builder for the REST canonical sentences and MCP located lines."""
+    mcp = door is ErrorDoor.MCP
     schema_listing = "; accepted fields are listed in the request schema."
-    for error in errors:
-        if not isinstance(error, dict) or "hint" not in error:
+    segments: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
             continue
-        loc = error.get("loc")
-        field = loc[-1] if isinstance(loc, list) and loc else "?"
-        hint = error["hint"]
-        if hint is not None:
-            segments.append(f"{field!r} is not a field of this request; did you mean {hint!r}?")
-        else:
-            segments.append(f"{field!r} is not a field of this request{schema_listing}")
-    return VALIDATION_ERROR_MESSAGE if not segments else f"{VALIDATION_ERROR_MESSAGE}: " + " ".join(segments)
+        loc = entry.get("loc")
+        if mcp and not isinstance(loc, list):
+            continue
+        location = ".".join(repr(part) for part in loc) if mcp and isinstance(loc, list) else ""
+        if mcp and not location:
+            location = "''"
+        if "hint" in entry:
+            field = loc[-1] if isinstance(loc, list) and loc else "?"
+            hint = entry["hint"]
+            sentence = (
+                f"{field!r} is not a field of this request; did you mean {hint!r}?"
+                if hint is not None
+                else f"{field!r} is not a field of this request{schema_listing}"
+            )
+            accepted = entry.get("accepted")
+            if mcp and isinstance(accepted, list) and accepted:
+                sentence = f"{sentence} accepted: {', '.join(str(key) for key in accepted)}"
+            segments.append(f"at {location}: {sentence}" if mcp else sentence)
+        elif mcp:
+            segments.append(f"at {location}: {entry.get('msg', '')}")
+    if not segments:
+        return VALIDATION_ERROR_MESSAGE
+    joiner = "; " if mcp else " "
+    return mask_urls_for_display(f"{VALIDATION_ERROR_MESSAGE}: {joiner.join(segments)}")
 
 
 def is_quota_refusal(exc: object) -> bool:

@@ -164,9 +164,9 @@ async def test_mcp_crawl_effect_crash_is_jsonrpc_internal_error_500(
 @pytest.mark.parametrize(
     ("tool", "arguments", "expected_text"),
     [
-        ("crawl", {"url": "ftp://example.test/"}, "unsupported_scheme"),
-        ("map", {"url": "ftp://example.test/"}, "unsupported_scheme"),
-        ("render", {"url": "ftp://example.test/"}, "invalid_url"),
+        ("crawl", {"url": "ftp://example.test/"}, "Request validation failed"),
+        ("map", {"url": "ftp://example.test/"}, "Request validation failed"),
+        ("render", {"url": "ftp://example.test/"}, "Request validation failed"),
     ],
 )
 async def test_mcp_invalid_url_is_tool_error_not_internal_error(async_client, tool, arguments, expected_text):

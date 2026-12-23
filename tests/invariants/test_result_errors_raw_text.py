@@ -158,8 +158,7 @@ NO_RAW_EXCEPTION_TEXT_IN_TOOL_RESULT = Rule(
     ),
     clean=lambda: (
         "def f(rendered):\n    return ToolResult(text=str(rendered.message), is_error=True)\n",
-        "def g(error):\n"
-        "    return tool_error_result(ValidationRefusal('validation_error', validation_message(error)))\n",
+        "def g(error):\n    return tool_error_result(validation_refusal(error))\n",
     ),
 )
 

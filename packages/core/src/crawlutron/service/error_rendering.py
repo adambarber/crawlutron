@@ -7,22 +7,13 @@ redaction, and builds the wire envelope the REST/MCP/CLI/SDK doors all carry.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum, auto
+from enum import StrEnum
 from typing import cast
 
 from crawlutron.models.error_response import ErrorEnvelope
 from crawlutron.models.json_value import JsonValue
-from crawlutron.service.errors import DomainError
+from crawlutron.service.errors import DomainError, ErrorDoor
 from safe_url.url_redaction import mask_urls_for_display, redact_urls_in_text
-
-
-class ErrorDoor(StrEnum):
-    """The four surfaces that render one typed refusal."""
-
-    REST = auto()
-    MCP = auto()
-    CLI = auto()
-    SDK = auto()
 
 
 class MachineCode(StrEnum):
@@ -106,7 +97,6 @@ def render_error(error: DomainError, door: ErrorDoor) -> RenderedError:
 
 
 __all__ = [
-    "ErrorDoor",
     "MachineCode",
     "RenderedError",
     "error_envelope",

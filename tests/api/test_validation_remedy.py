@@ -8,6 +8,7 @@ from typing import cast
 
 import pytest
 
+from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.models.credential import Credential
@@ -16,10 +17,10 @@ from crawlutron.models.fetch_validators import FetchValidators
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.render_options_request import RenderOptionsRequest
 from crawlutron.models.render_request import RenderRequest
-from crawlutron.service.error_rendering import ErrorDoor, render_error
-from crawlutron.service.errors import validation_refusal
+from crawlutron.service.error_rendering import render_error
+from crawlutron.service.errors import ErrorDoor, validation_refusal
 from crawlutron.service.field_hints import (
-    accepted_keys_for,
+    LocRoot,
     error_hint_for,
     nearest_accepted_field,
 )
@@ -63,15 +64,12 @@ class TestFieldHints:
         assert nearest_accepted_field("abcd", ("xycd",), threshold=0.5) == "xycd"
         assert nearest_accepted_field("abcd", ("xycd",), threshold=0.5000001) is None
 
-    def test_accepted_keys_rendered_only_up_to_the_limit(self):
-        many = CRAWL_KEYS
-        assert len(many) > 8
-        assert accepted_keys_for(many) is None
-        few = CRAWL_KEYS[:8]
-        assert accepted_keys_for(few) == few
-
     def test_error_hint_for_extra_names_nearest(self):
-        entry = error_hint_for({"type": "extra_forbidden", "loc": ["body", "urll"], "msg": "x"}, CrawlRequest)
+        entry = error_hint_for(
+            {"type": "extra_forbidden", "loc": ["body", "urll"], "msg": "x"},
+            CrawlRequest,
+            root=LocRoot.BODY,
+        )
         assert entry.hint == "url"
         assert entry.accepted is None
 
@@ -83,6 +81,7 @@ class TestFieldHints:
                 "msg": "x",
             },
             RenderRequest,
+            root=LocRoot.BODY,
         )
         assert entry.hint == "timeout_seconds"
         assert entry.accepted == RENDER_OPTIONS_KEYS
@@ -95,6 +94,7 @@ class TestFieldHints:
                 "msg": "x",
             },
             CrawlRequest,
+            root=LocRoot.BODY,
         )
         assert entry.hint == "robots"
         assert entry.accepted == DISCOVERY_KEYS
@@ -109,6 +109,7 @@ class TestFieldHints:
                 "msg": "x",
             },
             CrawlRequest,
+            root=LocRoot.BODY,
         )
         assert entry.hint == "if_none_match"
         assert entry.accepted == tuple(sorted(FetchValidators.model_fields))
@@ -123,6 +124,7 @@ class TestFieldHints:
                 "msg": "x",
             },
             CrawlRequest,
+            root=LocRoot.BODY,
         )
         assert entry.hint == "username"
         assert entry.accepted == tuple(sorted(Credential.model_fields))
@@ -137,6 +139,7 @@ class TestFieldHints:
                 "msg": "x",
             },
             CrawlRequest,
+            root=LocRoot.BODY,
         )
         assert entry.hint is None
         assert entry.accepted == tuple(sorted(Credential.model_fields))
@@ -151,13 +154,22 @@ class TestFieldHints:
                 "msg": "x",
             },
             CrawlRequest,
+            root=LocRoot.BODY,
         )
         assert entry.hint is None
         assert entry.accepted is None
 
     def test_error_hint_for_non_extra_returns_empty(self):
-        assert error_hint_for({"type": "missing", "loc": ["body", "x"]}, CrawlRequest).hint is None
-        assert error_hint_for({"type": "missing", "loc": ["body", "x"]}, CrawlRequest).accepted is None
+        assert (
+            error_hint_for({"type": "missing", "loc": ["body", "x"]}, CrawlRequest, root=LocRoot.BODY).hint
+            is None
+        )
+        assert (
+            error_hint_for(
+                {"type": "missing", "loc": ["body", "x"]}, CrawlRequest, root=LocRoot.BODY
+            ).accepted
+            is None
+        )
 
 
 class TestValidationRefusalUnit:
@@ -282,8 +294,11 @@ class TestRemedyOverHttp:
             "accepted fields are listed in the request schema."
         )
         error = _errors(zzz)[0]
-        assert error["hint"] is None
-        assert "accepted" not in error
+        assert error == {
+            "loc": ["body", "zzz_field"],
+            "msg": "Extra inputs are not permitted",
+            "hint": None,
+        }
 
     async def test_r6_render_sibling_names_the_same_nearest_field(self, async_client):
         render = await _post_crawl(
@@ -293,8 +308,12 @@ class TestRemedyOverHttp:
             "Request validation failed: 'urll' is not a field of this request; did you mean 'url'?"
         )
         error = _errors(render)[0]
-        assert error["hint"] == "url"
-        assert error["accepted"] == ["options", "url", "urls"]
+        assert error == {
+            "loc": ["body", "urll"],
+            "msg": "Extra inputs are not permitted",
+            "hint": "url",
+            "accepted": ["options", "url", "urls"],
+        }
 
     async def test_r11_nested_render_options_names_the_options_model(self, async_client):
         nested = await _post_crawl(
@@ -324,6 +343,8 @@ class TestRemedyOverHttp:
         assert error["accepted"] == list(DISCOVERY_KEYS)
 
     async def test_r13_policy_unknown_field_omits_accepted(self, async_client):
+        """CrawlPolicy accepted omitted by 8-key rendering bound (13 fields)."""
+        assert len(CrawlPolicy.model_fields) == 13
         nested = await _post_crawl(
             async_client,
             "/v1/crawl",
@@ -334,8 +355,11 @@ class TestRemedyOverHttp:
             "accepted fields are listed in the request schema."
         )
         error = _errors(nested)[0]
-        assert error["hint"] is None
-        assert "accepted" not in error
+        assert error == {
+            "loc": ["body", "policy", "zzz_field"],
+            "msg": "Extra inputs are not permitted",
+            "hint": None,
+        }
 
     async def test_r14_nested_credential_names_the_credential_model(self, async_client):
         nested = await _post_crawl(

@@ -6,14 +6,14 @@ from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass
 from typing import cast
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.crawl_pending import CrawlPendingError
 from crawlutron.models.json_value import JsonValue
 from crawlutron.safety.json_safe import dump_json
-from crawlutron.service.error_rendering import ErrorDoor, mask_urls_for_display, render_error
-from crawlutron.service.errors import DomainError, ValidationRefusal
+from crawlutron.service.error_rendering import mask_urls_for_display, render_error
+from crawlutron.service.errors import DomainError, ErrorDoor, validation_refusal
 from crawlutron_mcp.constants import SUPPORTED_PROTOCOL_VERSIONS
 from crawlutron_mcp.running_state import RunningCrawlState
 
@@ -45,30 +45,12 @@ def bounded_echo(value: str) -> str:
     return mask_urls_for_display(value)[:_MAX_ECHO_CHARS]
 
 
-def validation_message(error: Exception) -> str:
-    if isinstance(error, ValidationError):
-        text = "; ".join(
-            f"{'.'.join(str(part) for part in err.get('loc', []))}: {err.get('msg', '')}"
-            for err in error.errors()
-        )
-    else:
-        text = str(error)
-    return mask_urls_for_display(text)
-
-
 def tool_error_result(error: DomainError) -> ToolResult:
     """Render one typed refusal into the tool-error body."""
     rendered = render_error(error, ErrorDoor.MCP)
     return ToolResult(
         text=str(rendered.message), structured=cast("JsonValue", rendered.envelope), is_error=True
     )
-
-
-def _tool_error(error: ValueError | DomainError) -> ToolResult:
-    if isinstance(error, DomainError):
-        return tool_error_result(error)
-    refusal = ValidationRefusal("validation_error", validation_message(error))
-    return tool_error_result(refusal)
 
 
 def tool_success_result(value: BaseModel | Mapping[str, object]) -> ToolResult:
@@ -84,8 +66,10 @@ async def tool_result(coro: Awaitable[BaseModel | Mapping[str, object]]) -> Tool
     """
     try:
         result = await coro
-    except (DomainError, ValueError) as error:
-        return _tool_error(error)
+    except DomainError as error:
+        return tool_error_result(error)
+    except ValueError as error:
+        return tool_error_result(validation_refusal(error))
     return tool_success_result(result)
 
 
@@ -114,5 +98,4 @@ __all__ = [
     "tool_error_result",
     "tool_result",
     "tool_success_result",
-    "validation_message",
 ]

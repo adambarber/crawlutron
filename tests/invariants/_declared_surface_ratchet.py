@@ -130,10 +130,11 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/service/policy_suggestions.py": (3, 2),
     "packages/core/src/crawlutron/service/watch_sweep.py": (4, 2),
     # #849/#1373: typed refusals plus quota/validation messages and the validation_error
-    # factory; #2503 exposes refusal_message publicly (entry points 19 -> 20).
-    "packages/core/src/crawlutron/service/errors.py": (23, 20),
+    # factory; #2503 owns ErrorDoor and validation_message_for (surface 22 -> 24).
+    "packages/core/src/crawlutron/service/errors.py": (24, 20),
     # #1374: the one typed renderer shared by REST/MCP/CLI/SDK.
-    "packages/core/src/crawlutron/service/error_rendering.py": (5, 2),
+    # #2503 moves ErrorDoor to its lower owner errors.py (surface 5 -> 4).
+    "packages/core/src/crawlutron/service/error_rendering.py": (4, 2),
     # #1082: admit_webhook_target is the validate-then-admit chokepoint facade.
     "packages/core/src/crawlutron/service/webhooks.py": (16, 14),
     # #668 raised the row 18,0 -> 19,0 for the anonymous meter's /mcp refusal code
@@ -155,7 +156,8 @@ DECLARED_SURFACE_RATCHET = {
     # tool_results.py. #1962 raises 5,4 -> 6,5: `bounded_echo` is the public echo door.
     "packages/mcp/src/crawlutron_mcp/handlers.py": (5, 3),
     # #2238 `wire_structured` joins; #781 adds running_read_answer.
-    "packages/mcp/src/crawlutron_mcp/tool_results.py": (7, 7),
+    # #2503 removes validation_message and routes ValueError through the shared owner.
+    "packages/mcp/src/crawlutron_mcp/tool_results.py": (6, 6),
     # #646: the one control-plane transition both job doors run, plus its shared 404/409 raisers.
     "packages/core/src/crawlutron/service/job_control.py": (3, 3),
     # #647: the typed job cores both doors run (create/list/get/control/delete).

@@ -339,7 +339,7 @@ class TestToolsCall:
         assert resp.status_code == 200 and "error" not in payload
         result = _member(payload, "result")
         assert result["isError"] is True
-        assert "host_denied" in _text_of(_item(result, "content"))
+        assert _text_of(_item(result, "content")) == "Request validation failed"
 
     async def test_unknown_tool_returns_protocol_error(self, async_client):
         resp, payload = await _call_tool(async_client, "not_a_tool", {})

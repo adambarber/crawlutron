@@ -240,8 +240,8 @@ class TestDetailRedactionAndFalsyPayloads:
 
     @staticmethod
     def _rendered(details, message="refused"):
-        from crawlutron.service.error_rendering import ErrorDoor, render_error
-        from crawlutron.service.errors import DomainError
+        from crawlutron.service.error_rendering import render_error
+        from crawlutron.service.errors import DomainError, ErrorDoor
 
         return render_error(DomainError(400, "bad_request", message, details), ErrorDoor.REST)
 
@@ -329,7 +329,8 @@ class TestCrossDoorErrorParity:
         return QuotaRefusal("concurrency quota: 4/4 pages in flight")
 
     def _rendered(self):
-        from crawlutron.service.error_rendering import ErrorDoor, render_error
+        from crawlutron.service.error_rendering import render_error
+        from crawlutron.service.errors import ErrorDoor
 
         return {door: render_error(self._refusal(), door) for door in ErrorDoor}
 

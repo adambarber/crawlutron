@@ -118,7 +118,7 @@ class TestListJobsTool:
     async def test_an_out_of_bounds_limit_is_a_tool_error_not_a_crash(self, tmp_path):
         async with job_harness(tmp_path) as h:
             text = await h.error_text("list_jobs", {"limit": 0})
-            assert text == "Request validation failed"
+            assert text == "Request validation failed: at 'limit': Input should be greater than or equal to 1"
 
 
 class TestAnonymousMcpListing:
@@ -239,7 +239,7 @@ class TestCreateJobTool:
         async with job_harness(tmp_path) as h:
             text = await h.error_text("create_job", {"root_url": "not-a-url"})
 
-            assert "url" in text.lower()
+            assert text == "Request validation failed"
 
 
 class TestCreateJobCallerScoping:

@@ -274,14 +274,30 @@ async def test_explain_url_page_bounds_match_rest_exactly(field, value, accepted
             assert rest.json()["code"] == "validation_error"
 
 
-def _assert_both_doors_refused(rest, result) -> None:
+def _assert_both_doors_refused(rest, result, error_text: str) -> None:
     assert rest.status_code == 422, rest.text
     assert rest.json()["code"] == "validation_error"
+    assert rest.json()["message"] == "Request validation failed"
+    assert set(result) == {"_meta", "resultType", "content", "isError"}, result
+    assert result["resultType"] == "complete"
     assert result["isError"] is True
-    # Both doors now share the canonical validation refusal message: the specifics ride
-    # in the structured details, not free-form text, so MCP text is the REST constant.
-    assert result["content"] == [{"type": "text", "text": "Request validation failed"}]
-    assert "structuredContent" not in result
+    assert result["content"] == [{"type": "text", "text": error_text}]
+
+
+_SCOPE_ERROR_TEXT = {
+    "": (
+        "Request validation failed: at 'scope': "
+        "Value error, scope must not be empty: omit it for an unscoped forecast"
+    ),
+    "not://bad": (
+        "Request validation failed: at 'scope': Value error, "
+        "scope must be an absolute http(s) URL: unsupported_scheme"
+    ),
+    "ftp://example.com/": (
+        "Request validation failed: at 'scope': Value error, "
+        "scope must be an absolute http(s) URL: unsupported_scheme"
+    ),
+}
 
 
 @pytest.mark.parametrize("scope", ["", "not://bad", "ftp://example.com/"])
@@ -290,7 +306,7 @@ async def test_explain_url_scope_boundaries_match_rest_exactly(scope):
     async with serve_fresh_app() as (app, client):
         rest = await client.get("/v1/explain", params={"url": ADMITTED_URL, "scope": scope})
         result = await _raw_mcp_call(app, "explain_url", {"url": ADMITTED_URL, "scope": scope})
-    _assert_both_doors_refused(rest, result)
+    _assert_both_doors_refused(rest, result, _SCOPE_ERROR_TEXT[scope])
 
 
 async def test_explain_url_valid_scope_parity_matches_rest_exactly():
@@ -340,17 +356,41 @@ async def test_explain_run_bounds_valid_mcp_rest_parity(limit, offset):
     assert result["structuredContent"] == rest.json()
 
 
-async def test_explain_run_bounds_refused_mcp_rest_parity():
+@pytest.mark.parametrize(
+    ("limit", "offset", "error_text"),
+    [
+        (0, 0, "Request validation failed: at 'limit': Input should be greater than or equal to 1"),
+        (101, 0, "Request validation failed: at 'limit': Input should be less than or equal to 100"),
+        (
+            0,
+            -1,
+            "Request validation failed: at 'limit': Input should be greater than or equal to 1; "
+            "at 'offset': Input should be greater than or equal to 0",
+        ),
+        (
+            True,
+            0,
+            "Request validation failed: at 'limit': Value error, must be a number, not a boolean, got True",
+        ),
+        (
+            0,
+            True,
+            "Request validation failed: at 'limit': Input should be greater than or equal to 1; "
+            "at 'offset': Value error, must be a number, not a boolean, got True",
+        ),
+    ],
+    ids=["limit-zero", "limit-over", "offset-negative", "limit-bool", "offset-bool"],
+)
+async def test_explain_run_bounds_refused_mcp_rest_parity(limit, offset, error_text):
     """Kills an out-of-bounds ExplainRunRequest bound diverging between REST and MCP."""
-    for limit, offset in [(0, 0), (101, 0), (0, -1), (True, 0), (0, True)]:
-        async with serve_fresh_app() as (app, client):
-            rest = await client.get("/v1/explain/crawl_boundary", params={"limit": limit, "offset": offset})
-            result = await _raw_mcp_call(
-                app,
-                "explain_run",
-                {"request_id": "crawl_boundary", "limit": limit, "offset": offset},
-            )
-        _assert_both_doors_refused(rest, result)
+    async with serve_fresh_app() as (app, client):
+        rest = await client.get("/v1/explain/crawl_boundary", params={"limit": limit, "offset": offset})
+        result = await _raw_mcp_call(
+            app,
+            "explain_run",
+            {"request_id": "crawl_boundary", "limit": limit, "offset": offset},
+        )
+    _assert_both_doors_refused(rest, result, error_text)
 
 
 @pytest.mark.parametrize("tool", ["explain_url", "explain_run"])

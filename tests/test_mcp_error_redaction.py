@@ -102,13 +102,27 @@ class TestMcpErrorFieldsNeverReflectCredentials:
         assert "[REDACTED]" in wire
 
     def test_a_validation_message_keeps_the_callers_controls(self):
-        # #1995: a tool-error message is caller-visible, so the display door owns it.
+        # #1995: shared validation text is caller-visible, so the display door owns it.
         # Killer mutant: `redact_urls_in_text`, which rewrites the newline as an escape.
-        from crawlutron_mcp.tool_results import validation_message
+        from pydantic import BaseModel, ValidationError, model_validator
 
-        assert (
-            validation_message(ValueError("bad\nhttps://user:pw@host/x")) == "bad\nhttps://[REDACTED]@host/x"
+        from crawlutron.service.field_hints import LocRoot, validation_refusal_for
+
+        class _LineBreakModel(BaseModel):
+            @model_validator(mode="after")
+            def _fail(self):
+                raise ValueError("bad\nhttps://user:pw@host/x")
+
+        try:
+            _LineBreakModel()
+        except ValidationError as error:
+            refusal = validation_refusal_for(error, _LineBreakModel, root=LocRoot.MODEL)
+        else:
+            raise AssertionError("expected a validation error")
+        assert refusal.message == (
+            "Request validation failed: at '': Value error, bad\nhttps://[REDACTED]@host/x"
         )
+        assert "pw" not in refusal.message
 
     def test_an_echoed_header_keeps_the_callers_controls(self):
         # The echoed protocol version is caller-visible wire text, so the display door owns it.
@@ -120,8 +134,8 @@ class TestMcpErrorFieldsNeverReflectCredentials:
     def test_a_detail_key_is_redacted_as_a_key(self):
         # The walk redacts keys and values alike: a credential in a KEY must not pass through.
         # Killer mutant: masking values only, leaving `details` keys untouched (#1962).
-        from crawlutron.service.error_rendering import ErrorDoor, render_error
-        from crawlutron.service.errors import DomainError
+        from crawlutron.service.error_rendering import render_error
+        from crawlutron.service.errors import DomainError, ErrorDoor
 
         rendered = render_error(DomainError(400, "bad_request", "refused", {self.ATTACK: 3}), ErrorDoor.MCP)
         assert "s3cret" not in repr(rendered.details) and "leak" not in repr(rendered.details)
@@ -138,7 +152,9 @@ class TestMcpErrorFieldsNeverReflectCredentials:
 
         result = asyncio.run(tool_result(_raise()))
         assert result.is_error is True
+        assert result.text == "Request validation failed"
         assert "s3cret" not in result.text
-        assert "[REDACTED]" in result.text
         wire = json.dumps(result.structured)
         assert '"code": "validation_error"' in wire
+        assert "s3cret" not in wire
+        assert "[REDACTED]" in wire
