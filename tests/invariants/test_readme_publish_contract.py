@@ -42,8 +42,20 @@ def _publish_flag_kind(token: str) -> str | None:
         return "all"
     if lowered.startswith("-p="):
         return "spec"
+    if lowered.startswith("--publish="):
+        return "spec"
     if token[:2] == "-p" and token[1] == "p" and len(token) > 2:
         return "spec"
+    return None
+
+
+def _embedded_spec(token: str) -> str | None:
+    """The publish spec embedded in ``-p=<spec>`` or ``--publish=<spec>``."""
+    lowered = token.lower()
+    if lowered.startswith("-p=") and token[1] == "p":
+        return token.split("=", 1)[1]
+    if lowered.startswith("--publish="):
+        return token.split("=", 1)[1]
     return None
 
 
@@ -74,12 +86,17 @@ def _publish_offense(command: _Command) -> str | None:
         if kind == "all":
             return "publishes all ports on all interfaces; bind 127.0.0.1 or localhost instead"
         if kind == "spec":
-            if position + 1 >= len(args):
-                return None
-            offense = _spec_offense(args[position + 1])
+            spec = _embedded_spec(token)
+            if spec is None:
+                if position + 1 >= len(args):
+                    return None
+                spec = args[position + 1]
+                position += 2
+            else:
+                position += 1
+            offense = _spec_offense(spec)
             if offense is not None:
                 return offense
-            position += 2
             continue
         position += 1
     return None
@@ -153,6 +170,19 @@ def test_publish_gate_bites_publish_all_forms() -> None:
     documents = {
         "fake/README.md": (
             "```sh\ndocker run -d --PUBLISH-ALL img\n```\n```sh\ndocker run -d -p8765:8765 img\n```\n"
+        )
+    }
+    offenses = _publish_offenders(documents)
+    assert len(offenses) == 2
+    assert all("all interfaces" in offense for offense in offenses)
+
+
+def test_publish_gate_bites_publish_equals() -> None:
+    """M-PUBLISH-EQUALS: `--publish=<spec>` long-form equals must not bypass."""
+    documents = {
+        "fake/README.md": (
+            "```sh\ndocker run -d --publish=8765:8765 img\n```\n"
+            "```sh\ndocker run -d --PUBLISH=8765:8765 img\n```\n"
         )
     }
     offenses = _publish_offenders(documents)
