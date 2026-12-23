@@ -299,17 +299,22 @@ async def _validation_route_response(
     return cast("dict[str, object]", json.loads(bytes(response.body)))
 
 
-async def test_rest_body_model_resolves_real_routes_and_non_body_routes():
-    """Real APIRoute endpoints: single BaseModel body resolves; non-body yields None."""
+async def _real_routes() -> Mapping[str, object]:
+    """Real APIRoute leaves indexed by path from a fresh app."""
     from fastapi.routing import APIRoute
 
     from crawlutron_rest.api.route_walk import collect_leaves
     from tests._app_factory import serve_fresh_app
 
     async with serve_fresh_app() as (app, _client):
-        routes = {
+        return {
             route.path: route for route, _owner in collect_leaves(app.routes) if isinstance(route, APIRoute)
         }
+
+
+async def test_rest_body_model_resolves_real_body_routes():
+    """Real APIRoute endpoints: crawl and render resolve their single BaseModel body."""
+    routes = await _real_routes()
     options_keys = tuple(sorted(RenderOptionsRequest.model_fields))
 
     crawler = await _validation_route_response(routes, "/v1/crawl", "POST", ("body", "urll"))
@@ -342,6 +347,11 @@ async def test_rest_body_model_resolves_real_routes_and_non_body_routes():
             }
         ]
     }
+
+
+async def test_non_body_route_omits_accepted_while_model_route_lists_it():
+    """Non-body route yields no accepted keys; the same loc on a model route lists them."""
+    routes = await _real_routes()
     jobs = await _validation_route_response(routes, "/v1/jobs", "GET", ("body", "zzz_field"))
     assert jobs["message"] == (
         "Request validation failed: 'zzz_field' is not a field of this request; "
@@ -353,6 +363,21 @@ async def test_rest_body_model_resolves_real_routes_and_non_body_routes():
                 "loc": ["body", "zzz_field"],
                 "msg": "Extra inputs are not permitted",
                 "hint": None,
+            }
+        ]
+    }
+    accepted_render = await _validation_route_response(routes, "/v1/render", "POST", ("body", "zzz_field"))
+    assert accepted_render["message"] == (
+        "Request validation failed: 'zzz_field' is not a field of this request; "
+        "accepted fields are listed in the request schema."
+    )
+    assert accepted_render["details"] == {
+        "errors": [
+            {
+                "loc": ["body", "zzz_field"],
+                "msg": "Extra inputs are not permitted",
+                "hint": None,
+                "accepted": ["options", "url", "urls"],
             }
         ]
     }

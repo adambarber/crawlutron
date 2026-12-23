@@ -197,13 +197,9 @@ def _resolve_model_path(
             state = _annotation_shape(field.annotation)
             index += 1
         elif isinstance(state, _ContainerShape):
-            container_segment = _container_segment(state.kind, part)
-            if container_segment is None:
+            if _container_segment(state.kind, part) is None:
                 return None
-            if isinstance(container_segment, _MapKey):
-                state = state.inner if type(container_segment.key) is str else _Other()
-            else:
-                state = state.inner if type(container_segment.index) is int else _Other()
+            state = state.inner
             index += 1
         elif isinstance(state, _UnionShape):
             if type(part) is not str:
