@@ -6,7 +6,6 @@ Extracted from ``crawlutron/main.py`` so the FastAPI app factory stays thin.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import cast
 
@@ -14,7 +13,7 @@ from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from crawlutron.models.error_response import ErrorEnvelope
@@ -32,7 +31,7 @@ from crawlutron.service.errors import (
     DomainError,
     validation_refusal,
 )
-from crawlutron.service.field_hints import error_hint_for
+from crawlutron.service.field_hints import validation_refusal_for
 from crawlutron.storage.ids import new_request_id
 from crawlutron_rest.api.security_headers import SECURITY_HEADERS
 
@@ -151,21 +150,13 @@ async def validation_exception_handler(request: Request, exc: Exception) -> JSON
     """Standardize on the ``ErrorResponse`` shape and strip pydantic internals.
 
     Extra-field errors carry the nearest accepted field spelling as ``hint``; every other
-    error is unchanged.
+    error is unchanged. One shared core owner builds the entries and the canonical message.
     """
     if not isinstance(exc, RequestValidationError):
         return _internal_error_response()
     model = _body_model(request)
-    sanitized: list[JsonValue] = []
-    for err in exc.errors():
-        entry: dict[str, object] = {"loc": list(err.get("loc") or []), "msg": err.get("msg")}
-        if err.get("type") == "extra_forbidden":
-            hint_entry = error_hint_for(cast("Mapping[str, object]", err), model)
-            entry["hint"] = hint_entry.hint
-            if hint_entry.accepted is not None:
-                entry["accepted"] = list(hint_entry.accepted)
-        sanitized.append(cast("JsonValue", entry))
-    rendered = render_error(validation_refusal(exc, errors=sanitized), ErrorDoor.REST)
+    refusal = validation_refusal_for(cast(ValidationError, exc), model)
+    rendered = render_error(refusal, ErrorDoor.REST)
     return JSONResponse(status_code=rendered.status, content=rendered.envelope)
 
 

@@ -27,6 +27,7 @@ __all__ = [
     "WatchLimitExceeded",
     "WatchNotFound",
     "is_quota_refusal",
+    "refusal_message",
     "replay_retention_refusal",
     "result_store_refusal",
     "validation_refusal",
@@ -150,13 +151,13 @@ def validation_refusal(
     detail: JsonValue = errors if errors is not None else [{"msg": str(error)}]
     return ValidationRefusal(
         "validation_error",
-        _refusal_message(detail if isinstance(detail, list) else []),
+        refusal_message(detail if isinstance(detail, list) else []),
         {"errors": detail},
         status=status,
     )
 
 
-def _refusal_message(errors: list[JsonValue]) -> str:
+def refusal_message(errors: list[JsonValue]) -> str:
     """Build the message from the remedies carried by the errors; constant when none."""
     segments: list[str] = []
     schema_listing = "; accepted fields are listed in the request schema."

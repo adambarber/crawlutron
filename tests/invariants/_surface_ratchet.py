@@ -41,8 +41,9 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # surface is two public symbols, both entry points.
     "packages/core/src/crawlutron/service/render.py": (3, 3),
     "packages/core/src/crawlutron/service/render_endpoint.py": (2, 2),
-    # #2305: the shared nearest-spelling suggestion owner for refused request fields.
-    "packages/core/src/crawlutron/service/field_hints.py": (5, 3),
+    # #2305: shared nearest-spelling owner for refused request fields (#2503).
+    # Redesigned: one typed table + validation_refusal_for; entry points 3 -> 4, surface stays 5.
+    "packages/core/src/crawlutron/service/field_hints.py": (5, 4),
     # Delta crawl (#714); RAISED to (15, 8) by #783: text_content_hash is the public
     # chunk content door beside the baseline/removal rows already at (14, 7).
     "packages/core/src/crawlutron/delta.py": (15, 8),

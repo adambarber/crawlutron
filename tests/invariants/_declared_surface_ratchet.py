@@ -129,9 +129,9 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/service/crawl_endpoint_cores.py": (4, 4),
     "packages/core/src/crawlutron/service/policy_suggestions.py": (3, 2),
     "packages/core/src/crawlutron/service/watch_sweep.py": (4, 2),
-    # #849: typed refusals + single-homed quota predicate; #1373 adds the stable
-    # quota/validation messages and the one validation_error factory.
-    "packages/core/src/crawlutron/service/errors.py": (22, 19),
+    # #849/#1373: typed refusals plus quota/validation messages and the validation_error
+    # factory; #2503 exposes refusal_message publicly (entry points 19 -> 20).
+    "packages/core/src/crawlutron/service/errors.py": (23, 20),
     # #1374: the one typed renderer shared by REST/MCP/CLI/SDK.
     "packages/core/src/crawlutron/service/error_rendering.py": (5, 2),
     # #1082: admit_webhook_target is the validate-then-admit chokepoint facade.

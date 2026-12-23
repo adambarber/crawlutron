@@ -720,6 +720,8 @@ graph LR
     service_explain_run --> vocabulary_taxonomy
     service_explain_run --> pydantic
     service_explain_run --> address_class
+    service_field_hints --> models_json_value
+    service_field_hints --> service_errors
     service_field_hints --> pydantic
     service_job_batch --> admission_admission
     service_job_batch --> admission_admission_links
