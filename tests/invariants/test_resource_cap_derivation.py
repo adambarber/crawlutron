@@ -15,7 +15,7 @@ from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, SAFETY
 from tests._walk_primitives import canonical_tree, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import tree_paths_under, trees_under
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 from utils.paths import member_src_roots
 
 _PRODUCTION_SURFACE_PATHS = tuple(path for root in member_src_roots() for path in tree_paths_under(root))
@@ -94,14 +94,6 @@ def _production_trees(
     )
 
 
-def _production_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
-    """Every module path in every workspace member's src, minus the rule's exempt names; path-only."""
-    skip = frozenset(exclude)
-    return tuple(
-        path for root in member_src_roots() for path in tree_paths_under(root) if path.name not in skip
-    )
-
-
 _KNOWN = {(row.module, row.name) for row in CAPS}
 
 
@@ -121,7 +113,7 @@ _CAP_RULE = Rule(
     bite=lambda: Bites("MAX_QUEUE_DEPTH = 64\n", marker="MAX_QUEUE_DEPTH"),
     clean=lambda: ("SENTINEL = 0\n", "MAX_THINGS = get_env_int('X', 1)\n"),
     summary="derive the cap from resources, make it a documented knob, or justify it in cap_inventory",
-    scope=_production_paths,
+    scope=RuleScope(paths=_PRODUCTION_SURFACE_PATHS),
     surface=_PRODUCTION_SURFACE_PATHS,
 )
 

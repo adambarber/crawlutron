@@ -17,7 +17,7 @@ from tests.chokepoint_walks import (
     tree_paths_under,
     try_blocks,
 )
-from tests.rules import Bites, Registry, Rule, Trips
+from tests.rules import Bites, Registry, Rule, RuleScope, Trips
 
 _ERROR_DOOR_SURFACE_PATHS = error_door_paths()
 
@@ -62,7 +62,7 @@ _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN = Rule(
     find=_envelope_dict_offenders,
     summary="Use the shared render_error/http_error, never a hand-built envelope",
     excludes=ENVELOPE_SANCTIONED,
-    scope=error_door_paths,
+    scope=RuleScope(paths=error_door_paths()),
     surface=_ERROR_DOOR_SURFACE_PATHS,
     bite=lambda: (
         # Four offenders from one source: two bare HTTPException builds, one detail= envelope literal, one
@@ -85,12 +85,6 @@ _HAND_ROLLED_ERROR_ENVELOPES_FORBIDDEN = Rule(
 
 # Derived scan roots (never hand-listed): REST api, core orchestration, core transport.
 _INV_B_ROOTS = (REST_ROOT / "api", APP_ROOT / "orchestration", TRANSPORT_DIR)
-
-
-def _scope_paths(roots: tuple[pathlib.Path, ...], *, exclude: frozenset[str]) -> tuple[pathlib.Path, ...]:
-    """Every module path under each root, minus the rule's exempt basenames; path-only, no parse."""
-    skip = frozenset(exclude)
-    return tuple(path for root in roots for path in tree_paths_under(root) if path.name not in skip)
 
 
 _INV_B_SURFACE_PATHS = tuple(path for root in _INV_B_ROOTS for path in tree_paths_under(root))
@@ -171,7 +165,7 @@ NO_GENERIC_CLASSIFICATION_STRING_IN_BROAD_EXCEPT = Rule(
     find=_broad_except_classification_offenders,
     summary="a broad except must use a Classification member, not a generic bucket string",
     excludes=_BROAD_EXCEPT_CLASSIFICATION_SANCTIONED,
-    scope=lambda *, exclude: _scope_paths(_INV_B_ROOTS, exclude=exclude),
+    scope=RuleScope(paths=_INV_B_SURFACE_PATHS),
     surface=_INV_B_SURFACE_PATHS,
     bite=lambda: (
         Bites(
@@ -311,7 +305,7 @@ NO_UNBOUND_IO_WAIT_LOOP = Rule(
     find=_deadline_loop_offenders,
     summary="a loop awaiting I/O must carry a monotonic deadline or computed-remaining wait_for",
     excludes=_IO_DEADLINE_SANCTIONED,
-    scope=lambda *, exclude: _scope_paths(_INV_D_ROOTS, exclude=exclude),
+    scope=RuleScope(paths=_INV_D_SURFACE_PATHS),
     surface=_INV_D_SURFACE_PATHS,
     bite=lambda: (
         Bites(

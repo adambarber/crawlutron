@@ -23,15 +23,16 @@ from tests.invariants._clock_family import (
     from_imports,
     module_roots,
 )
-from tests.invariants._timing_surface import Clocks, assignments, scope, surface_paths
+from tests.invariants._timing_surface import Clocks, assignments, surface_paths
 from tests.invariants._timing_surface import test_trees as _test_trees
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 
 # The gate has no exemption table: it sealed at zero (#1606), so an elapsed-time
 # assertion has no sanctioned spelling anywhere in the suite.
 _ELAPSED = " asserts on elapsed time: hand the code a Timeline and assert the state it produced (#1608)"
 _TIMED = " decides on a timeout: await the observable it was waiting for, unconditionally (#1608)"
 _TIMING_SURFACE_PATHS = surface_paths()
+_ELAPSED_TIMING_SCOPE = RuleScope(paths=_TIMING_SURFACE_PATHS, trees=lambda: _test_trees())
 
 
 def _test_home_of(path: pathlib.Path) -> pathlib.Path:
@@ -309,7 +310,7 @@ RULES = Registry(
             name="tests-assert-no-elapsed-time",
             find=assert_offenders,
             summary="an assertion on elapsed time is a bet on the runner's speed",
-            scope=scope,
+            scope=_ELAPSED_TIMING_SCOPE,
             surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
             bite=lambda: _NO_ELAPSED_BITES,
@@ -319,7 +320,7 @@ RULES = Registry(
             name="tests-decide-nothing-on-a-timeout",
             find=timed_outcome_offenders,
             summary="a short timeout may bound a wait, never prove that nothing happened",
-            scope=scope,
+            scope=_ELAPSED_TIMING_SCOPE,
             surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
             bite=lambda: _TIMED_BITES,

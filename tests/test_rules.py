@@ -13,7 +13,7 @@ from typing import cast
 import pytest
 
 from tests._rule_test_helpers import _calls_urljoin, _urljoin_rule
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under
 from tests.rule_census import (
     PLAIN_ASSERTION_CEILING,
     PLAIN_ASSERTION_SET,
@@ -22,7 +22,7 @@ from tests.rule_census import (
     constructs,
     plain_assertion_modules,
 )
-from tests.rules import Bites, Registry, Rule, Silent, Trips
+from tests.rules import Bites, Registry, Rule, RuleScope, Silent, Trips
 
 
 def _every_or(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -230,7 +230,7 @@ class TestRuleScope:
     def _planted_urljoin_rule(self, tmp_path: pathlib.Path):
         """Plant the two-arg urljoin function; a rule swept over the plant's tree."""
         self._planted(tmp_path, "def f(a, b):\n    return urljoin(a, b)\n")
-        return _urljoin_rule(scope=lambda *, exclude: trees_under(tmp_path))
+        return _urljoin_rule(scope=RuleScope(paths=tree_paths_under(tmp_path)))
 
     def test_a_rule_declares_the_tree_it_is_swept_over(self, tmp_path):
         rule = self._planted_urljoin_rule(tmp_path)
@@ -256,7 +256,7 @@ class TestRuleScope:
         empty = tmp_path / "clean"
         empty.mkdir()
         rule = _urljoin_rule(
-            scope=lambda *, exclude: trees_under(empty),
+            scope=RuleScope(paths=tree_paths_under(empty)),
             allow_empty=True,
             empty_reason=(
                 "scope is an empty directory used only to test that violations outside it are not reported"
@@ -265,21 +265,24 @@ class TestRuleScope:
         Registry((rule,)).check_all_clean()
 
     def test_the_exclude_set_reaches_the_scope_walker(self, tmp_path):
-        """A scope that is handed an empty exclude set cannot honour one.
+        """The exclude set is handed to scope_paths and walked paths exclude it.
 
-        The owner of a chokepoint is sanctioned by basename, and a scope that
-        ignores the exclude set would sweep the owner it is meant to spare.
-        """
+        A scope that ignores the exclude set would sweep the owner it is meant to spare."""
         self._planted(tmp_path, "def f(a, b):\n    return urljoin(a, b)\n")
         seen: list[frozenset[str]] = []
 
-        def recording(*, exclude):
-            seen.append(exclude)
-            return trees_under(tmp_path)
+        class _RecordingScope(RuleScope):
+            def scope_paths(self, *, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+                seen.append(exclude)
+                return super().scope_paths(exclude=exclude)
 
-        rule = _urljoin_rule(scope=recording, excludes=frozenset({"x.py"}))
-        rule.scan()
+        rule = _urljoin_rule(
+            scope=_RecordingScope(paths=tree_paths_under(tmp_path)),
+            excludes=frozenset({"x.py"}),
+        )
+        walked = rule.scope_paths(exclude=rule.excludes)
         assert seen == [frozenset({"x.py"})]
+        assert all(path.name != "x.py" for path in walked)
 
 
 class TestAProofStatesWhichModuleItRunsIn:

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 
 from tests.chokepoint_paths import TESTS_DIR
 from tests.chokepoint_walks import from_imports, offender_at, plain_imports, tree_paths_under
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 from tests.trees import test_tree_module_names as _test_tree_module_names
 
 # Measured on tests/invariants/ alone: 37.7s of a 49.4s file, led by
@@ -56,7 +56,7 @@ TEST_HELPERS_IMPORTED_BY_PACKAGE_PATH = Rule(
         "resolves only because pytest put this file's directory on sys.path, which is invisible to "
         "both E402 and the type checker"
     ),
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_TREE_SURFACE_PATHS),
     surface=_TESTS_TREE_SURFACE_PATHS,
     bite=lambda: Bites(
         "from _chain_policies import chain_policy\n"

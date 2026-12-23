@@ -7,14 +7,9 @@ import pathlib
 
 from tests.chokepoint_paths import TESTS_DIR, path_components
 from tests.chokepoint_walks import call_nodes, nodes_of, offender_at, resolved_expr_name, tree_paths_under
-from tests.rules import Bites, Registry, Rule, Trips
-from tests.trees import tree_under_tests as tests_tree
-
+from tests.rules import Bites, Registry, Rule, RuleScope, Trips
 
 #: One owner for the answer, so the rules below
-def _tests_tree(*, exclude: frozenset[str]) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """The test tree, swept whole; this file's own import of the shared one."""
-    return tests_tree(exclude=exclude)
 
 
 _TESTS_TREE_IMMUTABILITY_PATHS = tree_paths_under(TESTS_DIR)
@@ -236,7 +231,7 @@ MIRRORED_SCRATCH_TREE = (
 TESTS_MUST_NOT_MUTATE_APP = Rule(
     name="tests-do-not-mutate-app",
     find=_app_tree_mutation_offenders,
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_TREE_IMMUTABILITY_PATHS),
     surface=_TESTS_TREE_IMMUTABILITY_PATHS,
     summary=(
         "mirror the path shape under tmp_path and point the code under test at the mirror: "

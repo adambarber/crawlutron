@@ -13,12 +13,14 @@ from collections.abc import Iterator
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import offender_at
 from tests.invariants._clock_family import from_imports, marker_spelled, module_roots
-from tests.invariants._timing_surface import Clocks, assignments, scope, surface_paths
-from tests.rules import Bites, Registry, Rule, Trips
+from tests.invariants._timing_surface import Clocks, assignments, surface_paths
+from tests.invariants._timing_surface import test_trees as _test_trees
+from tests.rules import Bites, Registry, Rule, RuleScope, Trips
 
 _SLEEP = " waits out a fixed sleep: await a real signal or yield with sleep(0) (#1608)"
 _DEAD = " marks real_sleeps but contains no sleep: a marker with no referent is a dead exemption (#1608)"
 _TIMING_SURFACE_PATHS = surface_paths()
+_TIMING_SCOPE = RuleScope(paths=_TIMING_SURFACE_PATHS, trees=lambda: _test_trees())
 
 
 def _sleep_clocks(tree: ast.Module) -> Clocks:
@@ -197,7 +199,7 @@ RULES = Registry(
             name="tests-wait-out-no-fixed-sleep",
             find=sleep_offenders,
             summary="a fixed sleep that lets something happen is a guess about scheduling",
-            scope=scope,
+            scope=_TIMING_SCOPE,
             surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
             bite=lambda: (
@@ -256,7 +258,7 @@ RULES = Registry(
             name="real-sleeps-markers-stay-live",
             find=dead_marker_offenders,
             summary="the one sanctioned duration is a sleep that is still there",
-            scope=scope,
+            scope=_TIMING_SCOPE,
             surface=_TIMING_SURFACE_PATHS,
             proof_path=REPO_ROOT / "tests" / "_synthetic.py",
             bite=lambda: Bites(

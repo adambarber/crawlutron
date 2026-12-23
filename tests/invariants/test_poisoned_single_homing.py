@@ -7,7 +7,7 @@ import pathlib
 
 from tests.chokepoint_paths import APP_ROOT
 from tests.chokepoint_walks import offender_at, tree_paths_under
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 
 _STORAGE_DIR = APP_ROOT / "storage"
 _STORAGE_PATHS = tree_paths_under(_STORAGE_DIR)
@@ -36,7 +36,7 @@ POISONED_SINGLE_HOMING = Rule(
     summary="every production write to state.poisoned must be matched by a production read",
     #: `path.name` is a filename on this file walk, so `path.name != "migrations"` never matched.
     #: Migrations were governed by accident; delete the filter to declare it. #1725
-    scope=lambda *, exclude: tree_paths_under(_STORAGE_DIR),
+    scope=RuleScope(paths=_STORAGE_PATHS),
     surface=_STORAGE_PATHS,
     bite=lambda: Bites(
         "state.poisoned = True\n",

@@ -27,7 +27,7 @@ from tests.membership_gate import (
 )
 
 _TESTS_HYGIENE_PATHS = tree_paths_under(TESTS_DIR)
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 
 # --------------------------------------------------------------------------- Collectible tests: a test pytest
 # cannot see is a test that never runs
@@ -123,7 +123,7 @@ EVERY_TEST_FUNCTION_IS_ONE_PYTEST_CAN_COLLECT = Rule(
         "class TestThings:\n    def helper_fixture(self):\n        pass\n",
         "def not_a_test_helper():\n    pass\n",
     ),
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_HYGIENE_PATHS),
     surface=_TESTS_HYGIENE_PATHS,
     proof_path=TESTS_DIR / "_synthetic.py",
 )
@@ -186,7 +186,7 @@ EVERY_PYTEST_MARKER_IS_REGISTERED = Rule(
         "import pytest\n\n@pytest.mark.real_sleeps\ndef test_one():\n    pass\n",
         "import pytest\n\n@pytest.mark.parametrize('v', [1])\ndef test_two(v):\n    assert v\n",
     ),
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_HYGIENE_PATHS),
     surface=_TESTS_HYGIENE_PATHS,
     proof_path=TESTS_DIR / "_synthetic.py",
 )
@@ -254,7 +254,7 @@ TEST_DOUBLES_ROUTE_THE_FAILED_RESULT = Rule(
         " double that drops it implements a contract that no longer exists. The"
         " failed_result refactor broke 24 tests silently through exactly this shape."
     ),
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_HYGIENE_PATHS),
     surface=_TESTS_HYGIENE_PATHS,
     proof_path=REPO_ROOT / "tests" / "_synthetic.py",
     bite=lambda: Bites(
@@ -420,7 +420,7 @@ SCHEDULER_DOUBLES_BIND_FAILED_RESULT = Rule(
         # property's business.
         "def run(a, b, **kwargs):\n    return 1\n",
     ),
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_HYGIENE_PATHS),
     surface=_TESTS_HYGIENE_PATHS,
     proof_path=REPO_ROOT / "tests" / "_synthetic.py",
 )

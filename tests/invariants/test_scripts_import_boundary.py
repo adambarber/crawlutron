@@ -15,7 +15,7 @@ from tests._walk_primitives import canonical_tree, declared_root_files, parsed_s
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import call_nodes, imported_module_names, string_argument
 from tests.invariants._cache_walk_probe import assert_rule_scope_reuses_warm_trees, spy_path_reads
-from tests.rules import Registry, Rule
+from tests.rules import Registry, Rule, RuleScope
 
 _SCRIPTS = REPO_ROOT / "scripts"
 
@@ -65,10 +65,10 @@ def _live_imports() -> dict[str, frozenset[str]]:
     return live
 
 
-def _scripts_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
-    """Every declared scripts module path; path-only, no parse."""
-    del exclude
-    return declared_root_files("scripts")
+def _scripts_paths(*, exclude: frozenset[str] = frozenset()) -> RuleScope:
+    """Every declared scripts module path; path-only, no parse, exclude honoured."""
+    skip = frozenset(exclude)
+    return RuleScope(paths=tuple(path for path in declared_root_files("scripts") if path.name not in skip))
 
 
 def _unledgered_imports(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -85,7 +85,7 @@ SCRIPTS_IMPORT_BOUNDARY = Rule(
         "a scripts/ module imports the test tree; host the helper in scripts/ or utils/ "
         "and keep any ledger row down only"
     ),
-    scope=_scripts_paths,
+    scope=_scripts_paths(),
     surface=declared_root_files("scripts"),
     proof_path=_SCRIPTS / "_synthetic.py",
     bite=lambda: ("from tests._walk_primitives import discovered_files\n",),

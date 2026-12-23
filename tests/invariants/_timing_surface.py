@@ -105,14 +105,6 @@ def test_trees() -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     return trees
 
 
-def scope(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """The gate's surface: every committed test-home module as (path, tree) pairs,
-    minus a rule's own owner basenames. Trees come from the committed index, not
-    the worktree, so detection is stable across uncommitted edits."""
-    skip = frozenset(exclude)
-    return tuple((path, tree) for path, tree in test_trees() if path.name not in skip)
-
-
 def assignments(fn: ast.AST) -> Iterator[tuple[str, ast.expr | None]]:
     """Every single-name rebinding in ``fn``: ``x = value`` and ``x += value``."""
     for node in nodes_of(fn):

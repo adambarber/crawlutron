@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from typing import TypedDict, Unpack
 
 from tests.chokepoint_walks import calls_to_any
-from tests.rules import Detector, Proof, Rule, Silent
+from tests.rules import Detector, Proof, Rule, RuleScope, Silent
 
 
 def _calls_urljoin(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -29,7 +29,7 @@ class _UrljoinRuleKwargs(TypedDict, total=False):
     summary: str
     excludes: frozenset[str]
     clean: Callable[[], Sequence[str | Silent]]
-    scope: Callable[..., Iterable[tuple[pathlib.Path, ast.Module]]]
+    scope: RuleScope | None
     allow_empty: bool
     empty_reason: str
 

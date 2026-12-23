@@ -15,14 +15,7 @@ from tests.chokepoint_walks import (
 )
 
 _DEDUP_SURFACE_PATHS = tree_paths_under(TESTS_DIR)
-from tests.rules import Bites, Registry, Rule
-
-
-def _tests_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
-    """Every test module path minus the rule's exempt basenames; path-only, no parse."""
-    skip = frozenset(exclude)
-    return tuple(path for path in tree_paths_under(TESTS_DIR) if path.name not in skip)
-
+from tests.rules import Bites, Registry, Rule, RuleScope
 
 _PROOF_PATH = REPO_ROOT / "tests" / "_synthetic.py"
 
@@ -111,7 +104,7 @@ FETCH_FAKES_COME_FROM_THE_SANCTIONED_BUILDER = Rule(
         "make_fetch",
     ),
     clean=lambda: ("def f():\n    return make_fetch(url='u')\n",),
-    scope=_tests_paths,
+    scope=RuleScope(paths=_DEDUP_SURFACE_PATHS),
     surface=_DEDUP_SURFACE_PATHS,
     proof_path=_PROOF_PATH,
 )
@@ -169,7 +162,7 @@ TESTS_USE_THE_SANCTIONED_POLLER = Rule(
         "    await asyncio.wait_for(_runner(), timeout=timeout)\n"
         "    pytest.fail(message)\n",
     ),
-    scope=_tests_paths,
+    scope=RuleScope(paths=_DEDUP_SURFACE_PATHS),
     surface=_DEDUP_SURFACE_PATHS,
     proof_path=_PROOF_PATH,
 )

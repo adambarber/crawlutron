@@ -14,7 +14,7 @@ from tests._walk_primitives import enclosing_function, offender_at, parent_map
 from tests._walk_readers import attribute_calls
 from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import tree_paths_under
-from tests.rules import Registry, Rule, app_paths
+from tests.rules import Registry, Rule, RuleScope, app_paths
 
 _WRITE_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path in tree_paths_under(root))
 
@@ -75,7 +75,7 @@ WRITE_DOOR_RULE = Rule(
         "and is not reported (the read door owns that surface); "
         "txn_read is a read door and admits no write accounting"
     ),
-    scope=app_paths,
+    scope=RuleScope(paths=app_paths()),
     surface=_WRITE_DOOR_SURFACE_PATHS,
     bite=lambda: (
         'conn.execute("UPDATE t SET x = 1")\n',

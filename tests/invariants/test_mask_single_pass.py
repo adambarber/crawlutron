@@ -13,29 +13,15 @@ from collections.abc import Iterator, Sequence
 import pytest
 
 from tests._walk_readers import local_nodes
-from tests.chokepoint_walks import app_trees
 from tests.invariants._mask_corpus import (
     ONE_PASS_EMIT,
     QUIET_COUNTERS,
     ShapeRow,
     shape_rows,
 )
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope, app_paths
 
 _MESSAGE = "a masking loop rebuilds the line once per match; slice into a list and join once"
-
-
-class _DeferredPaths:
-    """A declared surface that parses the app tree only when a test reads it."""
-
-    def __init__(self, load):
-        self._load = load
-        self._loaded: tuple[pathlib.Path, ...] | None = None
-
-    def __iter__(self):
-        if self._loaded is None:
-            self._loaded = tuple(path for path, _ in self._load())
-        return iter(self._loaded)
 
 
 #: The masking door the rule governs: the module defining this function, derived by symbol.
@@ -325,21 +311,11 @@ def _rebuild_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     return [f"{path}:{line} {_MESSAGE}" for line, _ in _offences_in(tree)]
 
 
-def _masking_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-    """The trees defining the masking door: a loop inside one must emit in a single pass.
+def defines_masked_text(tree: ast.Module) -> bool:
+    """Whether a module defines the masking door function at module level.
 
-    A masking modality rebuilds the masked line, so only the module that owns masking is governed;
-    an unrelated loop that trims a value by slicing it is no per-credential copy.
-    """
-    return tuple(
-        (path, tree)
-        for path, tree in app_trees(exclude=exclude)
-        if any(isinstance(node, ast.FunctionDef) and node.name == _MASKING_SYMBOL for node in tree.body)
-    )
-
-
-#: The surface this rule claims: every tree defining the masking door, derived, never typed.
-_MASKING_SURFACE = _DeferredPaths(_masking_trees)
+    The content filter: applied only in Rule.trees at detection time, never during the walk."""
+    return any(isinstance(node, ast.FunctionDef) and node.name == _MASKING_SYMBOL for node in tree.body)
 
 
 def _bites() -> Sequence[Bites]:
@@ -369,8 +345,8 @@ NO_PER_MATCH_REBUILD = Rule(
     premise=None,
     bite=_bites,
     clean=_clean,
-    scope=_masking_trees,
-    surface=_MASKING_SURFACE,
+    scope=RuleScope(paths=app_paths(), select=defines_masked_text),
+    surface=app_paths(),
 )
 
 RULES = Registry((NO_PER_MATCH_REBUILD,))

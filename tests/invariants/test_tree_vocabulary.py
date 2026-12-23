@@ -15,7 +15,7 @@ from tests.chokepoint_walks import (
     tree_paths_under,
 )
 from tests.invariants._cache_walk_probe import assert_second_call_skips_the_walk
-from tests.rules import Bites, Registry, Rule, Silent
+from tests.rules import Bites, Registry, Rule, RuleScope, Silent
 from tests.trees import test_tree_module_names as _test_tree_module_names
 from tests.trees import tree_under_tests as _tests_tree
 
@@ -134,7 +134,7 @@ VOCABULARY_PRIMITIVES_ARE_REFERENCED = Rule(
         "unreferenced one is dead code or an unmarked private helper, and either way "
         "it is advertised to the next author as the sanctioned spelling"
     ),
-    scope=lambda *, exclude: tree_paths_under(TESTS_DIR),
+    scope=RuleScope(paths=_VOCAB_PRIMITIVES_SURFACE_PATHS),
     surface=_VOCAB_PRIMITIVES_SURFACE_PATHS,
     premise=_vocabulary_has_public_primitives,
     bite=lambda: Bites(
@@ -196,7 +196,7 @@ RETIRED_VOCABULARY_IS_NOT_IMPORTABLE = Rule(
         "answer 'where does X live' from the mental model. It is retired: the vocabulary lives one "
         "topic per module under crawlutron.vocabulary, so name the topic instead"
     ),
-    scope=lambda *, exclude: tree_paths_under(APP_ROOT),
+    scope=RuleScope(paths=_VOCAB_TOPIC_SURFACE_PATHS),
     surface=_VOCAB_TOPIC_SURFACE_PATHS,
     bite=lambda: Bites(
         # Both spellings, because a fix that repoints `from crawlutron.constants import X` and leaves `import

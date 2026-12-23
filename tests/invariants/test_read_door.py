@@ -20,7 +20,7 @@ from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import tree_paths_under
 
 _READ_DOOR_SURFACE_PATHS = tuple(path for root in APP_ROOTS for path in tree_paths_under(root))
-from tests.rules import Registry, Rule, app_paths
+from tests.rules import Registry, Rule, RuleScope, app_paths
 
 _READ_METHODS = frozenset({"execute", "executemany"})
 _READ_KEYWORDS = frozenset({"select", "pragma", "with", "explain"})
@@ -73,7 +73,7 @@ READ_DOOR_RULE = Rule(
         "decidable SQL: literal, f-string literal prefix, module/function-constant name; "
         "an undecidable operand outside a door is reported, not skipped"
     ),
-    scope=app_paths,
+    scope=RuleScope(paths=app_paths()),
     surface=_READ_DOOR_SURFACE_PATHS,
     bite=lambda: (
         'conn.execute("SELECT a FROM b")\n',

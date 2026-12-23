@@ -13,7 +13,7 @@ from tests._walk_readers import call_nodes
 from tests._walk_resolution import resolved_call_name, string_argument
 from tests.chokepoint_paths import APP_ROOTS
 from tests.chokepoint_walks import tree_paths_under
-from tests.rules import Registry, Rule, Trips
+from tests.rules import Registry, Rule, RuleScope, Trips
 
 #: A simple bracketed character class [ ... ].
 _CLASS_RE = _re.compile(r"\[[^\]]*\]")
@@ -228,9 +228,7 @@ REGEX_SHAPE_RULE = Rule(
         "are analysed at their innermost body. Fix: exclude whitespace, e.g. "
         "[^<\\s]+ instead of [^<]+."
     ),
-    scope=lambda *, exclude: tuple(
-        path for root in APP_ROOTS for path in tree_paths_under(root) if path.name not in exclude
-    ),
+    scope=RuleScope(paths=REGEX_SHAPE_SURFACE),
     surface=REGEX_SHAPE_SURFACE,
     bite=lambda: (
         Trips('compile_bounded(r"(?i)<lastmod>\\s*([^<]+)\\s*</lastmod>")\n', count=1),

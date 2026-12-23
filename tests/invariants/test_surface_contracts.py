@@ -18,7 +18,7 @@ from tests.chokepoint_walks import (
 )
 from tests.invariants._shared import _relative_app_path
 from tests.property_registry import Property
-from tests.rules import Bites, Registry, Rule, Silent
+from tests.rules import Bites, Registry, Rule, RuleScope, Silent
 
 _DDL_SURFACE_PATHS = app_python_files()
 
@@ -56,8 +56,7 @@ DDL_IS_CONFINED_TO_THE_MIGRATIONS_PACKAGE = Rule(
         "they are ordered and reversible; a DDL statement anywhere else is a "
         "schema change that ships without a migration"
     ),
-    # The scan needs every module including the sanctioned wrappers, not the default SANCTIONED exclusion.
-    scope=lambda *, exclude: app_python_files(exclude=frozenset()),
+    scope=RuleScope(paths=_DDL_SURFACE_PATHS),
     surface=_DDL_SURFACE_PATHS,
     bite=lambda: Bites(
         "def bypass(conn):\n"

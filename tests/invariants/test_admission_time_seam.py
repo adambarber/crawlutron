@@ -12,7 +12,7 @@ import pathlib
 from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT
 from tests.chokepoint_walks import offender_at, tree_paths_under
 from tests.invariants._clock_family import dotted_name, from_time_imports, module_roots
-from tests.rules import Bites, Registry, Rule, Silent
+from tests.rules import Bites, Registry, Rule, RuleScope, Silent
 
 _SYNTHETIC = ADMISSION_ROOT / "_synthetic.py"
 _ELSEWHERE = APP_ROOT / "admission" / "policy.py"
@@ -98,7 +98,7 @@ ADMISSION_USES_NO_CONCRETE_TIME_OR_SLEEP = Rule(
         "no decision-core module may read a clock or await a concrete event: "
         "the injected Clock/Signal are its only time surfaces; sensing/** is exempt (\u00a78)"
     ),
-    scope=lambda *, exclude: tree_paths_under(ADMISSION_ROOT),
+    scope=RuleScope(paths=_ADMISSION_PATHS),
     surface=_ADMISSION_PATHS,
     # Owner-sanctioned scope narrow: sensing/** are host adapters (cache TTL,
     # real-clock defaults), not decision surfaces; the core stays scanned.

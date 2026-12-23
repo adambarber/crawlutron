@@ -9,7 +9,6 @@ import ast
 import pathlib
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import cast
 
 from scripts.walk_primitives import warm_tree
 from tests._walk_trees import app_python_files
@@ -99,6 +98,28 @@ def _relative(path: pathlib.Path) -> str:
         return path.as_posix()
 
 
+#: One walked (path, tree) pair.
+_Tree = tuple[pathlib.Path, ast.Module]
+
+
+#: A rule's walked surface: candidate paths only, plus optional detector trees and a content filter;
+#: paths are walked with zero AST parse; trees are reused by identity; select filters at detection.
+@dataclass(frozen=True)
+class RuleScope:
+    """Path-only scope a rule walks; scope_paths() returns paths with zero parse and no cache.
+    ``trees`` are detector trees reused by identity; ``select`` filters at detection time.
+    """
+
+    paths: tuple[pathlib.Path, ...]
+    trees: tuple[_Tree, ...] | Callable[[], tuple[_Tree, ...]] | None = None
+    select: Callable[[ast.Module], bool] | None = None
+
+    def scope_paths(self, *, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+        """The paths this scope walks, minus ``exclude`` names: path-only, zero parse, no cache."""
+        skip = frozenset(exclude)
+        return tuple(path for path in self.paths if path.name not in skip)
+
+
 #: Module base names excluded from every app scope: the door implementations themselves.
 _SCOPE_EXCLUDE = frozenset({"sqlite_store.py", "safe_db.py"})
 
@@ -147,9 +168,9 @@ class Rule:
     empty_reason: str = ""
     kwargs_for: Callable[[str], dict[str, object]] | None = None
     proof_path: pathlib.Path = _SYNTHETIC
-    #: What a detector may legitimately inspect is passed as ``(*, exclude)``, so the ``...`` is load-bearing:
-    #: a positional reading rejected every scope in the tree.
-    scope: Callable[..., Iterable[pathlib.Path | tuple[pathlib.Path, ast.Module]]] | None = None
+    #: What a detector may legitimately inspect is the scope's paths, walked with zero AST parse;
+    #: detector trees are supplied or warmed in Rule.trees, never in the walk.
+    scope: RuleScope | None = None
     #: The surface this rule claims; None declares equality with its walked
     #: scope, never a hand-typed path list (#906).
     surface: Iterable[pathlib.Path] | None = None
@@ -182,22 +203,26 @@ class Rule:
             f"rule, and without the second half that half is never run."
         )
 
-    def trees(self) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
-        """The tree this rule governs, with owner exemptions applied.
+    def scope_paths(self, *, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
+        """The paths this rule walks, minus ``exclude`` names: path-only, zero parse, no cache."""
+        if self.scope is None:
+            return app_python_files(exclude=exclude)
+        return self.scope.scope_paths(exclude=exclude)
 
-        Scope returns paths; trees are warmed from those paths here. A content-filtered
-        scope may return (path, tree) pairs directly."""
-        scope = self.scope or app_python_files
-        walked = list(scope(exclude=self.excludes))
-        if (
-            walked
-            and isinstance(walked[0], tuple)
-            and len(walked[0]) == 2
-            and isinstance(walked[0][1], ast.Module)
-        ):
-            trees = tuple(cast(tuple[pathlib.Path, ast.Module], item) for item in walked)
-        else:
-            trees = tuple((path, warm_tree(path)) for path in cast(Iterable[pathlib.Path], walked))
+    def trees(self) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
+        """Detector trees: supplied trees reused by identity, else warmed from scope paths once.
+
+        ``select`` filters the detector trees here, at detection time -- never during the walk."""
+        scope = self.scope
+        if scope is None:
+            return ()
+        trees = scope.trees
+        if callable(trees):
+            trees = trees()
+        if trees is None:
+            trees = tuple((path, warm_tree(path)) for path in scope.paths)
+        if scope.select is not None:
+            trees = tuple((path, tree) for path, tree in trees if scope.select(tree))
         if not trees and not self.allow_empty:
             raise AssertionError(
                 f"{self.name}: Rule.trees() is empty -- the rule's walk yields nothing. "

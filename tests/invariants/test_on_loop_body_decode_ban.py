@@ -19,7 +19,7 @@ from tests._walk_primitives import (
 )
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import call_offenders, offender_at, resolved_call_name
-from tests.rules import Bites, Registry, Rule, Silent
+from tests.rules import Bites, Registry, Rule, RuleScope, Silent
 
 #: The synchronous whole-body decode: forbidden inside an async frame.
 _RAW = "decode_body"
@@ -81,17 +81,6 @@ def _sync_decode_offenders(tree: ast.Module, path: pathlib.Path) -> list[str]:
     return found
 
 
-def _scanned_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
-    """Every module path under a python-bearing root; path-only, no parse."""
-    skip = frozenset(exclude)
-    return tuple(
-        path
-        for root in python_bearing_roots()
-        for path in tree_paths_under(REPO_ROOT / root)
-        if path.name not in skip
-    )
-
-
 #: What the rule claims: every module under a python-bearing root, test homes included.
 _SURFACE_PATHS = tuple(path for root in python_bearing_roots() for path in tree_paths_under(REPO_ROOT / root))
 
@@ -112,7 +101,7 @@ def _door_is_armed() -> None:
 NO_SYNC_DECODE_ON_THE_LOOP = Rule(
     name="no-sync-body-decode-on-the-loop",
     find=_sync_decode_offenders,
-    scope=_scanned_paths,
+    scope=RuleScope(paths=_SURFACE_PATHS),
     surface=_SURFACE_PATHS,
     premise=_door_is_armed,
     summary=(

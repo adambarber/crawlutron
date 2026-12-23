@@ -7,7 +7,8 @@ import pathlib
 import pytest
 
 from tests._rule_test_helpers import _urljoin_rule
-from tests.chokepoint_walks import trees_under
+from tests.chokepoint_walks import tree_paths_under
+from tests.rules import RuleScope
 
 
 class TestRuleVacuity:
@@ -18,7 +19,7 @@ class TestRuleVacuity:
         fail naming the rule, so a doubled path like tests/tests cannot green."""
         rule = _urljoin_rule(
             name="no_such_tree",
-            scope=lambda *, exclude: trees_under(tmp_path / "does_not_exist"),
+            scope=RuleScope(paths=tree_paths_under(tmp_path / "does_not_exist")),
         )
         with pytest.raises(AssertionError, match="no_such_tree"):
             rule.trees()
@@ -29,7 +30,7 @@ class TestRuleVacuity:
             name="deliberately_empty",
             allow_empty=True,
             empty_reason="no Python files exist under this root in the current layout",
-            scope=lambda *, exclude: trees_under(tmp_path / "does_not_exist"),
+            scope=RuleScope(paths=tree_paths_under(tmp_path / "does_not_exist")),
         )
         assert rule.trees() == ()
 
@@ -39,5 +40,5 @@ class TestRuleVacuity:
             _urljoin_rule(
                 name="bad_empty",
                 allow_empty=True,
-                scope=lambda *, exclude: trees_under(pathlib.Path("/nonexistent")),
+                scope=RuleScope(paths=tree_paths_under(pathlib.Path("/nonexistent"))),
             )

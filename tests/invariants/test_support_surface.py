@@ -11,7 +11,7 @@ import pathlib
 from tests.chokepoint_paths import TESTS_DIR, relative_posix
 from tests.chokepoint_walks import tree_paths_under
 from tests.invariants._shared import _private_from_import_names
-from tests.rules import Registry, Rule
+from tests.rules import Registry, Rule, RuleScope
 
 _TESTS_DIR = TESTS_DIR
 _TESTS_PATHS = tree_paths_under(_TESTS_DIR)
@@ -63,7 +63,7 @@ SUPPORT_SURFACE_LEDGER = Rule(
         "machinery lives on the declared support surface (tests/_*.py, tests/factories/, "
         "tests/invariants/_*), so the import names that surface instead"
     ),
-    scope=lambda *, exclude: tree_paths_under(_TESTS_DIR),
+    scope=RuleScope(paths=_TESTS_PATHS),
     surface=_TESTS_PATHS,
     bite=lambda: (
         # The direct weld: one test module reaching another test module's helper.

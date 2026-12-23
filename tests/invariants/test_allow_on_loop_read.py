@@ -18,7 +18,7 @@ from tests._walk_primitives import (
 )
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import call_nodes
-from tests.rules import Registry, Rule
+from tests.rules import Registry, Rule, RuleScope
 
 _ALLOW_ON_LOOP_READ_SURFACE_PATHS = tuple(
     path for root in SCAN_ROOTS for path in tree_paths_under(REPO_ROOT / root)
@@ -57,9 +57,7 @@ ALLOW_ON_LOOP_READ_RULE = Rule(
         "allow_on_loop_read() is the read facility; the only live caller is its "
         "own test at packages/core/tests/storage/test_safe_db.py"
     ),
-    scope=lambda *, exclude: tuple(
-        path for root in SCAN_ROOTS for path in tree_paths_under(REPO_ROOT / root)
-    ),
+    scope=RuleScope(paths=_ALLOW_ON_LOOP_READ_SURFACE_PATHS),
     surface=_ALLOW_ON_LOOP_READ_SURFACE_PATHS,
     bite=lambda: ("allow_on_loop_read()\n", "safe_db.allow_on_loop_read()\n"),
     clean=lambda: (

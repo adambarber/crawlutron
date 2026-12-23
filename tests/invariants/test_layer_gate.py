@@ -52,7 +52,7 @@ from tests.invariants._layer_skips import (
 from tests.invariants._layer_skips import (
     WRITE_MODES as _WRITE_MODES,
 )
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 
 
 @cache
@@ -76,17 +76,9 @@ _MODELS_VOCAB_PATHS: tuple[pathlib.Path, ...] = tuple(
 _LAYER_SURFACE_PATHS = _WALKED_PATHS
 _MODELS_VOCAB_SURFACE_PATHS = _MODELS_VOCAB_PATHS
 
-
-def _scope_for(roots: tuple[pathlib.Path, ...]):
-    def scope(*, exclude: frozenset[str] = frozenset()):
-        _ = exclude
-        return tuple(path for root in roots for path in tree_paths_under(root))
-
-    return scope
-
-
-_scope = _scope_for(tuple(import_dir for import_dir, _name in IMPORT_ROOTS))
-_models_vocab_scope = _scope_for((_MODELS_DIR, _VOCAB_DIR))
+#: Rule scopes: paths only, walked with zero AST parse; detector trees warmed on demand.
+_SCOPE = RuleScope(paths=_WALKED_PATHS)
+_MODELS_VOCAB_SCOPE = RuleScope(paths=_MODELS_VOCAB_PATHS)
 
 
 def test_layer_scope_reuses_warm_trees_without_rereading(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -365,7 +357,7 @@ RULE_MODELS_VOCAB_IMPORT_NOTHING_ABOVE = Rule(
     name="models-and-vocabulary-import-nothing-above",
     find=_upward_imports,
     summary="crawlutron.models or crawlutron.vocabulary imports a higher layer",
-    scope=_models_vocab_scope,
+    scope=_MODELS_VOCAB_SCOPE,
     surface=_MODELS_VOCAB_SURFACE_PATHS,
     skip=_SKIP_UPWARD,
     bite=lambda: Bites("from crawlutron.service import Engine\n", "imported above models/vocabulary"),
@@ -377,7 +369,7 @@ RULE_FASTAPI_REST_ONLY = Rule(
     name="fastapi-importable-only-in-rest",
     find=_fastapi_imports,
     summary="fastapi imported outside packages/rest",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     bite=lambda: Bites("from fastapi import FastAPI\n", "fastapi"),
     clean=lambda: ["import httpx\n"],
@@ -388,7 +380,7 @@ RULE_EGRESS_ONLY_FETCHERS = Rule(
     name="egress-only-through-fetchers",
     find=_egress_construction,
     summary="httpx/curl_cffi client constructed outside the egress family",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_EGRESS,
     bite=lambda: Bites("import httpx\nhttpx.AsyncClient(timeout=5)\n", "httpx client constructed"),
@@ -400,7 +392,7 @@ RULE_SETTINGS_AT_OR_ABOVE_SERVICE = Rule(
     name="settings-only-at-or-above-service-layer",
     find=_settings_imports,
     summary="crawlutron.config.settings imported below the service layer",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_SETTINGS,
     bite=lambda: Bites("from crawlutron.config.settings import CrawlerSettings\n", "config.settings"),
@@ -412,7 +404,7 @@ RULE_UUID4_ONLY_IDS = Rule(
     name="uuid4-only-in-storage-ids",
     find=_uuid4_calls,
     summary="uuid.uuid4() or a bare uuid4() outside storage/ids.py",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=frozenset(),
     bite=lambda: Bites("from uuid import uuid4\nx = uuid4()\n", "uuid4()"),
@@ -424,7 +416,7 @@ RULE_WRITE_MODE_OPEN_ATOMIC = Rule(
     name="write-mode-open-only-via-atomic-write",
     find=_open_calls,
     summary="write-mode open() / Path.open() / os.open() outside safety.atomic_write",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=frozenset(),
     bite=lambda: Bites('pathlib.Path("out.txt").open("w")\n', "Path.open("),
@@ -436,7 +428,7 @@ RULE_THREAD_POOL_ONLY_POOL = Rule(
     name="thread-pool-executor-only-in-pool",
     find=_executor_calls,
     summary="ThreadPoolExecutor outside runtime/pool.py",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_EXECUTOR,
     bite=lambda: Bites(
@@ -451,7 +443,7 @@ RULE_SUBPROCESS_SANCTIONED = Rule(
     name="subprocess-only-at-sanctioned-sites",
     find=_subprocess_imports,
     summary="subprocess imported outside sanctioned sites",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=frozenset(),
     bite=lambda: Bites("import subprocess\n", "subprocess"),
@@ -463,7 +455,7 @@ RULE_MUTABLE_CONTAINERS_REGISTER_STATE = Rule(
     name="module-level-mutable-containers-register-process-state",
     find=_mutable_containers,
     summary="module-level mutable container not registered with process_state",
-    scope=_scope,
+    scope=_SCOPE,
     surface=_LAYER_SURFACE_PATHS,
     skip=_SKIP_MUTABLE,
     bite=lambda: Bites("_inflight: set = set()\n", "process_state"),

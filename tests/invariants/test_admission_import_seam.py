@@ -12,7 +12,7 @@ from collections.abc import Iterable
 
 from tests.chokepoint_paths import ADMISSION_ROOT, APP_ROOT, REPO_ROOT
 from tests.chokepoint_walks import tree_paths_under
-from tests.rules import Bites, Registry, Rule, Silent
+from tests.rules import Bites, Registry, Rule, RuleScope, Silent
 
 _SYNTHETIC = ADMISSION_ROOT / "_synthetic.py"
 _ELSEWHERE = APP_ROOT / "crawl" / "content_cache.py"
@@ -45,7 +45,7 @@ ADMISSION_IMPORTS_NO_CRAWLUTRON = Rule(
         "no admission/** module may import the crawler: the kernel is a "
         "standalone library with zero crawlutron coupling"
     ),
-    scope=lambda *, exclude: tree_paths_under(ADMISSION_ROOT),
+    scope=RuleScope(paths=_ADMISSION_PATHS),
     surface=_ADMISSION_PATHS,
     proof_path=_SYNTHETIC,
     bite=lambda: (

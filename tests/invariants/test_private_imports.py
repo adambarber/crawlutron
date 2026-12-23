@@ -18,7 +18,7 @@ from tests.invariants._private_imports_walk import (
     _private_app_names,
 )
 from tests.invariants._shared import _private_from_import_names, module_level_bindings
-from tests.rules import Bites, Registry, Rule
+from tests.rules import Bites, Registry, Rule, RuleScope
 
 _TESTS_DIR = REPO_ROOT / "tests"
 
@@ -44,7 +44,7 @@ PRIVATE_IMPORT_LEDGER = Rule(
         "every module under tests/ is in scope, conftest included; a private name is the owner's "
         "seam, so the test needs a public door through the module's own surface"
     ),
-    scope=lambda *, exclude: tree_paths_under(_TESTS_DIR),
+    scope=RuleScope(paths=tree_paths_under(_TESTS_DIR)),
     surface=tree_paths_under(_TESTS_DIR),
     bite=lambda: (
         # An undeclared weld: the gate is the only thing standing between this and a test whose import is
@@ -203,7 +203,7 @@ SCRIPTS_PRIVATE_IMPORTS = Rule(
         "a scripts/ module reaches an app private name; the app module should expose "
         "a public door for a caller outside its package"
     ),
-    scope=lambda *, exclude: tree_paths_under(_SCRIPTS_DIR),
+    scope=RuleScope(paths=tree_paths_under(_SCRIPTS_DIR)),
     surface=tree_paths_under(_SCRIPTS_DIR),
     bite=lambda: (
         "from crawlutron.safety.validation import _undeclared_script_probe\n",
@@ -349,12 +349,6 @@ _CONFTEST = _TESTS_DIR / "conftest.py"
 _CONFTEST_PATHS = (_CONFTEST,)
 
 
-def _conftest_paths(*, exclude: frozenset[str] = frozenset()) -> tuple[pathlib.Path, ...]:
-    """The single conftest path; path-only, no parse."""
-    del exclude
-    return _CONFTEST_PATHS
-
-
 def _conftest_trees(*, exclude: frozenset[str] = frozenset()) -> tuple[tuple[pathlib.Path, ast.Module], ...]:
     """The one tree for ``tests/conftest.py``.
 
@@ -379,7 +373,7 @@ def _conftest_private_offenders(tree: ast.Module, path: pathlib.Path) -> list[st
 CONFTEST_WELDS = Rule(
     name="the-harness-resets-module-state-through-a-public-door",
     find=_conftest_private_offenders,
-    scope=_conftest_paths,
+    scope=RuleScope(paths=_CONFTEST_PATHS),
     surface=_CONFTEST_PATHS,
     premise=lambda: None if _conftest_trees() else pytest.fail("the conftest scope resolved to no trees"),
     summary=(
