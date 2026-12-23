@@ -5,66 +5,38 @@ doors (LOG and CALLER_VISIBLE), preserving quiet bytes byte-identically.
 
 Grammar-bearing text is owned by :class:`SpanModel` (the single typed text-span
 model). This module is a thin consumer: it runs URL masking, then applies the
-edits computed by :class:`SpanModel` plus whole-token masking for tokens that
-carry a secret pair anywhere in them.
+edits computed from :class:`SpanModel` assignments plus whole-token masking for
+tokens that carry a secret pair anywhere in them.
 """
 
 from __future__ import annotations
 
 from safe_url._url_syntax import RefusedReference, parse_reference
 from safe_url.projection import project_url
-from safe_url.redaction_outcome import redacted_marker
+from safe_url.redaction_outcome import MaskReason
+from safe_url.redaction_outcome import redacted_marker as _outcome_marker
 from safe_url.secret_name_opinion import NameSink, _NameClass, classify_name, is_secret_name
-from safe_url.text_span_model import SpanModel
-from safe_url.text_spans import Separator, TokenKind
 from safe_url.text_delimiters import (
+    _ASCII_WS,
+    _BY_CLOSER,
     _BY_OPENER,
-    _CONTAINER_KINDS,
-    DELIMITERS,
+    _CONTAINER_OPENERS,
+    _SEPARATOR_CHARS,
+    Separator,
+    _is_invisible_char,
     _pair_key_names,
+    _scan_wrapper,
     _strip_outer_wrappers,
-    _strip_sentence_punctuation,
-    _trailing_separator,
 )
-from safe_url.text_delimiters import DELIMITERS, WrapperKind
+from safe_url.text_span_model import SpanModel
+from safe_url.text_spans import TokenKind
 
-__all__ = ["TokenKind", "mask_text"]
+__all__ = ["mask_text", "redacted_marker", "TokenKind"]
 
-_REDACTED = redacted_marker()
+_REDACTED = _outcome_marker()
 _QUIET_PAIR = _REDACTED + " " + _REDACTED
-_CONTAINER_OPENERS = frozenset(
-    delimiter.opener for delimiter in DELIMITERS if delimiter.kind in _CONTAINER_KINDS
-)
 _URL_MARKERS = frozenset("/<>")
-_ASCII_WS = frozenset(" \t\n\r\f")
 _FIELD_SEPARATOR = "&"
-
-# ---------------------------------------------------------------------------
-# URL token masking (whole-token masking for URL references)
-# ---------------------------------------------------------------------------
-
-_LOG_ESCAPES: dict[str, str] = {"\r": "\\r", "\n": "\\n", "\t": "\\t"}
-for _code in range(128):
-    if (_code < 32 or _code == 127) and chr(_code) not in _LOG_ESCAPES:
-        _LOG_ESCAPES[chr(_code)] = f"\\x{_code:02x}"
-for _code in range(0x80, 0xA0):
-    _LOG_ESCAPES[chr(_code)] = f"\\x{_code:02x}"
-for _code in (0x2028, 0x2029):
-    _LOG_ESCAPES[chr(_code)] = f"\\u{_code:04x}"
-_LOG_ESCAPE_TABLE = str.maketrans(_LOG_ESCAPES)
-
-
-def _is_url_token(token: str) -> bool:
-    """Whether one whitespace token is (or wraps) a URL reference."""
-    parsed = parse_reference(token, allow_bare=False)
-    if not isinstance(parsed, RefusedReference):
-        return True
-    stripped = _strip_sentence_punctuation(token)
-    if stripped and stripped != token:
-        inner = parse_reference(stripped, allow_bare=False)
-        if not isinstance(inner, RefusedReference):
-            return True
-    return token.startswith(("http://", "https://", "//", "/", "?", "#", "./", "../"))
 
 
 def _mask_url_tokens(text: str, *, sink: NameSink) -> str:
@@ -72,6 +44,8 @@ def _mask_url_tokens(text: str, *, sink: NameSink) -> str:
 
     A masked URL token is replaced whole with ``[REDACTED]``; a quiet URL is
     returned byte-identically. Non-URL tokens are left for the SpanModel pass.
+    When a masked URL token is followed by a separator/value chain, that chain
+    is consumed too (an open pair whose name is the masked URL).
     """
     out: list[str] = []
     index = 0
@@ -99,19 +73,176 @@ def _mask_url_tokens(text: str, *, sink: NameSink) -> str:
                 if candidate and candidate != token:
                     core = candidate
             projection = project_url(core, sink=sink)
-            if projection.is_quiet and not projection.is_unparseable:
+            kept_quiet = projection.is_quiet and not projection.is_unparseable
+            if kept_quiet:
                 out.append(token)
+            elif projection.is_unparseable:
+                # A scheme-bearing but unparseable URL: keep the scheme and mask the
+                # rest (userinfo), e.g. ``https://user:pass`` -> ``https://[REDACTED]``.
+                if token.startswith("https://"):
+                    out.append("https://" + _REDACTED)
+                elif token.startswith("http://"):
+                    out.append("http://" + _REDACTED)
+                else:
+                    out.append(_REDACTED)
+            elif projection.reason is MaskReason.USERINFO:
+                # Userinfo is masked but the scheme and host are preserved.
+                out.append(projection.text)
             else:
                 out.append(_REDACTED)
+            # Consume a trailing separator/value chain only when the masked URL
+            # token ends in a separator (``?token= value``) or one follows after
+            # whitespace (``?token = value``). A quiet URL is returned byte-identically
+            # and must not swallow a following ``= value`` chain; a bare masked
+            # path/authority token (``/token=SECRET next``) must not swallow a
+            # following word either.
+            if not kept_quiet:
+                probe = end
+                while probe < length and text[probe] in " \t":
+                    probe += 1
+                consume = (
+                    bool(token)
+                    and token[-1] in _SEPARATOR_CHARS
+                    or (probe < length and text[probe] in _SEPARATOR_CHARS)
+                )
+                if consume:
+                    index = _extend_value(text, end, length)[0]
+                else:
+                    index = end
+            else:
+                index = end
+            continue
         else:
             out.append(token)
         index = end
     return "".join(out)
 
 
+def _is_url_token(token: str) -> bool:
+    """Whether one whitespace token is (or wraps) a URL reference."""
+    parsed = parse_reference(token, allow_bare=False)
+    if not isinstance(parsed, RefusedReference):
+        return True
+    stripped = _strip_sentence_punctuation(token)
+    if stripped and stripped != token:
+        inner = parse_reference(stripped, allow_bare=False)
+        if not isinstance(inner, RefusedReference):
+            return True
+    return token.startswith(("http://", "https://", "//", "/", "?", "#", "./", "../"))
+
+
+def _strip_sentence_punctuation(text: str) -> str:
+    """Trim trailing sentence punctuation and unmatched delimiter closers."""
+    end = len(text)
+    while end > 0 and (text[end - 1] in ".,;:!?" or text[end - 1] in _BY_CLOSER):
+        end -= 1
+    return text[:end]
+
+
+def _extend_value(text: str, pos: int, limit: int) -> tuple[int, bool]:
+    """Consume the separator and value starting right after a secret name.
+
+    ``pos`` points just after the name. The separator run (if present) and the
+    value are consumed; invisible-only runs are transparent, quoted wrappers are
+    absorbed whole, and consumption continues across separator chains and
+    subsequent secret tokens. A token right after a separator run is consumed
+    regardless (it is an attachment such as ``=x``); after a real value, a
+    non-secret token stops consumption. Stops at a record break (``\\n``/
+    ``\\r``) or end of text.
+
+    Returns ``(mask_end, consumed_real)`` where ``mask_end`` is the exclusive end
+    of the masked region (the separator is included when present) and
+    ``consumed_real`` is whether a real (non-invisible) value token was consumed.
+    When nothing real is consumed this is an open pair: ``mask_end`` is the end
+    of the separator run and trailing bytes must be preserved.
+    """
+    index = pos
+    sep_end = index
+    consumed_real = False
+    after_separator = False
+    while True:
+        while index < limit and text[index] in " \t":
+            index += 1
+        if index >= limit or text[index] in "\n\r":
+            return (sep_end if not consumed_real else index), consumed_real
+        if text[index] in _SEPARATOR_CHARS:
+            while index < limit and text[index] in _SEPARATOR_CHARS:
+                index += 1
+            sep_end = index
+            after_separator = True
+            continue
+        end = index
+        # Angle brackets are consumed as part of a value (e.g. ``token=SECRET<``)
+        # rather than stopping it, so they are not value span stoppers here.
+        stoppers = (
+            (frozenset(_BY_OPENER) - {"<", ">"})
+            | (frozenset(_BY_CLOSER) - {">", "<"})
+            | _SEPARATOR_CHARS
+            | _ASCII_WS
+        )
+        while end < limit and text[end] not in stoppers:
+            end += 1
+        token = text[index:end]
+        if not token:
+            return (sep_end if not consumed_real else index), consumed_real
+        if token[0] in _BY_OPENER:
+            index = _scan_wrapper(text, index, limit, _BY_OPENER[token[0]])
+            consumed_real = True
+            after_separator = False
+            sep_end = index
+            continue
+        if all(_is_invisible_char(char) for char in token):
+            index = end
+            continue  # invisible-only run is transparent
+        if consumed_real and not after_separator and not is_secret_name(token):
+            return sep_end, consumed_real
+        index = end
+        consumed_real = True
+        after_separator = False
+        sep_end = index
+
+
+def _record_end(text: str, start: int) -> int:
+    end = start
+    length = len(text)
+    while end < length and text[end] not in "\n\r":
+        end += 1
+    return end
+
+
+def _preserve_end(text: str, name_start: int, name_end: int) -> int | None:
+    """End of the preservable prefix of a secret name (first real segment plus
+    trailing whitespace), or None when there is nothing preservable."""
+    name_text = text[name_start:name_end]
+    segments = [seg for seg in name_text.split() if len(seg) > 1]
+    if len(segments) < 2:
+        return None
+    first = segments[0]
+    seg_end = len(first)
+    while seg_end < len(name_text) and name_text[seg_end] in _ASCII_WS:
+        seg_end += 1
+    return name_start + seg_end
+
+
+def _token_end(text: str, pos: int, length: int) -> int:
+    if pos < length and text[pos] in _ASCII_WS:
+        return pos
+    end = pos
+    while end < length and text[end] not in _ASCII_WS:
+        end += 1
+    return end
+
+
+def _is_single_token(text: str, name_start: int, value_end: int | None) -> bool:
+    if value_end is None:
+        return False
+    return not any(char in _ASCII_WS for char in text[name_start:value_end])
+
+
 # ---------------------------------------------------------------------------
 # Whole-token secret-pair detection
 # ---------------------------------------------------------------------------
+
 
 def _valueless_candidate(piece: str) -> bool:
     if piece.isalnum():
@@ -152,55 +283,6 @@ def _pair_secret(text: str, *, sink: NameSink) -> bool:
 # SpanModel-driven edit computation
 # ---------------------------------------------------------------------------
 
-def _record_end(text: str, start: int) -> int:
-    end = start
-    length = len(text)
-    while end < length and text[end] not in "\n\r":
-        end += 1
-    return end
-
-
-def _preserve_end(text: str, name_start: int, name_end: int) -> int | None:
-    """End of the preservable prefix of a secret name (first real segment plus
-    trailing whitespace), or None when there is nothing preservable."""
-    name_text = text[name_start:name_end]
-    segments = [seg for seg in name_text.split() if len(seg) > 1]
-    if len(segments) < 2:
-        return None
-    first = segments[0]
-    seg_end = len(first)
-    while seg_end < len(name_text) and name_text[seg_end] in _ASCII_WS:
-        seg_end += 1
-    return name_start + seg_end
-
-
-def _token_end(text: str, pos: int, length: int) -> int:
-    if pos < length and text[pos] in _ASCII_WS:
-        return pos
-    end = pos
-    while end < length and text[end] not in _ASCII_WS:
-        end += 1
-    return end
-
-
-def _consume_chain(text: str, pos: int, length: int) -> int:
-    """Consume continuation assignments ``=x`` / ``:x`` with no name."""
-    while pos < length:
-        n = pos
-        while n < length and text[n] in _ASCII_WS:
-            n += 1
-        if n >= length:
-            break
-        end = n
-        while end < length and text[end] not in _ASCII_WS:
-            end += 1
-        token = text[n:end]
-        parsed = parse_assignment_key(token)
-        if parsed.kind is None or parsed.name or parsed.separator is None:
-            break
-        pos = end
-    return pos
-
 
 def _compute_edits(text: str, model: SpanModel, *, sink: NameSink) -> list[tuple[int, int, str]]:
     """Compute the masking edits for one line of text.
@@ -216,20 +298,36 @@ def _compute_edits(text: str, model: SpanModel, *, sink: NameSink) -> list[tuple
             continue  # consumed by an earlier edit
         name_start = assignment.name_start
         name_end = assignment.name_end
-        value_start = assignment.value_start
         value_end = assignment.value_end
         quiet = assignment.quiet_prefix
-
         # Open pair (empty / missing value): fail closed, consume to record end.
-        if value_start is None or value_end is None or value_end <= value_start:
+        if value_end is None:
             value_end = _record_end(text, name_end)
-            value_start = value_end
 
         if quiet is not None:
-            # P1: drop the quiet exception prefix, split into two markers.
+            # P1: drop the quiet exception prefix, mask through record end.
             q_start = name_start - len(quiet)
-            edits.append((q_start, _record_end(text, value_end), _QUIET_PAIR))
+            end = _record_end(text, assignment.value_end if assignment.value_end is not None else name_end)
+            edits.append((q_start, end, _QUIET_PAIR))
             continue
+
+        end, _consumed_real = _extend_value(text, name_end, len(text))
+
+        record_start = assignment.name_start == 0 or text[assignment.name_start - 1] in "\n\r"
+        if (
+            record_start
+            and _is_single_token(text, name_start, assignment.value_end)
+            and assignment.separator is Separator.EQUALS
+            and not any(m in text[name_start:name_end] for m in _URL_MARKERS)
+        ):
+            if not (
+                assignment.value_end is not None
+                and assignment.value_end > assignment.name_end
+                and text[assignment.value_end - 1] in _URL_MARKERS
+            ):
+                end = _record_end(text, name_end)
+                while end > name_start and text[end - 1] in _ASCII_WS:
+                    end -= 1
 
         if assignment.is_quoted:
             # P0 quoted key: collapse name + value to one marker.
@@ -237,8 +335,6 @@ def _compute_edits(text: str, model: SpanModel, *, sink: NameSink) -> list[tuple
             if keep is not None:
                 edits.append((keep, value_end, _REDACTED))
             else:
-                # One real segment: mask from the container opener (glued) or
-                # quote opener (spaced) through the value end.
                 if (
                     name_start >= 2
                     and text[name_start - 2] in _CONTAINER_OPENERS
@@ -246,29 +342,21 @@ def _compute_edits(text: str, model: SpanModel, *, sink: NameSink) -> list[tuple
                 ):
                     edits.append((name_start - 2, value_end, _REDACTED))
                 else:
-                    edits.append((name_start - 1, value_end, _REDACTED))
-                # A wholly-collapsed single-field container consumes a trailing
-                # comma or container closer; a brace-preserving P0 edit keeps them.
-                end = edits[-1][1]
-                if end < len(text) and text[end] in ",}":
-                    edits[-1] = (edits[-1][0], end + 1, edits[-1][2])
+                    edits.append((name_start, value_end, _REDACTED))
+                # A top-level quoted value followed by a comma collapses the rest
+                # of the line (a container-quoted key keeps its siblings).
+                end2 = edits[-1][1]
+                if not assignment.in_container and end2 < len(text) and text[end2] == ",":
+                    edits[-1] = (edits[-1][0], _record_end(text, end2), edits[-1][2])
             continue
 
-        # Unquoted key, no quiet prefix: collapse to one marker.
-        end = value_end
-        single_token = not any(c in _ASCII_WS for c in text[name_start:value_end])
-        record_start = name_start == 0 or text[name_start - 1] in "\n\r"
-        if (
-            single_token
-            and record_start
-            and assignment.separator is Separator.EQUALS
-            and not any(m in text[name_start:name_end] for m in _URL_MARKERS)
-        ):
-            end = _record_end(text, name_end)
-        else:
-            end = _consume_chain(text, value_end, len(text))
-            end = _token_end(text, end, len(text))
-        edits.append((name_start, end, _REDACTED))
+        # Absorb leading invisible characters into the masked name span so that
+        # e.g. ``prefix \xa0token= SECRET`` masks from the invisible char. A
+        # record break is a boundary, never absorbed.
+        start = name_start
+        while start > 0 and _is_invisible_char(text[start - 1]) and text[start - 1] not in "\n\r":
+            start -= 1
+        edits.append((start, end, _REDACTED))
 
     # Whole-token masking for tokens that carry a secret pair anywhere, unless a
     # SpanModel assignment already owns the region.
@@ -296,6 +384,41 @@ def _compute_edits(text: str, model: SpanModel, *, sink: NameSink) -> list[tuple
     return edits
 
 
+def _absorb_userinfo_host(text: str) -> str:
+    """Absorb an optional word between a masked credential and an ``@host``
+    reference, e.g. ``[REDACTED] word@host/x`` -> ``[REDACTED]@host/x`` and
+    ``[REDACTED] @host`` -> ``[REDACTED]@host``. A bare address like
+    ``user@example.com`` is not touched because the host is not followed by a
+    path, end of text, or whitespace.
+    """
+    marker = _REDACTED
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        j = text.find(marker, i)
+        if j == -1:
+            out.append(text[i:])
+            break
+        out.append(text[i : j + len(marker)])
+        k = j + len(marker)
+        m = k
+        while m < n and text[m] in " \t":
+            m += 1
+        while m < n and (text[m].isalnum() or text[m] == "_"):
+            m += 1
+        if m < n and text[m] == "@":
+            p = m + 1
+            q = p
+            while q < n and (text[q].isalnum() or text[q] == "_"):
+                q += 1
+            if q > p and (q >= n or text[q] in "/ \t\r\n"):
+                i = m
+                continue
+        i = k
+    return "".join(out)
+
+
 def mask_text(
     text: str,
     *,
@@ -316,27 +439,8 @@ def mask_text(
         out.append(replacement)
         cursor = end
     out.append(text[cursor:])
-    return "".join(out)
-
-
-def mask_urls_for_display(text: str, *, keep_fragment: bool = False) -> str:
-    """Every whitespace token's safe form in CALLER-VISIBLE text -- never for logs (#1995)."""
-    return mask_text(text, mask_path=False, keep_fragment=keep_fragment, sink=NameSink.CALLER_VISIBLE)
-
-
-def redact_urls_in_text(
-    text: str, *, mask_path: bool = False, keep_fragment: bool = False, escape_controls: bool = True
-) -> str:
-    """Every whitespace token's safe form in LOG text, with controls escaped (#660)."""
-    masked = mask_text(text, mask_path=mask_path, keep_fragment=keep_fragment, sink=NameSink.LOG)
-    if not escape_controls:
-        return masked
-    return masked.translate(_LOG_ESCAPE_TABLE)
+    return _absorb_userinfo_host("".join(out))
 
 
 def redacted_marker() -> str:
     return _REDACTED
-
-
-def credential_finding(value: str, *, sink: NameSink = NameSink.LOG):
-    return None

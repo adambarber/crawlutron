@@ -91,6 +91,9 @@ _DELIMITER_CHARS = frozenset(_BY_OPENER) | frozenset(_BY_CLOSER)
 _SPECIAL_CHARS = _DELIMITER_CHARS | {"\\"}
 _TOP_SPECIAL_CHARS = _SPECIAL_CHARS | _SEPARATOR_CHARS
 _CONTAINER_KINDS = frozenset({WrapperKind.PAREN, WrapperKind.BRACKET, WrapperKind.BRACE})
+_CONTAINER_OPENERS = frozenset(
+    delimiter.opener for delimiter in DELIMITERS if delimiter.kind in _CONTAINER_KINDS
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -456,3 +459,52 @@ def _pair_key_names(piece: str) -> tuple[str, ...]:
         start = end
         index = end
     return tuple(names)
+
+
+_ASCII_WS = frozenset(" \t\n\r\f")
+
+
+def _is_ascii_ws(char: str) -> bool:
+    return char in _ASCII_WS
+
+
+def _is_gap_char(char: str) -> bool:
+    return char in _ASCII_WS or _is_invisible_char(char)
+
+
+def _fail_closed(text: str, index: int, limit: int) -> int:
+    """An unmatched / mismatched / unclosed wrapper consumes to record end."""
+    while index < limit and text[index] not in "\n\r":
+        index += 1
+    return index
+
+
+def _scan_wrapper(text: str, index: int, limit: int, opener) -> int:
+    """Scan from an opener at ``index`` to the index after its matching closer,
+    absorbing invisible gaps and respecting record breaks; fail closed to record
+    end on an unmatched, mismatched, or unclosed wrapper."""
+    state = _DelimiterState((opener,))
+    index += 1
+    while index < limit:
+        char = text[index]
+        if _is_gap_char(char):
+            if char in "\n\r":
+                return _fail_closed(text, index, limit)
+            index += 1
+            continue
+        closer = _BY_CLOSER.get(char)
+        if closer is not None and closer.kind is opener.kind and char == opener.closer:
+            return index + 1
+        if opener.quote_mode is not QuoteMode.STACK:
+            if char == "\\":
+                index += 1
+                if index < limit:
+                    index += 1
+                continue
+            if char == opener.closer:
+                return index + 1
+        state, _closed = _feed_delimiters(state, char)
+        if state.ambiguous:
+            return _fail_closed(text, index, limit)
+        index += 1
+    return _fail_closed(text, index, limit)
