@@ -256,7 +256,7 @@ def test_meaning_for_uses_read_site_comment_default(tmp_path, monkeypatch):
 
 
 def test_render_refuses_readme_without_table_header(tmp_path, monkeypatch):
-    """Lines 257-258: render refuses a README that carries no table header."""
+    """M-RENDER-REFUSAL (lines 257-258): render refuses a README that carries no table header."""
     headerless = tmp_path / "README.md"
     headerless.write_text("# Configuration\n\nSome prose.\n", encoding="utf-8")
     monkeypatch.setattr(env_knob_table, "DOC", headerless)
