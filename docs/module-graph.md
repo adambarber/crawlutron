@@ -2338,15 +2338,16 @@ graph LR
     safe_regex --> regex
     scope_match --> normalized_url
     text_delimiters --> _url_syntax
-    text_redaction --> _url_syntax
-    text_redaction --> projection
     text_redaction --> redaction_outcome
     text_redaction --> secret_name_opinion
-    text_redaction --> text_delimiters
     text_redaction --> text_span_model
+    text_redaction --> text_spans
     text_span_model --> _url_syntax
+    text_span_model --> projection
+    text_span_model --> redaction_outcome
     text_span_model --> secret_name_opinion
     text_span_model --> text_delimiters
+    text_span_model --> text_spans
     text_spans --> secret_name_opinion
     text_spans --> text_delimiters
     url_admission --> _url_syntax

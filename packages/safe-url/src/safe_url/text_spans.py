@@ -1,28 +1,18 @@
-"""Public lexical types and the single typed assignment-key parser.
-
-The whole-text scan now lives in :mod:`safe_url.text_span_model`; this module
-keeps only the public type surface plus a thin :func:`parse_assignment_key`
-shim that delegates to the delimiter primitives in :mod:`safe_url.text_delimiters`.
-No whole-text scanner lives here.
-"""
+"""Pure lexical helpers, typed assignment parsing, and record-span boundaries."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum, auto
+from itertools import groupby
 
 from safe_url import text_delimiters as _delims
-from safe_url.secret_name_opinion import _NameClass, classify_name
+from safe_url.secret_name_opinion import NameSink, _NameClass, classify_name
+from safe_url.secret_name_opinion import is_secret_name as _opinion
 from safe_url.text_delimiters import (
+    _is_url_reference,
     _normalize_assignment_text,
     _top_level_separator_runs,
-)
-from safe_url.text_delimiters import (
-    Delimiter,
-    DELIMITERS,
-    QuoteMode,
-    Separator,
-    WrapperKind,
 )
 
 __all__ = [
@@ -38,7 +28,14 @@ __all__ = [
     "parse_assignment_key",
 ]
 
+_ASCII_WS = frozenset(" \t\n\r\f\v")
 _SEPARATOR_CHARS = frozenset("=:")
+
+WrapperKind = _delims.WrapperKind
+QuoteMode = _delims.QuoteMode
+Delimiter = _delims.Delimiter
+DELIMITERS = _delims.DELIMITERS
+Separator = _delims.Separator
 
 
 class SegmentKind(StrEnum):
@@ -66,36 +63,183 @@ class AssignmentKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class AssignmentToken:
-    """One content token's assignment kind, separator, and stripped key name."""
+    """One content token's assignment syntax, separator, and stripped key name."""
 
     kind: AssignmentKind
     separator: Separator | None
     name: str
 
 
+@dataclass(frozen=True, slots=True)
+class _Segment:
+    """One gap, invisible-only token, or content token slice of the input."""
+
+    kind: SegmentKind
+    text: str
+
+
+def _is_ascii_whitespace(char: str) -> bool:
+    return char in _ASCII_WS
+
+
+_is_invisible = _delims._is_invisible_char
+
+
+def _content_kind(chunk: str) -> SegmentKind:
+    """Classify one non-gap chunk as content or an invisible-only whitespace token."""
+    if chunk.isascii() and chunk.isprintable():
+        return SegmentKind.CONTENT
+    return SegmentKind.WHITESPACE_TOKEN if all(map(_is_invisible, chunk)) else SegmentKind.CONTENT
+
+
+def _plain_segments(text: str) -> list[_Segment]:
+    """Split into ASCII gaps, invisible-only tokens, and visible content tokens."""
+    if text.isascii() and text.isprintable():
+        return [
+            _Segment(SegmentKind.GAP if is_gap else SegmentKind.CONTENT, "".join(group))
+            for is_gap, group in groupby(text, key=_is_ascii_whitespace)
+        ]
+    return [
+        _Segment(SegmentKind.GAP if is_gap else _content_kind(chunk), chunk)
+        for is_gap, group in groupby(text, key=_is_ascii_whitespace)
+        for chunk in ("".join(group),)
+    ]
+
+
+_QUOTE_KINDS = frozenset(
+    {
+        WrapperKind.DOUBLE_QUOTE,
+        WrapperKind.SINGLE_QUOTE,
+        WrapperKind.BACKTICK,
+        WrapperKind.CURLY_DOUBLE,
+        WrapperKind.CURLY_SINGLE,
+        WrapperKind.GUILLEMET,
+        WrapperKind.SINGLE_GUILLEMET,
+    }
+)
+_CONTAINER_WRAPPERS = frozenset({WrapperKind.PAREN, WrapperKind.BRACKET, WrapperKind.BRACE})
+_GAP_CHARS = frozenset("\u00a0\u2003\u3000")
+
+
+def _is_key_gap_char(char: str) -> bool:
+    return char in " \t\n\r\f\v" or char in _GAP_CHARS
+
+
+def _quote_depth(state: _delims._DelimiterState) -> int:
+    return sum(1 for delimiter in state.stack if delimiter.kind in _QUOTE_KINDS)
+
+
+def _find_quote_close_index(state: _delims._DelimiterState, text: str) -> int | None:
+    """First index of the closer that pops a quote kind from ``state.stack``."""
+    for delimiter in reversed(state.stack):
+        if delimiter.kind in _QUOTE_KINDS:
+            return text.find(delimiter.closer)
+    return None
+
+
+def _absorb_inside_quote(
+    parts: list[_Segment],
+    index: int,
+    state: _delims._DelimiterState,
+    acc: str,
+) -> tuple[str, int, _delims._DelimiterState, bool, tuple[int, _Segment] | None]:
+    """Absorb gaps and content while a quote stays open inside ``acc``."""
+    length = len(parts)
+    absorbed = False
+    saved: tuple[int, _Segment] | None = None
+    while index < length:
+        nxt = parts[index]
+        if nxt.kind is SegmentKind.GAP:
+            if _has_record_break(nxt.text):
+                break
+            if all(_is_key_gap_char(char) for char in nxt.text):
+                acc += nxt.text
+                index += 1
+                absorbed = True
+                continue
+            break
+        if nxt.kind is SegmentKind.CONTENT:
+            before = _quote_depth(state)
+            next_state, _closed = _delims._feed_delimiters(state, nxt.text)
+            after = _quote_depth(next_state)
+            if next_state.ambiguous:
+                break
+            if after < before:
+                close_index = _find_quote_close_index(state, nxt.text)
+                if close_index is not None:
+                    end = close_index + 1
+                    while end < len(nxt.text) and nxt.text[end] in ":=":
+                        end += 1
+                    acc += nxt.text[:end]
+                    remaining = nxt.text[end:]
+                    if remaining:
+                        saved = (index, nxt)
+                        parts[index] = _Segment(SegmentKind.CONTENT, remaining)
+                    else:
+                        index += 1
+                    state = next_state
+                    absorbed = True
+                break
+            acc += nxt.text
+            state = next_state
+            index += 1
+            absorbed = True
+            continue
+        break
+    return acc, index, state, absorbed, saved
+
+
+def _segments(text: str) -> list[_Segment]:
+    """Split into gaps and content, keeping quoted key spans whole across gaps."""
+    parts = _plain_segments(text)
+    merged: list[_Segment] = []
+    index = 0
+    while index < len(parts):
+        current = parts[index]
+        if current.kind is SegmentKind.CONTENT and current.text:
+            opener = _delims._BY_OPENER.get(current.text[0])
+            if opener is not None and (opener.kind in _QUOTE_KINDS or opener.kind in _CONTAINER_WRAPPERS):
+                state, _closed = _delims._feed_delimiters(_delims._DelimiterState(), current.text)
+                if (
+                    not state.ambiguous
+                    and _quote_depth(state) > 0
+                    and ":" not in current.text
+                    and "=" not in current.text
+                ):
+                    acc, next_index, _state, absorbed, saved = _absorb_inside_quote(
+                        parts, index + 1, state, current.text
+                    )
+                    if absorbed and (":" in acc or "=" in acc):
+                        merged.append(_Segment(SegmentKind.CONTENT, acc))
+                        index = next_index
+                        continue
+                    if saved is not None:
+                        parts[saved[0]] = saved[1]
+        merged.append(current)
+        index += 1
+    return merged
+
+
 def parse_assignment_key(token: str) -> AssignmentToken:
     """Parse one content token's assignment kind, separator, and stripped key name.
 
-    Delegates the delimiter scan to :mod:`safe_url.text_delimiters`; the quiet
-    exception prefix suppresses name classification only, never assignment
-    structure.
+    A quiet exception prefix suppresses name classification only, never assignment
+    structure; scanning continues past each quiet COLON prefix.
     """
     if not token:
         return AssignmentToken(AssignmentKind.NONE, None, "")
-    if _delims._is_url_reference(token):
+    if _is_url_reference(token):
         return AssignmentToken(AssignmentKind.NONE, None, token)
     text = _normalize_assignment_text(token)
     if not text:
         return AssignmentToken(AssignmentKind.NONE, None, "")
-    if text != token and _delims._is_url_reference(text):
+    if text != token and _is_url_reference(text):
         return AssignmentToken(AssignmentKind.NONE, None, text)
     if not _SEPARATOR_CHARS.intersection(text):
         return AssignmentToken(AssignmentKind.NONE, None, text)
     runs = _top_level_separator_runs(text)
     if not runs:
         return AssignmentToken(AssignmentKind.NONE, None, text)
-    # Quiet exception prefixes suppress NAME classification only, never
-    # assignment structure; skip past quiet COLON prefixes.
     effective_start = 0
     chosen: tuple[int, int, Separator, str] | None = None
     for start, end, separator in runs:
@@ -114,3 +258,117 @@ def parse_assignment_key(token: str) -> AssignmentToken:
     if not name:
         return AssignmentToken(AssignmentKind.ATTACHED, separator, "")
     return AssignmentToken(AssignmentKind.ATTACHED, separator, name)
+
+
+def _assignment_kind(text: str) -> AssignmentKind:
+    """The assignment kind of one content token."""
+    return parse_assignment_key(text).kind
+
+
+def _has_record_break(gap: str) -> bool:
+    return "\n" in gap or "\r" in gap
+
+
+def _consume_record(parts: list[_Segment], start: int) -> int:
+    """Index of the first record-break gap at or after start, or the list end."""
+    probe = start
+    while probe < len(parts):
+        segment = parts[probe]
+        if segment.kind is SegmentKind.GAP and _has_record_break(segment.text):
+            return probe
+        probe += 1
+    return probe
+
+
+def _mask_to_record_end(parts: list[_Segment], start: int) -> int:
+    """End index consuming a record span while preserving one trailing whitespace run."""
+    if start >= len(parts):
+        return start
+    end = _consume_record(parts, start)
+    run = end
+    while run > start and parts[run - 1].kind in (SegmentKind.GAP, SegmentKind.WHITESPACE_TOKEN):
+        run -= 1
+    return run
+
+
+_FIELD_SEPARATOR = "&"
+
+
+def _valueless_candidate(piece: str) -> bool:
+    if piece.isalnum():
+        return False
+    if any(not char.isascii() for char in piece):
+        return True
+    if any(char in "#?;&%" for char in piece):
+        return True
+    if "@" in piece or ":" in piece[:-1]:
+        return True
+    return False
+
+
+def _pair_secret(text: str, sink: NameSink) -> bool:
+    """One non-URL token carries a secret pair name or valueless secret name."""
+    if not any(map(str.isalpha, text)):
+        return False
+    at = text.rfind("@")
+    if at >= 0 and ":" in text[:at]:
+        return True
+    for piece in text.split(_FIELD_SEPARATOR):
+        if not piece:
+            continue
+        if any(char in piece for char in "=:"):
+            has_equal = "=" in piece
+            for name in _delims._pair_key_names(piece):
+                stripped = _delims._strip_outer_wrappers(name)
+                if not has_equal and classify_name(stripped) is _NameClass.QUIET:
+                    continue
+                if _opinion(stripped, sink=sink):
+                    return True
+        elif _valueless_candidate(piece) and _opinion(piece, sink=sink):
+            return True
+    return False
+
+
+def _userinfo_span_ops(text: str) -> list[tuple[int, int]]:
+    """One linear scan for authority userinfo spans split by whitespace before ``@``."""
+    if "@" not in text:
+        return []
+    ops: list[tuple[int, int]] = []
+    pos = 0
+    span = 0
+    spaces: list[int] = []
+    colons: list[tuple[int, int]] = []
+    fed = 0
+    length = len(text)
+    while True:
+        at = text.find("@", pos)
+        end = length if at < 0 else at
+        for index in range(pos, end):
+            char = text[index]
+            if char in "/?#":
+                span, colons, fed = index + 1, [], 0
+            elif char.isspace():
+                spaces.append(index)
+            elif char == ":":
+                fed = len(colons)
+                if text.startswith("//", index + 1):
+                    span, colons, fed = index + 3, [], 0
+                else:
+                    colons.append((index, spaces[-1] + 1 if spaces else 0))
+            else:
+                fed = len(colons)
+        if at < 0:
+            break
+        if fed:
+            candidate = max(colons[fed - 1][1], span)
+            if spaces and spaces[-1] >= candidate:
+                while ops and ops[-1][0] >= candidate:
+                    ops.pop()
+                ops.append((candidate, at))
+                while colons and colons[-1][0] >= candidate:
+                    colons.pop()
+                while spaces and spaces[-1] >= candidate:
+                    spaces.pop()
+        fed = len(colons)
+        pos = at + 1
+    return ops

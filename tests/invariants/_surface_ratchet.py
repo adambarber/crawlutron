@@ -154,15 +154,11 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #1951: one secret-name opinion shared by the log door and the caller-visible door;
     # the roster, the segmentation and the sink enum live here, nowhere else.
     "packages/safe-url/src/safe_url/secret_name_opinion.py": (5, 3),
-    # #2455: typed delimiter/assignment model; text_keys re-exports text_key_segments
-    # segmenter for the quoted-key whitespace span fix (#2435).
+    # #2455: typed delimiter/assignment model and the single SpanModel text owner.
     "packages/safe-url/src/safe_url/text_delimiters.py": (5, 0),
     "packages/safe-url/src/safe_url/text_spans.py": (10, 1),
-    "packages/safe-url/src/safe_url/text_tokens.py": (0, 0),
-    "packages/safe-url/src/safe_url/text_redaction.py": (2, 0),
-    "packages/safe-url/src/safe_url/text_redaction_spans.py": (0, 0),
-    "packages/safe-url/src/safe_url/text_key_segments.py": (0, 0),
-    "packages/safe-url/src/safe_url/text_keys.py": (0, 0),
+    "packages/safe-url/src/safe_url/text_span_model.py": (1, 1),
+    "packages/safe-url/src/safe_url/text_redaction.py": (1, 0),
     # #2455: safe-url URL syntax module.
     "packages/safe-url/src/safe_url/_url_syntax.py": (12, 6),
     "packages/safe-url/src/safe_url/credential.py": (1, 1),

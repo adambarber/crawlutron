@@ -1,387 +1,498 @@
-"""Typed token/quote/delimiter/assignment model for text redaction.
-
-One linear whole-text scan produces typed :class:`Span` records and the
-derived :class:`AssignmentSpan` records exposed via :class:`SpanModel`.
-Grammar-bearing text is owned by this single typed model; no hand-rolled
-colon/prefix scanner lives outside it.
-"""
+"""Typed segment model and span-end owner for the text redaction pass."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import StrEnum
-
-from safe_url._url_syntax import RefusedReference, parse_reference
-from safe_url.secret_name_opinion import is_secret_name
+from safe_url import text_spans as _spans
+from safe_url._url_syntax import RefusedReference, decode_states, parse_reference
+from safe_url.projection import project_url
+from safe_url.redaction_outcome import redacted_marker
+from safe_url.secret_name_opinion import NameSink
+from safe_url.secret_name_opinion import is_secret_name as _opinion
 from safe_url.text_delimiters import (
-    _ASCII_WS,
-    _BY_CLOSER,
-    _BY_OPENER,
-    _CONTAINER_KINDS,
-    _SEPARATOR_CHARS,
+    _attached_state,
+    _DelimiterState,
+    _feed_delimiters,
+    _leading_delimiter,
+    _strip_outer_wrappers,
+    _strip_sentence_punctuation,
+    _trailing_separator,
+)
+from safe_url.text_spans import (
+    AssignmentKind,
     Separator,
-    _is_ascii_ws,
-    _is_gap_char,
-    _is_invisible_char,
-    _is_url_reference,
-    _scan_wrapper,
+    _assignment_kind,
+    _has_record_break,
+    _mask_to_record_end,
+    _pair_secret,
+    _Segment,
+    _segments,
+    parse_assignment_key,
 )
 
+__all__ = ["SpanModel"]
 
-def _is_secret_name(token: str, quiet: str | None) -> bool:
-    if quiet is not None:
+_REDACTED = redacted_marker()
+_URL_MARKERS = frozenset("/<>")
+
+
+def _is_url_token(token: str) -> bool:
+    parsed = parse_reference(token, allow_bare=False)
+    if not isinstance(parsed, RefusedReference):
         return True
-    return is_secret_name(token)
+    stripped = _strip_sentence_punctuation(token)
+    if stripped and stripped != token:
+        inner = parse_reference(stripped, allow_bare=False)
+        if not isinstance(inner, RefusedReference):
+            return True
+    if token.startswith(("http://", "https://", "//", "/", "?", "#", "./", "../")):
+        return True
+    return False
 
 
-class SpanKind(StrEnum):
-    """The lexical kind of one span in the whole-text scan."""
-
-    GAP = "gap"
-    TOKEN = "token"
-    QUOTE = "quote"
-    CONTAINER = "container"
-    SEPARATOR = "separator"
-    NAME = "name"
-    VALUE = "value"
-    ASSIGNMENT = "assignment"
+def _project_url(token: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink):
+    return project_url(token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
 
 
-@dataclass(frozen=True, slots=True)
-class Span:
-    """One typed span: kind, source text, and [start, end) positions."""
-
-    kind: SpanKind
-    text: str
-    start: int
-    end: int
+def _stripped_url_is_quiet(token: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> bool:
+    stripped = _strip_sentence_punctuation(token)
+    if not stripped or stripped == token:
+        return False
+    inner = _project_url(stripped, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+    return inner.is_quiet and not inner.is_unparseable
 
 
-@dataclass(frozen=True, slots=True)
-class QuoteSpan:
-    """One quoted wrapper span: the quoted text and its [start, end) positions."""
-
-    text: str
-    start: int
-    end: int
+def _wrapped_url_core(token: str) -> str | None:
+    core = _strip_sentence_punctuation(_strip_outer_wrappers(token))
+    if core and core != token and _is_url_token(core):
+        return core
+    return None
 
 
-@dataclass(frozen=True, slots=True)
-class ContainerSpan:
-    """One container wrapper span: the wrapped text and its [start, end) positions."""
-
-    text: str
-    start: int
-    end: int
+def _state_is_masked(state: str, *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> bool:
+    projection = _project_url(state, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+    return projection.masked or projection.is_unparseable
 
 
-@dataclass(frozen=True, slots=True)
-class SeparatorSpan:
-    """One separator run span: the separator text and its [start, end) positions."""
+def _masked_token(
+    token: str,
+    *,
+    is_url: bool,
+    core: str | None,
+    mask_path: bool,
+    keep_fragment: bool,
+    sink: NameSink,
+) -> bool:
+    states, converged = decode_states(token)
+    if not converged:
+        return True
+    if is_url:
+        projection = _project_url(core or token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+        if projection.is_quiet and not projection.is_unparseable:
+            return False
+        if projection.text == token:
+            return False
+        if core is not None and core is not token:
+            if projection.masked and not projection.is_unparseable:
+                return True
+            if not any(mark in token for mark in "=@%"):
+                return False
+        if projection.is_quiet is False and _stripped_url_is_quiet(
+            token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
+        ):
+            return False
+        return True
+    decoded_urls = [state for state in states[1:] if _is_url_token(state)]
+    if decoded_urls:
+        if any(
+            _state_is_masked(s, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+            for s in decoded_urls
+        ):
+            return True
+        if not any(mark in token for mark in "=:@"):
+            return False
+    for state in states:
+        if _pair_secret(state, sink):
+            return True
+    return False
 
-    text: str
-    start: int
-    end: int
+
+def _open_pair_name(assignment: _spans.AssignmentToken) -> str | None:
+    """The stripped key name of an open trailing assignment pair, or None."""
+    if assignment.kind is AssignmentKind.OPEN and assignment.name:
+        return assignment.name
+    return None
 
 
-@dataclass(frozen=True, slots=True)
-class NameSpan:
-    """One assignment name span: the name text and its [start, end) positions."""
-
-    text: str
-    start: int
-    end: int
+def _open_pair_separator(token: str, assignment: _spans.AssignmentToken) -> Separator | None:
+    """The separator spelling that opened this token's open pair, or None."""
+    if assignment.kind is AssignmentKind.OPEN and assignment.name:
+        return assignment.separator
+    return _trailing_separator(_strip_outer_wrappers(token))
 
 
-@dataclass(frozen=True, slots=True)
-class ValueSpan:
-    """One assignment value span: the value text and its [start, end) positions."""
+def _last_field_before_colon(text: str) -> str:
+    """The trailing pair field of one URL component, split at field boundaries."""
+    boundary = -1
+    for mark in "&;#?/":
+        found = text.rfind(mark)
+        if found > boundary:
+            boundary = found
+    return text[boundary + 1 :]
 
-    text: str
-    start: int
-    end: int
+
+def _colon_pair_name(trimmed: str, sink: NameSink) -> str | None:
+    """The secret pair name after an unvalued trailing colon, or None."""
+    states, converged = decode_states(trimmed)
+    if not converged:
+        return None
+    field = ""
+    for state in states:
+        if not state.endswith(":"):
+            return None
+        field = _last_field_before_colon(state[:-1])
+        if "=" in field:
+            return None
+    end = len(field)
+    while end > 0 and not field[end - 1].isalnum():
+        end -= 1
+    start = end
+    while start > 0 and field[start - 1].isalnum():
+        start -= 1
+    candidate = field[start:end]
+    if not candidate or not _opinion(candidate, sink=sink):
+        return None
+    return candidate
 
 
-@dataclass(frozen=True, slots=True)
-class AssignmentSpan:
-    """One secret name -> value assignment located in the source text."""
+def _ends_open_pair(
+    token: str,
+    sink: NameSink,
+    *,
+    assignment: _spans.AssignmentToken,
+    is_url: bool,
+    core: str | None,
+) -> bool:
+    name = _open_pair_name(assignment)
+    if name is not None:
+        return _opinion(name, sink=sink)
+    if assignment.kind is AssignmentKind.OPEN or not is_url:
+        return False
+    trailing = _trailing_separator(_strip_outer_wrappers(token))
+    if trailing is None:
+        return False
+    if trailing is Separator.COLON:
+        if _colon_pair_name(_strip_outer_wrappers(token), sink) is None:
+            return False
+    projection = _project_url(core or token, mask_path=False, keep_fragment=True, sink=sink)
+    return projection.masked or projection.is_unparseable
 
-    name: str
-    value: str | None
-    name_start: int
-    name_end: int
-    value_start: int | None
-    value_end: int | None
-    separator: Separator | None
-    in_container: bool
-    is_quoted: bool
-    quiet_prefix: str | None
-    container_end: int | None
+
+def _attached_wrapper(token: str) -> _DelimiterState:
+    """The carried delimiter state left unclosed by an attached token."""
+    return _attached_state(token)
+
+
+def _wrapper_tail_end(
+    parts: list[_Segment],
+    start: int,
+    state: _DelimiterState,
+    *,
+    strict_close: bool,
+) -> int:
+    """Index after the token matching an open delimiter state, else fail closed."""
+    if state.ambiguous:
+        return _mask_to_record_end(parts, start)
+    probe = start
+    while probe < len(parts):
+        segment = parts[probe]
+        if segment.kind is _spans.SegmentKind.GAP:
+            if _has_record_break(segment.text):
+                return _mask_to_record_end(parts, start)
+            state, closed = _feed_delimiters(state, segment.text)
+            if state.ambiguous:
+                return _mask_to_record_end(parts, start)
+            if closed is not None and not state.stack:
+                return probe + 1
+            probe += 1
+            continue
+        if segment.kind is _spans.SegmentKind.WHITESPACE_TOKEN:
+            probe += 1
+            continue
+        token = segment.text
+        state, closed = _feed_delimiters(state, token)
+        if state.ambiguous and closed is None:
+            return _mask_to_record_end(parts, start)
+        if closed is not None and not state.stack:
+            if strict_close and closed != len(token) - 1:
+                return _mask_to_record_end(parts, start)
+            return probe + 1
+        probe += 1
+    return _mask_to_record_end(parts, start)
+
+
+def _chain_index(parts: list[_Segment], start: int) -> int | None:
+    """The index of a continuation assignment token on the same record, or None."""
+    for probe in range(start, len(parts)):
+        segment = parts[probe]
+        if segment.kind is _spans.SegmentKind.GAP and _has_record_break(segment.text):
+            return None
+        if segment.kind is _spans.SegmentKind.CONTENT:
+            assignment = parse_assignment_key(segment.text)
+            if assignment.kind is not AssignmentKind.NONE and not assignment.name:
+                return probe
+            return None
+    return None
+
+
+def _colon_value_span_end(parts: list[_Segment], start: int, sink: NameSink) -> int:
+    """Colon/header mode: wrappers stop at their close, plain text fails closed."""
+    index = start
+    while index < len(parts):
+        segment = parts[index]
+        if segment.kind is _spans.SegmentKind.GAP:
+            if _has_record_break(segment.text):
+                return _mask_to_record_end(parts, start)
+            index += 1
+            continue
+        if segment.kind is _spans.SegmentKind.WHITESPACE_TOKEN:
+            index += 1
+            continue
+        token = segment.text
+        if _assignment_kind(token) is AssignmentKind.OPEN:
+            index += 1
+            continue
+        if _leading_delimiter(token) is not None:
+            state, closed = _feed_delimiters(_DelimiterState(), token)
+            if state.ambiguous and closed is None:
+                return _mask_to_record_end(parts, start)
+            if closed is not None:
+                return index + 1
+            return _wrapper_tail_end(parts, index + 1, state, strict_close=False)
+        return _mask_to_record_end(parts, start)
+    return _mask_to_record_end(parts, start)
+
+
+def _equals_value_span_end(parts: list[_Segment], start: int, sink: NameSink) -> int:
+    """Equals mode: one value token with wrapper tail and assignment chain."""
+    index = start
+    while index < len(parts):
+        segment = parts[index]
+        if segment.kind is _spans.SegmentKind.CONTENT:
+            token = segment.text
+            assignment = parse_assignment_key(token)
+            if assignment.kind is not AssignmentKind.OPEN:
+                end = index + 1
+                state = _attached_wrapper(token)
+                if state.ambiguous:
+                    return _mask_to_record_end(parts, end)
+                if state.stack:
+                    end = _wrapper_tail_end(parts, end, state, strict_close=True)
+                    return end
+                else:
+                    direct = _is_url_token(token)
+                    core = token if direct else _wrapped_url_core(token)
+                    if _ends_open_pair(
+                        token,
+                        sink,
+                        assignment=assignment,
+                        is_url=direct or core is not None,
+                        core=core,
+                    ):
+                        index = end
+                        continue
+                    feed_state, closed_at = _feed_delimiters(_DelimiterState(), token)
+                    if not feed_state.stack and closed_at is not None and closed_at < len(token) - 1:
+                        return _mask_to_record_end(parts, end)
+                    chain = _chain_index(parts, end)
+                    if chain is None:
+                        return end
+                    index = chain
+                    continue
+        elif segment.kind is _spans.SegmentKind.GAP and _has_record_break(segment.text):
+            return _mask_to_record_end(parts, start)
+        index += 1
+    return _mask_to_record_end(parts, start)
+
+
+def _value_span_end(parts: list[_Segment], start: int, sink: NameSink, *, mode: Separator) -> int:
+    """Index after one secret pair's value span for the opening separator mode."""
+    if mode is Separator.COLON:
+        return _colon_value_span_end(parts, start, sink)
+    return _equals_value_span_end(parts, start, sink)
+
+
+def _split_assignment_span(
+    parts: list[_Segment],
+    index: int,
+    token: str,
+    *,
+    assignment: _spans.AssignmentToken,
+    is_url: bool,
+    core: str | None,
+    mask_path: bool,
+    keep_fragment: bool,
+    sink: NameSink,
+) -> int | None:
+    """End index for a ``name [gap] = value`` split pair, or None to scan normally."""
+    if assignment.kind is not AssignmentKind.NONE:
+        return None
+    if is_url:
+        if not _masked_token(
+            token, is_url=True, core=core, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
+        ):
+            return None
+    elif not _opinion(assignment.name, sink=sink):
+        return None
+    probe = index + 1
+    while probe < len(parts):
+        segment = parts[probe]
+        if segment.kind is not _spans.SegmentKind.CONTENT:
+            if segment.kind is _spans.SegmentKind.GAP and _has_record_break(segment.text):
+                return None
+            probe += 1
+            continue
+        operator = parse_assignment_key(segment.text)
+        if operator.kind is AssignmentKind.NONE or operator.name:
+            return None
+        if operator.kind is AssignmentKind.ATTACHED:
+            return probe + 1
+        return _value_span_end(parts, probe + 1, sink, mode=operator.separator or Separator.EQUALS)
+    return None
+
+
+def _open_span_end(
+    parts: list[_Segment],
+    index: int,
+    token: str,
+    sink: NameSink,
+    *,
+    assignment: _spans.AssignmentToken,
+    is_url: bool,
+    core: str | None,
+) -> int | None:
+    """End index for a masked token's open pair or attached wrapper tail, or None."""
+    if _ends_open_pair(token, sink, assignment=assignment, is_url=is_url, core=core):
+        mode = _open_pair_separator(token, assignment) or Separator.EQUALS
+        return _value_span_end(parts, index + 1, sink, mode=mode)
+    state = _attached_wrapper(token)
+    if state.ambiguous:
+        return _mask_to_record_end(parts, index + 1)
+    if state.stack:
+        return _wrapper_tail_end(parts, index + 1, state, strict_close=True)
+    # An attached colon pair with a secret name masks the token itself. If a plain value
+    # follows, fail closed and consume it too.
+    if (
+        assignment.kind is _spans.AssignmentKind.ATTACHED
+        and assignment.separator is Separator.COLON
+        and assignment.name
+        and _opinion(assignment.name, sink=sink)
+    ):
+        span_end = index + 1
+        probe = index + 1
+        while probe < len(parts):
+            seg = parts[probe]
+            if seg.kind is _spans.SegmentKind.CONTENT:
+                break
+            if seg.kind is _spans.SegmentKind.GAP and _has_record_break(seg.text):
+                return span_end
+            probe += 1
+        if probe < len(parts):
+            nxt = parts[probe]
+            if (
+                nxt.kind is _spans.SegmentKind.CONTENT
+                and _leading_delimiter(nxt.text) is None
+                and _assignment_kind(nxt.text) is not AssignmentKind.OPEN
+            ):
+                span_end = _colon_value_span_end(parts, probe, sink)
+        return span_end
+    return None
+
+
+def _masked_span_end(
+    parts: list[_Segment],
+    index: int,
+    token: str,
+    kind: _spans.TokenKind,
+    at_record_start: bool,
+    sink: NameSink,
+    *,
+    assignment: _spans.AssignmentToken,
+    is_url: bool,
+    core: str | None,
+) -> int:
+    """End index for a masked token plus any fail-closed value span it opens."""
+    span_end = _open_span_end(parts, index, token, sink, assignment=assignment, is_url=is_url, core=core)
+    if span_end is not None:
+        return span_end
+    if kind is _spans.TokenKind.URL_REFERENCE:
+        return index + 1
+    if (
+        at_record_start
+        and assignment.separator is Separator.EQUALS
+        and not any(mark in token for mark in _URL_MARKERS)
+    ):
+        return _mask_to_record_end(parts, index + 1)
+    return index + 1
 
 
 class SpanModel:
-    """One linear whole-text scan producing typed spans and assignments.
+    """One text's typed segments plus the single owner of masked span ends."""
 
-    Openers start candidates anywhere (not only at index 0). Gaps inside open
-    wrappers are absorbed; newline/CR stops a span; matching closer stacks with
-    quote escapes; spans extend through trailing ``=``/``:`` runs; separators
-    are only recognised outside wrappers. The quiet exception prefix
-    (``ValueError:`` / ``TypeError:`` for builtin ``BaseException`` subclasses)
-    suppresses name classification only, never assignment structure. Unmatched
-    / mismatched / unclosed wrappers fail closed to record end.
-    """
+    def __init__(
+        self, text: str, mask_path: bool = False, keep_fragment: bool = False, sink: NameSink = NameSink.LOG
+    ):
+        self.text = text
+        self.parts = _segments(text)
+        self.mask_path = mask_path
+        self.keep_fragment = keep_fragment
+        self.sink = sink
 
-    def __init__(self, text: str):
-        self._text = text
-        self._spans: list[Span] = []
-        self._assignments: list[AssignmentSpan] = []
-        self._quote_spans: list[QuoteSpan] = []
-        self._container_spans: list[ContainerSpan] = []
-        self._separator_spans: list[SeparatorSpan] = []
-        self._name_spans: list[NameSpan] = []
-        self._value_spans: list[ValueSpan] = []
-        self._spans, self._assignments = self._scan(text, 0, len(text), None)
+    is_url_token = staticmethod(_is_url_token)
+    wrapped_url_core = staticmethod(_wrapped_url_core)
 
-    @property
-    def spans(self) -> list[Span]:
-        return self._spans
-
-    @property
-    def assignments(self) -> list[AssignmentSpan]:
-        return self._assignments
-
-    @property
-    def quote_spans(self) -> list[QuoteSpan]:
-        return self._quote_spans
-
-    @property
-    def container_spans(self) -> list[ContainerSpan]:
-        return self._container_spans
-
-    @property
-    def separator_spans(self) -> list[SeparatorSpan]:
-        return self._separator_spans
-
-    @property
-    def name_spans(self) -> list[NameSpan]:
-        return self._name_spans
-
-    @property
-    def value_spans(self) -> list[ValueSpan]:
-        return self._value_spans
-
-    # -- one level scan ----------------------------------------------
-
-    def _scan(self, text: str, base: int, limit: int, container_end: int | None):
-        """Scan ``text[base:limit]`` at one level.
-
-        Returns the flat typed spans and the assignments found at this and any
-        nested level (positions are absolute in the original text).
-        """
-        spans: list[Span] = []
-        assignments: list[AssignmentSpan] = []
-        index = base
-        # A quiet URL token that was just kept shields the following ``=``/``:``
-        # separator from being skipped, so ``https://e.test/token = "VALUE ONE"
-        # next`` stays byte-identical instead of losing its separator.
-        prev_was_quiet_url = False
-        while index < limit:
-            char = text[index]
-            if _is_gap_char(char):
-                end = index
-                while end < limit and _is_gap_char(text[end]):
-                    end += 1
-                spans.append(Span(SpanKind.GAP, text[index:end], index, end))
-                index = end
-                continue
-            opener = _BY_OPENER.get(char)
-            if opener is not None:
-                end = _scan_wrapper(text, index, limit, opener)
-                kind = SpanKind.CONTAINER if opener.kind in _CONTAINER_KINDS else SpanKind.QUOTE
-                spans.append(Span(kind, text[index:end], index, end))
-                if opener.kind in _CONTAINER_KINDS:
-                    self._container_spans.append(ContainerSpan(text[index:end], index, end))
-                else:
-                    self._quote_spans.append(QuoteSpan(text[index:end], index, end))
-                inner = text[index + 1 : end - 1] if end - index > 2 else ""
-                quiet = self._quiet_prefix(text, index)
-                sep_start, sep_end, sep_kind = self._next_separator(text, end, limit)
-                if sep_start is not None and _is_secret_name(inner, quiet):
-                    # A URL reference inside a wrapper is quiet, not a secret name.
-                    if _is_url_reference(inner):
-                        index = end
-                        continue
-                    value_start, value_end = self._value_span(text, sep_end, limit)
-                    assignments.append(
-                        AssignmentSpan(
-                            name=inner,
-                            value=text[value_start:value_end] if value_start is not None else None,
-                            name_start=index + 1,
-                            name_end=end - 1,
-                            value_start=value_start,
-                            value_end=value_end,
-                            separator=sep_kind,
-                            in_container=opener.kind in _CONTAINER_KINDS,
-                            is_quoted=True,
-                            quiet_prefix=quiet,
-                            container_end=container_end,
-                        )
-                    )
-                    self._name_spans.append(NameSpan(inner, index + 1, end - 1))
-                    if value_start is not None:
-                        self._value_spans.append(
-                            ValueSpan(text[value_start:value_end], value_start, value_end)
-                        )
-                # Recurse into the wrapper interior for nested assignments.
-                # Quote interiors are only scanned when already inside a container,
-                # so that a quoted key like "token=SECRET" at top level is left to
-                # whole-token pair-secret handling rather than producing a bogus
-                # assignment from the separator inside the quote.
-                if end - index > 2 and (opener.kind in _CONTAINER_KINDS or container_end is not None):
-                    _, inner = self._scan(
-                        text,
-                        index + 1,
-                        end - 1,
-                        end if opener.kind in _CONTAINER_KINDS else container_end,
-                    )
-                    assignments.extend(inner)
-                index = end
-                continue
-            if char in _BY_CLOSER or (char in _SEPARATOR_CHARS and not prev_was_quiet_url):
-                index += 1
-                continue
-            end = index
-            stoppers = frozenset(_BY_OPENER) | frozenset(_BY_CLOSER) | _SEPARATOR_CHARS | _ASCII_WS
-            while end < limit and text[end] not in stoppers:
-                end += 1
-            token = text[index:end]
-            spans.append(Span(SpanKind.TOKEN, token, index, end))
-            # URL references are never assignment names: the scheme colon and the
-            # rest of the reference stay one quiet token instead of being split.
-            if not isinstance(parse_reference(token, allow_bare=False), RefusedReference):
-                prev_was_quiet_url = True
-                index = end
-                continue
-            prev_was_quiet_url = False
-            quiet = self._quiet_prefix(text, index)
-            sep_start, sep_end, sep_kind = self._next_separator(text, end, limit)
-            if sep_start is not None:
-                value_start, value_end = self._value_span(text, sep_end, limit)
-                value_text = text[value_start:value_end] if value_start is not None else ""
-                # A quiet-exception prefix (``ValueError:``) suppresses name
-                # classification: the name is secret-equivalent and the whole
-                # pair is masked as a quiet pair. Otherwise a secret name creates
-                # an assignment, and a non-secret name only does so when the value
-                # is itself a (non-URL) secret. URL values are owned by the URL
-                # door, not by this check.
-                if quiet is not None:
-                    make_assignment = _is_secret_name(token, quiet)
-                else:
-                    value_is_secret = (
-                        value_start is not None
-                        and not _is_url_reference(value_text)
-                        and is_secret_name(value_text)
-                    )
-                    make_assignment = _is_secret_name(token, quiet) or value_is_secret
-                if make_assignment:
-                    is_quoted = value_start is not None and text[value_start] in _BY_OPENER
-                    assignments.append(
-                        AssignmentSpan(
-                            name=token,
-                            value=value_text,
-                            name_start=index,
-                            name_end=end,
-                            value_start=value_start,
-                            value_end=value_end,
-                            separator=sep_kind,
-                            in_container=container_end is not None,
-                            is_quoted=is_quoted,
-                            quiet_prefix=quiet,
-                            container_end=container_end,
-                        )
-                    )
-                    self._name_spans.append(NameSpan(token, index, end))
-                    if value_start is not None:
-                        self._value_spans.append(ValueSpan(value_text, value_start, value_end))
-            prev_was_quiet_url = False
-            index = sep_end if sep_start is not None else end
-        return spans, assignments
-
-    def _next_separator(self, text: str, start: int, limit: int):
-        """The first top-level separator run at or after ``start`` within limit.
-
-        Stops at a record break (``\\n``/``\\r``) so a newline before a separator
-        leaves the name unassigned, and absorbs invisible whitespace. Returns
-        ``(sep_start, sep_end, kind)`` or ``(None, None, None)``.
-        """
-        index = start
-        while index < limit and (
-            text[index] in " \t" or (_is_invisible_char(text[index]) and text[index] not in "\n\r")
-        ):
-            index += 1
-        if index >= limit or text[index] in "\n\r" or text[index] not in _SEPARATOR_CHARS:
-            return None, None, None
-        sep_start = index
-        has_colon = False
-        while index < limit and text[index] in _SEPARATOR_CHARS:
-            if text[index] == ":":
-                has_colon = True
-            index += 1
-        sep_end = index
-        from safe_url.text_delimiters import Separator
-
-        kind = Separator.COLON if has_colon else Separator.EQUALS
-        self._separator_spans.append(SeparatorSpan(text[sep_start:sep_end], sep_start, sep_end))
-        return sep_start, sep_end, kind
-
-    def _value_span(self, text: str, start: int, limit: int):
-        """Locate the value span after a separator, absorbing wrappers.
-
-        Stops at a record break (``\\n``/``\\r``) so an empty value before a
-        newline stays an open pair whose trailing bytes are preserved.
-        """
-        index = start
-        while index < limit and (
-            text[index] in " \t" or (_is_invisible_char(text[index]) and text[index] not in "\n\r")
-        ):
-            index += 1
-        if index >= limit or text[index] in "\n\r":
-            return None, None
-        char = text[index]
-        if char in _BY_OPENER:
-            end = _scan_wrapper(text, index, limit, _BY_OPENER[char])
-            return index, end
-        if char in _BY_CLOSER or char in _SEPARATOR_CHARS or _is_ascii_ws(char):
-            return index, index
-        end = index
-        # Angle brackets are consumed as part of a value (e.g. ``token=SECRET<``)
-        # rather than stopping it, so they are not value span stoppers here.
-        stoppers = (
-            (frozenset(_BY_OPENER) - {"<", ">"})
-            | (frozenset(_BY_CLOSER) - {">", "<"})
-            | _SEPARATOR_CHARS
-            | _ASCII_WS
+    def masked_token(self, token: str, is_url: bool, core: str | None) -> bool:
+        return _masked_token(
+            token,
+            is_url=is_url,
+            core=core,
+            mask_path=self.mask_path,
+            keep_fragment=self.keep_fragment,
+            sink=self.sink,
         )
-        while end < limit and text[end] not in stoppers:
-            end += 1
-        return index, end
 
-    def _quiet_prefix(self, text: str, index: int) -> str | None:
-        """The quiet exception prefix immediately before ``index``, or None."""
-        end = index
-        start = end
-        while start > 0 and not _is_ascii_ws(text[start - 1]) and text[start - 1] not in _BY_OPENER:
-            start -= 1
-        candidate = text[start:end]
-        if len(candidate) > 1 and candidate[-1] == ":":
-            name = candidate[:-1]
-            if self._is_builtin_exception(name):
-                return candidate
-        return None
+    def split_assignment_span(
+        self, index: int, token: str, assignment: _spans.AssignmentToken, is_url: bool, core: str | None
+    ) -> int | None:
+        return _split_assignment_span(
+            self.parts,
+            index,
+            token,
+            assignment=assignment,
+            is_url=is_url,
+            core=core,
+            mask_path=self.mask_path,
+            keep_fragment=self.keep_fragment,
+            sink=self.sink,
+        )
 
-    @staticmethod
-    def _is_builtin_exception(name: str) -> bool:
-        import builtins
-
-        candidate = getattr(builtins, name, None)
-        return isinstance(candidate, type) and issubclass(candidate, BaseException)
+    def masked_span_end(
+        self,
+        index: int,
+        token: str,
+        kind: _spans.TokenKind,
+        at_record_start: bool,
+        assignment: _spans.AssignmentToken,
+        is_url: bool,
+        core: str | None,
+    ) -> int:
+        return _masked_span_end(
+            self.parts,
+            index,
+            token,
+            kind,
+            at_record_start,
+            self.sink,
+            assignment=assignment,
+            is_url=is_url,
+            core=core,
+        )
