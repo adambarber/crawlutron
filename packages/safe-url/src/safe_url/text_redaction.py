@@ -40,6 +40,11 @@ def _mask_step(
     direct_url = model.is_url_token(token)
     core = token if direct_url else model.wrapped_url_core(token)
     is_url = direct_url or core is not None
+    if not is_url:
+        rewritten = model.rewrite_quoted_path(token, sink=model.sink)
+        if rewritten is not None:
+            out.append(rewritten)
+            return index + 1, False
     split_end = model.split_assignment_span(index, token, assignment=assignment, is_url=is_url, core=core)
     if split_end is not None:
         out.append(_REDACTED)

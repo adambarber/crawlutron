@@ -2348,6 +2348,8 @@ graph LR
     text_span_model --> secret_name_opinion
     text_span_model --> text_delimiters
     text_span_model --> text_spans
+    text_spans --> projection
+    text_spans --> redaction_outcome
     text_spans --> secret_name_opinion
     text_spans --> text_delimiters
     url_admission --> _url_syntax

@@ -7,6 +7,8 @@ from enum import StrEnum, auto
 from itertools import groupby
 
 from safe_url import text_delimiters as _delims
+from safe_url.projection import project_url
+from safe_url.redaction_outcome import redacted_marker
 from safe_url.secret_name_opinion import NameSink, _NameClass, classify_name
 from safe_url.secret_name_opinion import is_secret_name as _opinion
 from safe_url.text_delimiters import (
@@ -299,7 +301,7 @@ def _valueless_candidate(piece: str) -> bool:
         return False
     if any(not char.isascii() for char in piece):
         return True
-    if any(char in "#?;&%" for char in piece):
+    if any(char in "#?;&%" for char in piece.rstrip("?")):
         return True
     if "@" in piece or ":" in piece[:-1]:
         return True
@@ -372,3 +374,41 @@ def _userinfo_span_ops(text: str) -> list[tuple[int, int]]:
         fed = len(colons)
         pos = at + 1
     return ops
+
+
+def _rewrite_quoted_path(token: str, *, sink: NameSink) -> str | None:
+    """Mask embedded URLs inside a quoted dotted field path; otherwise return None."""
+    if len(token) < 4 or token[0] not in "'\"" or not token.endswith(":"):
+        return None
+    if not any((quote + "." + quote) in token for quote in ("'", '"')):
+        return None
+    pieces: list[str] = []
+    cursor = 0
+    length = len(token)
+    while True:
+        scheme_end = token.find("://", cursor)
+        if scheme_end < 0:
+            pieces.append(token[cursor:])
+            break
+        start = scheme_end
+        while start > cursor and (token[start - 1].isalnum() or token[start - 1] in "+.-_"):
+            start -= 1
+        if start == scheme_end or not token[start].isalpha() or not token[start].isascii():
+            pieces.append(token[cursor : scheme_end + 3])
+            cursor = scheme_end + 3
+            continue
+        end = scheme_end + 3
+        while end < length and token[end] not in "'\" \t\r\n":
+            end += 1
+        span = token[start:end]
+        projection = project_url(span, sink=sink)
+        if projection.is_quiet and not projection.is_unparseable:
+            replacement = span
+        elif projection.is_unparseable:
+            replacement = redacted_marker()
+        else:
+            replacement = projection.text
+        pieces.append(token[cursor:start])
+        pieces.append(replacement)
+        cursor = end
+    return "".join(pieces)

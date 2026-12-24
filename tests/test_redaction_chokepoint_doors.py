@@ -89,8 +89,8 @@ def test_cli_argparse_and_echo_doors_mask_hostile_values(capsys, monkeypatch) ->
 def test_mcp_refusal_render_validation_and_echo_mask_every_hostile_token() -> None:
     """Kills mutant: any MCP relay/render/validation/echo field bypassing the chokepoint."""
     from crawlutron.service.error_rendering import ErrorDoor, render_error
-    from crawlutron.service.errors import DomainError
-    from crawlutron_mcp.tool_results import bounded_echo, validation_message
+    from crawlutron.service.errors import DomainError, validation_refusal
+    from crawlutron_mcp.tool_results import bounded_echo
     from crawlutron_mcp.transport import ServiceRefusal
 
     for token in _HOSTILE_TOKENS:
@@ -112,7 +112,7 @@ def test_mcp_refusal_render_validation_and_echo_mask_every_hostile_token() -> No
         )
         error = render_error(DomainError(400, "bad_request", token), ErrorDoor.MCP)
         assert error.message == "[REDACTED]", error.message
-        assert validation_message(ValueError(token)) == "[REDACTED]"
+        assert validation_refusal(ValueError(token)).message == "Request validation failed"
         assert bounded_echo(token) == "[REDACTED]"
 
 

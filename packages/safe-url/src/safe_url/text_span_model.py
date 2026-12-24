@@ -24,6 +24,7 @@ from safe_url.text_spans import (
     _has_record_break,
     _mask_to_record_end,
     _pair_secret,
+    _rewrite_quoted_path,
     _Segment,
     _segments,
     parse_assignment_key,
@@ -449,6 +450,7 @@ class SpanModel:
 
     is_url_token = staticmethod(_is_url_token)
     wrapped_url_core = staticmethod(_wrapped_url_core)
+    rewrite_quoted_path = staticmethod(_rewrite_quoted_path)
 
     def masked_token(self, token: str, is_url: bool, core: str | None) -> bool:
         return _masked_token(

@@ -119,9 +119,7 @@ class TestMcpErrorFieldsNeverReflectCredentials:
             refusal = validation_refusal_for(error, _LineBreakModel, root=LocRoot.MODEL)
         else:
             raise AssertionError("expected a validation error")
-        assert refusal.message == (
-            "Request validation failed: at '': Value error, bad\n[REDACTED]"
-        )
+        assert refusal.message == ("Request validation failed: at '': Value error, bad\n[REDACTED]")
         assert "pw" not in refusal.message
 
     def test_an_echoed_header_keeps_the_callers_controls(self):
