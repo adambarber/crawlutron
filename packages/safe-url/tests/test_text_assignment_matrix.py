@@ -227,3 +227,8 @@ def test_masked_assignment_rows_are_idempotent_after_fresh_nonidentity_mask() ->
 def test_quiet_assignment_rows_are_byte_identical_both_doors() -> None:
     """Kills ID1-identity-door on quiet rows and S7 over-masking quiet URLs."""
     assert_quiet_text_doors(list(_QUIET_ROWS))
+
+
+def test_parse_assignment_key_empty_token_is_none() -> None:
+    """Kills mutant: an empty token fabricating an assignment kind."""
+    assert parse_assignment_key("") == AssignmentToken(AssignmentKind.NONE, None, "")

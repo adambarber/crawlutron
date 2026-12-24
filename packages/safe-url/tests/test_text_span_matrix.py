@@ -188,3 +188,21 @@ def test_new_text_span_rows_are_idempotent_for_both_doors() -> None:
         for door in (lambda value: redact_urls_in_text(value, escape_controls=False), mask_urls_for_display):
             once = door(text)
             assert door(once) == once, (text, once)
+
+
+_COLON_OPEN_TAIL_ROWS = (
+    ("token:", "[REDACTED]"),
+    ("token:\nSECRET", "[REDACTED]\nSECRET"),
+    ("token: \u00a0 SECRET", "[REDACTED]"),
+    ("token: = SECRET", "[REDACTED]"),
+    ("token: ([)SECRET", "[REDACTED]"),
+    ("token = (VALUE]", "[REDACTED]"),
+    ("token = VALUE\n= SECRET", "[REDACTED]\n= SECRET"),
+    ("token:SECRET\nnext", "[REDACTED]\nnext"),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), _COLON_OPEN_TAIL_ROWS)
+def test_colon_open_tail_break_and_unbalanced_wrapper_rows(text: str, expected: str) -> None:
+    """Kills mutants: colon open tail skipping record-break/gap/operator and unbalanced wrappers."""
+    _assert_both(text, expected)

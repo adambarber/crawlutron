@@ -191,3 +191,18 @@ def test_text_doors_recover_trailing_punctuation_and_expose_escape_controls() ->
         "see https://[REDACTED]@host/x now"
     )
     assert redact_url("https://host%20name/path?token=SECRET") == "https://[REDACTED]/path?[REDACTED]"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("'p'.'://x':", "'p'.'://x':"),
+        ("'p'.'https:///x':", "'p'.'[REDACTED]':"),
+        ("'p'.'https://user:pw@host/x':", "'p'.'https://[REDACTED]@host/x':"),
+        ("'p'.'https://e.test/p?token=SECRET':", "'p'.'https://e.test/p?[REDACTED]':"),
+    ],
+)
+def test_quoted_dotted_field_path_embedded_urls_mask_only_the_url(text: str, expected: str) -> None:
+    """Kills mutants: malformed scheme handling and unparseable embedded URL fallback."""
+    assert mask_urls_for_display(text) == expected
+    assert redact_urls_in_text(text, escape_controls=False) == expected
