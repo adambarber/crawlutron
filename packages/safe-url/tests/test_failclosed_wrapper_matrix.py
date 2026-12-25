@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from safe_url.secret_name_opinion import NameSink
-from safe_url.text_delimiters import _SENTENCE_MARKS, _SEPARATOR_CHARS, DELIMITERS
+from safe_url.text_delimiters import (
+    _SENTENCE_MARKS,
+    _SEPARATOR_CHARS,
+    DELIMITERS,
+    _flatten_delimiters,
+    _ScanCompleteness,
+)
 from safe_url.text_spans import _strip_sentence_punctuation
 from safe_url.url_redaction import (
     credential_finding,
@@ -270,6 +276,8 @@ _QUIETNESS_MATRIX = (
     "https://e.test/token(/x",
     "https://e.test/p#token:SECRET",
     "https://e.test/p;token=SECRET",
+    "https://host;q=token%3ASECRET/x.",
+    "https://host;q=token%3ASECRET/x)",
 )
 
 
@@ -285,6 +293,19 @@ def test_url_and_text_quietness_are_bidirectional_for_same_flags() -> None:
                     assert door == url, (url, sink)
                 else:
                     assert door == "[REDACTED]", (url, sink, door)
+
+
+def test_flatten_delimiters_reports_typed_unclosed_and_never_partial_runs() -> None:
+    """Kills M-FC-unclosed-branch and M-FC-partial-runs on the shared boundary result."""
+    for text in ("(token:SECRET", "(token:SECRET]", "[token:SECRET)"):
+        result = _flatten_delimiters(text)
+        assert result.complete is False, text
+        assert result.completeness is not _ScanCompleteness.COMPLETE, text
+        assert result.text == "", text
+    complete = _flatten_delimiters("(token:SECRET)")
+    assert complete.complete is True
+    assert complete.completeness is _ScanCompleteness.COMPLETE
+    assert complete.text == "token:SECRET"
 
 
 def test_sentence_punctuation_strip_never_removes_semicolon_separator() -> None:
