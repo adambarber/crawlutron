@@ -1,4 +1,4 @@
-"""Typed delimiter roster, scan state, wrapper stripping, and pair key helpers."""
+"""Typed delimiter roster, linear scan state and wrapper peeling for text redaction."""
 
 from __future__ import annotations
 
@@ -90,17 +90,94 @@ _BY_CLOSER = MappingProxyType({row.closer: row for row in DELIMITERS})
 _DELIMITER_CHARS = frozenset(_BY_OPENER) | frozenset(_BY_CLOSER)
 _SPECIAL_CHARS = _DELIMITER_CHARS | {"\\"}
 _TOP_SPECIAL_CHARS = _SPECIAL_CHARS | _SEPARATOR_CHARS
+_QUOTE_SPECIAL_CHARS = frozenset(
+    char for row in DELIMITERS if row.quote_mode is not QuoteMode.STACK for char in (row.opener, row.closer)
+) | {"\\"}
 _CONTAINER_KINDS = frozenset({WrapperKind.PAREN, WrapperKind.BRACKET, WrapperKind.BRACE})
 
 
-@dataclass(frozen=True, slots=True)
-class _DelimiterState:
-    """Bounded delimiter scan state: open stack, escape, pending quote, mismatch flag."""
+class _DelimiterScan:
+    """Mutable bounded scan state: open stack, escape, pending quote, ambiguity."""
 
-    stack: tuple[Delimiter, ...] = ()
-    escaped: bool = False
-    pending_quote: Delimiter | None = None
-    ambiguous: bool = False
+    __slots__ = ("ambiguous", "escaped", "pending_quote", "stack")
+
+    def __init__(
+        self,
+        stack: list[Delimiter] | None = None,
+        escaped: bool = False,
+        pending_quote: Delimiter | None = None,
+        ambiguous: bool = False,
+    ) -> None:
+        self.stack: list[Delimiter] = [] if stack is None else stack
+        self.escaped = escaped
+        self.pending_quote = pending_quote
+        self.ambiguous = ambiguous
+
+    def clone(self) -> _DelimiterScan:
+        """A snapshot copy of this scan state."""
+        return _DelimiterScan(self.stack.copy(), self.escaped, self.pending_quote, self.ambiguous)
+
+    def advance(self, char: str) -> tuple[int, bool, bool]:
+        """Feed one character; report pop count, push flag, and whether this char closed."""
+        if self.ambiguous:
+            return 0, False, False
+        popped = 0
+        pending = self.pending_quote
+        if pending is not None:
+            if char == pending.closer:
+                self.escaped = False
+                self.pending_quote = None
+                return 0, False, False
+            if self.stack:
+                self.stack.pop()
+            popped = 1
+            self.escaped = False
+            self.pending_quote = None
+        if self.escaped:
+            self.escaped = False
+            return popped, False, False
+        if not self.stack:
+            opener = _BY_OPENER.get(char)
+            if opener is not None:
+                self.stack.append(opener)
+                return popped, True, False
+            return popped, False, False
+        top = self.stack[-1]
+        if top.quote_mode is not QuoteMode.STACK:
+            if char == "\\":
+                self.escaped = True
+                return popped, False, False
+            if char == top.closer:
+                if top.quote_mode is QuoteMode.BACKSLASH_DOUBLE:
+                    self.pending_quote = top
+                    return popped, False, False
+                self.stack.pop()
+                return popped + 1, False, True
+            return popped, False, False
+        opener = _BY_OPENER.get(char)
+        if opener is not None:
+            self.stack.append(opener)
+            return popped, True, False
+        closer = _BY_CLOSER.get(char)
+        if closer is not None:
+            if top.kind is closer.kind and char == top.closer:
+                self.stack.pop()
+                return popped + 1, False, True
+            self.ambiguous = True
+        return popped, False, False
+
+    def finish(self) -> bool:
+        """Resolve a pending quote at a chunk boundary; report whether it closed one."""
+        pending = self.pending_quote
+        if pending is None:
+            return False
+        if self.ambiguous or not self.stack or self.stack[-1] is not pending:
+            self.pending_quote = None
+            self.ambiguous = True
+            return False
+        self.stack.pop()
+        self.pending_quote = None
+        return True
 
 
 def _is_invisible_char(char: str) -> bool:
@@ -110,15 +187,6 @@ def _is_invisible_char(char: str) -> bool:
     if char.isascii():
         return False
     return char.isspace() or unicodedata.category(char)[0] in {"Z", "C", "M"}
-
-
-def _first_visible(text: str, start: int) -> int:
-    if text.isascii() and text.isprintable():
-        return min(start, len(text))
-    index = start
-    while index < len(text) and _is_invisible_char(text[index]):
-        index += 1
-    return index
 
 
 def _trim_invisible(text: str, *, right: bool = True) -> str:
@@ -135,98 +203,50 @@ def _trim_invisible(text: str, *, right: bool = True) -> str:
     return text[start:end]
 
 
-def _advance(state: _DelimiterState, char: str) -> tuple[_DelimiterState, int, bool, bool]:
-    """Feed one character; report pop count, push flag, and whether this char closed."""
-    if state.ambiguous:
-        return state, 0, False, False
-    stack = state.stack
-    popped = 0
-    pending = state.pending_quote
-    if pending is not None:
-        if char == pending.closer:
-            return _DelimiterState(stack, False, None, False), 0, False, False
-        stack = stack[:-1]
-        popped = 1
-        state = _DelimiterState(stack, False, None, False)
-    if state.escaped:
-        return _DelimiterState(stack, False, None, False), popped, False, False
-    if not stack:
-        opener = _BY_OPENER.get(char)
-        if opener is not None:
-            return _DelimiterState((opener,), False, None, False), popped, True, False
-        return _DelimiterState((), False, None, False), popped, False, False
-    top = stack[-1]
-    if top.quote_mode is not QuoteMode.STACK:
-        if char == "\\":
-            return _DelimiterState(stack, True, None, False), popped, False, False
-        if char == top.closer:
-            if top.quote_mode is QuoteMode.BACKSLASH_DOUBLE:
-                return _DelimiterState(stack, False, top, False), popped, False, False
-            return _DelimiterState(stack[:-1], False, None, False), popped + 1, False, True
-        return _DelimiterState(stack, False, None, False), popped, False, False
-    opener = _BY_OPENER.get(char)
-    if opener is not None:
-        return _DelimiterState(stack + (opener,), False, None, False), popped, True, False
-    closer = _BY_CLOSER.get(char)
-    if closer is not None:
-        if top.kind is closer.kind and char == top.closer:
-            return _DelimiterState(stack[:-1], False, None, False), popped + 1, False, True
-        return _DelimiterState(stack, False, None, True), popped, False, False
-    return _DelimiterState(stack, False, None, False), popped, False, False
-
-
-def _finish(state: _DelimiterState) -> tuple[_DelimiterState, bool]:
-    """Resolve a pending quote at a chunk boundary; report whether it closed one."""
-    pending = state.pending_quote
-    if pending is None:
-        return state, False
-    if state.ambiguous or not state.stack or state.stack[-1] is not pending:
-        return _DelimiterState(state.stack, False, None, True), False
-    return _DelimiterState(state.stack[:-1], False, None, False), True
-
-
-def _delimiter_events(
-    text: str, state: _DelimiterState
-) -> Iterator[tuple[int, _DelimiterState, int, bool, bool]]:
-    """Yield special-character transitions carrying the updated state."""
+def _special_events(text: str, scan: _DelimiterScan) -> Iterator[tuple[int, int, bool, bool]]:
+    """Yield one processed special character's index, pop count, push, and close flags."""
     for index, char in enumerate(text):
-        if char not in _SPECIAL_CHARS and not state.escaped and state.pending_quote is None:
+        if char not in _SPECIAL_CHARS and not scan.escaped and scan.pending_quote is None:
             continue
-        state, popped, pushed, popped_here = _advance(state, char)
-        yield index, state, popped, pushed, popped_here
-        if state.ambiguous:
-            return
+        popped, pushed, popped_here = scan.advance(char)
+        yield index, popped, pushed, popped_here
 
 
-def _feed_delimiters(state: _DelimiterState, text: str) -> tuple[_DelimiterState, int | None]:
-    """Scan one chunk from a carried state; report the first full-stack closure index."""
+def _feed_into(scan: _DelimiterScan, text: str) -> int | None:
+    """Feed one chunk into ``scan``; report the first full-stack closure index."""
     closed_at: int | None = None
-    for index, next_state, popped, _pushed, popped_here in _delimiter_events(text, state):
-        state = next_state
-        if state.ambiguous:
+    for index, popped, _pushed, popped_here in _special_events(text, scan):
+        if scan.ambiguous:
             break
-        if popped and not state.stack and closed_at is None:
+        if popped and not scan.stack and closed_at is None:
             closed_at = index if popped_here else index - 1
-    if not state.ambiguous and state.pending_quote is not None:
-        state, popped_finish = _finish(state)
-        if popped_finish and not state.stack and closed_at is None:
+    if not scan.ambiguous and scan.pending_quote is not None:
+        if scan.finish() and not scan.stack and closed_at is None:
             closed_at = len(text) - 1
-    return state, closed_at
+    return closed_at
 
 
-def _scan_delimiters(text: str, state: _DelimiterState | None = None) -> _DelimiterState:
+def _feed_delimiters(scan: _DelimiterScan, text: str) -> tuple[_DelimiterScan, int | None]:
+    """Scan one chunk from a cloned carried state; report first full-stack closure."""
+    next_scan = scan.clone()
+    closed_at = _feed_into(next_scan, text)
+    return next_scan, closed_at
+
+
+def _scan_delimiters(text: str, scan: _DelimiterScan | None = None) -> _DelimiterScan:
     """Scan a complete chunk from an optional carried state."""
-    return _feed_delimiters(state or _DelimiterState(), text)[0]
+    next_scan = _DelimiterScan() if scan is None else scan.clone()
+    _feed_into(next_scan, text)
+    return next_scan
 
 
 def _delimiter_pairs(text: str) -> dict[int, int]:
     """Matched opener-to-closer indices in one linear pass; empty on ambiguity."""
-    state = _DelimiterState()
+    scan = _DelimiterScan()
     opens: list[int] = []
     pairs: dict[int, int] = {}
-    for index, next_state, popped, pushed, popped_here in _delimiter_events(text, state):
-        state = next_state
-        if state.ambiguous:
+    for index, popped, pushed, popped_here in _special_events(text, scan):
+        if scan.ambiguous:
             return {}
         for pop_order in range(popped):
             if not opens:
@@ -239,9 +259,9 @@ def _delimiter_pairs(text: str) -> dict[int, int]:
         if pushed:
             opens.append(index)
     finished = False
-    if state.pending_quote is not None:
-        state, finished = _finish(state)
-    if state.ambiguous:
+    if scan.pending_quote is not None:
+        finished = scan.finish()
+    if scan.ambiguous:
         return {}
     if finished and opens:
         open_index = opens.pop()
@@ -249,81 +269,128 @@ def _delimiter_pairs(text: str) -> dict[int, int]:
     return pairs
 
 
-def _matched_outer(text: str) -> tuple[int, int] | None:
-    """The first visible opener's matching closer index, when balanced."""
-    start = _first_visible(text, 0)
-    if start >= len(text):
-        return None
-    delimiter = _BY_OPENER.get(text[start])
-    if delimiter is None:
-        return None
-    pairs = _delimiter_pairs(text)
-    close = pairs.get(start)
-    if close is None:
-        return None
-    return start, close
+class _DelimiterIndex:
+    """One linear delimiter index whose ordered wrapper peeling stays O(1) per layer."""
+
+    __slots__ = ("pairs", "_alive", "_head", "_next", "_prev", "_tail", "text")
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        length = len(text)
+        self.pairs = _delimiter_pairs(text)
+        if length:
+            self._next = list(range(1, length)) + [-1]
+            self._prev = [-1] + list(range(0, length - 1))
+        else:
+            self._next = []
+            self._prev = []
+        self._alive = [True] * length
+        self._head = 0 if length else -1
+        self._tail = length - 1 if length else -1
+
+    def _unlink(self, index: int) -> None:
+        previous = self._prev[index]
+        following = self._next[index]
+        if previous >= 0:
+            self._next[previous] = following
+        else:
+            self._head = following
+        if following >= 0:
+            self._prev[following] = previous
+        else:
+            self._tail = previous
+        self._alive[index] = False
+
+    def trim_edges(self) -> None:
+        """Remove invisible characters at the linked list's visible edges."""
+        if self.text.isascii() and self.text.isprintable():
+            return
+        while self._head >= 0 and _is_invisible_char(self.text[self._head]):
+            self._unlink(self._head)
+        while self._tail >= 0 and _is_invisible_char(self.text[self._tail]):
+            self._unlink(self._tail)
+
+    def peel_outer(self) -> bool:
+        """Remove the first visible matched wrapper pair, if one remains."""
+        head = self._head
+        if head < 0 or _BY_OPENER.get(self.text[head]) is None:
+            return False
+        close = self.pairs.get(head)
+        if close is None or not self._alive[close]:
+            return False
+        self._unlink(head)
+        self._unlink(close)
+        self.trim_edges()
+        return True
+
+    def strip_leading_container(self) -> bool:
+        """Remove one unmatched leading JSON/repr container opener, if present."""
+        head = self._head
+        if head < 0:
+            return False
+        delimiter = _BY_OPENER.get(self.text[head])
+        if delimiter is None or delimiter.kind not in _CONTAINER_KINDS:
+            return False
+        self._unlink(head)
+        self.trim_edges()
+        return True
+
+    def render(self) -> str:
+        """The surviving characters in original order."""
+        if self._head < 0:
+            return ""
+        if self._head == 0 and self._tail == len(self.text) - 1:
+            return self.text
+        chars: list[str] = []
+        index = self._head
+        while index >= 0:
+            chars.append(self.text[index])
+            index = self._next[index]
+        return "".join(chars)
 
 
 def _strip_outer_wrappers(text: str) -> str:
     """Remove repeated matched outer delimiter wrappers, preserving trailing text."""
-    current = _trim_invisible(text, right=True)
-    while True:
-        matched = _matched_outer(current)
-        if matched is None:
-            return current
-        start, close = matched
-        current = _trim_invisible(current[:start] + current[start + 1 : close] + current[close + 1 :])
-
-
-def _strip_leading_container(text: str) -> str:
-    """Remove one unmatched leading JSON/repr container opener if present."""
-    if not text:
+    if text.isascii() and text.isprintable() and not _DELIMITER_CHARS.intersection(text):
         return text
-    delimiter = _BY_OPENER.get(text[0])
-    if delimiter is not None and delimiter.kind in _CONTAINER_KINDS:
-        return _trim_invisible(text[1:], right=True)
-    return text
+    index = _DelimiterIndex(text)
+    index.trim_edges()
+    while index.peel_outer():
+        pass
+    return index.render()
+
+
+def _normalize_and_wrap(token: str) -> tuple[str, str]:
+    """One index pass returning normalized assignment text and outer-wrapper-stripped text."""
+    if token.isascii() and token.isprintable() and not _DELIMITER_CHARS.intersection(token):
+        return token, token
+    index = _DelimiterIndex(token)
+    index.trim_edges()
+    while index.peel_outer():
+        pass
+    wrapped = index.render()
+    while True:
+        while index.peel_outer():
+            pass
+        if not index.strip_leading_container():
+            break
+    return index.render(), wrapped
 
 
 def _normalize_assignment_text(token: str) -> str:
     """Trim invisible edges, then strip matched wrappers and unmatched container openers."""
-    if token.isascii() and token.isprintable() and not _DELIMITER_CHARS.intersection(token):
-        return token
-    current = _trim_invisible(token, right=True)
-    while True:
-        stripped = _strip_outer_wrappers(current)
-        if stripped != current:
-            current = stripped
-            continue
-        reduced = _strip_leading_container(current)
-        if reduced != current:
-            current = reduced
-            continue
-        return current
+    return _normalize_and_wrap(token)[0]
 
 
-def _looks_like_url_reference(text: str) -> bool:
-    """Cheap pre-check before invoking the reference parser for scheme-bearing tokens."""
-    return "://" in text or text.startswith(("/", "./", "../"))
-
-
-def _is_url_reference(text: str) -> bool:
-    from safe_url._url_syntax import RefusedReference, parse_reference
-
-    return _looks_like_url_reference(text) and not isinstance(
-        parse_reference(text, allow_bare=False), RefusedReference
-    )
-
-
-def _separator_at_top_level(state: _DelimiterState, char: str) -> bool:
+def _separator_at_top_level(scan: _DelimiterScan, char: str) -> bool:
     """Whether a separator character sits outside every open quote or wrapper span."""
-    if state.ambiguous or state.escaped:
+    if scan.ambiguous or scan.escaped:
         return False
-    if state.pending_quote is not None:
-        if char == state.pending_quote.closer:
+    if scan.pending_quote is not None:
+        if char == scan.pending_quote.closer:
             return False
-        return len(state.stack) == 1
-    return not state.stack
+        return len(scan.stack) == 1
+    return not scan.stack
 
 
 def _plain_separator_runs(text: str) -> tuple[tuple[int, int, Separator], ...]:
@@ -353,106 +420,42 @@ def _plain_separator_runs(text: str) -> tuple[tuple[int, int, Separator], ...]:
     return tuple(runs)
 
 
+def _consume_separator_run(
+    text: str, index: int, length: int, scan: _DelimiterScan | None = None
+) -> tuple[int, Separator]:
+    """Consume one contiguous separator run and report its end and typed kind."""
+    has_colon = False
+    while index < length and text[index] in _SEPARATOR_CHARS:
+        if text[index] == ":":
+            has_colon = True
+        if scan is not None:
+            scan.advance(text[index])
+        index += 1
+    return index, Separator.COLON if has_colon else Separator.EQUALS
+
+
 def _top_level_separator_runs(text: str) -> tuple[tuple[int, int, Separator], ...]:
     """Top-level separator runs outside quote and wrapper spans, in written order."""
     if not _SEPARATOR_CHARS.intersection(text):
         return ()
     if not _DELIMITER_CHARS.intersection(text):
         return _plain_separator_runs(text)
-    state = _DelimiterState()
+    scan = _DelimiterScan()
     runs: list[tuple[int, int, Separator]] = []
     index = 0
     length = len(text)
     while index < length:
         char = text[index]
-        if char not in _TOP_SPECIAL_CHARS and not state.escaped and state.pending_quote is None:
+        if char not in _TOP_SPECIAL_CHARS and not scan.escaped and scan.pending_quote is None:
             index += 1
             continue
-        if char in _SEPARATOR_CHARS and _separator_at_top_level(state, char):
+        if char in _SEPARATOR_CHARS and _separator_at_top_level(scan, char):
             start = index
-            has_colon = False
-            while index < length and text[index] in _SEPARATOR_CHARS:
-                if text[index] == ":":
-                    has_colon = True
-                state, _popped, _pushed, _here = _advance(state, text[index])
-                index += 1
-            runs.append((start, index, Separator.COLON if has_colon else Separator.EQUALS))
+            index, separator = _consume_separator_run(text, index, length, scan)
+            runs.append((start, index, separator))
             continue
-        state, _popped, _pushed, _here = _advance(state, char)
-        if state.ambiguous:
+        scan.advance(char)
+        if scan.ambiguous:
             return tuple(runs)
         index += 1
     return tuple(runs)
-
-
-def _trailing_separator(text: str) -> Separator | None:
-    """The separator kind of a trailing separator run, or None."""
-    trimmed = _trim_invisible(text, right=True)
-    if not trimmed or trimmed[-1] not in _SEPARATOR_CHARS:
-        return None
-    at = len(trimmed) - 1
-    has_colon = False
-    while at >= 0 and trimmed[at] in _SEPARATOR_CHARS:
-        if trimmed[at] == ":":
-            has_colon = True
-        at -= 1
-    return Separator.COLON if has_colon else Separator.EQUALS
-
-
-def _attached_state(token: str) -> _DelimiterState:
-    """Carried delimiter state left open by a leading wrapper or value suffix wrapper."""
-    trimmed = _trim_invisible(token, right=True)
-    first = _first_visible(trimmed, 0)
-    if first < len(trimmed) and _BY_OPENER.get(trimmed[first]) is not None:
-        return _scan_delimiters(trimmed)
-    at = max(trimmed.rfind("="), trimmed.rfind(":"))
-    if at < 0:
-        return _DelimiterState()
-    suffix = trimmed[at + 1 :]
-    suffix_first = _first_visible(suffix, 0)
-    if suffix_first >= len(suffix) or _BY_OPENER.get(suffix[suffix_first]) is None:
-        return _DelimiterState()
-    return _scan_delimiters(suffix)
-
-
-def _leading_delimiter(token: str) -> Delimiter | None:
-    """The delimiter opened by the first visible character of a token."""
-    start = _first_visible(token, 0)
-    if start >= len(token):
-        return None
-    return _BY_OPENER.get(token[start])
-
-
-def _strip_sentence_punctuation(text: str) -> str:
-    """Trim trailing sentence punctuation and unmatched delimiter closers."""
-    end = len(text)
-    while end > 0 and (text[end - 1] in _SENTENCE_MARKS or text[end - 1] in _BY_CLOSER):
-        end -= 1
-    return text[:end]
-
-
-def _pair_key_names(piece: str) -> tuple[str, ...]:
-    """Names before every separator run in one ampersand field, wrappers stripped."""
-    names: list[str] = []
-    start = 0
-    index = 0
-    length = len(piece)
-    while index < length:
-        equal = piece.find("=", index)
-        colon = piece.find(":", index)
-        if equal < 0 and colon < 0:
-            break
-        if equal < 0:
-            run_start = colon
-        elif colon < 0:
-            run_start = equal
-        else:
-            run_start = equal if equal < colon else colon
-        if run_start > start:
-            names.append(piece[start:run_start])
-        end = run_start
-        while end < length and piece[end] in _SEPARATOR_CHARS:
-            end += 1
-        start = end
-        index = end
-    return tuple(names)

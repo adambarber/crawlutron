@@ -93,7 +93,7 @@ All public symbols live in `crawlutron_extract` (see `__all__`).
 * `charset: str | None` — detected charset for text/HTML
 * `metadata: dict[str, str]` — content type, charset, url, container/format hints
 * `links: list[NormalizedUrl]` — admitted links, capped at `max_links`
-* `frames: list[dict[str, str]]` — frames, capped at `max_frames`; URL-valued attributes (`href`, `src`, `action`) stay raw until the URL door and a credential-shaped query masks the whole query component, preserving scheme and host (`https://example.com/embed?[REDACTED]`); quiet URL metadata keys resolve against the document base, while a credential-bearing raw metadata value keeps its raw component-masked projection.
+* `frames: list[dict[str, str]]` — frames, capped at `max_frames`; URL-valued attributes (`href`, `src`, `action`) stay raw until the URL door and a pair-shaped query/path/userinfo credential or ambiguous encoded name masks the whole affected component while preserving scheme and host (`https://example.com/embed?[REDACTED]`); a path-only secret word without a pair shape stays raw. Quiet URL metadata keys resolve against the document base, while a credential-bearing raw metadata value keeps its raw component-masked projection.
 * `forms: list[dict]` — forms, capped at `max_forms`; a secret-typed or secret-named control carries no `value` key
 * `tables: list[list[list[str]]]` — tables as row/cell grids, capped at `max_tables`
 * `quality: Quality` — `HIGH` / `MEDIUM` / `LOW` / `FAILED`

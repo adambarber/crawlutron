@@ -78,14 +78,17 @@ meant to catch by name.
 
 ## Redaction is part of the contract
 
-`redact_url()` masks a URL component whole with `redacted_marker()` whenever it carries a
-secret-named field or ambiguous encoding; `redact_urls_in_text()` and
-`mask_urls_for_display()` mask any whole token carrying one. One typed URL identity
-(`url_identity.py`), one credential predicate (`credential.py`) and one linear text pass
-(`text_redaction.py`, with lexical spans in `text_spans.py`) feed both projections and
-admission. Quiet input is returned byte-identically: no secret name means no decode, split
-or re-encode (#1989), so `?q=hello%26world`, `?q=100%25` and `?q=%zz` survive verbatim.
-Any percent left after bounded name decoding is ambiguous and fails closed (#2386, #2435).
+`redact_url()` masks a URL component whole with `redacted_marker()` whenever a field piece
+carries a secret-named candidate before any top-level `=` or `:` run, a pair-shaped valueless
+name, authority userinfo, or ambiguous encoding; a path is scanned when it is pair-shaped
+(`&`, `;`, `=`, `:`) or `mask_path=True`. `redact_urls_in_text()` and
+`mask_urls_for_display()` mask any whole ASCII-whitespace token carrying one. One typed URL
+identity (`url_identity.py`), one credential predicate (`credential.py`), one shared pair
+candidate grammar (`secret_pairs.py`), and one linear text pass (`text_redaction.py`, with
+lexical spans in `text_spans.py`) feed both projections and admission. Quiet input is
+returned byte-identically: no secret name means no decode, split or re-encode (#1989), so
+`?q=hello%26world`, `?q=100%25` and `?q=%zz` survive verbatim. A candidate name that still
+carries a percent after bounded name decoding is ambiguous and fails closed (#2386, #2435).
 An absolute decoded-space path stays byte-identical and is admitted `Accepted`
 (`https://e.test/img/a%20b.png`); an absolute path with a query tail masks the query to
 `https://e.test/a%20b.png?[REDACTED]` and admission refuses `FindingRefusal`
@@ -101,17 +104,32 @@ redact_url("https://x.test/p?q=hello%26world")  # 'https://x.test/p?q=hello%26wo
 redact_urls_in_text("see https://x.test/p?token=abc now")  # 'see [REDACTED] now'
 ```
 
-### Named wire residual (base contract, kept raw)
+### Named residual boundaries (base contract, kept verbatim)
 
-Wire serializers intentionally echo the admitted raw URL in these exact fields and are not
-partially redacted: `original_url`, `normalized_url`, `final_url`, `next_page_url`, extraction
-metadata `url`, and metadata `source_url`. The exact rows live in
-`tests/test_wire_url_raw_residual.py`; every other projection masks through this package.
+These boundaries are named rather than claimed closed: a path-only secret word without a
+pair shape stays byte-identical unless `mask_path=True` (`https://e.test/sk_live_abc/report`);
+an empty userinfo `https://@host/x` is base-quiet and stays quiet (non-empty userinfo masks);
+text doors scan one ASCII-whitespace token at a time, so an open pair consumes the adjacent
+value token while later whitespace-separated fragments stay, and a credential split across
+whitespace is not rejoined; wire serializers intentionally echo the admitted raw URL in
+`original_url`, `normalized_url`, `final_url`, `next_page_url`, extraction metadata `url`,
+and metadata `source_url`. The exact rows live in
+`tests/test_wire_url_raw_residual.py`, `test_url_redaction_chokepoint.py`
+(path-only residual), and `test_secret_pairs_closure.py` (quiet and grammar matrix); every
+other projection routes through this package under these boundaries.
+
+Closure claims map to proof rows: shared pair grammar, encodings, wrappers and quiet
+components to `test_secret_pairs_closure.py`; CLI, webhook admission, watch dump, MCP,
+extraction carriers and trees to `tests/test_secret_pairs_doors.py`; linear nested
+wrappers, mixed rosters, wrapped values, deep URL components, authority trouble and
+separator runs to `test_text_work_shape.py`; delimiter, assignment and span semantics to
+`test_text_delimiter_matrix.py`, `test_text_assignment_matrix.py` and
+`test_text_span_matrix.py`; public surface budgets to `tests/invariants/test_public_surface.py`.
 
 ## Where it sits
 
 - Imports nothing from this workspace: it is a leaf whose only dependencies are two
-  pinned hard requirements, `regex==2026.11.30` and `publicsuffixlist==1.1.2.20261101`.
+  pinned hard requirements, `regex==2026.12.10` and `publicsuffixlist==1.1.2.20261101`.
   Both are required — there is no extras surface and no degraded path, because a
   heuristic public-suffix guess changes policy site-grouping.
 - Imported by `crawlutron-extract` (same-site detection), `crawlutron-core` (admission,

@@ -12,7 +12,7 @@ from html import unescape
 from urllib.parse import unquote_plus
 
 from safe_url.secret_name_opinion import NameSink
-from safe_url.secret_name_opinion import is_secret_name as _opinion
+from safe_url.secret_pairs import _AUTHORITY_FIELD_ANY, has_secret_pair
 
 __all__ = [
     "Authority",
@@ -30,7 +30,6 @@ __all__ = [
 ]
 
 _DECODE_ROUNDS = 16
-_FIELD_MARKS = "&"
 
 
 class ReferenceKind(StrEnum):
@@ -244,36 +243,16 @@ def parse_reference(raw: str, *, allow_bare: bool) -> ParsedReference | RefusedR
     return RefusedReference(UnparseableReason.NOT_A_REFERENCE, raw)
 
 
-def _fields(text: str) -> list[str]:
-    for mark in _FIELD_MARKS:
-        text = text.replace(mark, "\x00")
-    return text.split("\x00")
-
-
-def _scan_trouble(text: str, sink: NameSink) -> bool:
-    """Whether one authority text carries a secret pair or ambiguous encoding."""
-    states, converged = decode_states(text)
-    if not converged:
-        return True
-    for state in states:
-        for piece in _fields(state):
-            names = piece.split("=")
-            if len(names) > 1:
-                for name in names[:-1]:
-                    if _opinion(name, sink=sink):
-                        return True
-            elif _opinion(piece, sink=sink):
-                return True
-    return False
-
-
 def run_hostport_trouble(hostport: str, *, sink: NameSink = NameSink.LOG) -> bool:
     """True when a hostport string carries pair-shaped secret vocabulary."""
     if _has_control(hostport):
         return True
     if not any(char in hostport for char in "=%&;"):
         return False
-    return _scan_trouble(hostport, sink)
+    states, converged = decode_states(hostport)
+    if not converged:
+        return True
+    return any(has_secret_pair(state, sink=sink, policy=_AUTHORITY_FIELD_ANY) for state in states)
 
 
 def _scheme_or_network_region(raw: str) -> tuple[str, str] | None:

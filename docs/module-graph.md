@@ -2311,9 +2311,11 @@ graph LR
     safe_url --> secret_name_opinion
     safe_url --> url_redaction
     _url_syntax --> secret_name_opinion
+    _url_syntax --> secret_pairs
     credential --> _url_syntax
     credential --> redaction_outcome
     credential --> secret_name_opinion
+    credential --> secret_pairs
     credential --> url_identity
     host_policy --> address_class
     host_policy --> egress_context
@@ -2337,7 +2339,8 @@ graph LR
     registrable_domain --> host_canonical
     safe_regex --> regex
     scope_match --> normalized_url
-    text_delimiters --> _url_syntax
+    secret_pairs --> secret_name_opinion
+    secret_pairs --> text_delimiters
     text_redaction --> redaction_outcome
     text_redaction --> secret_name_opinion
     text_redaction --> text_span_model
@@ -2346,11 +2349,14 @@ graph LR
     text_span_model --> projection
     text_span_model --> redaction_outcome
     text_span_model --> secret_name_opinion
+    text_span_model --> secret_pairs
     text_span_model --> text_delimiters
     text_span_model --> text_spans
+    text_spans --> _url_syntax
     text_spans --> projection
     text_spans --> redaction_outcome
     text_spans --> secret_name_opinion
+    text_spans --> secret_pairs
     text_spans --> text_delimiters
     url_admission --> _url_syntax
     url_admission --> credential

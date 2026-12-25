@@ -14,7 +14,6 @@ from safe_url.text_spans import (
     TokenKind,
     _has_record_break,
     _userinfo_span_ops,
-    parse_assignment_key,
 )
 
 __all__ = ["mask_text"]
@@ -36,7 +35,7 @@ def _mask_step(
         out.append(segment.text)
         return index + 1, False
     token = segment.text
-    assignment = parse_assignment_key(token)
+    assignment = model.assignment(token)
     direct_url = model.is_url_token(token)
     core = token if direct_url else model.wrapped_url_core(token)
     is_url = direct_url or core is not None

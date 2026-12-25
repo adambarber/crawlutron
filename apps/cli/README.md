@@ -130,8 +130,10 @@ results, so a script can tell the two apart.
   An unreachable service is exit `3`.
 - One service body is capped at 16 MiB while it is buffered, so a hostile payload is
   refused as a protocol error (exit `4`) instead of held in memory.
-- The report echo masks whole whitespace tokens and URL components carrying a credential or
-  ambiguous encoding, so a credential embedded in a URL never reaches the terminal.
+- The report echo masks whole whitespace tokens and URL components carrying a secret-named
+  pair candidate (before any top-level `=` or `:` run) or ambiguous encoded name. Named
+  residuals stay verbatim: a path-only secret word without a pair shape and whitespace-split
+  fragments beyond the adjacent value token are not rejoined.
 - `crawlutron admit` forwards the URL verbatim and never refuses a scheme or userinfo
   locally; the service's verdict prints to stdout and exits `0`. A malformed 200 exits `4`.
 - `crawlutron up` needs an explicit `--tag` and a docker binary on `PATH` in docker mode; without

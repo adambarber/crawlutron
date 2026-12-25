@@ -10,7 +10,6 @@ from safe_url._url_syntax import (
     ParsedReference,
     RefusedReference,
     UnparseableReason,
-    _fields,
     decode_states,
     parse_reference,
     run_hostport_trouble,
@@ -23,14 +22,15 @@ from safe_url.redaction_outcome import (
     redacted_marker,
 )
 from safe_url.secret_name_opinion import NameSink
-from safe_url.secret_name_opinion import is_secret_name as _opinion
-from safe_url.url_identity import (
-    CandidateLocation,
-    CanonicalReference,
-    IdentityForm,
-    PairCandidate,
-    UrlIdentity,
+from safe_url.secret_pairs import (
+    PairContext,
+    PairKind,
+    PairScanPolicy,
+    ValuelessRule,
+    first_secret_pair,
+    path_pair_shape,
 )
+from safe_url.url_identity import CanonicalReference, UrlIdentity
 
 __all__ = ["finding"]
 
@@ -50,21 +50,6 @@ def _clean(name: str) -> bool:
     return name.isascii() and set(name) <= _CLEAN_CHARS
 
 
-def _colon_before_at(text: str) -> bool:
-    at = text.rfind("@")
-    return at >= 0 and ":" in text[:at]
-
-
-def _location_for(part: UrlPart) -> CandidateLocation:
-    if part is UrlPart.AUTHORITY:
-        return CandidateLocation.AUTHORITY
-    if part is UrlPart.PATH:
-        return CandidateLocation.PATH
-    if part is UrlPart.QUERY:
-        return CandidateLocation.QUERY
-    return CandidateLocation.FRAGMENT
-
-
 def _scan_fields(
     text: str,
     part: UrlPart,
@@ -73,34 +58,18 @@ def _scan_fields(
     raw_state: bool,
     valueless: bool,
     decoded_present: bool = False,
-    form: IdentityForm = IdentityForm.WRITTEN,
-    location: CandidateLocation | None = None,
 ) -> CredentialFinding | None:
-    """Scan one field text without pre-splitting names on punctuation before opinion."""
-    if _colon_before_at(text):
+    """Scan one field text with the shared pair grammar and build its finding."""
+    policy = PairScanPolicy(PairContext.URL_FIELD, ValuelessRule.ANY if valueless else ValuelessRule.NONE)
+    candidate = first_secret_pair(text, sink=sink, policy=policy, skip_nested=raw_state and decoded_present)
+    if candidate is None:
+        return None
+    if candidate.kind is PairKind.USERINFO:
         return CredentialFinding(part, None)
-    place = location or _location_for(part)
-    for piece in _fields(text):
-        if not piece:
-            continue
-        names = piece.split("=")
-        if len(names) > 1:
-            for index, name in enumerate(names[:-1]):
-                if raw_state and decoded_present and index > 0:
-                    continue
-                candidate = PairCandidate(part, form, name, "=".join(names[index + 1 :]), place)
-                if not _opinion(candidate.name, sink=sink):
-                    continue
-                clean = raw_state and index == 0 and _clean(candidate.name)
-                return CredentialFinding(part, candidate.name if clean else None)
-        elif valueless:
-            candidate = PairCandidate(part, form, piece, None, place)
-            if not _opinion(candidate.name, sink=sink):
-                continue
-            if raw_state and _clean(candidate.name) and not any(mark in text for mark in "&;"):
-                return CredentialFinding(part, candidate.name)
-            return CredentialFinding(part, None)
-    return None
+    clean = raw_state and _clean(candidate.name) and candidate.offset == 0
+    if candidate.kind is PairKind.VALUELESS and any(mark in text for mark in "&;"):
+        clean = False
+    return CredentialFinding(part, candidate.name if clean else None)
 
 
 def _scan_reference_parts(
@@ -109,10 +78,9 @@ def _scan_reference_parts(
     *,
     raw_state: bool,
     decoded_present: bool = False,
-    form: IdentityForm = IdentityForm.WRITTEN,
 ) -> dict[UrlPart, CredentialFinding]:
     found: dict[UrlPart, CredentialFinding] = {}
-    path_valueless = "&" in ref.path or ";" in ref.path or "=" in ref.path
+    path_valueless = path_pair_shape(ref.path)
     targets = (
         (UrlPart.PATH, ref.path, bool(ref.path), path_valueless),
         (UrlPart.QUERY, ref.query, ref.query is not None, True),
@@ -122,17 +90,11 @@ def _scan_reference_parts(
         if not present or text is None:
             continue
         hit = _scan_fields(
-            text,
-            part,
-            sink,
-            raw_state=raw_state,
-            valueless=valueless,
-            decoded_present=decoded_present,
-            form=form,
+            text, part, sink, raw_state=raw_state, valueless=valueless, decoded_present=decoded_present
         )
         if hit is not None:
             found[part] = hit
-    joined = _scan_joined_tail(ref, sink, raw_state=raw_state, decoded_present=decoded_present, form=form)
+    joined = _scan_joined_tail(ref, sink, raw_state, decoded_present)
     if joined and not found:
         for part, hit in joined.items():
             found.setdefault(part, hit)
@@ -140,12 +102,7 @@ def _scan_reference_parts(
 
 
 def _scan_joined_tail(
-    ref: ParsedReference,
-    sink: NameSink,
-    *,
-    raw_state: bool,
-    decoded_present: bool,
-    form: IdentityForm = IdentityForm.WRITTEN,
+    ref: ParsedReference, sink: NameSink, raw_state: bool, decoded_present: bool = False
 ) -> dict[UrlPart, CredentialFinding]:
     """Scan the delimited path?query#fragment tail so names spanning delimiters cannot split."""
     if ref.query is None and ref.fragment is None:
@@ -156,14 +113,7 @@ def _scan_joined_tail(
     if ref.fragment is not None:
         tail += f"#{ref.fragment}"
     hit = _scan_fields(
-        tail,
-        UrlPart.QUERY,
-        sink,
-        raw_state=raw_state,
-        valueless=True,
-        decoded_present=decoded_present,
-        form=form,
-        location=CandidateLocation.JOINED_TAIL,
+        tail, UrlPart.QUERY, sink, raw_state=raw_state, valueless=True, decoded_present=decoded_present
     )
     if hit is None:
         return {}
@@ -374,20 +324,33 @@ def _compose_inspection(
 
 
 def _canonical_found(
-    canonical: CanonicalReference | None, raw: str, sink: NameSink
+    canonical: CanonicalReference | None, raw: str, sink: NameSink, raw_ref: ParsedReference
 ) -> dict[UrlPart, CredentialFinding]:
     if canonical is None or canonical.raw == raw:
         return {}
     parsed = parse_reference(canonical.raw, allow_bare=False)
     if isinstance(parsed, RefusedReference):
         return {}
+    canonical_query = None if parsed.query is None else unquote_plus(parsed.query)
+    same_authority = (parsed.authority is None and raw_ref.authority is None) or (
+        parsed.authority is not None
+        and raw_ref.authority is not None
+        and parsed.authority.raw == raw_ref.authority.raw
+    )
+    if (
+        same_authority
+        and parsed.path == raw_ref.path
+        and canonical_query == raw_ref.query
+        and parsed.fragment == raw_ref.fragment
+    ):
+        return {}
     found: dict[UrlPart, CredentialFinding] = {}
-    path_valueless = "&" in parsed.path or ";" in parsed.path or "=" in parsed.path
+    path_valueless = path_pair_shape(parsed.path)
     for part, text, present, valueless in (
         (UrlPart.PATH, parsed.path, bool(parsed.path), path_valueless),
         (
             UrlPart.QUERY,
-            None if parsed.query is None else unquote_plus(parsed.query),
+            canonical_query,
             parsed.query is not None,
             True,
         ),
@@ -401,7 +364,6 @@ def _canonical_found(
             sink,
             raw_state=True,
             valueless=valueless,
-            form=IdentityForm.CANONICAL,
         )
         if hit is not None:
             found[part] = hit
@@ -419,7 +381,7 @@ def _inspect_identity(identity: UrlIdentity, sink: NameSink) -> _Inspection:
         return _unparseable(raw, raw_ref, _refusal_reason(raw_ref.reason))
     states, converged = decode_states(raw)
     raw_found = _scan_reference_parts(raw_ref, sink, raw_state=True, decoded_present=len(states) > 1)
-    for part, hit in _canonical_found(identity.canonical, raw, sink).items():
+    for part, hit in _canonical_found(identity.canonical, raw, sink, raw_ref).items():
         raw_found.setdefault(part, hit)
     rejected = _precheck_inspection(raw, raw_ref, converged, sink)
     if rejected is not None:
@@ -462,7 +424,6 @@ def _whole_text_finding(text: str, part: UrlPart, sink: NameSink) -> CredentialF
             raw_state=raw_state == 0,
             valueless=True,
             decoded_present=len(states) > 1,
-            location=CandidateLocation.WHOLE_TEXT,
         )
         if hit is not None:
             return hit if raw_state == 0 else CredentialFinding(part, None)

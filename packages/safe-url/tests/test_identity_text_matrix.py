@@ -12,12 +12,13 @@ from safe_url.redaction_outcome import (
     RefusedProjection,
 )
 from safe_url.secret_name_opinion import SECRET_NAME_ROSTER, NameSink, is_secret_name
+from safe_url.secret_pairs import PairCandidate, PairKind
+from safe_url.text_spans import Separator
 from safe_url.url_admission import Accepted, FindingRefusal, LiteralRefusal, admit_checked_url
 from safe_url.url_identity import (
     CandidateLocation,
     CanonicalReference,
     IdentityForm,
-    PairCandidate,
     UrlIdentity,
     WrittenReference,
 )
@@ -109,13 +110,14 @@ def test_identity_forms_and_canonical_reference_are_typed() -> None:
     assert identity.canonical.fragment == "frag"
     assert {form.value for form in IdentityForm} == {"written", "canonical"}
     candidate = PairCandidate(
-        part=identity.written,
-        form=IdentityForm.WRITTEN,
+        kind=PairKind.SEPARATED,
         name="token",
         value="SECRET",
-        location=CandidateLocation.QUERY,
+        separator=Separator.COLON,
+        offset=0,
     )
-    assert candidate.form is IdentityForm.WRITTEN and candidate.name == "token"
+    assert candidate.kind is PairKind.SEPARATED and candidate.name == "token"
+    assert CandidateLocation.QUERY.value == "query"
 
 
 @pytest.mark.parametrize(

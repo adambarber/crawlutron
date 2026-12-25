@@ -18,7 +18,6 @@ __all__ = [
     "CandidateLocation",
     "CanonicalReference",
     "IdentityForm",
-    "PairCandidate",
     "UrlIdentity",
     "WrittenReference",
     "remove_dot_segments",
@@ -45,17 +44,6 @@ class CandidateLocation(StrEnum):
     FRAGMENT = auto()
     JOINED_TAIL = auto()
     WHOLE_TEXT = auto()
-
-
-@dataclass(frozen=True, slots=True)
-class PairCandidate:
-    """One name/value candidate extracted from one form of a URL identity."""
-
-    part: object
-    form: IdentityForm
-    name: str
-    value: str | None
-    location: CandidateLocation
 
 
 @dataclass(frozen=True, slots=True)

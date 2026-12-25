@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from html import unescape
 
-__all__ = ["NameSink", "SECRET_NAME_ROSTER", "classify_name", "is_secret_name", "name_segments"]
+__all__ = ["NameSink", "SECRET_NAME_ROSTER", "is_secret_name", "name_segments"]
 
 _WINDOW_SEGMENTS = 2
 _NAME_DECODE_ROUNDS = 16
@@ -38,7 +38,7 @@ def _is_builtin_exception(name: str) -> bool:
     return isinstance(candidate, type) and issubclass(candidate, BaseException)
 
 
-def classify_name(name: str) -> _NameClass:
+def _classify_name(name: str) -> _NameClass:
     """Classify one name as quiet traceback class or secret pair candidate.
 
     Builtin exception classes are quiet; everything else falls through to ``is_secret_name``.
