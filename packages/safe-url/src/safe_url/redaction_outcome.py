@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 
 from safe_url._url_syntax import UnparseableReason
+from safe_url.text_delimiters import Separator
 
 __all__ = [
     "CredentialFinding",
@@ -113,6 +114,8 @@ class _ProjectionState:
     def masked(self) -> bool:
         return self.reason is not MaskReason.QUIET
 
+    open_pair: Separator | None
+
 
 @dataclass(frozen=True, slots=True)
 class QuietProjection(_ProjectionState):
@@ -121,6 +124,7 @@ class QuietProjection(_ProjectionState):
     text: str
     finding: CredentialFinding | None = None
     reason: MaskReason = MaskReason.QUIET
+    open_pair: Separator | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +134,7 @@ class MaskedProjection(_ProjectionState):
     text: str
     reason: MaskReason
     finding: CredentialFinding | None = None
+    open_pair: Separator | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +144,7 @@ class RefusedProjection(_ProjectionState):
     text: str
     reason: MaskReason
     finding: CredentialFinding | UnparseableFinding | None = None
+    open_pair: Separator | None = None
 
 
 UrlProjection = QuietProjection | MaskedProjection | RefusedProjection

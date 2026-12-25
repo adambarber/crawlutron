@@ -230,7 +230,7 @@ async def test_mcp_hostile_key_exact_repr_no_esc_no_accepted():
     """Hostile key masks its unmatched bracket repr; no raw ESC, no accepted."""
     key = "\u001b[31mhost\u001b[0m"
     expected = (
-        "Request validation failed: at [REDACTED] "
+        "Request validation failed: at [REDACTED]: "
         "[REDACTED] is not a field of this request; accepted fields are listed in the request schema."
     )
     result = await handle_mcp_call("crawl", {"url": "https://example.com/", key: 1})

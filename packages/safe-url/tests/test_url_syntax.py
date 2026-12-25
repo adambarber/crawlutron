@@ -25,7 +25,7 @@ from safe_url.redaction_outcome import (
     UrlPart,
 )
 from safe_url.secret_name_opinion import NameSink
-from safe_url.url_redaction import mask_urls_for_display, redact_url, redact_urls_in_text
+from safe_url.url_redaction import credential_finding, mask_urls_for_display, redact_url, redact_urls_in_text
 
 
 @pytest.mark.parametrize(
@@ -186,6 +186,60 @@ def test_run_hostport_trouble_scans_only_pair_shape() -> None:
     assert run_hostport_trouble("host;code=9") is True
     assert run_hostport_trouble("host;code=9", sink=NameSink.CALLER_VISIBLE) is False
     assert run_hostport_trouble("ho\x01st") is True
+
+
+@pytest.mark.parametrize(
+    "hostport",
+    ("token:bad", "token:123:456", "token=1", "token;1", "token%3A1"),
+)
+def test_authority_non_structural_hostport_triggers_pair_scan_exact(hostport: str) -> None:
+    """Non-structural hostports (bad/multi colon, =, ;, percent) trigger pair scan."""
+    assert run_hostport_trouble(hostport) is True
+
+
+@pytest.mark.parametrize(
+    "hostport",
+    ("token:123", "password:443", "token.example:8080", "[::1]:8080", "host;page=2"),
+)
+def test_authority_structural_hostport_residuals_are_quiet(hostport: str) -> None:
+    """Valid HostPort host:numeric_port colon is structural and quiet residual."""
+    assert run_hostport_trouble(hostport) is False
+    assert run_hostport_trouble(hostport, sink=NameSink.CALLER_VISIBLE) is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "https://token:123/x",
+        "https://password:443/x",
+        "https://token.example:8080/p",
+    ),
+)
+def test_authority_structural_hostport_urls_are_quiet_residual(url: str) -> None:
+    """Structural host:numeric_port URLs stay byte-identical quiet residuals."""
+    for sink in (NameSink.LOG, NameSink.CALLER_VISIBLE):
+        assert redact_url(url, keep_fragment=True, sink=sink) == url
+    assert credential_finding(url) is None
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(url) == url
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    (
+        ("https://token=1/x", "https://[REDACTED]/x"),
+        ("https://token;1/x", "https://[REDACTED]/x"),
+        ("https://token%3A1/x", "https://[REDACTED]/x"),
+        ("https://token:bad/x", "<unparseable-url>"),
+        ("https://token:123:456/x", "<unparseable-url>"),
+    ),
+)
+def test_authority_trigger_red_rows_mask_url_and_text_doors(url: str, expected: str) -> None:
+    """Authority trigger rows mask fail-closed through URL and text doors."""
+    assert redact_url(url, keep_fragment=True) == expected
+    assert credential_finding(url) is not None
+    for door in (redact_urls_in_text, mask_urls_for_display):
+        assert door(url) == "[REDACTED]"
 
 
 def test_decode_states_bounded_and_convergent() -> None:

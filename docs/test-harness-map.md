@@ -113,7 +113,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_policy_file_cases` | Shared policy-file fixture text and writer for the policy-file tests. |
 | `_policy_harnesses` | An app over the crawl and policy routers with stores the test owns. |
 | `_pool_harnesses` | Adapt a zero-argument fake factory to the ``build(settings)`` builder contract. |
-| `_probe_counters` | Timing-free trace work ledger: count safe-url Python line events; test frames untraced. |
+| `_probe_counters` | Timing-free trace work ledger: count safe-url Python line events; test frames untraced. 140*length+2048 bound (~1.2x measured 70-115 events/char) plus the 3*single growth check. |
 | `_profile_doubles` | A request-profile double whose value set flips after its first resolution. |
 | `_publication_harness` | Shared async-publication harness: envelopes, retirement executes, and runner drive. |
 | `_quota_harness` | One keyed-service test client: a per-request register, key admin, and one browser. |

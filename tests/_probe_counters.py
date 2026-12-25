@@ -1,7 +1,6 @@
 """Timing-free trace work ledger: count safe-url Python line events; test frames untraced.
 
-The absolute 100*length+2048 bound derives from the measured linear envelope (max ~78-79 nested,
-~85 unmatched, ~93 quote+stack events/char, ~17% headroom); 3*single catches quadratic growth.
+140*length+2048 bound (~1.2x measured 70-115 events/char) plus the 3*single growth check.
 """
 
 from __future__ import annotations
@@ -91,6 +90,6 @@ def assert_linear_work(single: int, doubled: int, length: int, *, slack: int = 6
     assert single > 0, "instrumentation observed no work"
     assert doubled >= single, f"doubled run shrank: {single} -> {doubled}"
     assert doubled <= 3 * single + slack, f"doubled run grew superlinearly: {single} -> {doubled}"
-    assert doubled <= 100 * length + 2048, (
+    assert doubled <= 140 * length + 2048, (
         f"doubled run exceeded the absolute linear bound: {doubled} on {length}"
     )

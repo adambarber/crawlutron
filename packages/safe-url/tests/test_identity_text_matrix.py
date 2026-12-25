@@ -129,7 +129,7 @@ def test_identity_forms_and_canonical_reference_are_typed() -> None:
         ("to\u00a0ken=SECRET", "[REDACTED]", False),
         ("token=SECRET\nnext", "[REDACTED]\nnext", False),
         ("@evil.com", "@evil.com", False),
-        ("%23page%3D2", "%23page%3D2", False),
+        ("%23page%3D2", "[REDACTED]", False),
         ("#page=2", "#page=2", False),
         ("/p#page=2", "/p#page=2", False),
         ("/p#page=2", "/p#page=2", True),

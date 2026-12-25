@@ -162,7 +162,7 @@ def test_combined_ast_retention_cap_holds_across_directories(
 ) -> None:
     """Kills M3a, M3b and M3c: parse bound caps alive ASTs across dirs; path memo holds Paths."""
     declared = door.PARSE_CACHE_MAX_ENTRIES
-    assert declared == 1536, f"parse ceiling pin moved: {declared}"
+    assert declared == 1600, f"parse ceiling pin moved: {declared}"
     bound = 4
     monkeypatch.setattr(door, "PARSE_CACHE_MAX_ENTRIES", bound)
     door.clear_tree_cache()

@@ -87,7 +87,7 @@ _C_ROWS = (
     ("(https://e.test/token) = 5", "(https://e.test/token) = 5"),
     ('"https://e.test/token" = 5', '"https://e.test/token" = 5'),
     ("https://e.test/token =SECRET", "https://e.test/token =SECRET"),
-    ("(//)", "(//)"),
+    ("(//)", "[REDACTED]"),
     ("https://e.test/p?token = 5", "[REDACTED]"),
     ("(https://e.test/p?token) = 5", "[REDACTED]"),
     ('"https://e.test/p?token" = 5', "[REDACTED]"),

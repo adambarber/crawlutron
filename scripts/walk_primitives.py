@@ -203,7 +203,7 @@ def read_head_text(path: pathlib.Path, limit: int, *, errors: str = "replace") -
 
 # One canonical AST per (path, source digest); keyed on content, never (mtime, size).
 # Rewrite preserving size/mtime re-parses from fresh bytes. Bounded LRU: oldest out.
-PARSE_CACHE_MAX_ENTRIES = 1536
+PARSE_CACHE_MAX_ENTRIES = 1600
 
 
 # Typed parse metadata record: (source_sha256, ast_schema_version).

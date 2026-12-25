@@ -12,7 +12,8 @@ from html import unescape
 from urllib.parse import unquote_plus
 
 from safe_url.secret_name_opinion import NameSink
-from safe_url.secret_pairs import _AUTHORITY_FIELD_ANY, _AUTHORITY_TRIGGER_CHARS, has_secret_pair
+from safe_url.secret_pairs import _AUTHORITY_FIELD_ANY, has_secret_pair
+from safe_url.text_delimiters import _SPECIAL_CHARS
 
 __all__ = [
     "Authority",
@@ -30,6 +31,7 @@ __all__ = [
 ]
 
 _DECODE_ROUNDS = 16
+_HOSTPORT_TRIGGER_CHARS = _SPECIAL_CHARS | frozenset("%&=;@")
 
 
 class ReferenceKind(StrEnum):
@@ -243,15 +245,24 @@ def parse_reference(raw: str, *, allow_bare: bool) -> ParsedReference | RefusedR
     return RefusedReference(UnparseableReason.NOT_A_REFERENCE, raw)
 
 
+def _hostport_is_structural(hostport: str) -> bool:
+    """True only for a typed HostPort whose host and port carry no pair triggers."""
+    parsed = _parse_hostport(hostport)
+    if parsed is None:
+        return False
+    fields = (parsed.host,) if parsed.port is None else (parsed.host, parsed.port)
+    return not any(_HOSTPORT_TRIGGER_CHARS.intersection(field) for field in fields)
+
+
 def run_hostport_trouble(hostport: str, *, sink: NameSink = NameSink.LOG) -> bool:
     """True when a hostport string carries pair-shaped secret vocabulary."""
     if _has_control(hostport):
         return True
-    if not _AUTHORITY_TRIGGER_CHARS.intersection(hostport):
-        return False
     states, converged = decode_states(hostport)
     if not converged:
         return True
+    if _hostport_is_structural(hostport):
+        return False
     return any(has_secret_pair(state, sink=sink, policy=_AUTHORITY_FIELD_ANY) for state in states)
 
 

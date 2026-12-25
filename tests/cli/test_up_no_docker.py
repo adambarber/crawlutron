@@ -182,7 +182,11 @@ def test_a_scheme_less_base_url_never_echoes_userinfo(monkeypatch, capsys):
     assert code == EXIT_USAGE
     stderr = capsys.readouterr().err
     assert "secret" not in stderr, stderr
-    assert "//host:abc" in stderr, stderr
+    assert stderr == (
+        "crawlutron up: malformed base URL [REDACTED]: "
+        "Port could not be cast to integer value as 'abc'; "
+        "pass a URL like http://127.0.0.1:8765\n"
+    ), stderr
 
 
 def test_a_missing_curl_binary_is_a_typed_transport_refusal(monkeypatch, capsys):

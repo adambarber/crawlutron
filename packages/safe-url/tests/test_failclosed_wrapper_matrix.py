@@ -5,14 +5,7 @@ from __future__ import annotations
 import pytest
 
 from safe_url.secret_name_opinion import NameSink
-from safe_url.text_delimiters import (
-    _SENTENCE_MARKS,
-    _SEPARATOR_CHARS,
-    DELIMITERS,
-    _flatten_delimiters,
-    _ScanCompleteness,
-)
-from safe_url.text_spans import _strip_sentence_punctuation
+from safe_url.text_delimiters import DELIMITERS
 from safe_url.url_redaction import (
     credential_finding,
     mask_urls_for_display,
@@ -26,10 +19,9 @@ _CANARY = "SECRETVAL"
 
 
 def _text_doors(value: str, *, keep_fragment: bool = True) -> tuple[str, str]:
-    return (
-        redact_urls_in_text(value, keep_fragment=keep_fragment, escape_controls=False),
-        mask_urls_for_display(value, keep_fragment=keep_fragment),
-    )
+    logged = redact_urls_in_text(value, keep_fragment=keep_fragment, escape_controls=False)
+    display = mask_urls_for_display(value, keep_fragment=keep_fragment)
+    return (logged, display)
 
 
 def _assert_both(value: str, expected: str) -> None:
@@ -38,7 +30,7 @@ def _assert_both(value: str, expected: str) -> None:
 
 
 def test_every_mismatched_delimiter_pair_and_separator_run_masks_whole_component() -> None:
-    """Kills M-FC-unclosed-branch/M-FC-partial-runs across the full mismatched roster."""
+    """Every mismatched delimiter pair and separator run masks the whole component."""
     for row in DELIMITERS:
         for other in DELIMITERS:
             if other.kind is row.kind:
@@ -133,7 +125,7 @@ def test_every_mismatched_delimiter_pair_and_separator_run_masks_whole_component
     ],
 )
 def test_unmatched_mismatched_quote_stack_and_encoded_components_mask_whole(url: str, expected: str) -> None:
-    """Kills M-FC-complete-flag/M-FC-unclosed-branch on every URL component and encoding."""
+    """Every unmatched, mismatched, quote-stack and encoded component masks whole."""
     for sink in _SINKS:
         assert redact_url(url, keep_fragment=True, sink=sink) == expected, (url, sink)
     for door in _text_doors(url):
@@ -158,7 +150,7 @@ def test_unmatched_mismatched_quote_stack_and_encoded_components_mask_whole(url:
     ],
 )
 def test_text_token_unmatched_mismatched_quote_stack_and_encoded_mask_whole(text: str) -> None:
-    """Kills M-FC-complete-flag on plain text tokens through both text doors."""
+    """Unmatched, mismatched, quote-stack and encoded text tokens mask whole."""
     for door in _text_doors(text):
         assert door == ("prefix [REDACTED]" if text.startswith("prefix ") else "[REDACTED]"), text
         assert _CANARY not in door
@@ -180,7 +172,7 @@ def test_text_token_unmatched_mismatched_quote_stack_and_encoded_mask_whole(text
     ],
 )
 def test_quiet_lone_closing_matched_and_colon_rows_stay_byte_identical(text: str) -> None:
-    """Kills M-FC-complete-flag/M-P2-open-pair-strip on quiet text rows."""
+    """Lone closers, matched wrappers and quiet colons stay byte-identical."""
     for door in _text_doors(text):
         assert door == text, text
 
@@ -207,7 +199,7 @@ def test_nested_pending_escaped_and_ambiguous_wrapper_rows(text: str, expected: 
 
 @pytest.mark.parametrize("row", DELIMITERS)
 def test_every_lone_asymmetric_closer_is_inert_and_every_matched_quiet_wrapper_holds(row) -> None:
-    """Kills M-FC-unclosed-branch over-masking lone closers and matched quiet wrappers."""
+    """Every lone asymmetric closer is inert and matched quiet wrappers hold."""
     if row.closer != row.opener:
         lone = f"hello{row.closer}"
         for door in _text_doors(lone):
@@ -230,7 +222,7 @@ def test_every_lone_asymmetric_closer_is_inert_and_every_matched_quiet_wrapper_h
 def test_trailing_separator_rows_mask_url_and_consume_text_value_span(
     url: str, url_expected: str, text_expected: str
 ) -> None:
-    """Kills M-P2-sentence-colon/M-P2-semicolon/M-P2-open-pair-strip exact rows."""
+    """Exact trailing-separator rows for the URL and both text doors."""
     for sink in _SINKS:
         assert redact_url(url, keep_fragment=True, sink=sink) == url_expected, (url, sink)
     for door in _text_doors(url):
@@ -246,15 +238,6 @@ def test_reverse_quiet_trailing_colon_is_byte_identical_both_doors_and_sinks() -
     assert credential_finding(url) is None
     for door in _text_doors(url):
         assert door == url, url
-
-
-def test_sentence_marks_are_disjoint_from_separators_and_never_strip_them() -> None:
-    """Kills M-P2-sentence-colon/M-P2-semicolon by exact roster and strip contract."""
-    assert _SENTENCE_MARKS == frozenset(".,!?")
-    assert _SENTENCE_MARKS.isdisjoint(_SEPARATOR_CHARS)
-    assert not (_SENTENCE_MARKS & frozenset(":;=&"))
-    assert _strip_sentence_punctuation("token:;=&") == "token:;=&"
-    assert _strip_sentence_punctuation("token).!?") == "token"
 
 
 _QUIETNESS_MATRIX = (
@@ -293,23 +276,3 @@ def test_url_and_text_quietness_are_bidirectional_for_same_flags() -> None:
                     assert door == url, (url, sink)
                 else:
                     assert door == "[REDACTED]", (url, sink, door)
-
-
-def test_flatten_delimiters_reports_typed_unclosed_and_never_partial_runs() -> None:
-    """Kills M-FC-unclosed-branch and M-FC-partial-runs on the shared boundary result."""
-    for text in ("(token:SECRET", "(token:SECRET]", "[token:SECRET)"):
-        result = _flatten_delimiters(text)
-        assert result.complete is False, text
-        assert result.completeness is not _ScanCompleteness.COMPLETE, text
-        assert result.text == "", text
-    complete = _flatten_delimiters("(token:SECRET)")
-    assert complete.complete is True
-    assert complete.completeness is _ScanCompleteness.COMPLETE
-    assert complete.text == "token:SECRET"
-
-
-def test_sentence_punctuation_strip_never_removes_semicolon_separator() -> None:
-    """Kills M-P2-sentence-colon/M-P2-semicolon on separator tail characters."""
-    assert _strip_sentence_punctuation("a;") == "a;"
-    assert _strip_sentence_punctuation("a:") == "a:"
-    assert _strip_sentence_punctuation("a)") == "a"

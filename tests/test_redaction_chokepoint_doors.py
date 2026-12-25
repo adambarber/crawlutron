@@ -77,7 +77,7 @@ def test_cli_argparse_and_echo_doors_mask_hostile_values(capsys, monkeypatch) ->
         assert main(["https://ok.example/p?q=hello", "--base-url", token]) == EXIT_USAGE
         stderr = capsys.readouterr().err
         assert stderr == (
-            "invalid base URL [REDACTED] scheme must be http or https (for example http://127.0.0.1:8765)\n"
+            "invalid base URL [REDACTED]: scheme must be http or https (for example http://127.0.0.1:8765)\n"
         )
 
     capture = io.StringIO()

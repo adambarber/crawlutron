@@ -9,10 +9,6 @@ from types import MappingProxyType
 from safe_url.secret_name_opinion import NameSink, _classify_name, _NameClass
 from safe_url.secret_name_opinion import is_secret_name as _opinion
 from safe_url.text_delimiters import (
-    _DELIMITER_CHARS,
-    _NON_STACK_SPECIAL_CHARS,
-    _SEPARATOR_CHARS,
-    _SPECIAL_CHARS,
     Separator,
     _flatten_delimiters,
     _normalize_and_wrap,
@@ -40,7 +36,6 @@ _SHAPED_MARKS = frozenset("#?;&%")
 _PATH_SHAPE_MARKS = "&;=:"
 _TAIL_FIELD_MARKS = "&;#?/"
 _SCHEME_TAIL = "://"
-_AUTHORITY_TRIGGER_CHARS = _SPECIAL_CHARS | (_SEPARATOR_CHARS - {":"}) | frozenset({"%", "&", ";"})
 
 
 class PairKind(StrEnum):
@@ -277,16 +272,31 @@ def has_secret_pair(
     return first_secret_pair(text, sink=sink, policy=policy) is not None
 
 
-def _benign_incomplete(text: str, sink: NameSink) -> bool:
-    spaced = "".join(
-        " " if char in _DELIMITER_CHARS or char in _SEPARATOR_CHARS or char in "@%&;/" else char
-        for char in text
-    )
-    if any(_opinion(part, sink=sink) for part in spaced.split()):
-        return False
-    if text.lstrip().startswith(("{", "[")):
-        return True
-    return not _NON_STACK_SPECIAL_CHARS.intersection(text)
+def _trailing_open_pair(
+    text: str,
+    *,
+    sink: NameSink = NameSink.LOG,
+    policy: PairScanPolicy,
+) -> PairCandidate | None:
+    """The last candidate pair when it is secret and leaves an empty value, or None."""
+    candidates = pair_candidates(text, policy=policy)
+    if not candidates:
+        return None
+    last = candidates[-1]
+    if last.kind is PairKind.UNRESOLVED or last.separator is None:
+        return None
+    if last.value not in (None, ""):
+        return None
+    if not _opinion(last.name, sink=sink):
+        return None
+    for earlier in candidates[:-1]:
+        if (
+            earlier.separator is not None
+            and earlier.value not in (None, "")
+            and _opinion(earlier.name, sink=sink)
+        ):
+            return None
+    return last
 
 
 def trailing_separator(text: str) -> Separator | None:

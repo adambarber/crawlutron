@@ -56,8 +56,13 @@ def project_url(
     authority_out = "" if inspection.authority_output is None else inspection.authority_output
     text = f"{ref.prefix}{authority_out}{path_out}{query_out}{fragment_out}"
     if reason is MaskReason.QUIET:
-        return QuietProjection(text, None)
-    return MaskedProjection(text, reason, finding if isinstance(finding, CredentialFinding) else None)
+        return QuietProjection(text, None, open_pair=inspection.open_pair)
+    return MaskedProjection(
+        text,
+        reason,
+        finding if isinstance(finding, CredentialFinding) else None,
+        open_pair=inspection.open_pair,
+    )
 
 
 def redact_url(

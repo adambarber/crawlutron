@@ -30,6 +30,8 @@ from safe_url.secret_pairs import (
     first_secret_pair,
     path_pair_shape,
 )
+from safe_url.secret_pairs import _trailing_open_pair as _trailing_pair_candidate
+from safe_url.text_delimiters import Separator
 from safe_url.url_identity import CanonicalReference, UrlIdentity
 
 __all__ = ["finding"]
@@ -163,6 +165,7 @@ class _Inspection:
     path_masked: bool
     query_masked: bool
     fragment_masked: bool
+    open_pair: Separator | None = None
 
 
 def _unparseable(
@@ -173,7 +176,7 @@ def _unparseable(
 ) -> _Inspection:
     parsed = ref if isinstance(ref, ParsedReference) else None
     refused = ref if isinstance(ref, RefusedReference) else None
-    return _Inspection(raw, parsed, refused, reason, finding, None, "", None, None, False, False, False)
+    return _Inspection(raw, parsed, refused, reason, finding, None, "", None, None, False, False, False, None)
 
 
 def _decoded_refused_part(state: str, raw_ref: ParsedReference, sink: NameSink) -> UrlPart | None:
@@ -279,6 +282,32 @@ def _authority_projection(
     return raw_auth.raw, MaskReason.QUIET, None
 
 
+def _component_open_pair(ref: ParsedReference, sink: NameSink) -> Separator | None:
+    """The typed open-pair separator of the last non-empty component, or None."""
+    path_valueless = path_pair_shape(ref.path)
+    for text, present, valueless in (
+        (ref.fragment, bool(ref.fragment), True),
+        (ref.query, bool(ref.query), True),
+        (ref.path, bool(ref.path), path_valueless),
+    ):
+        if not present or text is None:
+            continue
+        policy = PairScanPolicy(PairContext.URL_FIELD, ValuelessRule.ANY if valueless else ValuelessRule.NONE)
+        states, converged = decode_states(text)
+        if not converged:
+            return None
+        separator: Separator | None = None
+        for state in states:
+            candidate = _trailing_pair_candidate(state, sink=sink, policy=policy)
+            if candidate is None:
+                return None
+            if separator is not None and candidate.separator is not separator:
+                return None
+            separator = candidate.separator
+        return separator
+    return None
+
+
 def _compose_inspection(
     raw: str,
     raw_ref: ParsedReference,
@@ -288,6 +317,7 @@ def _compose_inspection(
     introduced_userinfo: bool,
     authority_trouble: bool,
     hostport_text: str,
+    sink: NameSink,
 ) -> _Inspection:
     authority_output, reason, finding = _authority_projection(
         raw_auth, raw_userinfo, introduced_userinfo, authority_trouble, hostport_text
@@ -314,6 +344,7 @@ def _compose_inspection(
         UrlPart.PATH in raw_found,
         UrlPart.QUERY in raw_found,
         UrlPart.FRAGMENT in raw_found,
+        _component_open_pair(raw_ref, sink),
     )
 
 
@@ -403,6 +434,7 @@ def _inspect_identity(identity: UrlIdentity, sink: NameSink) -> _Inspection:
         introduced_userinfo,
         authority_trouble,
         hostport_text,
+        sink,
     )
 
 

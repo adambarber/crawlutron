@@ -2,45 +2,70 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from enum import StrEnum, auto
+
 from safe_url import text_spans as _spans
 from safe_url._url_syntax import RefusedReference, decode_states, parse_reference
 from safe_url.projection import project_url
-from safe_url.redaction_outcome import redacted_marker
 from safe_url.secret_name_opinion import NameSink
 from safe_url.secret_name_opinion import is_secret_name as _opinion
 from safe_url.secret_pairs import (
     _TEXT_TOKEN_POLICY,
     PairKind,
-    _benign_incomplete,
-    has_secret_pair,
+    first_secret_pair,
     pair_candidates,
     trailing_separator,
 )
 from safe_url.text_delimiters import (
+    _DELIMITER_CHARS,
+    _NON_STACK_SPECIAL_CHARS,
     _DelimiterScan,
     _feed_delimiters,
     _scan_completeness,
     _ScanCompleteness,
+    _trim_invisible,
 )
+from safe_url.text_span_ends import _masked_span_end, _split_assignment_span, _value_span_end
 from safe_url.text_spans import (
-    AssignmentKind,
     Separator,
     _analyze_token,
-    _attached_state,
-    _has_record_break,
     _leading_delimiter,
-    _mask_to_record_end,
     _open_pair_name,
     _rewrite_quoted_path,
-    _Segment,
     _segments,
     _strip_sentence_punctuation,
 )
 
 __all__ = ["SpanModel"]
 
-_REDACTED = redacted_marker()
-_URL_MARKERS = frozenset("/<>")
+
+class _TokenAction(StrEnum):
+    """What a masked text token does to the tokens that follow it."""
+
+    QUIET = auto()
+    MASK_ONLY = auto()
+    MASK_AND_CONSUME_VALUE = auto()
+
+
+class _MaskSuffix(StrEnum):
+    """Punctuation that stays outside a masked token."""
+
+    NONE = auto()
+    SENTENCE_COLON = auto()
+    SENTENCE_PERIOD = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class _TokenDecision:
+    """The one typed mask decision for one text token."""
+
+    masked: bool
+    action: _TokenAction
+    separator: Separator | None
+    suffix: _MaskSuffix
+    is_url: bool
+    core: str | None
 
 
 def _is_url_token(token: str) -> bool:
@@ -52,9 +77,7 @@ def _is_url_token(token: str) -> bool:
         inner = parse_reference(stripped, allow_bare=False)
         if not isinstance(inner, RefusedReference):
             return True
-    if token.startswith(("http://", "https://", "//", "/", "?", "#", "./", "../")):
-        return True
-    return False
+    return token.startswith(("http://", "https://", "//", "/", "?", "#", "./", "../"))
 
 
 _project_url = project_url
@@ -78,336 +101,157 @@ def _state_is_masked(state: str, *, mask_path: bool, keep_fragment: bool, sink: 
     return projection.masked or projection.is_unparseable
 
 
-def _masked_token(
-    token: str,
-    *,
-    is_url: bool,
-    core: str | None,
-    mask_path: bool,
-    keep_fragment: bool,
-    sink: NameSink,
-) -> bool:
-    states, converged = decode_states(token)
-    if not converged:
+def _wrapped_url_core(token: str, syntax: _spans._TokenSyntax) -> str | None:
+    core = _strip_sentence_punctuation(syntax.wrapped)
+    if core and core != token and _is_url_token(core):
+        return core
+    return None
+
+
+def _delimiter_stripped(state: str) -> str:
+    return "".join(char for char in state if char not in _DELIMITER_CHARS)
+
+
+def _unresolved_masks(state: str, sink: NameSink) -> bool:
+    stripped = _delimiter_stripped(state)
+    if not stripped:
         return True
-    if is_url:
-        projection = _project_url(core or token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
-        if not (projection.is_quiet and not projection.is_unparseable):
-            if projection.text == token:
-                return False
-            if projection.is_unparseable and token[-1] in ":;":
-                base = _project_url(
-                    token.rstrip(":;"),
-                    mask_path=mask_path,
-                    keep_fragment=keep_fragment,
-                    sink=sink,
-                )
-                if base.is_quiet and not base.is_unparseable:
-                    return False
-            if core is not None and core is not token:
-                if projection.masked and not projection.is_unparseable:
-                    return True
-                if not any(mark in token for mark in "=@%"):
-                    return False
-            if projection.is_quiet is False and _stripped_url_is_quiet(
-                token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
-            ):
-                return False
-            return True
-    else:
-        decoded_urls = [state for state in states[1:] if _is_url_token(state)]
-        if decoded_urls:
-            if any(
-                _state_is_masked(s, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
-                for s in decoded_urls
-            ):
-                return True
-            if not any(mark in token for mark in "=:@"):
-                return False
-    for state in states:
-        candidates = pair_candidates(state, policy=_TEXT_TOKEN_POLICY)
-        if not candidates:
-            continue
-        if candidates[0].kind is PairKind.UNRESOLVED and _benign_incomplete(state, sink):
-            continue
-        if has_secret_pair(state, sink=sink, policy=_TEXT_TOKEN_POLICY):
-            return True
-    return False
-
-
-def _open_pair_separator(token: str, assignment: _spans.AssignmentToken, wrapped: str) -> Separator | None:
-    if assignment.kind is AssignmentKind.OPEN and assignment.name:
-        return assignment.separator
-    return trailing_separator(wrapped)
-
-
-def _ends_open_pair(
-    token: str,
-    sink: NameSink,
-    *,
-    assignment: _spans.AssignmentToken,
-    is_url: bool,
-    core: str | None,
-    wrapped: str,
-) -> bool:
-    name = _open_pair_name(assignment)
-    if name is not None:
-        return _opinion(name, sink=sink)
-    if assignment.kind is AssignmentKind.OPEN or not is_url:
+    if first_secret_pair(stripped, sink=sink, policy=_TEXT_TOKEN_POLICY) is not None:
+        return True
+    if _is_url_token(stripped):
+        return True
+    if state.lstrip().startswith(("{", "[")):
         return False
-    trailing = trailing_separator(wrapped)
-    if trailing is None:
+    return bool(_NON_STACK_SPECIAL_CHARS.intersection(state))
+
+
+def _state_pair_masks(state: str, sink: NameSink) -> bool:
+    candidates = pair_candidates(state, policy=_TEXT_TOKEN_POLICY)
+    if not candidates:
         return False
-    projection = _project_url(core or token, mask_path=False, keep_fragment=True, sink=sink)
-    return projection.masked
+    if candidates[0].kind is PairKind.UNRESOLVED:
+        return _unresolved_masks(state, sink)
+    return first_secret_pair(state, sink=sink, policy=_TEXT_TOKEN_POLICY) is not None
 
 
-def _wrapper_tail_end(
-    parts: list[_Segment],
-    start: int,
-    state: _DelimiterScan,
-    *,
-    strict_close: bool,
-) -> int:
-    if state.ambiguous:
-        return _mask_to_record_end(parts, start)
-    probe = start
-    while probe < len(parts):
-        segment = parts[probe]
-        if segment.kind is _spans.SegmentKind.GAP:
-            if _has_record_break(segment.text):
-                return _mask_to_record_end(parts, start)
-            state, closed = _feed_delimiters(state, segment.text)
-            if state.ambiguous:
-                return _mask_to_record_end(parts, start)
-            if closed is not None and not state.stack:
-                return probe + 1
-            probe += 1
-            continue
-        if segment.kind is _spans.SegmentKind.WHITESPACE_TOKEN:
-            probe += 1
-            continue
-        token = segment.text
-        state, closed = _feed_delimiters(state, token)
-        if state.ambiguous and closed is None:
-            return _mask_to_record_end(parts, start)
-        if closed is not None and not state.stack:
-            if strict_close and closed != len(token) - 1:
-                return _mask_to_record_end(parts, start)
-            return probe + 1
-        probe += 1
-    return _mask_to_record_end(parts, start)
+def _pair_masks(states: list[str], sink: NameSink) -> bool:
+    return any(_state_pair_masks(state, sink) for state in states)
 
 
-def _chain_index(parts: list[_Segment], start: int, model: SpanModel) -> int | None:
-    for probe in range(start, len(parts)):
-        segment = parts[probe]
-        if segment.kind is _spans.SegmentKind.GAP and _has_record_break(segment.text):
-            return None
-        if segment.kind is _spans.SegmentKind.CONTENT:
-            assignment = model.assignment(segment.text)
-            if assignment.kind is not AssignmentKind.NONE and not assignment.name:
-                return probe
-            return None
-    return None
+def _sentence_suffix(token: str, syntax: _spans._TokenSyntax, is_url: bool) -> _MaskSuffix:
+    wrapped = syntax.wrapped != token or syntax.normalized != token
+    leading = _leading_delimiter(token) is not None and (
+        token[0] not in "{[" or _is_url_token(_delimiter_stripped(token))
+    )
+    if token.endswith(":") and (is_url or wrapped or leading):
+        return _MaskSuffix.SENTENCE_COLON
+    if token.endswith(".") and (wrapped or leading):
+        return _MaskSuffix.SENTENCE_PERIOD
+    return _MaskSuffix.NONE
 
 
-def _colon_value_span_end(parts: list[_Segment], start: int, sink: NameSink, model: SpanModel) -> int:
-    index = start
-    while index < len(parts):
-        segment = parts[index]
-        if segment.kind is _spans.SegmentKind.GAP:
-            if _has_record_break(segment.text):
-                return _mask_to_record_end(parts, start)
-            index += 1
-            continue
-        if segment.kind is _spans.SegmentKind.WHITESPACE_TOKEN:
-            index += 1
-            continue
-        token = segment.text
-        if model.assignment(token).kind is AssignmentKind.OPEN:
-            index += 1
-            continue
-        if _leading_delimiter(token) is not None:
-            state, closed = _feed_delimiters(_DelimiterScan(), token)
-            if state.ambiguous and closed is None:
-                return _mask_to_record_end(parts, start)
-            if closed is not None:
-                return index + 1
-            return _wrapper_tail_end(parts, index + 1, state, strict_close=False)
-        return _mask_to_record_end(parts, start)
-    return _mask_to_record_end(parts, start)
+def _projection_source(token: str, direct_url: bool, core: str | None, syntax: _spans._TokenSyntax) -> str:
+    source = core if core is not None and core is not token else token
+    if (
+        direct_url
+        and source == token
+        and syntax.wrapped != token
+        and _trim_invisible(token) == syntax.wrapped
+    ):
+        return syntax.wrapped
+    return source
 
 
-def _equals_value_span_end(parts: list[_Segment], start: int, sink: NameSink, model: SpanModel) -> int:
-    """Equals mode: one value token with wrapper tail and assignment chain."""
-    index = start
-    while index < len(parts):
-        segment = parts[index]
-        if segment.kind is _spans.SegmentKind.CONTENT:
-            token = segment.text
-            assignment = model.assignment(token)
-            if assignment.kind is not AssignmentKind.OPEN:
-                end = index + 1
-                state = _attached_state(token)
-                if state.ambiguous:
-                    return _mask_to_record_end(parts, end)
-                if state.stack:
-                    end = _wrapper_tail_end(parts, end, state, strict_close=True)
-                    return end
-                direct = _is_url_token(token)
-                core = token if direct else model.wrapped_url_core(token)
-                if _ends_open_pair(
-                    token,
-                    sink,
-                    assignment=assignment,
-                    is_url=direct or core is not None,
-                    core=core,
-                    wrapped=model.syntax(token).wrapped,
-                ):
-                    index = end
-                    continue
-                feed_state, closed_at = _feed_delimiters(_DelimiterScan(), token)
-                if not feed_state.stack and closed_at is not None and closed_at < len(token) - 1:
-                    return _mask_to_record_end(parts, end)
-                chain = _chain_index(parts, end, model)
-                if chain is None:
-                    return end
-                index = chain
-                continue
-        elif segment.kind is _spans.SegmentKind.GAP and _has_record_break(segment.text):
-            return _mask_to_record_end(parts, start)
-        index += 1
-    return _mask_to_record_end(parts, start)
-
-
-def _value_span_end(
-    parts: list[_Segment], start: int, sink: NameSink, *, mode: Separator, model: SpanModel
-) -> int:
-    if mode is Separator.COLON:
-        return _colon_value_span_end(parts, start, sink, model)
-    return _equals_value_span_end(parts, start, sink, model)
-
-
-def _split_assignment_span(
-    parts: list[_Segment],
-    index: int,
+def _url_projection_masks(
     token: str,
-    *,
-    assignment: _spans.AssignmentToken,
-    is_url: bool,
     core: str | None,
+    projection,
+    *,
     mask_path: bool,
     keep_fragment: bool,
     sink: NameSink,
-    model: SpanModel,
-) -> int | None:
-    if assignment.kind is not AssignmentKind.NONE:
-        return None
-    probe = index + 1
-    while probe < len(parts):
-        segment = parts[probe]
-        if segment.kind is not _spans.SegmentKind.CONTENT:
-            if segment.kind is _spans.SegmentKind.GAP and _has_record_break(segment.text):
-                return None
-            probe += 1
-            continue
-        operator = model.assignment(segment.text)
-        break
-    else:
-        return None
-    if operator.kind is AssignmentKind.NONE or operator.name:
-        return None
-    if is_url:
-        if not _masked_token(
-            token,
-            is_url=True,
-            core=core,
-            mask_path=mask_path,
-            keep_fragment=keep_fragment,
-            sink=sink,
-        ):
-            return None
-    elif not _opinion(assignment.name, sink=sink):
-        return None
-    if operator.kind is AssignmentKind.ATTACHED:
-        return probe + 1
-    return _value_span_end(parts, probe + 1, sink, mode=operator.separator or Separator.EQUALS, model=model)
-
-
-def _open_span_end(
-    parts: list[_Segment],
-    index: int,
-    token: str,
-    sink: NameSink,
-    *,
-    assignment: _spans.AssignmentToken,
-    is_url: bool,
-    core: str | None,
-    model: SpanModel,
-) -> int | None:
-    wrapped = model.syntax(token).wrapped
-    if _ends_open_pair(token, sink, assignment=assignment, is_url=is_url, core=core, wrapped=wrapped):
-        mode = _open_pair_separator(token, assignment, wrapped) or Separator.EQUALS
-        return _value_span_end(parts, index + 1, sink, mode=mode, model=model)
-    state = _attached_state(token)
-    if state.ambiguous:
-        return _mask_to_record_end(parts, index + 1)
-    if state.stack:
-        return _wrapper_tail_end(parts, index + 1, state, strict_close=True)
-    if (
-        assignment.kind is _spans.AssignmentKind.ATTACHED
-        and assignment.separator is Separator.COLON
-        and assignment.name
-        and _opinion(assignment.name, sink=sink)
+) -> bool:
+    if projection.text == token:
+        return False
+    if projection.is_quiet and not projection.is_unparseable:
+        return False
+    if core is not None and core is not token:
+        return True
+    if token.endswith(":") and not _state_is_masked(
+        token[:-1], mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
     ):
-        span_end = index + 1
-        probe = index + 1
-        while probe < len(parts):
-            seg = parts[probe]
-            if seg.kind is _spans.SegmentKind.CONTENT:
-                break
-            if seg.kind is _spans.SegmentKind.GAP and _has_record_break(seg.text):
-                return span_end
-            probe += 1
-        if probe < len(parts):
-            nxt = parts[probe]
-            if (
-                nxt.kind is _spans.SegmentKind.CONTENT
-                and _leading_delimiter(nxt.text) is None
-                and model.assignment(nxt.text).kind is not AssignmentKind.OPEN
-            ):
-                span_end = _colon_value_span_end(parts, probe, sink, model)
-        return span_end
+        return False
+    if not projection.is_quiet and _stripped_url_is_quiet(
+        token, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
+    ):
+        return False
+    return True
+
+
+def _non_url_masks(states: list[str], *, mask_path: bool, keep_fragment: bool, sink: NameSink) -> bool:
+    decoded_urls = [state for state in states[1:] if _is_url_token(state)]
+    if decoded_urls and any(
+        _state_is_masked(state, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+        for state in decoded_urls
+    ):
+        return True
+    return _pair_masks(states, sink)
+
+
+def _typed_open_separator(assignment: _spans.AssignmentToken, projection, sink: NameSink) -> Separator | None:
+    name = _open_pair_name(assignment)
+    if name is not None and _opinion(name, sink=sink):
+        return assignment.separator
+    if projection is not None and projection.open_pair is not None:
+        return projection.open_pair
     return None
 
 
-def _masked_span_end(
-    parts: list[_Segment],
-    index: int,
+def _masked_decision(
     token: str,
-    kind: _spans.TokenKind,
-    at_record_start: bool,
-    *,
-    assignment: _spans.AssignmentToken,
+    syntax: _spans._TokenSyntax,
+    projection,
     is_url: bool,
     core: str | None,
-    model: SpanModel,
-) -> int:
-    span_end = _open_span_end(
-        parts, index, token, model.sink, assignment=assignment, is_url=is_url, core=core, model=model
-    )
-    if span_end is not None:
-        return span_end
-    if kind is _spans.TokenKind.URL_REFERENCE:
-        return index + 1
-    if (
-        at_record_start
-        and assignment.separator is Separator.EQUALS
-        and not any(mark in token for mark in _URL_MARKERS)
-    ):
-        return _mask_to_record_end(parts, index + 1)
-    return index + 1
+    sink: NameSink,
+) -> _TokenDecision:
+    open_separator = _typed_open_separator(syntax.assignment, projection, sink)
+    if open_separator is not None:
+        return _TokenDecision(
+            True, _TokenAction.MASK_AND_CONSUME_VALUE, open_separator, _MaskSuffix.NONE, is_url, core
+        )
+    suffix = _sentence_suffix(token, syntax, is_url)
+    return _TokenDecision(True, _TokenAction.MASK_ONLY, None, suffix, is_url, core)
+
+
+def _decide_token(
+    token: str,
+    mask_path: bool = False,
+    keep_fragment: bool = False,
+    sink: NameSink = NameSink.LOG,
+    *,
+    syntax: _spans._TokenSyntax | None = None,
+) -> _TokenDecision:
+    """Decide mask, action, separator and suffix for one text token."""
+    syntax = _analyze_token(token) if syntax is None else syntax
+    direct_url = _is_url_token(token)
+    core = token if direct_url else _wrapped_url_core(token, syntax)
+    is_url = direct_url or core is not None
+    states, converged = decode_states(token)
+    projection = None
+    if not converged:
+        masked = True
+    elif is_url:
+        source = _projection_source(token, direct_url, core, syntax)
+        projection = _project_url(source, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+        masked = _url_projection_masks(
+            token, core, projection, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink
+        ) or _pair_masks(states, sink)
+    else:
+        masked = _non_url_masks(states, mask_path=mask_path, keep_fragment=keep_fragment, sink=sink)
+    if not masked:
+        return _TokenDecision(False, _TokenAction.QUIET, None, _MaskSuffix.NONE, is_url, core)
+    return _masked_decision(token, syntax, projection, is_url, core, sink)
 
 
 class SpanModel:
@@ -422,18 +266,13 @@ class SpanModel:
         self.keep_fragment = keep_fragment
         self.sink = sink
         self._syntax: dict[str, _spans._TokenSyntax] = {}
+        self._decisions: dict[str, _TokenDecision] = {}
         for segment in self.parts:
             if segment.kind is _spans.SegmentKind.CONTENT:
                 self._syntax.setdefault(segment.text, _analyze_token(segment.text))
 
     is_url_token = staticmethod(_is_url_token)
     rewrite_quoted_path = staticmethod(_rewrite_quoted_path)
-
-    def wrapped_url_core(self, token: str) -> str | None:
-        core = _strip_sentence_punctuation(self.syntax(token).wrapped)
-        if core and core != token and _is_url_token(core):
-            return core
-        return None
 
     def syntax(self, token: str) -> _spans._TokenSyntax:
         if token not in self._syntax:
@@ -443,28 +282,32 @@ class SpanModel:
     def assignment(self, token: str) -> _spans.AssignmentToken:
         return self.syntax(token).assignment
 
-    def masked_token(self, token: str, is_url: bool, core: str | None) -> bool:
-        return _masked_token(
-            token,
-            is_url=is_url,
-            core=core,
-            mask_path=self.mask_path,
-            keep_fragment=self.keep_fragment,
-            sink=self.sink,
-        )
+    def decision(self, token: str) -> _TokenDecision:
+        if token not in self._decisions:
+            self._decisions[token] = _decide_token(
+                token,
+                mask_path=self.mask_path,
+                keep_fragment=self.keep_fragment,
+                sink=self.sink,
+                syntax=self.syntax(token),
+            )
+        return self._decisions[token]
+
+    def consumes_value(self, token: str) -> bool:
+        return self.decision(token).action is _TokenAction.MASK_AND_CONSUME_VALUE
+
+    def value_span_end(self, start: int, *, mode: Separator) -> int:
+        return _value_span_end(self.parts, start, self.sink, mode=mode, model=self)
 
     def split_assignment_span(
-        self, index: int, token: str, assignment: _spans.AssignmentToken, is_url: bool, core: str | None
+        self, index: int, token: str, assignment: _spans.AssignmentToken, decision: _TokenDecision
     ) -> int | None:
         return _split_assignment_span(
             self.parts,
             index,
             token,
             assignment=assignment,
-            is_url=is_url,
-            core=core,
-            mask_path=self.mask_path,
-            keep_fragment=self.keep_fragment,
+            decision=decision,
             sink=self.sink,
             model=self,
         )
@@ -476,8 +319,6 @@ class SpanModel:
         kind: _spans.TokenKind,
         at_record_start: bool,
         assignment: _spans.AssignmentToken,
-        is_url: bool,
-        core: str | None,
     ) -> int:
         return _masked_span_end(
             self.parts,
@@ -486,7 +327,5 @@ class SpanModel:
             kind,
             at_record_start,
             assignment=assignment,
-            is_url=is_url,
-            core=core,
             model=self,
         )

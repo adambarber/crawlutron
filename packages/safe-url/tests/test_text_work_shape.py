@@ -97,8 +97,13 @@ def _assert_depth_linear(transform, low_input: str, high_input: str, expected: l
     assert_linear_work(low_events, high_events, len(high_input))
 
 
+_DEPTHS_20_160 = pytest.mark.parametrize(
+    ("low", "high"), [(20, 40), (40, 80), (80, 160)], ids=["20-40", "40-80", "80-160"]
+)
+
+
 @pytest.mark.parametrize("door", _TEXT_DOORS, ids=["log-text", "display-text"])
-@pytest.mark.parametrize(("low", "high"), [(20, 40), (40, 80)], ids=["20-40", "40-80"])
+@_DEPTHS_20_160
 def test_deep_nested_wrapper_work_is_linear(door, low: int, high: int) -> None:
     """Kills M-F2-stack/M-F2-peel: immutable stack copies or wrapper peeling rescans."""
 
@@ -197,22 +202,24 @@ def test_authority_trouble_work_is_linear(low: int, high: int) -> None:
 
 
 @pytest.mark.parametrize("door", _TEXT_DOORS, ids=["log-text", "display-text"])
-def test_quote_stack_and_unmatched_wrapper_work_is_linear(door) -> None:
-    """Kills M-FC-unclosed-branch: quote+stack and unmatched depth stays linear."""
-    low = '"' + "(" * 20 + "token:SECRET" + ")" * 20 + '"'
-    high = '"' + "(" * 40 + "token:SECRET" + ")" * 40 + '"'
-    _assert_depth_linear(door, low, high, ["[REDACTED]", "[REDACTED]"])
-    unmatched_low = "(" * 20 + "token:SECRET" + ")" * 20 + '"'
-    unmatched_high = "(" * 40 + "token:SECRET" + ")" * 40 + '"'
+@_DEPTHS_20_160
+def test_quote_stack_and_unmatched_wrapper_work_is_linear(door, low: int, high: int) -> None:
+    """Quote+stack and unmatched depth stay linear across three depth pairs."""
+    quote_stack_low = '"' + "(" * low + "token:SECRET" + ")" * low + '"'
+    quote_stack_high = '"' + "(" * high + "token:SECRET" + ")" * high + '"'
+    _assert_depth_linear(door, quote_stack_low, quote_stack_high, ["[REDACTED]", "[REDACTED]"])
+    unmatched_low = "(" * low + "token:SECRET" + ")" * low + '"'
+    unmatched_high = "(" * high + "token:SECRET" + ")" * high + '"'
     _assert_depth_linear(door, unmatched_low, unmatched_high, ["[REDACTED]", "[REDACTED]"])
 
 
 @pytest.mark.parametrize("door", _TEXT_DOORS, ids=["log-text", "display-text"])
-def test_mixed_quote_stack_unmatched_work_is_linear(door) -> None:
+@_DEPTHS_20_160
+def test_mixed_quote_stack_unmatched_work_is_linear(door, low: int, high: int) -> None:
     """Kills M-FC-complete-flag: unclosed quote plus open stack depth stays linear."""
-    low = '"' * 20 + "(" * 20 + "token:SECRET"
-    high = '"' * 40 + "(" * 40 + "token:SECRET"
-    _assert_depth_linear(door, low, high, ["[REDACTED]", "[REDACTED]"])
+    mixed_low = '"' * low + "(" * low + "token:SECRET"
+    mixed_high = '"' * high + "(" * high + "token:SECRET"
+    _assert_depth_linear(door, mixed_low, mixed_high, ["[REDACTED]", "[REDACTED]"])
 
 
 @_DEPTHS_10_40

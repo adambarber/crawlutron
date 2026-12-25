@@ -9,8 +9,9 @@ from __future__ import annotations
 from safe_url import text_spans as _spans
 from safe_url.redaction_outcome import redacted_marker
 from safe_url.secret_name_opinion import NameSink
-from safe_url.text_span_model import SpanModel
+from safe_url.text_span_model import SpanModel, _MaskSuffix, _TokenAction
 from safe_url.text_spans import (
+    Separator,
     TokenKind,
     _has_record_break,
     _userinfo_span_ops,
@@ -19,6 +20,7 @@ from safe_url.text_spans import (
 __all__ = ["mask_text"]
 
 _REDACTED = redacted_marker()
+_SUFFIX_TEXT = {_MaskSuffix.SENTENCE_COLON: ":", _MaskSuffix.SENTENCE_PERIOD: "."}
 
 
 def _mask_step(
@@ -35,32 +37,30 @@ def _mask_step(
         out.append(segment.text)
         return index + 1, False
     token = segment.text
+    decision = model.decision(token)
     assignment = model.assignment(token)
-    direct_url = model.is_url_token(token)
-    core = token if direct_url else model.wrapped_url_core(token)
-    is_url = direct_url or core is not None
-    if not is_url:
+    if not decision.is_url:
         rewritten = model.rewrite_quoted_path(token, sink=model.sink)
         if rewritten is not None:
             out.append(rewritten)
             return index + 1, False
-    split_end = model.split_assignment_span(index, token, assignment=assignment, is_url=is_url, core=core)
+    split_end = model.split_assignment_span(index, token, assignment=assignment, decision=decision)
     if split_end is not None:
         out.append(_REDACTED)
         return split_end, False
-    if model.masked_token(token, is_url=is_url, core=core):
-        out.append(_REDACTED)
-        kind = TokenKind.URL_REFERENCE if is_url else TokenKind.PLAIN
+    if decision.masked:
+        suffix = _SUFFIX_TEXT.get(decision.suffix, "")
+        out.append(_REDACTED + suffix)
+        if decision.action is _TokenAction.MASK_AND_CONSUME_VALUE:
+            return (
+                model.value_span_end(index + 1, mode=decision.separator or Separator.EQUALS),
+                False,
+            )
+        if decision.suffix is not _MaskSuffix.NONE:
+            return index + 1, False
+        kind = TokenKind.URL_REFERENCE if decision.is_url else TokenKind.PLAIN
         return (
-            model.masked_span_end(
-                index,
-                token,
-                kind,
-                at_record_start,
-                assignment=assignment,
-                is_url=is_url,
-                core=core,
-            ),
+            model.masked_span_end(index, token, kind, at_record_start, assignment=assignment),
             False,
         )
     out.append(token)
