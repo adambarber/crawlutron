@@ -9,14 +9,13 @@ from types import MappingProxyType
 from safe_url.secret_name_opinion import NameSink, _classify_name, _NameClass
 from safe_url.secret_name_opinion import is_secret_name as _opinion
 from safe_url.text_delimiters import (
-    _BY_CLOSER,
-    _BY_OPENER,
     _DELIMITER_CHARS,
-    _QUOTE_SPECIAL_CHARS,
+    _NON_STACK_SPECIAL_CHARS,
+    _SEPARATOR_CHARS,
+    _SPECIAL_CHARS,
     Separator,
-    _delimiter_pairs,
-    _normalize_assignment_text,
-    _strip_outer_wrappers,
+    _flatten_delimiters,
+    _normalize_and_wrap,
     _top_level_separator_runs,
     _trim_invisible,
 )
@@ -41,6 +40,7 @@ _SHAPED_MARKS = frozenset("#?;&%")
 _PATH_SHAPE_MARKS = "&;=:"
 _TAIL_FIELD_MARKS = "&;#?/"
 _SCHEME_TAIL = "://"
+_AUTHORITY_TRIGGER_CHARS = _SPECIAL_CHARS | (_SEPARATOR_CHARS - {":"}) | frozenset({"%", "&", ";"})
 
 
 class PairKind(StrEnum):
@@ -49,6 +49,7 @@ class PairKind(StrEnum):
     SEPARATED = auto()
     VALUELESS = auto()
     USERINFO = auto()
+    UNRESOLVED = auto()
 
 
 class PairContext(StrEnum):
@@ -76,6 +77,9 @@ class PairCandidate:
     value: str | None
     separator: Separator | None
     offset: int
+
+
+_UNRESOLVED_CANDIDATE = PairCandidate(PairKind.UNRESOLVED, "", None, None, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,38 +154,6 @@ def _userinfo_candidate(text: str) -> PairCandidate | None:
     return None
 
 
-def _flatten_wrappers(text: str) -> str:
-    """Remove every matched wrapper pair in one pass, preserving inner text order."""
-    if text.isascii() and text.isprintable() and not _DELIMITER_CHARS.intersection(text):
-        return text
-    if not _QUOTE_SPECIAL_CHARS.intersection(text):
-        stack: list[int] = []
-        removed: set[int] = set()
-        for index, char in enumerate(text):
-            opener = _BY_OPENER.get(char)
-            if opener is not None:
-                stack.append(index)
-                continue
-            closer = _BY_CLOSER.get(char)
-            if closer is None or not stack:
-                continue
-            open_index = stack.pop()
-            top = _BY_OPENER[text[open_index]]
-            if top.kind is not closer.kind or char != top.closer:
-                return text
-            removed.add(open_index)
-            removed.add(index)
-        if not removed:
-            return text
-        return "".join(char for index, char in enumerate(text) if index not in removed)
-    pairs = _delimiter_pairs(text)
-    if not pairs:
-        return text
-    removed = set(pairs)
-    removed.update(pairs.values())
-    return "".join(char for index, char in enumerate(text) if index not in removed)
-
-
 def _is_shaped(piece: str) -> bool:
     """Whether a separator-free text piece is pair-shaped rather than a bare word."""
     if piece.isalnum():
@@ -198,19 +170,20 @@ def _piece_candidates(
     policy: PairScanPolicy,
     *,
     text_is_text_token: bool,
-    skip_nested: bool = False,
 ) -> list[PairCandidate]:
     """Read every candidate name before every top-level separator run in one piece."""
-    if text_is_text_token:
-        scan_piece = piece
-    else:
-        scan_piece = _flatten_wrappers(piece)
-    runs = _top_level_separator_runs(scan_piece)
+    flat = _flatten_delimiters(piece)
+    if not flat.complete:
+        return [_UNRESOLVED_CANDIDATE]
+    scan_piece = flat.text
+    runs_result = _top_level_separator_runs(scan_piece)
+    if not runs_result.complete:
+        return [_UNRESOLVED_CANDIDATE]
+    runs = runs_result.runs
     span = _authority_span(scan_piece) if text_is_text_token else None
     authority_start, authority_end = span if span is not None else (0, 0)
     candidates: list[PairCandidate] = []
     previous_end = 0
-    emitted = False
     for start, end, separator in runs:
         if span is not None and separator is Separator.COLON and start < authority_end:
             previous_end = end
@@ -223,16 +196,13 @@ def _piece_candidates(
                 previous_end = field_break + 1
         if start > previous_end:
             raw_name = scan_piece[previous_end:start]
-            name = _strip_outer_wrappers(raw_name) if text_is_text_token else raw_name
-            if not (skip_nested and emitted):
+            name = _normalize_and_wrap(raw_name).wrapped if text_is_text_token else raw_name
+            if not (previous_end > 0 and "%" in raw_name):
                 candidates.append(
                     PairCandidate(PairKind.SEPARATED, name, scan_piece[end:], separator, previous_end)
                 )
-            emitted = True
         previous_end = end
     if runs:
-        return candidates
-    if skip_nested and emitted:
         return candidates
     if policy.valueless is ValuelessRule.NONE:
         return candidates
@@ -240,14 +210,12 @@ def _piece_candidates(
         return candidates
     if not scan_piece:
         return candidates
-    name = _strip_outer_wrappers(scan_piece) if text_is_text_token else scan_piece
+    name = _normalize_and_wrap(scan_piece).wrapped if text_is_text_token else scan_piece
     candidates.append(PairCandidate(PairKind.VALUELESS, name, None, None, 0))
     return candidates
 
 
-def pair_candidates(
-    text: str, *, policy: PairScanPolicy, skip_nested: bool = False
-) -> tuple[PairCandidate, ...]:
+def pair_candidates(text: str, *, policy: PairScanPolicy) -> tuple[PairCandidate, ...]:
     """Every pair candidate in one field text, in written order, one scan per piece."""
     if not text:
         return ()
@@ -258,13 +226,20 @@ def pair_candidates(
     userinfo = _userinfo_candidate(text)
     if userinfo is not None:
         candidates.append(userinfo)
-    scan_text = _flatten_wrappers(_normalize_assignment_text(text)) if text_is_text_token else text
+    if text_is_text_token:
+        flat = _flatten_delimiters(_trim_invisible(text))
+        if not flat.complete:
+            return (_UNRESOLVED_CANDIDATE,)
+        scan_text = flat.text
+    else:
+        scan_text = text
     for piece in scan_text.split(_FIELD_SEPARATOR):
         if not piece:
             continue
-        candidates.extend(
-            _piece_candidates(piece, policy, text_is_text_token=text_is_text_token, skip_nested=skip_nested)
-        )
+        found = _piece_candidates(piece, policy, text_is_text_token=text_is_text_token)
+        if len(found) == 1 and found[0].kind is PairKind.UNRESOLVED:
+            return (_UNRESOLVED_CANDIDATE,)
+        candidates.extend(found)
     return tuple(candidates)
 
 
@@ -273,10 +248,11 @@ def first_secret_pair(
     *,
     sink: NameSink = NameSink.LOG,
     policy: PairScanPolicy,
-    skip_nested: bool = False,
 ) -> PairCandidate | None:
     """The first candidate pair whose name is secret for ``sink``, or None."""
-    for candidate in pair_candidates(text, policy=policy, skip_nested=skip_nested):
+    for candidate in pair_candidates(text, policy=policy):
+        if candidate.kind is PairKind.UNRESOLVED:
+            return candidate
         if candidate.kind is PairKind.USERINFO:
             return candidate
         if (
@@ -296,10 +272,21 @@ def has_secret_pair(
     *,
     sink: NameSink = NameSink.LOG,
     policy: PairScanPolicy,
-    skip_nested: bool = False,
 ) -> bool:
     """Whether one field text carries any secret-named pair candidate for ``sink``."""
-    return first_secret_pair(text, sink=sink, policy=policy, skip_nested=skip_nested) is not None
+    return first_secret_pair(text, sink=sink, policy=policy) is not None
+
+
+def _benign_incomplete(text: str, sink: NameSink) -> bool:
+    spaced = "".join(
+        " " if char in _DELIMITER_CHARS or char in _SEPARATOR_CHARS or char in "@%&;/" else char
+        for char in text
+    )
+    if any(_opinion(part, sink=sink) for part in spaced.split()):
+        return False
+    if text.lstrip().startswith(("{", "[")):
+        return True
+    return not _NON_STACK_SPECIAL_CHARS.intersection(text)
 
 
 def trailing_separator(text: str) -> Separator | None:
@@ -307,10 +294,10 @@ def trailing_separator(text: str) -> Separator | None:
     trimmed = _trim_invisible(text, right=True)
     if not trimmed or trimmed[-1] not in "=:":
         return None
-    runs = _top_level_separator_runs(trimmed)
-    if not runs or runs[-1][1] != len(trimmed):
+    result = _top_level_separator_runs(trimmed)
+    if not result.complete or not result.runs or result.runs[-1][1] != len(trimmed):
         return None
-    return runs[-1][2]
+    return result.runs[-1][2]
 
 
 def tail_pair_name(text: str, *, sink: NameSink = NameSink.LOG) -> str | None:

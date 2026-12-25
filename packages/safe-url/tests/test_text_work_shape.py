@@ -196,6 +196,25 @@ def test_authority_trouble_work_is_linear(low: int, high: int) -> None:
     _assert_depth_linear(transform, authority(low), authority(high), ["https://[REDACTED]"] * 2)
 
 
+@pytest.mark.parametrize("door", _TEXT_DOORS, ids=["log-text", "display-text"])
+def test_quote_stack_and_unmatched_wrapper_work_is_linear(door) -> None:
+    """Kills M-FC-unclosed-branch: quote+stack and unmatched depth stays linear."""
+    low = '"' + "(" * 20 + "token:SECRET" + ")" * 20 + '"'
+    high = '"' + "(" * 40 + "token:SECRET" + ")" * 40 + '"'
+    _assert_depth_linear(door, low, high, ["[REDACTED]", "[REDACTED]"])
+    unmatched_low = "(" * 20 + "token:SECRET" + ")" * 20 + '"'
+    unmatched_high = "(" * 40 + "token:SECRET" + ")" * 40 + '"'
+    _assert_depth_linear(door, unmatched_low, unmatched_high, ["[REDACTED]", "[REDACTED]"])
+
+
+@pytest.mark.parametrize("door", _TEXT_DOORS, ids=["log-text", "display-text"])
+def test_mixed_quote_stack_unmatched_work_is_linear(door) -> None:
+    """Kills M-FC-complete-flag: unclosed quote plus open stack depth stays linear."""
+    low = '"' * 20 + "(" * 20 + "token:SECRET"
+    high = '"' * 40 + "(" * 40 + "token:SECRET"
+    _assert_depth_linear(door, low, high, ["[REDACTED]", "[REDACTED]"])
+
+
 @_DEPTHS_10_40
 def test_separator_run_work_through_parse_assignment_key_is_linear(low: int, high: int) -> None:
     """Kills M-F2-shared/M-F2-index: runs rescanned per candidate or copied per wrapper."""

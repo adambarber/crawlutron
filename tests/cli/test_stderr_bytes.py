@@ -196,7 +196,7 @@ def test_a_transport_error_naming_a_credential_url_is_redacted(monkeypatch):
     written = raw.getvalue().decode("ascii")
     assert code == EXIT_SERVER_OR_TRANSPORT
     assert "hunter2" not in written and "s3cret" not in written, written
-    assert written == "cannot reach crawl service at [REDACTED] unreachable\n"
+    assert written == "cannot reach crawl service at [REDACTED]\n"
 
 
 def test_a_transport_error_naming_a_non_ascii_url_never_raises(monkeypatch):

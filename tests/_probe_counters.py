@@ -1,7 +1,7 @@
 """Timing-free trace work ledger: count safe-url Python line events; test frames untraced.
 
-The absolute 100*length+2048 bound derives from the measured linear envelope (max ~37
-events/char across the matrix); the 3*single ratio catches any quadratic derivative.
+The absolute 100*length+2048 bound derives from the measured linear envelope (max ~78-79 nested,
+~85 unmatched, ~93 quote+stack events/char, ~17% headroom); 3*single catches quadratic growth.
 """
 
 from __future__ import annotations

@@ -59,7 +59,7 @@ def _assert_quiet_text(text: str) -> None:
 
 def test_pair_types_policies_and_candidate_are_typed_and_frozen() -> None:
     """Kills mutant: stringly pair kind/context/rule or mutable candidate policy."""
-    assert {kind.value for kind in PairKind} == {"separated", "valueless", "userinfo"}
+    assert {kind.value for kind in PairKind} == {"separated", "valueless", "userinfo", "unresolved"}
     assert {ctx.value for ctx in PairContext} == {"url_field", "authority_field", "text_token"}
     assert {rule.value for rule in ValuelessRule} == {"any", "shaped", "none"}
     assert set(PAIR_POLICIES) == {PairContext.URL_FIELD, PairContext.AUTHORITY_FIELD, PairContext.TEXT_TOKEN}
@@ -279,23 +279,11 @@ def test_a_url_token_is_never_quieter_than_its_plain_text() -> None:
     assert mask_urls_for_display(token, keep_fragment=True) == "[REDACTED]"
 
 
-def test_delimiter_scan_is_mutable_slotted_and_clones_independently() -> None:
-    """Kills M-F2-stack: per-character stack copying or dict-backed scan state."""
-    from safe_url.text_delimiters import _DelimiterScan
-
-    scan = _DelimiterScan()
-    assert not hasattr(scan, "__dict__")
-    stack = scan.stack
-    scan.advance("(")
-    scan.advance("[")
-    assert scan.stack is stack and len(stack) == 2
-    clone = scan.clone()
-    assert clone.stack is not stack and list(clone.stack) == list(stack)
-    scan.advance("]")
-    assert scan.stack is stack and len(stack) == 1
-    assert len(clone.stack) == 2
-    scan.advance("]")
-    assert scan.ambiguous is True
+def test_pair_candidates_empty_scheme_and_tail_edges() -> None:
+    """Covers empty piece, non-alpha scheme colon, and empty tail field branches."""
+    assert pair_candidates("", policy=_URL_FIELD) == ()
+    assert pair_candidates("1://u:p@host", policy=_URL_FIELD)[0].kind is PairKind.USERINFO
+    assert tail_pair_name("?:", sink=NameSink.LOG) is None
 
 
 def test_first_secret_pair_returns_first_secret_or_none() -> None:

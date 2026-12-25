@@ -423,9 +423,10 @@ class TestRemedyOverHttp:
         }
         assert "accepted" not in error
         message = hostile["message"]
+        shown = "[REDACTED]" if key == "\u001b[31mhost\u001b[0m" else repr(key)
         assert message == (
             "Request validation failed: "
-            f"{key!r} is not a field of this request; accepted fields are listed in the request schema."
+            f"{shown} is not a field of this request; accepted fields are listed in the request schema."
         )
         # The repr rendering never leaks a real control character onto the wire.
         assert "\x1b" not in message

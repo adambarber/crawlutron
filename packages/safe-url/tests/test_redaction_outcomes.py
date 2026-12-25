@@ -198,6 +198,7 @@ def test_text_doors_recover_trailing_punctuation_and_expose_escape_controls() ->
     [
         ("'p'.'://x':", "'p'.'://x':"),
         ("'p'.'https:///x':", "'p'.'[REDACTED]':"),
+        ("'p'.'https://e.test/p?q=hello':", "'p'.'https://e.test/p?q=hello':"),
         ("'p'.'https://user:pw@host/x':", "'p'.'https://[REDACTED]@host/x':"),
         ("'p'.'https://e.test/p?token=SECRET':", "'p'.'https://e.test/p?[REDACTED]':"),
     ],

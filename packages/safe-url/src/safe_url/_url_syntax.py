@@ -12,7 +12,7 @@ from html import unescape
 from urllib.parse import unquote_plus
 
 from safe_url.secret_name_opinion import NameSink
-from safe_url.secret_pairs import _AUTHORITY_FIELD_ANY, has_secret_pair
+from safe_url.secret_pairs import _AUTHORITY_FIELD_ANY, _AUTHORITY_TRIGGER_CHARS, has_secret_pair
 
 __all__ = [
     "Authority",
@@ -247,7 +247,7 @@ def run_hostport_trouble(hostport: str, *, sink: NameSink = NameSink.LOG) -> boo
     """True when a hostport string carries pair-shaped secret vocabulary."""
     if _has_control(hostport):
         return True
-    if not any(char in hostport for char in "=%&;"):
+    if not _AUTHORITY_TRIGGER_CHARS.intersection(hostport):
         return False
     states, converged = decode_states(hostport)
     if not converged:

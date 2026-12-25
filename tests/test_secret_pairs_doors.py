@@ -34,12 +34,39 @@ _HOSTILE_URLS = (
     "https://u:p@host.example/x",
 )
 
+_WRAP_ROWS = (
+    ("https://e.test/p?q=(token:SECRETVAL]", "https://e.test/p?[REDACTED]", "query parameter"),
+    ("https://e.test/p?q=(token:SECRETVAL", "https://e.test/p?[REDACTED]", "query parameter"),
+    ("https://e.test/p?q=[token:SECRETVAL)", "https://e.test/p?[REDACTED]", "query parameter"),
+    ('https://e.test/p?q="(token:SECRETVAL)"', "https://e.test/p?[REDACTED]", "query parameter"),
+    ("https://e.test/p?q=%28token%3ASECRETVAL", "https://e.test/p?[REDACTED]", "query parameter"),
+    ("https://e.test/(token:SECRETVAL", "https://e.test/[REDACTED]", "path"),
+    ("https://e.test/p#(token:SECRETVAL", "https://e.test/p#[REDACTED]", "fragment"),
+    ("https://token(/x", "https://[REDACTED]/x", "authority"),
+    ("https://host<token/x", "https://[REDACTED]/x", "authority"),
+    ("https://e.test/p?q=token:", "https://e.test/p?[REDACTED]", "query parameter"),
+    ("https://e.test/p?q=token:;", "https://e.test/p?[REDACTED]", "query parameter"),
+)
+_WRAP_URLS = tuple(row[0] for row in _WRAP_ROWS)
+_WRAP_TOKENS = (
+    "(token:SECRETVAL]",
+    "(token:SECRETVAL",
+    "[token:SECRETVAL)",
+    "{token:SECRETVAL)",
+    "<token:SECRETVAL)",
+    '"(token:SECRETVAL)"',
+    "%28token%3ASECRETVAL",
+    "token:SECRETVAL)",
+)
+
 _HOSTILE_TOKENS = (
     *_HOSTILE_URLS,
+    *_WRAP_URLS,
     "token:SECRETVAL",
     '"token":SECRETVAL',
     "(token):SECRETVAL",
     "?q=token:SECRETVAL",
+    *_WRAP_TOKENS,
 )
 
 
@@ -63,6 +90,9 @@ def test_cli_doors_mask_nested_colon_pairs_with_exact_bytes(capsys) -> None:
         with pytest.raises(ValueError) as caught:
             crawl_url(url)
         assert str(caught.value) == "not a crawl URL: '[REDACTED]'; its port is not a number", url
+    for token in _WRAP_TOKENS:
+        assert main([token]) == EXIT_USAGE
+        assert capsys.readouterr().err.strip() == usage_error(token)
     assert main(["token:SECRETVAL"]) == EXIT_USAGE
     assert capsys.readouterr().err.strip() == (
         "crawlutron: unknown command '[REDACTED]'; valid commands: crawl, admit, up, service, mcp, audit"
@@ -80,6 +110,7 @@ def test_cli_doors_mask_nested_colon_pairs_with_exact_bytes(capsys) -> None:
         ("https://receiver.example/hook/p;token", "path", "[REDACTED]"),
         ("https://receiver.example/hook#q=token:SECRETVAL", "fragment", "[REDACTED]"),
         ("https://receiver.example/hook#token:SECRETVAL", "fragment", "token"),
+        *((url, location, "[REDACTED]") for url, _expected, location in _WRAP_ROWS),
     ],
 )
 def test_webhook_admission_refuses_nested_colon_pairs_with_exact_message(
@@ -117,7 +148,15 @@ _ROW_USERINFO = ("https://token%3ASECRETVAL@host.example/x", "https://[REDACTED]
 
 
 @pytest.mark.parametrize(
-    ("url", "expected"), (_ROW_QUERY, _ROW_PATH, _ROW_PATH_MATRIX, _ROW_FRAGMENT, _ROW_FRAGMENT_Q)
+    ("url", "expected"),
+    (
+        _ROW_QUERY,
+        _ROW_PATH,
+        _ROW_PATH_MATRIX,
+        _ROW_FRAGMENT,
+        _ROW_FRAGMENT_Q,
+        *((url, expected) for url, expected, _location in _WRAP_ROWS),
+    ),
 )
 def test_watch_state_dump_and_repr_never_echo_nested_colon_values(url: str, expected: str) -> None:
     """Kills mutant: WatchState serializer or repr bypassing the shared pair grammar."""
@@ -131,7 +170,13 @@ def test_watch_state_dump_and_repr_never_echo_nested_colon_values(url: str, expe
 
 @pytest.mark.parametrize(
     ("url", "expected"),
-    (_ROW_QUERY, _ROW_PATH, _ROW_FRAGMENT_DROPPED, _ROW_USERINFO),
+    (
+        _ROW_QUERY,
+        _ROW_PATH,
+        _ROW_FRAGMENT_DROPPED,
+        _ROW_USERINFO,
+        *((url, expected.split("#")[0]) for url, expected, _location in _WRAP_ROWS),
+    ),
 )
 def test_mcp_shown_transport_and_tool_results_mask_nested_colon_pairs(url: str, expected: str) -> None:
     """Kills mutant: MCP ServiceRefusal/bounded_echo/error rendering bypassing the chokepoint."""
@@ -153,7 +198,16 @@ def test_mcp_shown_transport_and_tool_results_mask_nested_colon_pairs(url: str, 
     assert error.message == "[REDACTED]"
 
 
-@pytest.mark.parametrize(("url", "expected"), (_ROW_QUERY, _ROW_PATH, _ROW_PATH_MATRIX, _ROW_FRAGMENT))
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    (
+        _ROW_QUERY,
+        _ROW_PATH,
+        _ROW_PATH_MATRIX,
+        _ROW_FRAGMENT,
+        *((url, expected) for url, expected, _location in _WRAP_ROWS),
+    ),
+)
 def test_extraction_project_reference_frames_and_trees_mask_nested_colon_pairs(
     url: str, expected: str
 ) -> None:
@@ -161,7 +215,12 @@ def test_extraction_project_reference_frames_and_trees_mask_nested_colon_pairs(
     from crawlutron.extraction.trees import html_diagnostics
 
     assert project_reference(url, keep_fragment=True).text == expected, url
-    html = f'<iframe src="{url}"></iframe>'.encode()
+    quote = "'" if '"' in url else '"'
+    metadata_html = f'<meta property="og:url" content={quote}{url}{quote}>'.encode()
+    metadata = extract(metadata_html, "text/html", url="https://e.test/page").metadata
+    assert metadata["og_url"] == expected, url
+    assert _CANARY not in metadata["og_url"]
+    html = f"<iframe src={quote}{url}{quote}></iframe>".encode()
     assert extract(html, "text/html").frames[0]["src"] == expected, url
     diagnostics = html_diagnostics(html.decode(), _SOURCE)
     frame = diagnostics["frames"][0]
@@ -178,3 +237,23 @@ def test_text_doors_mask_nested_colon_tokens_both_sinks(door) -> None:
     quiet = "https://e.test/p?q=hello"
     assert door(quiet, keep_fragment=True) == quiet
     assert redact_url("https://e.test/p?q=hello", keep_fragment=True, sink=NameSink.CALLER_VISIBLE) == quiet
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"), tuple((url, expected) for url, expected, _location in _WRAP_ROWS)
+)
+def test_admission_refuses_failclosed_wrappers_without_echoing_canary(url: str, expected: str) -> None:
+    """Kills mutant: admission finding bypassing unresolved fail-closed wrapper candidates."""
+    from safe_url.url_admission import (
+        FindingRefusal,
+        LiteralRefusal,
+        admission_refusal_message,
+        admit_checked_url,
+    )
+
+    outcome = admit_checked_url(url, policy=_POLICY)
+    assert isinstance(outcome, (FindingRefusal, LiteralRefusal)), url
+    if isinstance(outcome, FindingRefusal):
+        message = admission_refusal_message("webhook URL", outcome.finding)
+        assert _CANARY not in message
+        assert "'[REDACTED]'" in message, message

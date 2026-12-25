@@ -121,10 +121,7 @@ def test_a_policy_refusal_line_masks_every_hostile_path_form(monkeypatch, capsys
     monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", path)
     assert service_main.main([]) == EXIT_USAGE
     error = capsys.readouterr().err
-    assert error == (
-        "crawlutron-service: policy_file_schema_refusal: [REDACTED] policy files are TOML, "
-        "not extensionless; rename [REDACTED] to [REDACTED]\n"
-    )
+    assert error == ("crawlutron-service: policy_file_schema_refusal: [REDACTED]\n")
 
 
 def test_runtime_from_refuses_an_out_of_range_port() -> None:

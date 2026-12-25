@@ -80,16 +80,22 @@ meant to catch by name.
 
 `redact_url()` masks a URL component whole with `redacted_marker()` whenever a field piece
 carries a secret-named candidate before any top-level `=` or `:` run, a pair-shaped valueless
-name, authority userinfo, or ambiguous encoding; a path is scanned when it is pair-shaped
-(`&`, `;`, `=`, `:`) or `mask_path=True`. `redact_urls_in_text()` and
+name, authority userinfo, or ambiguous encoding. An incomplete delimiter scan (unmatched,
+mismatched, unclosed, or quote-plus-stack wrapper) fails closed as an unresolved candidate on
+the shared scanner boundary, so the whole affected URL component or text token masks;
+matched wrappers and lone closing delimiters stay quiet. A path is scanned when it is
+pair-shaped (`&`, `;`, `=`, `:`) or `mask_path=True`. `redact_urls_in_text()` and
 `mask_urls_for_display()` mask any whole ASCII-whitespace token carrying one. One typed URL
 identity (`url_identity.py`), one credential predicate (`credential.py`), one shared pair
-candidate grammar (`secret_pairs.py`), and one linear text pass (`text_redaction.py`, with
-lexical spans in `text_spans.py`) feed both projections and admission. Quiet input is
-returned byte-identically: no secret name means no decode, split or re-encode (#1989), so
-`?q=hello%26world`, `?q=100%25` and `?q=%zz` survive verbatim. A candidate name that still
-carries a percent after bounded name decoding is ambiguous and fails closed (#2386, #2435).
-An absolute decoded-space path stays byte-identical and is admitted `Accepted`
+candidate grammar (`secret_pairs.py`), one typed delimiter completeness scanner
+(`text_delimiters.py`), and one linear text pass (`text_redaction.py`, with lexical spans in
+text_spans` feed both projections and admission. Quiet input is returned byte-identically:
+no secret name means no decode, split or re-encode (#1989), so `?q=hello%26world`, `?q=100%25`
+and `?q=%zz` survive verbatim. A candidate name that still carries a percent after bounded
+name decoding is ambiguous and fails closed (#2386, #2435). A masked URL with a trailing
+separator (for example `?q=token:`) is an open pair on both URL and text doors, so the text
+door masks the adjacent value span while `?q=hello:` stays byte-identical. An absolute
+decoded-space path stays byte-identical and is admitted `Accepted`
 (`https://e.test/img/a%20b.png`); an absolute path with a query tail masks the query to
 `https://e.test/a%20b.png?[REDACTED]` and admission refuses `FindingRefusal`
 (`https://e.test/a%20b.png?page=2`). Relative forms `img/a%20b.png` and
@@ -119,9 +125,11 @@ and metadata `source_url`. The exact rows live in
 other projection routes through this package under these boundaries.
 
 Closure claims map to proof rows: shared pair grammar, encodings, wrappers and quiet
-components to `test_secret_pairs_closure.py`; CLI, webhook admission, watch dump, MCP,
-extraction carriers and trees to `tests/test_secret_pairs_doors.py`; linear nested
-wrappers, mixed rosters, wrapped values, deep URL components, authority trouble and
+components to `test_secret_pairs_closure.py`; fail-closed unmatched, mismatched, unclosed,
+quote-plus-stack, encoded wrappers and trailing-separator parity to
+`test_failclosed_wrapper_matrix.py`; CLI, webhook admission, watch dump, MCP, extraction
+carriers and trees to `tests/test_secret_pairs_doors.py`; linear nested wrappers, quote-plus-stack,
+unmatched depth, mixed rosters, wrapped values, deep URL components, authority trouble and
 separator runs to `test_text_work_shape.py`; delimiter, assignment and span semantics to
 `test_text_delimiter_matrix.py`, `test_text_assignment_matrix.py` and
 `test_text_span_matrix.py`; public surface budgets to `tests/invariants/test_public_surface.py`.
@@ -141,8 +149,8 @@ separator runs to `test_text_work_shape.py`; delimiter, assignment and span sema
 install the workspace instead of the wheel. Its public surface is `safe_url.__all__` (35
 names: the admission doors, the policy and egress knobs, the bounded-regex guard, the
 redaction helpers including `credential_finding` and `redact_url`, and `AddressClass`), and
-the package ships `py.typed`. `project_url` is a module-level helper of `safe_url.url_redaction`,
-not a package export.
+the package ships `py.typed`. `project_url` is defined in `safe_url.projection` and imported as a module-level helper
+by `safe_url.url_redaction`; it is not a package export.
 
 ## License
 

@@ -227,11 +227,11 @@ async def test_mcp_non_extra_pydantic_error_uses_the_pydantic_message():
 
 
 async def test_mcp_hostile_key_exact_repr_no_esc_no_accepted():
-    """Hostile key keeps exact repr in path and sentence; no raw ESC, no accepted."""
+    """Hostile key masks its unmatched bracket repr; no raw ESC, no accepted."""
     key = "\u001b[31mhost\u001b[0m"
     expected = (
-        f"Request validation failed: at {key!r}: "
-        f"{key!r} is not a field of this request; accepted fields are listed in the request schema."
+        "Request validation failed: at [REDACTED] "
+        "[REDACTED] is not a field of this request; accepted fields are listed in the request schema."
     )
     result = await handle_mcp_call("crawl", {"url": "https://example.com/", key: 1})
     text = _mcp_error_text(result)

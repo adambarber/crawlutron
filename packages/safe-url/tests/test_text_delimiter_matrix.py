@@ -127,7 +127,7 @@ _ESCAPE_ROWS = (
     ('token = "VALUE ""ONE"" TWO" next', "[REDACTED] next"),
     ('token = "VALUE\\ ONE" next', "[REDACTED] next"),
     ('prefix token = "VALUE ONE" next', "prefix [REDACTED] next"),
-    ('prefix token="VALUE ONE", next', "prefix [REDACTED]"),
+    ('prefix token="VALUE ONE", next', "prefix [REDACTED] next"),
     ("token = (VALUE [ONE) TWO]", "[REDACTED]"),
     ('("token=") VALUE', "[REDACTED]"),
     ('(("token=")) VALUE', "[REDACTED]"),
@@ -214,8 +214,8 @@ _KEYS_AMBIG_ROWS = (
     ('"key":"val"', "[REDACTED]"),
     ('prefix "key":"val" next', "prefix [REDACTED]"),
     # Mismatched delimiter: ambiguous state path
-    ('prefix "unmatched secret next', 'prefix "unmatched secret next'),
-    ('(unmatched"', '(unmatched"'),
+    ('prefix "unmatched secret next', "prefix [REDACTED]"),
+    ('(unmatched"', "[REDACTED]"),
 )
 _KEYS_AMBIG_IDS = (
     "K10-quote-closed-by-separator",

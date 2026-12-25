@@ -57,14 +57,13 @@ def _scan_fields(
     *,
     raw_state: bool,
     valueless: bool,
-    decoded_present: bool = False,
 ) -> CredentialFinding | None:
     """Scan one field text with the shared pair grammar and build its finding."""
     policy = PairScanPolicy(PairContext.URL_FIELD, ValuelessRule.ANY if valueless else ValuelessRule.NONE)
-    candidate = first_secret_pair(text, sink=sink, policy=policy, skip_nested=raw_state and decoded_present)
+    candidate = first_secret_pair(text, sink=sink, policy=policy)
     if candidate is None:
         return None
-    if candidate.kind is PairKind.USERINFO:
+    if candidate.kind in (PairKind.USERINFO, PairKind.UNRESOLVED):
         return CredentialFinding(part, None)
     clean = raw_state and _clean(candidate.name) and candidate.offset == 0
     if candidate.kind is PairKind.VALUELESS and any(mark in text for mark in "&;"):
@@ -77,7 +76,6 @@ def _scan_reference_parts(
     sink: NameSink,
     *,
     raw_state: bool,
-    decoded_present: bool = False,
 ) -> dict[UrlPart, CredentialFinding]:
     found: dict[UrlPart, CredentialFinding] = {}
     path_valueless = path_pair_shape(ref.path)
@@ -89,12 +87,10 @@ def _scan_reference_parts(
     for part, text, present, valueless in targets:
         if not present or text is None:
             continue
-        hit = _scan_fields(
-            text, part, sink, raw_state=raw_state, valueless=valueless, decoded_present=decoded_present
-        )
+        hit = _scan_fields(text, part, sink, raw_state=raw_state, valueless=valueless)
         if hit is not None:
             found[part] = hit
-    joined = _scan_joined_tail(ref, sink, raw_state, decoded_present)
+    joined = _scan_joined_tail(ref, sink, raw_state)
     if joined and not found:
         for part, hit in joined.items():
             found.setdefault(part, hit)
@@ -102,7 +98,7 @@ def _scan_reference_parts(
 
 
 def _scan_joined_tail(
-    ref: ParsedReference, sink: NameSink, raw_state: bool, decoded_present: bool = False
+    ref: ParsedReference, sink: NameSink, raw_state: bool
 ) -> dict[UrlPart, CredentialFinding]:
     """Scan the delimited path?query#fragment tail so names spanning delimiters cannot split."""
     if ref.query is None and ref.fragment is None:
@@ -112,9 +108,7 @@ def _scan_joined_tail(
         tail += f"?{ref.query}"
     if ref.fragment is not None:
         tail += f"#{ref.fragment}"
-    hit = _scan_fields(
-        tail, UrlPart.QUERY, sink, raw_state=raw_state, valueless=True, decoded_present=decoded_present
-    )
+    hit = _scan_fields(tail, UrlPart.QUERY, sink, raw_state=raw_state, valueless=True)
     if hit is None:
         return {}
     affected: dict[UrlPart, CredentialFinding] = {}
@@ -380,7 +374,7 @@ def _inspect_identity(identity: UrlIdentity, sink: NameSink) -> _Inspection:
     if isinstance(raw_ref, RefusedReference):
         return _unparseable(raw, raw_ref, _refusal_reason(raw_ref.reason))
     states, converged = decode_states(raw)
-    raw_found = _scan_reference_parts(raw_ref, sink, raw_state=True, decoded_present=len(states) > 1)
+    raw_found = _scan_reference_parts(raw_ref, sink, raw_state=True)
     for part, hit in _canonical_found(identity.canonical, raw, sink, raw_ref).items():
         raw_found.setdefault(part, hit)
     rejected = _precheck_inspection(raw, raw_ref, converged, sink)
@@ -417,14 +411,7 @@ def _whole_text_finding(text: str, part: UrlPart, sink: NameSink) -> CredentialF
     if not converged:
         return CredentialFinding(part, None)
     for raw_state, state in enumerate(states):
-        hit = _scan_fields(
-            state,
-            part,
-            sink,
-            raw_state=raw_state == 0,
-            valueless=True,
-            decoded_present=len(states) > 1,
-        )
+        hit = _scan_fields(state, part, sink, raw_state=raw_state == 0, valueless=True)
         if hit is not None:
             return hit if raw_state == 0 else CredentialFinding(part, None)
     return None
