@@ -434,60 +434,60 @@ The `/v1/render` request body is a typed `RenderRequest` (`url`/`urls` plus an
 
 ## Configuration
 
-All settings are read from `CRAWLUTRON_*` environment variables (defaults shown); `.env.example` states the rationale behind each default:
+All settings are read from `CRAWLUTRON_*` environment variables (defaults shown). The table below is generated from the live env census and `docs/operator-env-meanings.toml`; re-render it with `.venv/bin/python -m scripts.site.env_knob_table --render`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CRAWLUTRON_ADAPTIVE_THROTTLING` | true | Adaptive throttling: per-domain delay is driven by observed latency. |
-| `CRAWLUTRON_ALLOWED_HOSTS` | "" | Allowed Hosts |
-| `CRAWLUTRON_ALLOWED_PORTS` | "" | Destination ports: 80/443 stay reachable and the default deny set is the database/cache/admin services, so a public host on 6379 cannot be dialled. |
-| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | unset | Allow Private Targets |
-| `CRAWLUTRON_API_KEY` | unset | Api Key |
-| `CRAWLUTRON_BASE_URL` | "http://127.0.0.1:8765" | Base Url |
-| `CRAWLUTRON_BRAVE_API_KEY` | "" | Brave Api Key |
-| `CRAWLUTRON_BROWSER_ARCH` | unset | Browser Arch |
-| `CRAWLUTRON_CACHE_DIR` | "./cache" | Cache Dir |
-| `CRAWLUTRON_CACHE_TTL_SECONDS` | 3600 | Cache Ttl Seconds |
-| `CRAWLUTRON_CHALLENGE_WAIT_SECONDS` | 15 | Challenge Wait Seconds |
-| `CRAWLUTRON_CONTENT_CACHE_ENABLED` | false | Opt-in disk content cache. Disabled by default so per-URL content is always freshly fetched unless explicitly enabled (e.g. in the container image). |
-| `CRAWLUTRON_CONTENT_RAM_BUDGET_BYTES` | 1073741824 | Content Ram Budget Bytes |
+| `CRAWLUTRON_ALLOWED_HOSTS` | "" | Optional host allowlist (comma-separated suffix match; case, IDNA, and port normalized). Entries are hostnames, not host:port pairs; an empty allowlist permits all. |
+| `CRAWLUTRON_ALLOWED_PORTS` | "" | Optional destination-port allowlist (comma-separated). Empty keeps 80/443 plus every port outside the default deny set; non-empty admits only 80/443 and the listed ports. |
+| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | false | Local-mode SSRF bypass: 1/true/yes/on allows loopback and private targets and logs a WARNING at first use; leave it off in public deployments because it opens cloud metadata endpoints. Any other value refuses the hatch. |
+| `CRAWLUTRON_API_KEY` | unset | API key the crawlutron client sends as X-API-Key; unset means an anonymous caller. |
+| `CRAWLUTRON_BASE_URL` | "http://127.0.0.1:8765" | Base URL of the crawl service the crawlutron client talks to. |
+| `CRAWLUTRON_BRAVE_API_KEY` | "" | Brave Search API key (activates the brave provider). |
+| `CRAWLUTRON_BROWSER_ARCH` | unset | Platform of the browser bundle installed at image build (camoucat_offline_fetch). The image sets it from BuildKit's TARGETARCH; unset follows platform.machine(). |
+| `CRAWLUTRON_CACHE_DIR` | "./cache" | Disk cache directory; repo-relative default, overridden to /app/cache in the container image. Also the allowlist root for browser_profile.storage_state: a storage_state path is honored only under this directory, anything else is dropped with a WARNING, and no cache dir accepts no storage_state. |
+| `CRAWLUTRON_CACHE_TTL_SECONDS` | 3600 | Cache TTL in seconds, clamped to [0, 86400]; 0 (or a negative that clamps to 0) means no cache, never cache forever. |
+| `CRAWLUTRON_CHALLENGE_WAIT_SECONDS` | 15 | Seconds to wait for a browser challenge to clear, bounded by CrawlPolicyLimits.challenge_wait_bounds(). |
+| `CRAWLUTRON_CONTENT_CACHE_ENABLED` | false | Opt-in: store decompressed response bodies for replay. Disabled by default so per-URL content is always freshly fetched unless explicitly enabled; each entry can be ~67 MB and TTL eviction is bounded only by max_entries. |
+| `CRAWLUTRON_CONTENT_RAM_BUDGET_BYTES` | 1073741824 | Cap in bytes for the in-RAM mirror of the disk content cache. |
 | `CRAWLUTRON_COOKIE_ENCRYPTION_KEY` | "" | Cookie-at-rest encryption key; empty refuses to persist cookie state rather than storing it verbatim (plaintext session replay is a breach). |
-| `CRAWLUTRON_COOKIE_HARVEST_TIMEOUT_SECONDS` | 5.0 | Cookie Harvest Timeout Seconds |
-| `CRAWLUTRON_COOKIE_JAR_PATH` | "./cache/cookie_jar.json" | Cookie Jar Path |
-| `CRAWLUTRON_COOKIE_PERSISTENCE_ENABLED` | false | Cookie Persistence Enabled |
-| `CRAWLUTRON_DEFAULT_MAX_RETRIES` | 5 | Default Max Retries |
-| `CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS` | 30 | Default Timeout Seconds |
-| `CRAWLUTRON_DENIED_HOSTS` | "" | Denied Hosts |
-| `CRAWLUTRON_DENIED_PORTS` | "" | Denied Ports |
-| `CRAWLUTRON_EGRESS_PROXY_URL` | "" | Operator-configured egress proxy endpoint. Empty → in-process loopback listener; configured → use that sidecar and do not start a listener. |
-| `CRAWLUTRON_EXTRACTION_DOC_WORKERS` | 2 | Extraction Doc Workers |
-| `CRAWLUTRON_GLOBAL_CONCURRENCY` | RAM-derived (derived_global_concurrency; floor 1, bounded by the derived HTTP concurrency) | default_factory, not 4: the per-crawl budget is the box's RAM capacity, so a big host is not throttled to a small one's concurrency. |
-| `CRAWLUTRON_HEADLESS` | true | Headless |
-| `CRAWLUTRON_HOST` | "127.0.0.1" | Loopback by default: the service has no caller authentication, and a container deployment must set 0.0.0.0 explicitly (compose does, gated). |
-| `CRAWLUTRON_KEY_ADMIN_TOKEN` | "" | Operator token gating /v1/keys issuance, listing, and revocation. Empty disables the HTTP surface for key management (no token, no minting). |
-| `CRAWLUTRON_LAZY_SCROLL_DELAY_SECONDS` | 1 | Lazy Scroll Delay Seconds |
-| `CRAWLUTRON_LAZY_SCROLL_STEPS` | 3 | Browser fixed-overhead knobs (defaults equal the built-in behavior); the per-request browser_profile keys override them per render. |
-| `CRAWLUTRON_LOG_FILE` | "./logs/crawlutron.jsonl" | Log File |
-| `CRAWLUTRON_LOG_LEVEL` | "info" | Log Level |
-| `CRAWLUTRON_MAX_ACTIVE_REQUESTS` | 0 | Max Active Requests |
-| `CRAWLUTRON_MAX_BATCH_SIZE` | 50 | Max Batch Size |
-| `CRAWLUTRON_MAX_CONCURRENT_PAGES` | 3 | default_factory, not a class-body call: the derivation reads the memory limit, so a class-body call froze import-time I/O as the ceiling forever. |
-| `CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY` | 0 | Max Webhook Concurrency |
-| `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | 2 | Per Domain Concurrency |
-| `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | 500 | Per Domain Delay Ms |
-| `CRAWLUTRON_POLICY_FILE` | unset | Policy File |
-| `CRAWLUTRON_RESPECT_ROBOTS` | true | Respect Robots |
-| `CRAWLUTRON_RESULT_MAX_ENTRIES` | 1000 | Result Max Entries |
-| `CRAWLUTRON_RESULT_TTL_SECONDS` | 3600.0 | Result Ttl Seconds |
-| `CRAWLUTRON_RETENTION_SECONDS` | 86400 | One retention window: tombstones are reclaimed and terminal rows pruned after this age. 86400s (24h) is our stated retention promise. |
-| `CRAWLUTRON_SEARCH_PROVIDER` | "auto" | Search provider configuration (POST /v1/search): "auto" picks the first configured keyed provider, falling back to keyless DuckDuckGo HTML. |
-| `CRAWLUTRON_SERPER_API_KEY` | "" | Serper Api Key |
-| `CRAWLUTRON_TAVILY_API_KEY` | "" | Tavily Api Key |
-| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | unset | Trusted Proxy Hops |
-| `CRAWLUTRON_USER_AGENT` | "" | Operator knobs parsed once here; they used to be raw env reads in service/transport. |
-| `CRAWLUTRON_WARMUP_URLS` | unset | Warmup Urls |
-| `CRAWLUTRON_WEBHOOK_SECRET` | "" | Shared HMAC key for outbound webhook signatures; empty disables signing. |
-| `CRAWLUTRON_WORKERS` | 1 | Workers |
+| `CRAWLUTRON_COOKIE_HARVEST_TIMEOUT_SECONDS` | 5.0 | Seconds allowed for harvesting cookies after a render (browser fixed-overhead knob). |
+| `CRAWLUTRON_COOKIE_JAR_PATH` | "./cache/cookie_jar.json" | Path of the persistent cookie jar; repo-relative default, overridden to /app/cache/cookie_jar.json in the container image. |
+| `CRAWLUTRON_COOKIE_PERSISTENCE_ENABLED` | false | Opt-in persistent cookie jar; multi-tenant callers should also set request_profile.cookie_namespace per crawl. |
+| `CRAWLUTRON_DEFAULT_MAX_RETRIES` | 5 | Default retry count. |
+| `CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS` | 30 | Default per-request timeout in seconds. |
+| `CRAWLUTRON_DENIED_HOSTS` | "" | Optional host denylist (comma-separated suffix match; deny wins over allow). Entries are normalized as case-insensitive IDNA hostnames; a port in a value is stripped and never matched. |
+| `CRAWLUTRON_DENIED_PORTS` | "" | Optional extra destination-port denylist (comma-separated). Adds to the default deny set (21-25, 445, 1433, 3306, 5432, 6379, 9200, 11211, 27017); a denied port is refused as port_denied at admission and at the proxy door. |
+| `CRAWLUTRON_EGRESS_PROXY_URL` | "" | Operator-configured egress proxy endpoint for default-deny topology. Empty uses an in-process loopback listener; configured uses that sidecar and starts no listener. Scheme must be http/https, no userinfo/query/fragment/path, host required, port 1-65535. |
+| `CRAWLUTRON_EXTRACTION_DOC_WORKERS` | 2 | Persistent document-extractor worker count for this process (floor 1; a fleet total is this value times CRAWLUTRON_WORKERS). |
+| `CRAWLUTRON_GLOBAL_CONCURRENCY` | RAM-derived (derived_global_concurrency; floor 1, bounded by the derived HTTP concurrency) | Per-crawl in-flight budget and the primitive the background webhook width derives from. Default is this box's RAM-derived HTTP concurrency (floor 1), so a large host is not throttled to a small one's width; out-of-range is refused with a WARNING and the derived value is used. |
+| `CRAWLUTRON_HEADLESS` | true | Run the browser headless (true/false). |
+| `CRAWLUTRON_HOST` | "127.0.0.1" | Bind interface; loopback by default because the service has no caller authentication. A container deployment must set 0.0.0.0 explicitly (compose does, gated). |
+| `CRAWLUTRON_KEY_ADMIN_TOKEN` | "" | Operator token presented as X-API-Key; gates key issue/list/revoke on /v1/keys and the per-caller metric families on /metrics. With no token configured the keys surface is sealed. |
+| `CRAWLUTRON_LAZY_SCROLL_DELAY_SECONDS` | 1 | Delay between lazy-scroll steps in seconds (browser fixed-overhead knob; changing it trades latency for completeness and never changes what is extracted). |
+| `CRAWLUTRON_LAZY_SCROLL_STEPS` | 3 | Number of lazy-scroll steps per render (browser fixed-overhead knob; defaults equal the built-in behavior; per-request browser_profile keys override it). |
+| `CRAWLUTRON_LOG_FILE` | "./logs/crawlutron.jsonl" | Structured JSONL log path. Repo-relative default ./logs/crawlutron.jsonl; the container image overrides it to /app/logs/crawlutron.jsonl. |
+| `CRAWLUTRON_LOG_LEVEL` | "info" | Log verbosity: one of debug, info, warning, warn, error, critical, fatal. Any other spelling warns naming the accepted set and info is used; warn/fatal reach uvicorn as warning/critical. |
+| `CRAWLUTRON_MAX_ACTIVE_REQUESTS` | 0 | Optional fixed cap on concurrent tracked requests (/v1/crawl, /v1/map, /v1/render); 0 disables the cap so saturation is resource-driven, and a positive value refuses work with HTTP 503 once that many are active. |
+| `CRAWLUTRON_MAX_BATCH_SIZE` | 50 | Max URLs per batch request (floor 1). |
+| `CRAWLUTRON_MAX_CONCURRENT_PAGES` | 3 | Maximum concurrent browser pages in this process (pinned default 3); admission also derives browser capacity from measured memory and CPU. |
+| `CRAWLUTRON_MAX_WEBHOOK_CONCURRENCY` | 0 | Background async-crawl width. 0 derives it from CRAWLUTRON_GLOBAL_CONCURRENCY bounded by the CPU allowance (floor 1, ceiling the measured core count); 1+ pins it. Out of range warns and uses the derived width. |
+| `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | 2 | Max concurrent tasks per host. |
+| `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | 500 | Delay in milliseconds between requests to the same host. |
+| `CRAWLUTRON_POLICY_FILE` | unset | Optional TOML policy file (hosts, ports, robots, limits). File values win over env; wire request policy wins over the file; refusals exit 2 at startup. Roster: docs/policy-file.md. |
+| `CRAWLUTRON_RESPECT_ROBOTS` | true | Respect robots.txt by default (fail-closed); unrecognized non-empty values warn and fall back to the default. |
+| `CRAWLUTRON_RESULT_MAX_ENTRIES` | 1000 | Maximum entries kept in the async crawl result store. |
+| `CRAWLUTRON_RESULT_TTL_SECONDS` | 3600.0 | Time-to-live in seconds for async crawl results. |
+| `CRAWLUTRON_RETENTION_SECONDS` | 86400 | One retention window for both promises: tombstones are physically reclaimed and terminal job rows deleted after this age. 86400s (24h) is the stated promise; the accepted range is 1..31536000, and out-of-range values warn and are refused rather than silently clamped. |
+| `CRAWLUTRON_SEARCH_PROVIDER` | "auto" | Search backend: auto (first configured keyed provider: tavily -> brave -> serper) or explicit tavily/brave/serper/duckduckgo. Any other value warns naming the accepted set and auto is used. |
+| `CRAWLUTRON_SERPER_API_KEY` | "" | Serper.dev Search API key (activates the serper provider). |
+| `CRAWLUTRON_TAVILY_API_KEY` | "" | Tavily Search API key (activates the tavily provider). |
+| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | 0 | Reverse-proxy hops the anonymous per-IP meter trusts. 0 keys on the direct peer and reads no forwarded header; N keys on the rightmost X-Forwarded-For entry N hops back. Set it only when exactly N proxies front the service. |
+| `CRAWLUTRON_USER_AGENT` | "" | Browser user-agent override; empty uses the engine's default agent. |
+| `CRAWLUTRON_WARMUP_URLS` | unset | Comma-separated URLs fetched once at browser startup to warm engine caches; leave empty to disable. Warmup URLs are normalized through the same public-URL policy as crawl targets. Related: browser_profile.storage_state paths are honored only under CRAWLUTRON_CACHE_DIR (the allowlist root); without a cache dir no storage_state is accepted. |
+| `CRAWLUTRON_WEBHOOK_SECRET` | "" | Shared HMAC-SHA256 secret for outbound webhook signatures (X-Crawlutron-Webhook-Signature / X-Crawlutron-Webhook-Timestamp). Empty means signing is off: the first unsigned delivery logs one warning and proceeds unsigned (opt-in, fail-open); set it in production. |
+| `CRAWLUTRON_WORKERS` | 1 | uvicorn worker processes (Dockerfile CMD; pressure_sizing.worker_count). The browser pool is per-process and its fleet ceiling is divided by this count, never multiplied; the container's --workers N publishes the resolved count here. |
 
 Engine sizing that was once env-tunable now lives in
 `packages/core/src/crawlutron/vocabulary/limits.py` as module constants — search
@@ -495,7 +495,7 @@ result limits and provider timeout, the webhook body cap/attempts/backoff band,
 log rotation, the sitemap `lastmod` skew, browser render caps, extraction
 deadlines and caps, and the adaptive pacing band. Those constants are the code
 defaults below; the deployment-facing knobs among them appear in the table
-above, and `.env.example` states the rationale behind each default.
+above.
 
 Two DNS posture values are **not** env-tunable — they are module constants in
 `packages/core/src/crawlutron/transport/pinned_dns.py`: `DNS_WORKERS` (the
@@ -554,7 +554,7 @@ settings/env code — `packages/safe-url/src/safe_url/host_policy.py`,
 
 | Variable | Default | Weakened when | Effect |
 | -------- | ------- | ------------- | ------ |
-| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | unset | `1` | Disables the SSRF private-target guard: caller URLs may reach private, loopback, and link-local addresses including cloud metadata endpoints. Logs a `SSRF private-target guard DISABLED` WARNING. |
+| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | `false` | `1` | Disables the SSRF private-target guard: caller URLs may reach private, loopback, and link-local addresses including cloud metadata endpoints. Logs a `SSRF private-target guard DISABLED` WARNING. |
 | `CRAWLUTRON_TRUSTED_PROXY_HOPS` | `0` | `N` > 0 | Trusts the rightmost `X-Forwarded-For` entry N hops back as the anonymous meter's client identity. Correct only when exactly N reverse proxies front the service; at `0` the direct peer is used and no forwarded header is read. Logs a `trusted proxy hops ENABLED` WARNING. |
 
 ### Ordinary operational knobs

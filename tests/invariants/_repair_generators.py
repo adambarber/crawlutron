@@ -47,6 +47,14 @@ def _env_knob_stale(text: str) -> str:
     return text.replace("    {\n", '    {\n        "CRAWLUTRON_GHOST_KNOB",\n', 1)
 
 
+def _readme_table_stale(text: str) -> str:
+    """A hand-edited Configuration row the table render drops, so compare mode names the drift."""
+    lines = text.splitlines(keepends=True)
+    index = next(index for index, line in enumerate(lines) if line.startswith("| `CRAWLUTRON_"))
+    lines[index] = "| `CRAWLUTRON_HAND_WRITTEN` | hand-written. | hand-written. |\n"
+    return "".join(lines)
+
+
 def _labeler_stale(text: str) -> str:
     """A dropped comment line the render restores."""
     return text + "# a hand edit the render drops\n"
@@ -132,6 +140,13 @@ GENERATORS: tuple[_RepairCase, ...] = (
         "committed manifest differs from the generated reader walk",
         _env_knob_stale,
         _env_knob_stale,
+    ),
+    _RepairCase(
+        "scripts.site.env_knob_table",
+        "README.md",
+        "README Configuration table differs from the generated live inventory",
+        _readme_table_stale,
+        _readme_table_stale,
     ),
     _RepairCase(
         "scripts.labels",

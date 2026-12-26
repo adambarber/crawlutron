@@ -1,265 +1,162 @@
-"""Generate README.md's Configuration table from the live env census.
+"""Render README.md's Configuration table from the live env census and operator meaning model.
 
-Rows are RECOGNIZED_ENV_NAMES; defaults come from CrawlerSettings fields and get_env_* literals;
-CRAWLUTRON_GLOBAL_CONCURRENCY stays RAM-derived; --render rewrites only the table.
+Rows are the recognized knobs; defaults come from settings fields, shared read-site literals,
+and the imported deployment base URL; meanings come only from docs/operator-env-meanings.toml.
 """
 
 from __future__ import annotations
 
 import ast
-import inspect
-import operator
 import pathlib
+import tomllib
 from dataclasses import MISSING, fields
-from functools import lru_cache
 
-from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX, RECOGNIZED_ENV_NAMES
+from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.deployment import DEFAULT_BASE_URL
+from scripts.env_knob_walk import default_site_index
 from scripts.generated_document import checker
 from scripts.site.entry import run_as_program
-from scripts.walk_primitives import canonical_tree, discovered_files, read_file_text
-from utils.paths import APP_ROOTS, REPO_ROOT
+from scripts.walk_primitives import canonical_tree, read_file_text
+from utils.paths import REPO_ROOT
 from utils.site_model import SiteRefusal, escape_cell
 
 DOC = REPO_ROOT / "README.md"
-#: The pinned message the drift gate prints when the committed table is stale.
+#: The one line compare mode prints when the committed table is stale.
 DRIFT_VERDICT = "README Configuration table differs from the generated live inventory"
+#: The pinned refusal when a recognized knob has no operator meaning.
+MISSING_MEANING = "a recognized knob has no operator meaning"
+#: The pinned refusal when a meaning value is not non-empty text.
+INVALID_MEANING = "an operator meaning must be a non-empty string"
+#: The pinned refusal when the meaning model names a knob nothing recognizes.
+UNKNOWN_MEANING = "an operator meaning names an unrecognized knob"
+#: The pinned refusal when the tree holds no readable recognized-knob manifest.
+MISSING_MANIFEST = "the tree declares no RECOGNIZED_ENV_NAMES knob names"
+#: The pinned refusal when README lacks the table the generator replaces.
+TABLE_HEADER_MISSING = "README.md carries no Configuration table header"
+#: The pinned refusal for a default expression outside the renderable scalar/tuple shapes.
+UNSUPPORTED_DEFAULT = "a knob default is not a scalar or tuple"
 
 #: The header row the generator owns; everything above and below it is authored prose.
 _TABLE_HEADER = "| Variable | Default | Meaning |"
-
-#: The env faces the reader chokepoint exposes; only their default literals count.
-_ENV_READERS = ("get_env_int", "get_env_float", "get_env_text")
-
-#: Constant arithmetic the literal evaluator understands (``1 * 1024 * 1024 * 1024``).
-_ARITH = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.FloorDiv: operator.floordiv,
-    ast.Mod: operator.mod,
-}
-
+#: The generated manifest the table's name set mirrors.
+_MANIFEST = "packages/core/src/crawlutron/config/env_reader_keys.py"
+#: The one operator-doc owner of every meaning cell.
+_MEANINGS = "docs/operator-env-meanings.toml"
 #: The prose default for the one default_factory field: RAM-derived, as today.
 RAM_DERIVED = "RAM-derived (derived_global_concurrency; floor 1, bounded by the derived HTTP concurrency)"
 
 
-def _literal(node: ast.expr) -> object:
-    """The value of a literal default expression: constants and constant arithmetic."""
-    if isinstance(node, ast.Constant):
-        return node.value
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        value = _literal(node.operand)
-        if isinstance(value, (int, float)):
-            return -value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, tuple(_ARITH)):
-        left, right = _literal(node.left), _literal(node.right)
-        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-            return _ARITH[type(node.op)](left, right)
-    return None
-
-
-def _comments_above(lines: list[str], lineno: int) -> str:
-    """The contiguous comment block directly above the 1-based ``lineno``."""
-    collected: list[str] = []
-    index = lineno - 2
-    while index >= 0:
-        stripped = lines[index].strip()
-        if stripped.startswith("#"):
-            collected.append(stripped[1:].strip())
-            index -= 1
+def _recognized_names(root: pathlib.Path) -> frozenset[str]:
+    """The knob names the tree's generated manifest declares, parsed from its literal set."""
+    path = root / _MANIFEST
+    if not path.is_file():
+        raise SiteRefusal(MISSING_MANIFEST, f"{_MANIFEST} does not exist")
+    tree = canonical_tree(path)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
         else:
-            break
-    return " ".join(reversed(collected))
-
-
-def _field_defaults() -> dict[str, object]:
-    """Every ``CrawlerSettings`` field's live default, keyed by settings field name."""
-    return {field.name: field.default for field in fields(CrawlerSettings)}
-
-
-def _field_meanings() -> dict[str, str]:
-    """The comment block attached to each field, keyed by env name."""
-    source = inspect.getfile(CrawlerSettings)
-    lines = read_file_text(pathlib.Path(source)).splitlines()
-    tree = ast.parse("\n".join(lines), filename=source)
-    meanings: dict[str, str] = {}
-    for node in ast.iter_child_nodes(tree):
-        if not isinstance(node, ast.ClassDef) or node.name != "CrawlerSettings":
             continue
-        for item in node.body:
-            if not isinstance(item, ast.AnnAssign) or not isinstance(item.target, ast.Name):
-                continue
-            knob = f"{ENV_KEY_PREFIX}{item.target.id.upper()}"
-            meanings[knob] = "" if item.lineno <= 1 else _comments_above(lines, item.lineno)
+        if not any(
+            isinstance(target, ast.Name) and target.id == "RECOGNIZED_ENV_NAMES" for target in targets
+        ):
+            continue
+        names = frozenset(
+            element.value
+            for element in ast.walk(value)
+            if isinstance(element, ast.Constant)
+            and isinstance(element.value, str)
+            and element.value.startswith(ENV_KEY_PREFIX)
+        )
+        if names:
+            return names
+    raise SiteRefusal(MISSING_MANIFEST, f"{_MANIFEST}: RECOGNIZED_ENV_NAMES holds no knob names")
+
+
+def _meanings_for(root: pathlib.Path, knobs: frozenset[str]) -> dict[str, str]:
+    """The operator meaning of every recognized knob, refusing gaps and dead entries."""
+    path = root / _MEANINGS
+    if not path.is_file():
+        raise SiteRefusal(MISSING_MEANING, f"{_MEANINGS} does not exist")
+    raw = tomllib.loads(read_file_text(path))
+    meanings: dict[str, str] = {}
+    for knob, value in raw.items():
+        if not isinstance(value, str) or not value.strip():
+            raise SiteRefusal(INVALID_MEANING, f"{_MEANINGS}: {knob} must be non-empty text")
+        meanings[knob] = value.strip()
+    missing = sorted(knobs - set(meanings))
+    if missing:
+        raise SiteRefusal(MISSING_MEANING, f"{_MEANINGS}: add an operator meaning for {', '.join(missing)}")
+    unknown = sorted(set(meanings) - knobs)
+    if unknown:
+        raise SiteRefusal(UNKNOWN_MEANING, f"{_MEANINGS}: unrecognized knob(s) {', '.join(unknown)}")
     return meanings
 
 
-def _module_constants(tree: ast.Module) -> dict[str, object]:
-    """Module-level ``NAME = <literal>`` bindings, evaluated literally."""
-    constants: dict[str, object] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            value = _literal(node.value)
-            if value is not None:
-                constants[node.targets[0].id] = value
-    return constants
+def _field_defaults() -> dict[str, object]:
+    """Every CrawlerSettings field's live default, keyed by its conventional env name."""
+    defaults: dict[str, object] = {}
+    for item in fields(CrawlerSettings):
+        knob = f"{ENV_KEY_PREFIX}{item.name.upper()}"
+        defaults[knob] = RAM_DERIVED if item.default is MISSING else item.default
+    return defaults
 
 
-def _env_read_site(node: ast.AST, constants: dict[str, object]) -> tuple[str, int, object] | None:
-    """``(knob, line, default literal)`` at one get_env_* call, or None."""
-    if not isinstance(node, ast.Call):
-        return None
-    func = node.func
-    if not isinstance(func, ast.Name) or func.id not in _ENV_READERS:
-        return None
-    if not node.args:
-        return None
-    knob_arg = node.args[0]
-    if not isinstance(knob_arg, ast.Constant) or not isinstance(knob_arg.value, str):
-        return None
-    knob = knob_arg.value
-    if not knob.startswith(ENV_KEY_PREFIX):
-        return None
-    default_node = node.args[1] if len(node.args) > 1 else None
-    default = _literal(default_node) if default_node is not None else None
-    if default is None and isinstance(default_node, ast.Name):
-        default = constants.get(default_node.id)
-    return knob, node.lineno, default
-
-
-def _read_site_defaults() -> dict[str, tuple[pathlib.Path, int, object]]:
-    """Every knob's first read site whose default literal is expressible."""
-    sites: dict[str, tuple[pathlib.Path, int, object]] = {}
-    for root in APP_ROOTS:
-        for path in discovered_files(root, "*.py"):
-            tree = canonical_tree(path)
-            constants = _module_constants(tree)
-            for node in ast.walk(tree):
-                site = _env_read_site(node, constants)
-                if site is None or site[2] is None:
-                    continue
-                knob = site[0]
-                if knob not in sites:
-                    sites[knob] = (path, site[1], site[2])
-    return sites
-
-
-def _is_service_port_assignment(node: ast.Assign) -> bool:
-    """True when ``node`` is the ``_SERVICE_PORT = 8765`` module-level assignment."""
-    targets = node.targets
-    return len(targets) == 1 and isinstance(targets[0], ast.Name) and targets[0].id == "_SERVICE_PORT"
-
-
-def _service_port() -> int:
-    """The port ``crawlutron.deployment.DEFAULT_BASE_URL`` is built from."""
-    tree = canonical_tree(REPO_ROOT / "packages/core/src/crawlutron/deployment.py")
-    for node in ast.iter_child_nodes(tree):
-        if isinstance(node, ast.Assign) and _is_service_port_assignment(node):
-            value = _literal(node.value)
-            if isinstance(value, int) and not isinstance(value, bool):
-                return value
-    raise SiteRefusal(
-        DRIFT_VERDICT, "packages/core/src/crawlutron/deployment.py holds no _SERVICE_PORT constant"
-    )
-
-
-@lru_cache(maxsize=1)
-def _cached_field_defaults() -> dict[str, object]:
-    """Every CrawlerSettings field's live default, computed once per process."""
-    return _field_defaults()
-
-
-@lru_cache(maxsize=1)
-def _cached_field_names() -> frozenset[str]:
-    """The settings field names that carry a knob, computed once per process."""
-    return frozenset(_cached_field_defaults())
-
-
-@lru_cache(maxsize=1)
-def _cached_field_meanings() -> dict[str, str]:
-    """The comment block attached to each settings field, computed once per process."""
-    return _field_meanings()
-
-
-@lru_cache(maxsize=1)
-def _cached_read_sites() -> dict[str, tuple[pathlib.Path, int, object]]:
-    """Every knob's first read site with an expressible default, computed once per process."""
-    return _read_site_defaults()
-
-
-def _default_for(knob: str) -> object:
-    """The live default for ``knob``: settings field, then read-site literal, else unset."""
-    field_name = knob[len(ENV_KEY_PREFIX) :].lower()
-    if field_name in _cached_field_names():
-        value = _cached_field_defaults()[field_name]
-        if value is MISSING:
-            return RAM_DERIVED
-        return value
-    site = _cached_read_sites().get(knob)
-    if site is not None:
-        return site[2]
+def _default_for(knob: str, field_defaults: dict[str, object], read_defaults: dict[str, object]) -> object:
+    """The live default for ``knob``: settings field, base URL import, shared read site, else unset."""
+    if knob in field_defaults:
+        return field_defaults[knob]
     if knob == "CRAWLUTRON_BASE_URL":
-        return f"http://127.0.0.1:{_service_port()}"
-    return None
+        return DEFAULT_BASE_URL
+    return read_defaults.get(knob)
 
 
 def _format_default(default: object) -> str:
-    """Render one default the way README's table shows it."""
+    """Render one scalar/tuple default the way README's table shows it."""
     if default is RAM_DERIVED:
         return default
     if default is None:
         return "unset"
     if isinstance(default, bool):
         return "true" if default else "false"
-    if isinstance(default, int):
-        return str(default)
-    if isinstance(default, float):
+    if isinstance(default, (int, float)):
         return str(default)
     if isinstance(default, str):
         return f'"{default}"' if default else '""'
     if isinstance(default, tuple):
         return ", ".join(_format_default(item) for item in default) or "unset"
-    return str(default)
+    raise SiteRefusal(UNSUPPORTED_DEFAULT, f"{default!r} is not a scalar or tuple")
 
 
-def _meaning_for(knob: str) -> str:
-    """The table's meaning cell: a live comment where one is attached, else derived."""
-    field_name = knob[len(ENV_KEY_PREFIX) :].lower()
-    if field_name in _cached_field_names():
-        comment = _cached_field_meanings().get(knob, "")
-        if comment:
-            return comment
-    site = _cached_read_sites().get(knob)
-    if site is not None:
-        path, lineno, _default = site
-        lines = read_file_text(path).splitlines()
-        comment = _comments_above(lines, lineno)
-        if comment:
-            return comment
-    return field_name.replace("_", " ").title()
-
-
-def _table_lines() -> list[str]:
+def _table_lines(root: pathlib.Path) -> list[str]:
     """The generated table: one row per recognized knob, in name order."""
+    knobs = _recognized_names(root)
+    meanings = _meanings_for(root, knobs)
+    field_defaults = _field_defaults()
+    read_defaults = {knob: sites[0][2] for knob, sites in default_site_index(root).items() if sites}
     lines = [_TABLE_HEADER, "| --- | --- | --- |"]
-    for knob in sorted(RECOGNIZED_ENV_NAMES):
-        default = _format_default(_default_for(knob))
-        lines.append(f"| `{knob}` | {default} | {escape_cell(_meaning_for(knob))} |")
+    for knob in sorted(knobs):
+        default = _format_default(_default_for(knob, field_defaults, read_defaults))
+        lines.append(f"| `{knob}` | {default} | {escape_cell(meanings[knob])} |")
     return lines
 
 
-def render() -> str:
-    """README.md with only its Configuration table replaced by the live render."""
-    lines = read_file_text(DOC).splitlines(keepends=True)
+def render(root: pathlib.Path = REPO_ROOT) -> str:
+    """``root``'s README.md with only its Configuration table replaced by the live render."""
+    lines = read_file_text(root / "README.md").splitlines(keepends=True)
     try:
         start = next(index for index, line in enumerate(lines) if line.rstrip("\n") == _TABLE_HEADER)
     except StopIteration as missing:
-        raise SiteRefusal(DRIFT_VERDICT, "README.md carries no Configuration table header") from missing
+        raise SiteRefusal(
+            TABLE_HEADER_MISSING, "README.md carries no Configuration table header"
+        ) from missing
     end = start + 1
     while end < len(lines) and lines[end].startswith("| "):
         end += 1
-    generated = [line + "\n" for line in _table_lines()]
+    generated = [line + "\n" for line in _table_lines(root)]
     return "".join(lines[:start] + generated + lines[end:])
 
 

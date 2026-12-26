@@ -1,265 +1,387 @@
-"""README.md's Configuration table is the live env-census render; red first on main (22 vs 50 rows).
-Mutants replay singly against pristine scratch copies; tracked README stays byte-identical."""
+"""README.md's Configuration table is rendered from the live tree through public doors.
+
+Planted trees in tmp_path prove reader shapes, refusals, prefix filtering, and drift behavior.
+"""
 
 from __future__ import annotations
 
-import ast
 import pathlib
+from functools import partial
 
 import pytest
 
 from crawlutron.config.env_reader_keys import RECOGNIZED_ENV_NAMES
+from crawlutron.deployment import DEFAULT_BASE_URL
+from scripts.env_knob_walk import default_site_index
+from scripts.generated_document import checker
 from scripts.site import env_knob_table
 from scripts.walk_primitives import read_file_text
+from tests.chokepoint_paths import REPO_ROOT
 
 _TABLE_HEADER = "| Variable | Default | Meaning |"
-
-_CACHE_FUNS = (
-    env_knob_table._cached_field_defaults,
-    env_knob_table._cached_field_names,
-    env_knob_table._cached_field_meanings,
-    env_knob_table._cached_read_sites,
+_README_HEAD = "# Planted README\n\nIntro prose stays.\n\n"
+_README_TAIL = "\nTail prose stays.\n"
+_PLANTED_README = (
+    _README_HEAD
+    + _TABLE_HEADER
+    + "\n| --- | --- | --- |\n"
+    + "| `CRAWLUTRON_ALPHA` | unset | stale |\n"
+    + _README_TAIL
+)
+_PLANTED_SOURCE = (
+    'from crawlutron.config.env import get_env_int\n\nVALUE = get_env_int("CRAWLUTRON_ALPHA", 7)\n'
 )
 
 
-def _clear_site_caches() -> None:
-    for fun in _CACHE_FUNS:
-        fun.cache_clear()
+@pytest.fixture(scope="module")
+def live_render() -> str:
+    """The committed README render, computed once for the read-only rows of this module."""
+    return env_knob_table.render()
 
 
-@pytest.fixture(autouse=True)
-def _clear_site_caches_around_each_test():
-    _clear_site_caches()
-    yield
-    _clear_site_caches()
+def _write(root: pathlib.Path, relative: str, text: str) -> pathlib.Path:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
-def _table_variables(text: str) -> list[str]:
-    """The knob names the table's Variable column names, in document order."""
+def _expected_readme(rows: list[str]) -> str:
+    return (
+        _README_HEAD
+        + _TABLE_HEADER
+        + "\n| --- | --- | --- |\n"
+        + "".join(f"{row}\n" for row in rows)
+        + _README_TAIL
+    )
+
+
+def _manifest_source(*knobs: str) -> str:
+    rows = "".join(f'        "{knob}",\n' for knob in knobs)
+    return (
+        '"""Planted manifest."""\n\nfrom __future__ import annotations\n\n'
+        "RECOGNIZED_ENV_NAMES: frozenset[str] = frozenset(\n    {\n" + rows + "    }\n)\n"
+    )
+
+
+def _meanings_source(entries: dict[str, str]) -> str:
+    return "".join(f'{knob} = "{value}"\n' for knob, value in entries.items())
+
+
+def _plant(
+    root: pathlib.Path,
+    *,
+    knobs: tuple[str, ...] = ("CRAWLUTRON_ALPHA",),
+    meanings: dict[str, str] | None = None,
+    sources: dict[str, str] | None = None,
+    readme: str = _PLANTED_README,
+) -> pathlib.Path:
+    """Plant one real minimal tree whose README table, manifest, meanings, and sources are on disk."""
+    _write(root, "README.md", readme)
+    _write(root, "packages/core/src/crawlutron/config/env_reader_keys.py", _manifest_source(*knobs))
+    chosen = meanings if meanings is not None else {knob: f"{knob} operator guidance." for knob in knobs}
+    _write(root, "docs/operator-env-meanings.toml", _meanings_source(chosen))
+    planted_sources = (
+        sources if sources is not None else {"packages/core/src/crawlutron/planted.py": _PLANTED_SOURCE}
+    )
+    for relative, text in planted_sources.items():
+        _write(root, relative, text)
+    return root
+
+
+def _door(root: pathlib.Path):
+    """The shared checker door over the real generator rendering the planted tree at ``root``."""
+    return checker(
+        default=root / "README.md",
+        render=partial(env_knob_table.render, root),
+        refusal=env_knob_table.SiteRefusal,
+        verdict=env_knob_table.DRIFT_VERDICT,
+    )
+
+
+def _table_names(text: str) -> list[str]:
     lines = text.splitlines()
-    try:
-        start = lines.index(_TABLE_HEADER)
-    except ValueError:
-        return []
+    start = lines.index(_TABLE_HEADER)
     names: list[str] = []
     for line in lines[start + 1 :]:
         if not line.startswith("| "):
-            break  # end of the table
+            break
         if not line.startswith("| `CRAWLUTRON_"):
-            continue  # the divider row
+            continue
         names.append(line.split("`")[1])
     return names
 
 
-def test_readme_configuration_table_is_the_live_render() -> None:
-    """The committed table is the generator's own render.
-
-    Red first on main: 22 committed rows vs 50 census knobs; --render closes the gap.
-    """
-    assert read_file_text(env_knob_table.DOC) == env_knob_table.render()
+def _line_for(text: str, knob: str) -> str:
+    return next(line for line in text.splitlines() if line.startswith(f"| `{knob}` |"))
 
 
-def test_a_stale_table_reds_with_the_pinned_verdict(
+def _row(knob: str, default: str, meaning: str) -> str:
+    return f"| `{knob}` | {default} | {meaning} |"
+
+
+def test_the_committed_readme_is_the_live_render(live_render: str) -> None:
+    """The committed table is the generator's own render of the real tree."""
+    assert read_file_text(REPO_ROOT / "README.md") == live_render
+    assert env_knob_table.render(REPO_ROOT) == live_render
+
+
+def test_cli_compare_mode_names_its_document(capsys: pytest.CaptureFixture[str]) -> None:
+    """The no-argument compare door reads README.md and states the match verdict."""
+    assert env_knob_table.main([]) == 0
+    output = capsys.readouterr().out
+    assert "README.md matches the generated live inventory" in output
+
+
+def test_table_names_equal_the_recognized_set_with_no_duplicates(live_render: str) -> None:
+    """Set equality and uniqueness: a replacement or duplicate row cannot hide in the table."""
+    names = _table_names(live_render)
+    assert len(names) == len(set(names))
+    assert set(names) == set(RECOGNIZED_ENV_NAMES)
+    assert len(names) == len(RECOGNIZED_ENV_NAMES)
+
+
+def test_exact_value_rows_for_trusted_proxy_hops_and_private_targets(live_render: str) -> None:
+    """The two mis-rendered live defaults are shown with their exact values and operator meanings."""
+    assert _line_for(live_render, "CRAWLUTRON_TRUSTED_PROXY_HOPS") == (
+        "| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | 0 | Reverse-proxy hops the anonymous per-IP meter trusts. "
+        "0 keys on the direct peer and reads no forwarded header; N keys on the rightmost "
+        "X-Forwarded-For entry N hops back. Set it only when exactly N proxies front the service. |"
+    )
+    assert _line_for(live_render, "CRAWLUTRON_ALLOW_PRIVATE_TARGETS") == (
+        "| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | false | Local-mode SSRF bypass: 1/true/yes/on allows "
+        "loopback and private targets and logs a WARNING at first use; leave it off in public "
+        "deployments because it opens cloud metadata endpoints. Any other value refuses the hatch. |"
+    )
+    assert _line_for(live_render, "CRAWLUTRON_BASE_URL").startswith(
+        f'| `CRAWLUTRON_BASE_URL` | "{DEFAULT_BASE_URL}" |'
+    )
+    assert _line_for(live_render, "CRAWLUTRON_MAX_CONCURRENT_PAGES").startswith(
+        "| `CRAWLUTRON_MAX_CONCURRENT_PAGES` | 3 | Maximum concurrent browser pages"
+    )
+
+
+def test_generated_meanings_keep_curated_operator_guidance(live_render: str) -> None:
+    """Curated warnings and constraints survive; dev-history notes never reach the README."""
+    for phrase in (
+        "the first unsigned delivery logs one warning",
+        "docs/policy-file.md",
+        "normalized",
+        "/app/logs/crawlutron.jsonl",
+        "storage_state paths are honored only under CRAWLUTRON_CACHE_DIR",
+        "out-of-range is refused with a WARNING",
+    ):
+        assert phrase in live_render, phrase
+    for leak in ("default_factory", "class-body", "Operator knobs parsed once"):
+        assert leak not in live_render, leak
+
+
+def test_planted_tree_renders_every_shared_reader_shape_exactly(tmp_path: pathlib.Path) -> None:
+    """One planted tree exercises count, memo keyword, arithmetic, constant, keyword and unset reads."""
+    knobs = (
+        "CRAWLUTRON_ALPHA",
+        "CRAWLUTRON_BETA",
+        "CRAWLUTRON_DELTA",
+        "CRAWLUTRON_EPSILON",
+        "CRAWLUTRON_ETA",
+        "CRAWLUTRON_GAMMA",
+        "CRAWLUTRON_ZETA",
+    )
+    meanings = {knob: f"{knob} guidance." for knob in knobs}
+    source = (
+        "from __future__ import annotations\n"
+        "import os\n"
+        "from crawlutron.config.env import EnvDecisionMemo, get_env_count, get_env_int, get_env_text\n\n"
+        "_DEFAULT_DELTA = 2 * 4\n"
+        'ALPHA = get_env_int("CRAWLUTRON_ALPHA", 2 * 3)\n'
+        'BETA = get_env_count("CRAWLUTRON_BETA", 0, logger_name=__name__, warning="beta %s")\n'
+        "GAMMA = EnvDecisionMemo(\n"
+        '    "CRAWLUTRON_GAMMA", default=False, logger_name=__name__, warning="gamma %s"\n'
+        ").decide()\n"
+        'DELTA = get_env_int("CRAWLUTRON_DELTA", _DEFAULT_DELTA)\n'
+        'EPSILON = get_env_int("CRAWLUTRON_EPSILON", default=11)\n'
+        'ZETA = os.environ.get("CRAWLUTRON_ZETA")\n'
+        'ETA = get_env_text("CRAWLUTRON_ETA")\n'
+    )
+    _plant(
+        tmp_path,
+        knobs=knobs,
+        meanings=meanings,
+        sources={"packages/core/src/crawlutron/planted.py": source},
+    )
+    expected = _expected_readme(
+        [
+            _row("CRAWLUTRON_ALPHA", "6", "CRAWLUTRON_ALPHA guidance."),
+            _row("CRAWLUTRON_BETA", "0", "CRAWLUTRON_BETA guidance."),
+            _row("CRAWLUTRON_DELTA", "8", "CRAWLUTRON_DELTA guidance."),
+            _row("CRAWLUTRON_EPSILON", "11", "CRAWLUTRON_EPSILON guidance."),
+            _row("CRAWLUTRON_ETA", "unset", "CRAWLUTRON_ETA guidance."),
+            _row("CRAWLUTRON_GAMMA", "false", "CRAWLUTRON_GAMMA guidance."),
+            _row("CRAWLUTRON_ZETA", "unset", "CRAWLUTRON_ZETA guidance."),
+        ]
+    )
+    assert env_knob_table.render(tmp_path) == expected
+
+
+def test_planted_door_compares_then_renders_the_planted_readme(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A committed table that differs from the render exits 1, states its pinned
-    verdict, and leaves the tracked README byte-identical."""
+    """The checker door turns the planted stale README into drift (1), repairs it, then matches (0)."""
+    _plant(tmp_path)
+    door = _door(tmp_path)
+    expected = env_knob_table.render(tmp_path)
+    assert door([]) == 1
+    assert env_knob_table.DRIFT_VERDICT in capsys.readouterr().out
+    assert read_file_text(tmp_path / "README.md") != expected
+    assert door(["--render"]) == 0
+    assert read_file_text(tmp_path / "README.md") == expected
+    assert door([]) == 0
+    assert "README.md matches the generated live inventory" in capsys.readouterr().out
+
+
+def test_missing_meaning_is_refused_through_the_public_door(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A recognized knob without an operator meaning refuses with exit 2, never a derived label."""
+    _plant(
+        tmp_path,
+        knobs=("CRAWLUTRON_ALPHA", "CRAWLUTRON_BETA"),
+        meanings={"CRAWLUTRON_ALPHA": "Alpha guidance."},
+        sources={
+            "packages/core/src/crawlutron/planted.py": (
+                "from crawlutron.config.env import get_env_int\n"
+                'ALPHA = get_env_int("CRAWLUTRON_ALPHA", 7)\n'
+                'BETA = get_env_int("CRAWLUTRON_BETA", 8)\n'
+            )
+        },
+    )
+    before = read_file_text(tmp_path / "README.md")
+    with pytest.raises(env_knob_table.SiteRefusal) as refused:
+        env_knob_table.render(tmp_path)
+    assert refused.value.verdict == env_knob_table.MISSING_MEANING
+    assert "CRAWLUTRON_BETA" in str(refused.value)
+    assert _door(tmp_path)([]) == 2
+    output = capsys.readouterr().out
+    assert env_knob_table.MISSING_MEANING in output
+    assert "Traceback" not in output
+    assert read_file_text(tmp_path / "README.md") == before
+
+
+def test_refusals_cover_missing_and_invalid_meaning_model_entries(tmp_path: pathlib.Path) -> None:
+    """The meaning owner refuses a missing file, a blank value, and an unrecognized knob."""
+    blank = tmp_path / "blank"
+    _plant(blank, meanings={"CRAWLUTRON_ALPHA": ""})
+    with pytest.raises(env_knob_table.SiteRefusal) as invalid:
+        env_knob_table.render(blank)
+    assert invalid.value.verdict == env_knob_table.INVALID_MEANING
+
+    unknown = tmp_path / "unknown"
+    _plant(
+        unknown,
+        meanings={"CRAWLUTRON_ALPHA": "Alpha guidance.", "CRAWLUTRON_GHOST": "Ghost guidance."},
+    )
+    with pytest.raises(env_knob_table.SiteRefusal) as ghost:
+        env_knob_table.render(unknown)
+    assert ghost.value.verdict == env_knob_table.UNKNOWN_MEANING
+
+    missing_model = tmp_path / "missing_model"
+    _plant(missing_model)
+    (missing_model / "docs/operator-env-meanings.toml").unlink()
+    with pytest.raises(env_knob_table.SiteRefusal) as absent:
+        env_knob_table.render(missing_model)
+    assert absent.value.verdict == env_knob_table.MISSING_MEANING
+
+
+def test_refusals_cover_a_missing_or_empty_manifest(tmp_path: pathlib.Path) -> None:
+    """The recognized-knob manifest is read from the planted tree and refused when unusable."""
+    missing = tmp_path / "missing"
+    _plant(missing)
+    (missing / "packages/core/src/crawlutron/config/env_reader_keys.py").unlink()
+    with pytest.raises(env_knob_table.SiteRefusal) as absent:
+        env_knob_table.render(missing)
+    assert absent.value.verdict == env_knob_table.MISSING_MANIFEST
+
+    empty = tmp_path / "empty"
+    _plant(empty)
+    _write(
+        empty,
+        "packages/core/src/crawlutron/config/env_reader_keys.py",
+        "RECOGNIZED_ENV_NAMES: frozenset[str] = frozenset()\n",
+    )
+    with pytest.raises(env_knob_table.SiteRefusal) as bare:
+        env_knob_table.render(empty)
+    assert bare.value.verdict == env_knob_table.MISSING_MANIFEST
+
+
+def test_non_scalar_default_is_an_explicit_refusal_through_the_door(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dict default refuses with its own verdict instead of a str() fallback."""
+    _plant(
+        tmp_path,
+        sources={
+            "packages/core/src/crawlutron/planted.py": (
+                "from crawlutron.config.env import get_env_int\n"
+                'VALUE = get_env_int("CRAWLUTRON_ALPHA", {"nested": "dict"})\n'
+            )
+        },
+    )
+    with pytest.raises(env_knob_table.SiteRefusal) as refused:
+        env_knob_table.render(tmp_path)
+    assert refused.value.verdict == env_knob_table.UNSUPPORTED_DEFAULT
+    assert _door(tmp_path)([]) == 2
+    output = capsys.readouterr().out
+    assert env_knob_table.UNSUPPORTED_DEFAULT in output
+    assert "Traceback" not in output
+
+
+def test_readme_without_the_table_header_is_refused_through_the_door(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A README with no Configuration table header refuses with exit 2, never a traceback."""
+    _plant(tmp_path, readme="# Planted\n\nNo table here.\n")
+    with pytest.raises(env_knob_table.SiteRefusal) as refused:
+        env_knob_table.render(tmp_path)
+    assert refused.value.verdict == env_knob_table.TABLE_HEADER_MISSING
+    assert _door(tmp_path)([]) == 2
+    output = capsys.readouterr().out
+    assert env_knob_table.TABLE_HEADER_MISSING in output
+    assert "Traceback" not in output
+
+
+def test_non_knob_constant_reader_arg_is_ignored_and_render_is_exact(tmp_path: pathlib.Path) -> None:
+    """A non-prefix reader argument leaves the exact render and the shared site index unchanged."""
+    clean = _plant(tmp_path / "clean")
+    noisy = _plant(tmp_path / "noisy")
+    _write(
+        noisy,
+        "packages/core/src/crawlutron/noise.py",
+        "import os\nfrom crawlutron.config.env import get_env_int\n"
+        'NOT_A_KNOB = get_env_int("NOT_A_KNOB", 9)\n'
+        'OTHER = os.environ.get("NOT_A_KNOB")\n',
+    )
+    expected = _expected_readme([_row("CRAWLUTRON_ALPHA", "7", "CRAWLUTRON_ALPHA operator guidance.")])
+    assert env_knob_table.render(clean) == expected
+    assert env_knob_table.render(noisy) == expected
+    assert set(default_site_index(noisy)) == {"CRAWLUTRON_ALPHA"}
+
+
+def test_live_stale_copy_is_drift_and_render_repairs_only_the_given_copy(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Compare mode exits 1 with its pinned verdict; --render repairs the copy and leaves README."""
+    live_before = read_file_text(env_knob_table.DOC)
     stale = tmp_path / "README.md"
     stale.write_text(
-        env_knob_table.render().replace("| `CRAWLUTRON_HOST` |", "| `CRAWLUTRON_HOST` | hand-written. |", 1),
+        live_before.replace("## Configuration\n", "## Configuration\n\nHand edit outside the table.\n", 1),
         encoding="utf-8",
     )
-    before = read_file_text(env_knob_table.DOC)
-    status = env_knob_table.main([], document=stale)
-    assert status == 1, "a stale table must fail the drift check"
+    assert read_file_text(stale) != live_before
+    assert env_knob_table.main([], document=stale) == 1
     assert env_knob_table.DRIFT_VERDICT in capsys.readouterr().out
-    assert read_file_text(env_knob_table.DOC) == before, "the tracked README must stay byte-identical"
-
-
-def test_rendering_elsewhere_leaves_the_tracked_readme_untouched_and_is_idempotent(
-    tmp_path: pathlib.Path,
-) -> None:
-    """``--render`` writes the target it is handed, never README.md, and a second
-    run prints it already live."""
-    target = tmp_path / "README.md"
-    target.write_text("stale\n", encoding="utf-8")
-    before = read_file_text(env_knob_table.DOC)
-    assert env_knob_table.main(["--render"], document=target) == 0
-    assert read_file_text(target) == env_knob_table.render()
-    assert read_file_text(env_knob_table.DOC) == before
-    assert env_knob_table.main(["--render"], document=target) == 0
-    assert read_file_text(target) == env_knob_table.render()
-
-
-def test_readme_table_names_are_exactly_the_recognized_env_names() -> None:
-    """No ghost knob, no omitted knob: the table names the recognized set."""
-    names = _table_variables(read_file_text(env_knob_table.DOC))
-    assert len(names) == len(RECOGNIZED_ENV_NAMES)
-    assert set(names) <= set(RECOGNIZED_ENV_NAMES)
-
-
-def test_m1_deleting_one_row_reds_the_drift_gate(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """M1: a deleted table row is drift, not a silent no-op."""
-    lines = env_knob_table.render().splitlines()
-    victim = next(line for line in lines if line.startswith("| `CRAWLUTRON_HOST` |"))
-    stale = "\n".join(line for line in lines if line != victim) + "\n"
-    target = tmp_path / "README.md"
-    target.write_text(stale, encoding="utf-8")
-    before = read_file_text(env_knob_table.DOC)
-    assert env_knob_table.main([], document=target) == 1
-    out = capsys.readouterr().out
-    assert env_knob_table.DRIFT_VERDICT in out
-    assert read_file_text(env_knob_table.DOC) == before
-
-
-def test_m2_phantom_knob_is_rejected(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """M2: CRAWLUTRON_NO_SUCH_KNOB is not a reader knob; the table names must stay
-    a subset of the recognized env names, and the drift gate must exit 1."""
-    phantom = "| `CRAWLUTRON_NO_SUCH_KNOB` | unset | No such knob. |"
-    lines = env_knob_table.render().splitlines()
-    anchor = next(
-        index for index, line in enumerate(lines) if line.startswith("| `CRAWLUTRON_ADAPTIVE_THROTTLING` |")
-    )
-    lines.insert(anchor + 1, phantom)
-    target = tmp_path / "README.md"
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    before = read_file_text(env_knob_table.DOC)
-    names = _table_variables(read_file_text(target))
-    assert "CRAWLUTRON_NO_SUCH_KNOB" in names
-    assert not set(names) <= set(RECOGNIZED_ENV_NAMES)
-    assert env_knob_table.main([], document=target) == 1
-    assert env_knob_table.DRIFT_VERDICT in capsys.readouterr().out
-    assert read_file_text(env_knob_table.DOC) == before
-
-
-def test_m3_drift_checker_exits_one_and_states_the_verdict(
-    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """M3: a drift checker that exits 0 on drift, or that drops the pinned
-    verdict, is red here: the row asserts exit 1 and the verbatim verdict."""
-    target = tmp_path / "README.md"
-    target.write_text(
-        env_knob_table.render().replace(
-            "| `CRAWLUTRON_LOG_LEVEL` |", "| `CRAWLUTRON_LOG_LEVEL` | hand-written. |", 1
-        ),
-        encoding="utf-8",
-    )
-    before = read_file_text(env_knob_table.DOC)
-    assert env_knob_table.main([], document=target) == 1
-    verdict_out = capsys.readouterr().out
-    assert env_knob_table.DRIFT_VERDICT in verdict_out
-    assert read_file_text(env_knob_table.DOC) == before
-
-
-def _render_with_synthetic_reader(tmp_path, monkeypatch, filename, content):
-    """Write one synthetic app module, route the reader walk through it, and render."""
-    synthetic = tmp_path / filename
-    synthetic.write_text(content, encoding="utf-8")
-
-    def fake_discovered(_root, _pattern, _include_content=False):
-        return (synthetic,)
-
-    monkeypatch.setattr(env_knob_table, "discovered_files", fake_discovered)
-    try:
-        return env_knob_table.render()
-    finally:
-        _clear_site_caches()
-
-
-def test_reader_call_with_no_args_is_not_a_knob(tmp_path, monkeypatch):
-    """Line 117: a get_env_* call with no arguments is not a knob read.
-
-    The reader detector walks every app module; a reader call carrying no
-    name argument must be skipped (return None), never treated as a knob.
-    """
-    rendered = _render_with_synthetic_reader(
-        tmp_path,
-        monkeypatch,
-        "synthetic_noargs.py",
-        "from crawlutron.config.env import get_env_int\nRESULT = get_env_int()\n",
-    )
-    assert "| `CRAWLUTRON_BASE_URL` |" in rendered
-
-
-def test_non_knob_constant_reader_arg_is_skipped(tmp_path, monkeypatch):
-    """Line 123: a reader call whose name is not a CRAWLUTRON_* knob is skipped.
-
-    A constant first argument that does not share the knob prefix is not a
-    recognized environment knob, so the detector returns None for it.
-    """
-    rendered = _render_with_synthetic_reader(
-        tmp_path,
-        monkeypatch,
-        "synthetic_nonknob.py",
-        'from crawlutron.config.env import get_env_int\nRESULT = get_env_int("NOT_A_KNOB", 5)\n',
-    )
-    assert "| `CRAWLUTRON_BASE_URL` |" in rendered
-
-
-def test_service_port_missing_raises_refusal(tmp_path, monkeypatch):
-    """Line 162: _service_port refuses when deployment.py holds no _SERVICE_PORT.
-
-    CRAWLUTRON_BASE_URL has no read-site default, so render resolves it through
-    _service_port; a deployment module without the port constant is refused.
-    """
-    real_canonical = env_knob_table.canonical_tree
-
-    def fake_canonical(path):
-        if path.name == "deployment.py" and "crawlutron" in str(path):
-            return ast.parse("x = 1\n")
-        return real_canonical(path)
-
-    monkeypatch.setattr(env_knob_table, "canonical_tree", fake_canonical)
-    try:
-        with pytest.raises(env_knob_table.SiteRefusal) as raised:
-            env_knob_table.render()
-        assert env_knob_table.DRIFT_VERDICT in str(raised.value)
-    finally:
-        _clear_site_caches()
-
-
-def test_format_default_falls_back_to_str_for_non_scalar_default(monkeypatch):
-    """Line 223: _format_default falls back to str() for a non-scalar default.
-
-    A CrawlerSettings field whose default is neither bool/int/float/str/tuple
-    (e.g. a mapping) reaches the _format_default fallback branch.
-    """
-    monkeypatch.setattr(env_knob_table, "_cached_field_defaults", lambda: {"host": {"nested": "dict"}})
-    try:
-        rendered = env_knob_table.render()
-    finally:
-        _clear_site_caches()
-    assert "'nested': 'dict'" in rendered or "{'nested': 'dict'}" in rendered
-
-
-def test_meaning_for_uses_read_site_comment_default(tmp_path, monkeypatch):
-    """Line 239: _meaning_for returns the comment above a non-field read site.
-
-    CRAWLUTRON_WORKERS is not a CrawlerSettings field; when its read site has
-    a comment directly above it, that comment becomes the meaning cell.
-    """
-    synthetic = tmp_path / "synthetic_workers.py"
-    synthetic.write_text("# rearms the worker pool\nx = 1\n", encoding="utf-8")
-
-    monkeypatch.setattr(
-        env_knob_table,
-        "_cached_read_sites",
-        lambda: {"CRAWLUTRON_WORKERS": (synthetic, 2, 1)},
-    )
-    try:
-        rendered = env_knob_table.render()
-    finally:
-        _clear_site_caches()
-    assert "rearms the worker pool" in rendered
-
-
-def test_render_refuses_readme_without_table_header(tmp_path, monkeypatch):
-    """M-RENDER-REFUSAL (lines 257-258): render refuses a README that carries no table header."""
-    headerless = tmp_path / "README.md"
-    headerless.write_text("# Configuration\n\nSome prose.\n", encoding="utf-8")
-    monkeypatch.setattr(env_knob_table, "DOC", headerless)
-    with pytest.raises(env_knob_table.SiteRefusal) as raised:
-        env_knob_table.render()
-    assert env_knob_table.DRIFT_VERDICT in str(raised.value)
+    assert read_file_text(env_knob_table.DOC) == live_before
+    assert env_knob_table.main(["--render"], document=stale) == 0
+    assert read_file_text(stale) == live_before
+    assert read_file_text(env_knob_table.DOC) == live_before
+    assert env_knob_table.main(["--render"], document=stale) == 0
+    assert "README.md is already live" in capsys.readouterr().out

@@ -61,8 +61,8 @@ class CrawlerSettings:
     # Loopback by default: the service has no caller authentication, and a
     # container deployment must set 0.0.0.0 explicitly (compose does, gated).
     host: str = "127.0.0.1"
-    # default_factory, not 4: the per-crawl budget is the box's RAM capacity, so a
-    # big host is not throttled to a small one's concurrency.
+    # Per-crawl budget derived from this box's RAM capacity (floor 1), so a
+    # big host is not throttled to a small one's width.
     global_concurrency: int = field(default_factory=derived_global_concurrency)
     per_domain_concurrency: int = 2
     per_domain_delay_ms: int = 500
@@ -87,8 +87,8 @@ class CrawlerSettings:
     adaptive_throttling: bool = True
     cookie_persistence_enabled: bool = False
     cookie_jar_path: str = "./cache/cookie_jar.json"
-    # default_factory, not a class-body call: the derivation reads the memory
-    # limit, so a class-body call froze import-time I/O as the ceiling forever.
+    # Maximum concurrent browser pages in this process (pinned default 3);
+    # admission also derives browser capacity from measured memory and CPU.
     max_concurrent_pages: int = DEFAULT_MAX_CONCURRENT_PAGES
     challenge_wait_seconds: int = DEFAULT_CHALLENGE_WAIT_SECONDS
     # Browser fixed-overhead knobs (defaults equal the built-in behavior); the
@@ -113,7 +113,8 @@ class CrawlerSettings:
     # One retention window: tombstones are reclaimed and terminal rows pruned
     # after this age. 86400s (24h) is our stated retention promise.
     retention_seconds: int = DEFAULT_RETENTION_SECONDS
-    # Operator knobs parsed once here; they used to be raw env reads in service/transport.
+    # Browser operator knobs: user_agent (empty = engine default), headless,
+    # and warmup_urls (comma-separated startup warm targets).
     user_agent: str = ""
     headless: bool = True
     warmup_urls: tuple[str, ...] = ()

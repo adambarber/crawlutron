@@ -7,8 +7,9 @@ never looks recognized; re-render with ``--render`` (#2275).
 from __future__ import annotations
 
 import ast
+import operator
 import pathlib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from crawlutron.config import env as config_env
 from scripts.ast_scopes import is_body_owner
@@ -153,6 +154,135 @@ def _refuse_empty(names: frozenset[str]) -> frozenset[str]:
     if not names:
         raise RuntimeError("the reader walk found no knob: every key would look unknown")
     return names
+
+
+#: One literal default read site: repo-relative path, 1-based line, evaluated default.
+type EnvReadSite = tuple[str, int, object]
+
+#: Constant arithmetic the default evaluator understands (``1 * 1024 * 1024 * 1024``).
+_ARITH = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+
+#: Sentinel: the expression is not a literal or constant-arithmetic default.
+_UNRESOLVED = object()
+
+
+def _literal(node: ast.expr | None, constants: Mapping[str, object]) -> object:
+    """A literal/arithmetic default value, or ``_UNRESOLVED`` when it is not one."""
+    if node is None:
+        return _UNRESOLVED
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        return constants.get(node.id, _UNRESOLVED)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        value = _literal(node.operand, constants)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return -value
+        return _UNRESOLVED
+    if isinstance(node, ast.BinOp) and type(node.op) in _ARITH:
+        left = _literal(node.left, constants)
+        right = _literal(node.right, constants)
+        if (
+            isinstance(left, (int, float))
+            and isinstance(right, (int, float))
+            and not isinstance(left, bool)
+            and not isinstance(right, bool)
+        ):
+            return _ARITH[type(node.op)](left, right)
+        return _UNRESOLVED
+    if isinstance(node, ast.Tuple):
+        values = tuple(_literal(item, constants) for item in node.elts)
+        return values if not any(value is _UNRESOLVED for value in values) else _UNRESOLVED
+    if isinstance(node, ast.Dict):
+        keys = tuple(_literal(key, constants) for key in node.keys)
+        values = tuple(_literal(value, constants) for value in node.values)
+        if any(key is _UNRESOLVED or value is _UNRESOLVED for key, value in zip(keys, values, strict=True)):
+            return _UNRESOLVED
+        return dict(zip(keys, values, strict=True))
+    return _UNRESOLVED
+
+
+def _module_constants(tree: ast.Module) -> dict[str, object]:
+    """Module-level literal constants, in source order so earlier names resolve."""
+    constants: dict[str, object] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target, value_node = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            target, value_node = node.target.id, node.value
+        else:
+            continue
+        value = _literal(value_node, constants)
+        if value is not _UNRESOLVED:
+            constants[target] = value
+    return constants
+
+
+def _reader_call_knob(call: ast.Call, constants: Mapping[str, object]) -> tuple[str, object] | None:
+    """The knob named by a reader call's positional argument and its literal default, if any."""
+    for index, arg in enumerate(call.args):
+        if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+            continue
+        if not arg.value.startswith(PREFIX):
+            continue
+        default_node = next((kw.value for kw in call.keywords if kw.arg == "default"), None)
+        if default_node is None and len(call.args) > index + 1:
+            default_node = call.args[index + 1]
+        return arg.value, _literal(default_node, constants)
+    return None
+
+
+def _reader_calls(tree: ast.Module) -> Iterator[ast.Call]:
+    """Every call node in ``tree`` that goes through an env reader face, aliases resolved."""
+    aliases = _aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _call_name(node, aliases) in READER_CALL_NAMES:
+            yield node
+
+
+def reader_knob_names(tree: ast.Module) -> frozenset[str]:
+    """Every knob name a reader call in ``tree`` names directly in its positional arguments."""
+    names: set[str] = set()
+    for node in _reader_calls(tree):
+        for arg in node.args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith(PREFIX):
+                names.add(arg.value)
+    return frozenset(names)
+
+
+def _default_roots(root: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """The app import roots plus ``scripts`` under ``root`` that default walks read."""
+    names = tuple(path.relative_to(REPO_ROOT).as_posix() for path in APP_ROOTS)
+    return tuple(root / name for name in names) + (root / "scripts",)
+
+
+def default_site_index(
+    root: pathlib.Path = REPO_ROOT,
+    roots: Sequence[pathlib.Path] | None = None,
+) -> dict[str, tuple[EnvReadSite, ...]]:
+    """Every knob's literal default read sites ``(relative path, line, default)`` under ``roots``."""
+    bases = _default_roots(root) if roots is None else roots
+    index: dict[str, list[EnvReadSite]] = {}
+    for base in bases:
+        for path in discovered_files(base, "*.py"):
+            tree = canonical_tree(path)
+            constants = _module_constants(tree)
+            relative = path.relative_to(root).as_posix()
+            for node in _reader_calls(tree):
+                found = _reader_call_knob(node, constants)
+                if found is None:
+                    continue
+                knob, default = found
+                if default is _UNRESOLVED or default is None:
+                    continue
+                index.setdefault(knob, []).append((relative, node.lineno, default))
+    return {knob: tuple(sites) for knob, sites in index.items()}
 
 
 def _manifest_doc() -> str:
