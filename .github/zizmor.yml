@@ -4,7 +4,7 @@
 rules:
   cache-poisoning:
     ignore:
-      # ci.yml's caches (gate state, Camoufox, uv) feed read-only gate jobs.
+      # ci.yml's caches (gate state, Camoucat, uv) feed read-only gate jobs.
       # The publish job in release.yml builds fresh with enable-cache: false
       # and restores nothing, so a poisoned entry has no path to a published
       # artifact. packaging.yml builds and checks but never uploads; the

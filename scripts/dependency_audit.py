@@ -23,17 +23,10 @@ CLOSURE_DRIFT = "dependency-audit: closure-drift"
 CLOSURE_EMPTY = "dependency-audit: closure-empty"
 INPUT_REFUSED = "dependency-audit: input-refused"
 
-#: orjson 3.13.0 is the newest release and already carries these, with no fix published.
+#: No advisories are admitted: the lock carries no unpatched transitive dependency.
 ADMIT_EXPIRY = date(2027, 1, 31)
 #: (name, version, advisory id) admitted until ADMIT_EXPIRY; any other tuple reports.
-ADMITTED_ADVISORIES = frozenset(
-    {
-        ("orjson", "3.13.0", "PYSEC-2026-4403"),
-        ("orjson", "3.13.0", "PYSEC-2026-4404"),
-        ("orjson", "3.13.0", "PYSEC-2026-4405"),
-        ("orjson", "3.13.0", "PYSEC-2026-4406"),
-    }
-)
+ADMITTED_ADVISORIES: frozenset[tuple[str, str, str]] = frozenset()
 
 #: Sources marking a lock entry as one of this workspace's own projects, not a dependency.
 WORKSPACE_SOURCES = frozenset({"editable", "virtual"})
@@ -278,7 +271,7 @@ def verdict(
         notes.append(f"{len(admitted)} admitted advisories until {ADMIT_EXPIRY.isoformat()}: {ids}")
     expired = [row for row in reported if _admit_matches(row)]
     if expired:
-        notes.append(f"admit expired {ADMIT_EXPIRY.isoformat()}: revisit orjson")
+        notes.append(f"admit expired {ADMIT_EXPIRY.isoformat()}: revisit the admitted package")
     if reported:
         lines = [f"{row[0]}=={row[1]}: {row[2]} (fixed in {row[3]})" for row in reported]
         return ADVISORIES, [f"{len(lines)} advisories inside the audited closure", *lines, *notes]

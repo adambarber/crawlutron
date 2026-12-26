@@ -291,7 +291,7 @@ class BrowserRenderer:
                 ),
             )
         finally:
-            # Always release the page between crawls (the Camoufox memory-growth
+            # Always release the page between crawls (the Camoucat memory-growth
             # root); a wedged context.cookies() falls back cookieless after a bounded wait.
             await release_page(
                 ReleasePlan(page=page, url=url, profile=options.browser_profile or {}),

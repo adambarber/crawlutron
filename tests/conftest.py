@@ -216,7 +216,7 @@ os.environ["CRAWLUTRON_CACHE_TTL_SECONDS"] = os.environ.get("CRAWLUTRON_CACHE_TT
 os.environ["CRAWLUTRON_CONTENT_CACHE_ENABLED"] = os.environ.get("CRAWLUTRON_CONTENT_CACHE_ENABLED", "false")
 
 
-# 435: zero-run xdist workers abort natively when teardown races the camoufox
+# 435: zero-run xdist workers abort natively when teardown races the camoucat
 # import graph's shutdown; unbuffered streams shrink that race.
 try:
     # ``reconfigure`` exists only on TextIOWrapper, not every TextIO; the

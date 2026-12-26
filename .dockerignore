@@ -15,8 +15,8 @@
 #
 # The sources, from the Dockerfile's own COPY lines (the Dockerfile itself is
 # `apps/service/Dockerfile`, admitted by the `!apps/**` negation below):
-#   pyproject.toml            builder, camoufox-binary, development
-#   uv.lock                   builder, camoufox-binary, development
+#   pyproject.toml            builder, camoucat-binary, development
+#   uv.lock                   builder, camoucat-binary, development
 #   packages/                 builder, development (wheel builds; the runtime
 #                             stage copies no source, its venv carries every member)
 #   apps/                     builder, development (app members, including the
@@ -32,7 +32,7 @@
 !apps/**
 !pyproject.toml
 !uv.lock
-!scripts/camoufox_offline_fetch.py
+!scripts/camoucat_offline_fetch.py
 !scripts/egress_proxy_sidecar.py
 !scripts/api_ingress_sidecar.py
 !scripts/healthcheck.py

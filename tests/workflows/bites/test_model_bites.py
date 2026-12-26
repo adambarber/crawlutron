@@ -109,8 +109,8 @@ def test_an_unknown_workflow_trigger_is_rejected() -> None:
 
 
 def test_a_cache_key_type_refuses_the_old_typo_and_admits_a_valid_expression() -> None:
-    bad = "camoufox-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
-    good = "camoufox-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}"
+    bad = "camoucat-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
+    good = "camoucat-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}"
     with pytest.raises(ValidationError, match=r"missing `\$`"):
         TypeAdapter(ExpressionText).validate_python(bad)
     assert CacheKey.admit_or_none({"key": bad, "line": 9, "source": "ghost.yml"}) is None
@@ -129,7 +129,7 @@ def test_a_name_type_refuses_a_bare_expression_and_admits_plain_text() -> None:
 
 
 def test_a_missing_dollar_step_input_is_refused_at_admission() -> None:
-    bad = "camoufox-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
+    bad = "camoucat-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
     with pytest.raises(ValidationError, match=r"missing `\$`"):
         Step.create(
             {

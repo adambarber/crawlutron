@@ -12,7 +12,7 @@
 |------|-------|---------|
 | `app/main.py` | ~500 | FastAPI app, routes, readiness, exception handlers — **now 218 lines, routers extracted to `app/api/*`** |
 | `app/service.py` | ~1300 | Crawl orchestration, strategies, link extraction, LLM-format output — **deleted; now `app/crawl/engine.py` (1142) + `app/crawl/strategies/http.py` (1703) + `app/crawl/strategies/browser.py` (902)** |
-| `app/browser.py` | ~200 | Camoufox browser wrapper — **now `app/crawl/strategies/browser_pool.py` (150) + `app/crawl/strategies/browser.py`** |
+| `app/browser.py` | ~200 | Camoucat browser wrapper — **now `app/crawl/strategies/browser_pool.py` (150) + `app/crawl/strategies/browser.py`** |
 | `app/models.py` | ~180 | Dataclasses |
 | `app/api_models.py` | 224 | Pydantic models, enums |
 | `app/settings.py` | ~60 | Env config |

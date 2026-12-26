@@ -32,7 +32,7 @@ from crawlutron.transport.driver_config import (
     PageKwargs,
     async_sleep,
     browser_kwargs,
-    create_camoufox_browser,
+    create_camoucat_browser,
     exit_quietly,
     harvest_timeout_for,
     headless_enabled,
@@ -81,7 +81,7 @@ class BrowserDriver:
         settings: CrawlerSettings | None = None,
         allow_direct_egress: bool = False,
     ) -> None:
-        self._browser_factory = browser_factory or self.create_camoufox_browser
+        self._browser_factory = browser_factory or self.create_camoucat_browser
         self._egress = EgressPolicy(
             settings, allow_direct_egress=allow_direct_egress, real_launcher=browser_factory is None
         )
@@ -151,9 +151,9 @@ class BrowserDriver:
         async with self._browser_lock:
             await self._release_browser()
 
-    def create_camoufox_browser(self, **kwargs: object):
-        """Factory for AsyncCamoufox browser."""
-        return create_camoufox_browser(**kwargs)
+    def create_camoucat_browser(self, **kwargs: object):
+        """Factory for AsyncCamoucat browser."""
+        return create_camoucat_browser(**kwargs)
 
     def headless_enabled(self) -> bool:
         return headless_enabled(self._settings)
@@ -167,7 +167,7 @@ class BrowserDriver:
         return self._egress.proxy_url()
 
     def browser_kwargs(self, browser_profile: BrowserProfileRecord | None) -> dict[str, object]:
-        """Launch kwargs for Camoufox; includes loopback egress proxy when configured."""
+        """Launch kwargs for Camoucat; includes loopback egress proxy when configured."""
         return browser_kwargs(browser_profile, self._cache_dir, self._egress_proxy_url(), self._settings)
 
     def page_kwargs(self, browser_profile: BrowserProfileRecord | None) -> PageKwargs:

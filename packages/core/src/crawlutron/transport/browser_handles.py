@@ -23,7 +23,7 @@ class BrowserHandle(Protocol):
 
 
 class BrowserContextManager(Protocol):
-    """The ``async with`` wrapper a browser factory hands back. AsyncCamoufox
+    """The ``async with`` wrapper a browser factory hands back. AsyncCamoucat
     yields ``Browser | BrowserContext``; the driver calls ``new_page`` on it, so
     the handle is the protocol member, not the class.
     """

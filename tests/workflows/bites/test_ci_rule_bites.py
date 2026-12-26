@@ -11,7 +11,7 @@ from tests.workflows._model import Job, Step, workflow
 from tests.workflows._policy import RuleId
 from tests.workflows._rules import (
     ci_actionlint_hook,
-    ci_browser_fpgen_model,
+    ci_browser_browserforge_dataset,
     ci_browser_marker_selection,
     ci_bytecode_compileall,
     ci_coverage_distinct_junit_paths,
@@ -286,50 +286,50 @@ def test_release_gating_names_a_publish_job_detached_from_ci() -> None:
 def test_the_old_missing_dollar_cache_key_is_named_at_its_line(tmp_path, monkeypatch) -> None:
     ghost = tmp_path / "ghost.yml"
     _ghost_cache(ghost, "actions/cache@", _UNRENDERED_KEY)
-    expected = next(i for i, line in enumerate(ghost.read_text().splitlines(), 1) if "key: camoufox" in line)
+    expected = next(i for i, line in enumerate(ghost.read_text().splitlines(), 1) if "key: camoucat" in line)
     monkeypatch.setattr("tests.workflows._cache_keys.cache_documents", lambda: (ghost,))
     findings = list(find_unrendered_cache_keys())
     assert any(item.line == expected and ghost.name in item.message for item in findings), findings
     assert all(item.rule is RuleId.CACHE_KEY_ADMISSION for item in findings)
 
 
-_COMPOSITE_WITHOUT_FPGEN = "runs:\n  using: composite\n  steps:\n    - run: echo ready\n"
-_COMPOSITE_WITH_FPGEN = (
+_COMPOSITE_WITHOUT_BROWSERFORGE = "runs:\n  using: composite\n  steps:\n    - run: echo ready\n"
+_COMPOSITE_WITH_BROWSERFORGE = (
     "runs:\n  using: composite\n  steps:\n    - run: .venv/bin/python -c "
-    '"from camoufox.fpgen_model import ensure_fpgen_model; ensure_fpgen_model()"\n'
+    '"from camoucore.browserforge_model import ensure_browserforge_data; ensure_browserforge_data()"\n'
 )
 
 
-def test_a_door_action_without_the_fpgen_install_is_named(tmp_path, monkeypatch) -> None:
-    """Deleting the fpgen step from the door action reds, naming the action file."""
+def test_a_door_action_without_the_browserforge_check_is_named(tmp_path, monkeypatch) -> None:
+    """Deleting the BrowserForge check from the door action reds, naming the action file."""
     action = tmp_path / "action.yml"
-    action.write_text(_COMPOSITE_WITHOUT_FPGEN, encoding="utf-8")
+    action.write_text(_COMPOSITE_WITHOUT_BROWSERFORGE, encoding="utf-8")
     monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: action)
-    findings = list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
+    findings = list(ci_browser_browserforge_dataset(workflow("ci"), _ci_test_browser()))
     assert findings
-    assert findings[0].rule is RuleId.CI_BROWSER_FPGEN_MODEL
+    assert findings[0].rule is RuleId.CI_BROWSER_BROWSERFORGE_DATASET
     assert "action.yml" in findings[0].message
 
 
-def test_a_door_action_with_the_fpgen_install_is_quiet(tmp_path, monkeypatch) -> None:
-    """The same action with the install step present is accepted."""
+def test_a_door_action_with_the_browserforge_check_is_quiet(tmp_path, monkeypatch) -> None:
+    """The same action with the BrowserForge check present is accepted."""
     action = tmp_path / "action.yml"
-    action.write_text(_COMPOSITE_WITH_FPGEN, encoding="utf-8")
+    action.write_text(_COMPOSITE_WITH_BROWSERFORGE, encoding="utf-8")
     monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: action)
-    assert not list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
+    assert not list(ci_browser_browserforge_dataset(workflow("ci"), _ci_test_browser()))
 
 
 def test_a_remote_door_is_refused_rather_than_assumed_clean(tmp_path, monkeypatch) -> None:
     """A door that is not the local composite action cannot be verified."""
     monkeypatch.setattr("tests.workflows._ci_rules._door_action_path", lambda _uses: None)
-    findings = list(ci_browser_fpgen_model(workflow("ci"), _ci_test_browser()))
+    findings = list(ci_browser_browserforge_dataset(workflow("ci"), _ci_test_browser()))
     assert findings
     assert "local composite action" in findings[0].message
 
 
 _CACHE_ENDPOINTS_PINNED = ("actions/cache@", "actions/cache/restore@", "actions/cache/save@")
-_UNRENDERED_KEY = "camoufox-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
-_RENDERED_KEY = "camoufox-${{ runner.os }}-${{ steps.browser-asset.outputs.digest }}"
+_UNRENDERED_KEY = "camoucat-${{ runner.os }}-{{ hashFiles('pyproject.toml') }}"
+_RENDERED_KEY = "camoucat-${{ runner.os }}-${{ steps.browser-asset.outputs.digest }}"
 
 
 def _ghost_cache(path, endpoint: str, key: str) -> None:

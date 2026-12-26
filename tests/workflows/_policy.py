@@ -101,7 +101,7 @@ class RuleId(StrEnum):
     CI_DEPENDENCY_REVIEW_REFS = "ci-dependency-review-refs"
     CI_REAL_PBKDF2_DOOR = "ci-real-pbkdf2-door"
     CI_ACTIONLINT_HOOK = "ci-actionlint-hook"
-    CI_BROWSER_FPGEN_MODEL = "ci-browser-fpgen-model"
+    CI_BROWSER_BROWSERFORGE_DATASET = "ci-browser-browserforge-dataset"
     CI_BROWSER_MARKER_SELECTION = "ci-browser-marker-selection"
     CI_BYTECODE_COMPILEALL = "ci-bytecode-compileall"
     CI_COVERAGE_NEEDS = "ci-coverage-needs"
@@ -178,7 +178,7 @@ CEILINGS: Mapping[RuleId, int] = MappingProxyType(
         RuleId.CI_DEPENDENCY_REVIEW_REFS: 0,
         RuleId.CI_REAL_PBKDF2_DOOR: 0,
         RuleId.CI_ACTIONLINT_HOOK: 0,
-        RuleId.CI_BROWSER_FPGEN_MODEL: 0,
+        RuleId.CI_BROWSER_BROWSERFORGE_DATASET: 0,
         RuleId.CI_BROWSER_MARKER_SELECTION: 0,
         RuleId.CI_BYTECODE_COMPILEALL: 0,
         RuleId.CI_COVERAGE_NEEDS: 0,

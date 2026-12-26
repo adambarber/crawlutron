@@ -36,8 +36,8 @@ def _entries(directory: Path) -> list[str]:
 
 
 def _cache_home() -> Path:
-    """The runtime user's camoufox cache root, where the launch writes."""
-    return Path.home() / ".cache" / "camoufox"
+    """The runtime user's camoucat cache root, where the launch writes."""
+    return Path.home() / ".cache" / "camoucat"
 
 
 def _bundle_fonts_dir() -> Path:
@@ -85,9 +85,9 @@ def _check_fonts() -> str:
 
 async def _render() -> str:
     """Open one page on the bundled browser and return its title."""
-    from camoufox.async_api import AsyncCamoufox
+    from camoucat.async_api import AsyncCamoucat
 
-    async with AsyncCamoufox(headless=True, humanize=True, i_know_what_im_doing=True) as browser:
+    async with AsyncCamoucat(headless=True, humanize=True, i_know_what_im_doing=True) as browser:
         page = await browser.new_page()
         await page.goto("data:text/html,<title>smoke</title><p>rendered</p>")
         return await page.title()

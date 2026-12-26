@@ -20,7 +20,7 @@ STRATEGY_DESCRIPTIONS = {
     f"({CFFI_IMPERSONATE_TARGET}) with browser-shaped headers, for sites that reject clients "
     f"presenting a non-browser TLS fingerprint.",
     CrawlStrategy.BROWSER_HEADLESS: (
-        "Firefox rendering in headless mode using Camoufox for JavaScript-dependent pages."
+        "Firefox rendering in headless mode using Camoucat for JavaScript-dependent pages."
     ),
     CrawlStrategy.BROWSER_HEADED_WARMED: (
         "Headed Firefox with configured warmup URLs for challenge-prone sites."

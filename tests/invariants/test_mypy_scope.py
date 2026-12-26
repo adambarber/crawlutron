@@ -13,6 +13,7 @@ from tests._walk_primitives import import_roots, member_src_roots, read_file_tex
 from tests.chokepoint_paths import REPO_ROOT
 from tests.invariants._mypy_scope_helpers import (
     _jsonc_load_source,
+    _top_module,
     checked_module_tops,
     global_waivers,
     pattern_module,
@@ -302,6 +303,19 @@ def _shipped_scope_offenders(source: str) -> tuple[str, ...]:
     """Every waiver one config carries: first-party sections by name, then the
     ``[mypy]`` global keys. Both halves are checked, so one door cannot mask the other."""
     return (*_first_party_sections(source), *global_waivers(source))
+
+
+def test_a_root_level_file_is_named_by_its_stem_not_the_checkout_directory(tmp_path) -> None:
+    """Kills the checkout-dir-name mutant: a worktree named like a dependency must not
+    turn that dependency's mypy exemption into a first-party offender."""
+    checkout = tmp_path / "camoucat"
+    checkout.mkdir()
+    assert _top_module(checkout / "conftest.py") == "conftest"
+    package = checkout / "pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "leaf.py").write_text("", encoding="utf-8")
+    assert _top_module(package / "leaf.py") == "pkg"
 
 
 def test_no_untyped_section_names_a_first_party_module() -> None:

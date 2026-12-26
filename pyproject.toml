@@ -36,7 +36,7 @@ keywords = [
     "fastapi",
     "browser",
     "ssrf-protection",
-    "camoufox",
+    "camoucat",
     "extraction",
 ]
 classifiers = [

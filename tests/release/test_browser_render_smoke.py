@@ -10,7 +10,7 @@ from scripts import browser_render_smoke
 
 
 def _bundle(tmp_path: Path, groups: dict[str, int], *, groups_json: bool = True) -> Path:
-    """Build a camoufox-shaped bundle tree carrying the named font groups."""
+    """Build a camoucat-shaped bundle tree carrying the named font groups."""
     official = tmp_path / "bundle" / "browsers" / "official" / "build"
     fonts = official / "fonts"
     for name, faces in groups.items():

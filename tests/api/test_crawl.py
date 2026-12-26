@@ -292,13 +292,13 @@ class TestMapApi(_AsgiEndpointTests):
 
 
 class TestShadowDomApi(_AsgiEndpointTests):
-    """Shadow-DOM flattening via browser renderer (real camoufox)."""
+    """Shadow-DOM flattening via browser renderer (real camoucat)."""
 
     @pytest.mark.real_sleeps
     @browser_integration_test
     async def test_v1_crawl_shadow_dom_flattened(self):
         # One real browser per test invocation, created and torn down on the
-        # test's own loop so no Camoufox process leaks into later tests.
+        # test's own loop so no Camoucat process leaks into later tests.
         from crawlutron.config.settings_cache import get_cached_settings
         from crawlutron.transport.browser_pool import close_browser_pool, initialize_browser_pool
 

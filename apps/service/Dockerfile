@@ -48,10 +48,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-editable --no-dev --python /usr/local/bin/python
 
 # ==========================================
-# 2b. Isolated Camoufox browser-binary stage
+# 2b. Isolated Camoucat browser-binary stage
 # ==========================================
 # The browser binary download (~1.3 GB) is isolated into its own stage that
-# depends ONLY on the one manifest line that pins camoufox. Editing any other
+# depends ONLY on the one manifest line that pins camoucat. Editing any other
 # requirement -- or any unrelated lock resolution -- therefore cannot
 # invalidate this download, eliminating >10 minute rebuilds from a dependency
 # change that never touched the browser.
@@ -60,8 +60,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # NOT BuildKit cache-mount contents (cache mounts are detached when the RUN
 # exits). The fetch therefore runs inside a cache mount for rebuild speed,
 # and the result is copied into the stage filesystem in the same RUN so the
-# runtime stage can pull it out via ``COPY --from=camoufox-binary``.
-FROM ${CRAWLUTRON_BASE_IMAGE} AS camoufox-binary
+# runtime stage can pull it out via ``COPY --from=camoucat-binary``.
+FROM ${CRAWLUTRON_BASE_IMAGE} AS camoucat-binary
 
 # bash+pipefail so a failing step in a chained RUN fails it instead of
 # silently continuing with an empty result.
@@ -75,55 +75,55 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.6 /uv /uvx /bin/
 ARG TARGETARCH
 # The lock and every other manifest stay out of this stage: `uv.lock` changes
 # on ANY dependency edit, which is exactly what made this download rebuild.
-COPY packages/core/pyproject.toml /tmp/camoufox-pin.toml
-COPY scripts/camoufox_offline_fetch.py scripts/
+COPY packages/core/pyproject.toml /tmp/camoucat-pin.toml
+COPY scripts/camoucat_offline_fetch.py scripts/
 
-# Install ONLY the camoufox pin into a dedicated dir so the fetch RUN below has
+# Install ONLY the camoucat pin into a dedicated dir so the fetch RUN below has
 # the module on PYTHONPATH. The specifier is read from that manifest's exact pin
-# (`camoufox==x.y.z`) with tomllib; a manifest that lost its pin fails the RUN
+# (`camoucat==x.y.z`) with tomllib; a manifest that lost its pin fails the RUN
 # rather than installing nothing.
 RUN uv pip install --no-cache-dir --python /usr/local/bin/python \
-    --target /camoufox-deps \
-    "$(python -c 'import tomllib; print(next(d for d in tomllib.load(open("/tmp/camoufox-pin.toml", "rb"))["project"]["dependencies"] if d.lower().startswith("camoufox")))')"
+    --target /camoucat-deps \
+    "$(python -c 'import tomllib; print(next(d for d in tomllib.load(open("/tmp/camoucat-pin.toml", "rb"))["project"]["dependencies"] if d.lower().startswith("camoucat")))')"
 
 # Fetch the browser binary with a persistent cache mount as a safety net:
 # if the layer cache is pruned but the build cache survives, ``fetch``
 # short-circuits and the bundle layer is rebuilt cheaply from warm cache.
-# camoufox writes its install under user_cache_dir("camoufox") and manages that
+# camoucat writes its install under user_cache_dir("camoucat") and manages that
 # dir itself (rmtree on replace). Pointing it at the buildkit cache MOUNT root
-# breaks: camoufox's own cleanup runs on the mount while buildkit holds it open
+# breaks: camoucat's own cleanup runs on the mount while buildkit holds it open
 # -> errno 16 "Device or resource busy". Point XDG_CACHE_HOME at a path INSIDE
-# the mount (distinct from the raw fetch cache) so camoufox owns a real dir and
+# the mount (distinct from the raw fetch cache) so camoucat owns a real dir and
 # the mount only persists the finished install across rebuilds. The mount is the
 # only offline short-circuit: no build context is read, so bare `docker build .`
 # takes the same path with no extra flags.
 # The target build is derived once and then PROVEN in the bundle: the mount is
-# shared by both platforms, and camoufox's fetch short-circuits on any install it
+# shared by both platforms, and camoucat's fetch short-circuits on any install it
 # finds, so a layer produced for the other platform has already shipped an x86_64
 # browser inside an arm64 image. `test -d` on the derived name fails that build.
-RUN --mount=type=cache,target=/root/.cache/camoufox-mount,sharing=locked \
+RUN --mount=type=cache,target=/root/.cache/camoucat-mount,sharing=locked \
     CRAWLUTRON_BROWSER_ARCH=$TARGETARCH \
-    PYTHONPATH=/camoufox-deps:/app/scripts XDG_CACHE_HOME=/root/.cache/camoufox-mount python -m camoufox_offline_fetch && \
-    test -d /root/.cache/camoufox-mount/camoufox && mkdir -p /camoufox-bundle && \
-    cp -a /root/.cache/camoufox-mount/camoufox/. /camoufox-bundle/ && \
-    target=$(PYTHONPATH=/camoufox-deps:/app/scripts CRAWLUTRON_BROWSER_ARCH=$TARGETARCH \
-        python -c 'from camoufox_offline_fetch import target_arch, pinned_build_name; print(pinned_build_name(target_arch()))') && \
-    test -d "/camoufox-bundle/browsers/official/$target" && \
-    test "$(ls -1d /camoufox-bundle/browsers/official/*/ | wc -l)" -eq 1
+    PYTHONPATH=/camoucat-deps:/app/scripts XDG_CACHE_HOME=/root/.cache/camoucat-mount python -m camoucat_offline_fetch && \
+    test -d /root/.cache/camoucat-mount/camoucat && mkdir -p /camoucat-bundle && \
+    cp -a /root/.cache/camoucat-mount/camoucat/. /camoucat-bundle/ && \
+    target=$(PYTHONPATH=/camoucat-deps:/app/scripts CRAWLUTRON_BROWSER_ARCH=$TARGETARCH \
+        python -c 'from camoucat_offline_fetch import target_arch, pinned_build_name; print(pinned_build_name(target_arch()))') && \
+    test -d "/camoucat-bundle/browsers/official/$target" && \
+    test "$(ls -1d /camoucat-bundle/browsers/official/*/ | wc -l)" -eq 1
 
 # The identity pin: only the font groups a linux identity reads. M/MW/W serve a
 # macOS/Windows fingerprint browser_kwargs never requests, and deleting this RUN
-# restores them. The per-OS fontconfigs stay: camoufox rejects an incomplete tree.
+# restores them. The per-OS fontconfigs stay: camoucat rejects an incomplete tree.
 # The trailing tests make the removal falsifiable: a bundle layout that moved past
 # these globs fails the build instead of shipping the groups the pin exists to cut,
 # and a second build directory fails it before the copy carries two browsers in.
-RUN rm -rf /camoufox-bundle/browsers/official/*/fonts/M \
-           /camoufox-bundle/browsers/official/*/fonts/MW \
-           /camoufox-bundle/browsers/official/*/fonts/W && \
-    test -d /camoufox-bundle/browsers/official/*/fonts/L && \
-    test -d /camoufox-bundle/browsers/official/*/fonts/LMW && \
-    test "$(ls -1d /camoufox-bundle/browsers/official/*/ | wc -l)" -eq 1 && \
-    du -sh /camoufox-bundle
+RUN rm -rf /camoucat-bundle/browsers/official/*/fonts/M \
+           /camoucat-bundle/browsers/official/*/fonts/MW \
+           /camoucat-bundle/browsers/official/*/fonts/W && \
+    test -d /camoucat-bundle/browsers/official/*/fonts/L && \
+    test -d /camoucat-bundle/browsers/official/*/fonts/LMW && \
+    test "$(ls -1d /camoucat-bundle/browsers/official/*/ | wc -l)" -eq 1 && \
+    du -sh /camoucat-bundle
 
 # ==========================================
 # 3. Shared runtime content (base for both images)
@@ -162,7 +162,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install runtime system dependencies: the browser shared libraries Camoufox
+# Install runtime system dependencies: the browser shared libraries Camoucat
 # needs, curl for the egress runtime proof's in-container probe, and the system
 # fonts a non-Latin page renders with. An amd64 run measured these families
 # resolving with the packages absent -- a substituted face reads like a real one
@@ -198,24 +198,24 @@ ENV HOME=/home/appuser
 # Copy the uv-resolved venv from the builder stage (the appuser owns it).
 COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
 
-# Bring in the pre-fetched Camoufox browser binary from the earlier
-# ``camoufox-binary`` build stage. This avoids the circular ``--from=
+# Bring in the pre-fetched Camoucat browser binary from the earlier
+# ``camoucat-binary`` build stage. This avoids the circular ``--from=
 # crawlutron:latest`` reference that previously broke fresh-clone builds
 # (the source image had not been tagged yet). The isolated stage depends only
-# on the camoufox package line, so editing other requirements cannot
+# on the camoucat package line, so editing other requirements cannot
 # invalidate the browser download cache.
 #
 # ``--chown`` is load-bearing: Docker creates the COPY's missing parent
 # directories (``/home/appuser/.cache``) as root even under the non-root USER
-# above, and camoufox writes ``<cache>/camoufox/fontconfig`` on every launch, so
+# above, and camoucat writes ``<cache>/camoucat/fontconfig`` on every launch, so
 # a root-owned cache tree fails the first render with EACCES. It rides the COPY
 # flag rather than a recursive chown afterwards, which would re-copy 1.3 GB of
 # extents into a second layer and leave the parents untouched.
-COPY --from=camoufox-binary --chown=appuser:appuser /camoufox-bundle /home/appuser/.cache/camoufox
+COPY --from=camoucat-binary --chown=appuser:appuser /camoucat-bundle /home/appuser/.cache/camoucat
 
-# Bake the pinned, SHA256-checked fpgen model into the venv so first launch is
-# offline. The installer uses a direct URL, never GitHub's rate-limited REST API.
-RUN /app/.venv/bin/python -c "from camoufox.fpgen_model import ensure_fpgen_model; ensure_fpgen_model()"
+# Verify the installed BrowserForge dataset at build time so first launch is offline.
+# camoucore 0.9.3 loads the dataset bundled with browserforge (no separate model fetch).
+RUN /app/.venv/bin/python -c "from camoucore.browserforge_model import ensure_browserforge_data; ensure_browserforge_data()"
 
 # No application source is copied: the builder's venv carries every workspace
 # member as an installed wheel (crawlutron, crawlutron-admit, crawlutron-api,

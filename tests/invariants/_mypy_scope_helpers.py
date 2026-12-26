@@ -92,8 +92,14 @@ def pattern_module(pattern: str) -> str:
 
 
 def _top_module(path: pathlib.Path) -> str:
-    """The top-level module mypy gives a file: its highest ``__init__`` ancestor."""
+    """The top-level module mypy gives a file: its highest ``__init__`` ancestor.
+
+    A file in a non-package directory is its own top-level module (``conftest.py`` ->
+    ``conftest``), never the directory's name: a checkout directory is not a module.
+    """
     package = path.parent
+    if not (package / "__init__.py").is_file():
+        return path.stem
     while (package.parent / "__init__.py").is_file():
         package = package.parent
     return package.name

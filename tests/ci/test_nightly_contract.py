@@ -47,8 +47,8 @@ def test_nightly_workflow_exists() -> None:
     assert WORKFLOW_PATH.exists(), "nightly.yml does not exist"
 
 
-def test_nightly_xvfb_prepare_browser_camoufox() -> None:
-    """nightly.yml has prepare-browser; the door action handles camoufox/fpgen/xvfb."""
+def test_nightly_xvfb_prepare_browser_camoucat() -> None:
+    """nightly.yml has prepare-browser; the door action handles camoucat/BrowserForge/xvfb."""
     doc = workflow_document()
     jobs = doc.get("jobs")
     assert isinstance(jobs, dict), "jobs must be a mapping"
@@ -67,9 +67,9 @@ def test_nightly_xvfb_prepare_browser_camoufox() -> None:
     assert door, "nightly test job must call the run-tests door"
 
     action = RUN_TESTS_ACTION_PATH.read_text(encoding="utf-8")
-    assert "cache" in action and "camoufox" in action, "the door must cache camoufox"
-    assert "camoufox fetch" in action, "the door must fetch camoufox"
-    assert "ensure_fpgen_model" in action, "the door must install the fpgen model"
+    assert "cache" in action and "camoucat" in action, "the door must cache camoucat"
+    assert "camoucat fetch" in action, "the door must fetch camoucat"
+    assert "ensure_browserforge_data" in action, "the door must verify the BrowserForge dataset"
     assert "xvfb-run" in action, "the door must run pytest under xvfb-run"
 
 

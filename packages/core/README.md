@@ -41,7 +41,7 @@ between calls: the service is a stateless execution surface, and frontier queuei
 deduplication, persistence, and host policy belong to the caller.
 
 It is also not a lean stdlib package. The transport stack is hard: `httpx`, `curl_cffi`,
-`camoufox`, `h2`, `brotli`, `charset-normalizer`, `lxml`, `pydantic`, and
+`camoucat`, `h2`, `brotli`, `charset-normalizer`, `lxml`, `pydantic`, and
 `yoyo-migrations` (local schema migrations only — no network, no telemetry) are plain
 imports with no extras surface and no fallback path.
 

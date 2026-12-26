@@ -13,7 +13,7 @@ that stay authoritative:
 - `GET /v1/capabilities` — strategies, extractions, classifications, default limits, features
 - `GET /v1/agent-hints` — AI agent guidance and example policies
 - `tools/list` over `POST /mcp` — the live MCP tool roster
-- `apps/service/Dockerfile` — the 5 build stages (`builder`, `camoufox-binary`, `runtime-base`, `development`, `runtime`) and the Camoufox fetch step `scripts/camoufox_offline_fetch.py`
+- `apps/service/Dockerfile` — the 5 build stages (`builder`, `camoucat-binary`, `runtime-base`, `development`, `runtime`) and the Camoucat fetch step `scripts/camoucat_offline_fetch.py`
 - `docker-compose.yml` — deployment topology, the `crawlutron`/`egress-proxy`/`api-ingress` services, and the `extra_hosts` sinkhole list
 
 Out of scope: load/performance testing, fuzzing, and browser internals that are not exposed via the API contract.
@@ -41,8 +41,8 @@ publishes `127.0.0.1:8765` to the host loopback. `crawlutron` itself binds
 loopback-only inside the internal network, reachable through the relay.
 
 **Build expectations:**
-- 5 stages: `builder` → `camoufox-binary` → `runtime-base` → `development` → `runtime`.
-- `scripts/camoufox_offline_fetch.py` fetches the browser binary in the isolated `camoufox-binary` stage.
+- 5 stages: `builder` → `camoucat-binary` → `runtime-base` → `development` → `runtime`.
+- `scripts/camoucat_offline_fetch.py` fetches the browser binary in the isolated `camoucat-binary` stage.
 - Image runs `crawlutron-service` (the app entry point) on `0.0.0.0:8765`.
 - Healthcheck `python /app/scripts/healthcheck.py http://localhost:8765/health` passes.
 

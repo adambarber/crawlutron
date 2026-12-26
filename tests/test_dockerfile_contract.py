@@ -304,15 +304,14 @@ def test_the_container_runs_the_service_apps_entrypoint() -> None:
 
 
 def test_no_image_build_receives_a_credential() -> None:
-    """Neither camoufox nor fpgen needs a token; unreadable mounts broke builds."""
+    """Neither camoucat nor BrowserForge needs a token; unreadable mounts broke builds."""
     text = read_tracked(DOCKERFILE_PATH)
     assert "--mount=type=secret" not in text
     assert "GITHUB_TOKEN" not in text
-    assert "python -m fpgen fetch" not in text
-    assert "python -m camoufox fetch" not in text
-    assert "python -m camoufox_offline_fetch" in text
-    assert "ensure_fpgen_model()" in text
-    assert "!scripts/camoufox_offline_fetch.py" in _dockerignore()
+    assert "python -m camoucat fetch" not in text
+    assert "python -m camoucat_offline_fetch" in text
+    assert "ensure_browserforge_data()" in text
+    assert "!scripts/camoucat_offline_fetch.py" in _dockerignore()
 
 
 def _relative_dockerfile() -> str:

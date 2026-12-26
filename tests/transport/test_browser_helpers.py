@@ -144,14 +144,14 @@ class _RefusedLaunch:
     """The context manager a factory hands back when the download is refused."""
 
     async def __aenter__(self):
-        raise ConnectionError("fpgen model download refused")
+        raise ConnectionError("browser binary download refused")
 
     async def __aexit__(self, *_):
         return None
 
 
-class TestTheLaunchProxySpeaksCamoufoxLoopback:
-    """Camoufox's proxy-without-geoip advisory exempts only the literal ``localhost``.
+class TestTheLaunchProxySpeaksCamoucatLoopback:
+    """Camoucat's proxy-without-geoip advisory exempts only the literal ``localhost``.
 
     A loopback proxy has no remote exit IP to mismatch, so the advisory is
     inapplicable; the launch spelling is the fix, and a remote proxy keeps its name.

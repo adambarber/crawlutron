@@ -18,7 +18,7 @@ from tests.workflows._ci_coverage_rules import (
 )
 from tests.workflows._ci_rules import (
     ci_actionlint_hook,
-    ci_browser_fpgen_model,
+    ci_browser_browserforge_dataset,
     ci_browser_marker_selection,
     ci_bytecode_compileall,
     ci_dependency_review_checkout,
@@ -355,10 +355,10 @@ JOB_RULES = (
         ci_actionlint_hook,
     ),
     Rule(
-        RuleId.CI_BROWSER_FPGEN_MODEL,
+        RuleId.CI_BROWSER_BROWSERFORGE_DATASET,
         Scope.WITH_STEPS,
-        "ci test-browser job installs the pinned fpgen model via the door",
-        ci_browser_fpgen_model,
+        "ci test-browser job verifies the BrowserForge dataset via the door",
+        ci_browser_browserforge_dataset,
     ),
     Rule(
         RuleId.CI_BROWSER_MARKER_SELECTION,

@@ -43,7 +43,7 @@ def _run_tests_doors(job: Job) -> list[Step]:
 
 
 _DOOR_PREFIX = "$/"
-_FPGEN_INSTALL = "ensure_fpgen_model()"
+_BROWSERFORGE_VERIFY = "ensure_browserforge_data()"
 
 # Every test producer runs on every event, so its consumers are gated only by its result.
 _CONSUMER_GUARDS = {
@@ -75,14 +75,16 @@ def _door_action_path(uses: str) -> Path | None:
     return WORKFLOW_DIR.parent.parent / uses[len(_DOOR_PREFIX) :] / "action.yml"
 
 
-def _installs_fpgen(action: Path) -> bool:
-    """True when the composite action still calls ensure_fpgen_model()."""
+def _verifies_browserforge(action: Path) -> bool:
+    """True when the composite action still verifies the BrowserForge dataset."""
     if not action.is_file():
         return False
     document, _ = parse_document(action)
     runs = document.get("runs", {}) if isinstance(document, Mapping) else {}
     steps = runs.get("steps", ()) if isinstance(runs, Mapping) else ()
-    return any(isinstance(step, Mapping) and _FPGEN_INSTALL in str(step.get("run") or "") for step in steps)
+    return any(
+        isinstance(step, Mapping) and _BROWSERFORGE_VERIFY in str(step.get("run") or "") for step in steps
+    )
 
 
 def _checkout_steps(job: Job) -> list[Step]:
@@ -306,8 +308,8 @@ def ci_actionlint_hook(workflow: Workflow, job: Job) -> Iterator[Finding]:
 
 
 @_only_ci_job("test-browser")
-def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
-    """The run-tests door installs the pinned fpgen model before a browser run."""
+def ci_browser_browserforge_dataset(workflow: Workflow, job: Job) -> Iterator[Finding]:
+    """The run-tests door verifies the BrowserForge dataset before a browser run."""
     doors = _run_tests_doors(job)
     if len(doors) != 1:
         return
@@ -315,20 +317,20 @@ def ci_browser_fpgen_model(workflow: Workflow, job: Job) -> Iterator[Finding]:
     action = _door_action_path(str(door.uses))
     if action is None:
         yield Finding(
-            RuleId.CI_BROWSER_FPGEN_MODEL,
+            RuleId.CI_BROWSER_BROWSERFORGE_DATASET,
             workflow.stem,
             job.key,
             door.line,
             f"{workflow.path}:{door.line}: test-browser door must be the local composite action",
         )
         return
-    if not _installs_fpgen(action):
+    if not _verifies_browserforge(action):
         yield Finding(
-            RuleId.CI_BROWSER_FPGEN_MODEL,
+            RuleId.CI_BROWSER_BROWSERFORGE_DATASET,
             workflow.stem,
             job.key,
             job.line,
-            f"{action.parent.name}/{action.name}: the run-tests door never installs the pinned fpgen model",
+            f"{action.parent.name}/{action.name}: the run-tests door never verifies the BrowserForge dataset",
         )
 
 

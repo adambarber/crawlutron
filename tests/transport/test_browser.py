@@ -1,4 +1,4 @@
-"""Real headless-browser behavior via Camoufox (no mocks)."""
+"""Real headless-browser behavior via Camoucat (no mocks)."""
 
 import base64
 

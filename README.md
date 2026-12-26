@@ -59,7 +59,7 @@ curl -sS -X POST http://127.0.0.1:8765/v1/crawl \
 
 The image is published for linux/amd64 and linux/arm64 as one multi-architecture
 manifest, so an Apple-Silicon or ARM host pulls its own architecture. The
-Camoufox browser runtime is baked in, so JavaScript-dependent pages render
+Camoucat browser runtime is baked in, so JavaScript-dependent pages render
 headless with no extra volumes or environment. The same manifest is mirrored to
 Docker Hub, so `docker pull docker.io/adambarber135/crawlutron:latest` is
 interchangeable with the ghcr reference above.
@@ -116,7 +116,7 @@ outcome is terminal. Use `crawl` for a single blocking call instead.
 | Capability | What it gives you |
 | --- | --- |
 | **Fetch strategies** | An ordered fallback chain: `HTTP_DECLARED_CRAWLER`, `HTTP_CFFI_IMPERSONATE`, `BROWSER_HEADLESS`, `BROWSER_HEADED_WARMED`. Cheap paths first, browser only when it earns its keep. |
-| **Browser rendering** | Headless or headed Firefox via [Camoufox](https://github.com/daijro/camoufox) for JavaScript-dependent pages. |
+| **Browser rendering** | Headless or headed Firefox via [Camoucat](https://github.com/daijro/camoucat) for JavaScript-dependent pages. |
 | **Document extraction** | Bounded, deterministic parsing via the in-house `crawlutron-extract` engine for PDF, office documents, and text (PDF text via pdfminer.six), plus HTML main-text extraction. |
 | **A classification contract** | A normalized enum — `rendered`, `not_modified`, `captcha_detected`, `waf_challenge_detected`, `robots_disallowed`, `network_error`, and more — each mapped onto `success / blocked / disallowed / retry_exhausted / failed / skipped`. Branch on the outcome, not on transport status. |
 | **Whole-site jobs** | `POST /v1/jobs` owns a durable, resumable frontier with pause, resume, and cancel. |
@@ -272,7 +272,7 @@ chain is exhausted.
 | -------- | ----------- |
 | `HTTP_DECLARED_CRAWLER` | Transparent direct HTTP fetch with a declared-crawler identity (lightweight, fast). |
 | `HTTP_CFFI_IMPERSONATE` | TLS-fingerprint-impersonated HTTP via `curl_cffi` with browser-shaped headers, for sites that reject non-browser clients. |
-| `BROWSER_HEADLESS` | Firefox rendering in headless mode using Camoufox for JavaScript-dependent pages. |
+| `BROWSER_HEADLESS` | Firefox rendering in headless mode using Camoucat for JavaScript-dependent pages. |
 | `BROWSER_HEADED_WARMED` | Headed Firefox with configured warmup URLs for challenge-prone sites. |
 
 ### Extraction methods (`policy.extraction`)
@@ -597,7 +597,7 @@ without any parent monorepo.
 
 ```bash
 # `docker compose up -d` builds the image on first run; this makes the build
-# explicit. The Camoufox binary is fetched once in an isolated stage.
+# explicit. The Camoucat binary is fetched once in an isolated stage.
 docker compose build crawlutron
 
 # Run the stack. The app container publishes no ports; the api-ingress relay
@@ -605,8 +605,8 @@ docker compose build crawlutron
 docker compose up -d
 ```
 
-The image build fetches the Camoufox browser binary (~1.3 GB) in a dedicated
-`camoufox-binary` stage that depends only on the `camoufox` requirement line, then
+The image build fetches the Camoucat browser binary (~1.3 GB) in a dedicated
+`camoucat-binary` stage that depends only on the `camoucat` requirement line, then
 copies it into the runtime image. That binary is the prerequisite for the
 browser-rendering strategies (`BROWSER_HEADLESS`, `BROWSER_HEADED_WARMED`) used
 for JavaScript-dependent pages; direct HTTP strategies do not invoke it. The stage
@@ -651,7 +651,7 @@ PYTHONPATH=packages/core/src .venv/bin/python -m crawlutron.storage.migrations r
 ## Testing
 
 Behavior tests run against the real stack: a local `http.server`, a real
-Camoufox browser, real fixtures. No mocks. Use the workspace venv:
+Camoucat browser, real fixtures. No mocks. Use the workspace venv:
 
 ```bash
 uv sync --extra dev

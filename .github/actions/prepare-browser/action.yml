@@ -2,7 +2,7 @@ name: Prepare browser runtime
 description: >
   Install the X server and Firefox runtime libraries crawlutron's real-browser
   tests need on a bare ubuntu-24.04 runner. The browser binary itself is
-  fetched by the test job (camoufox fetch); this action only covers the system
+  fetched by the test job (camoucat fetch); this action only covers the system
   libraries Firefox cannot launch without.
 inputs: {}
 runs:

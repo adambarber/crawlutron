@@ -1,7 +1,7 @@
 """Throughput regression test: concurrent browser renders are capped.
 
 Each render opens a browser tab; without a cap a burst of N requests opens N
-tabs and crashes/OOMs the shared Camoufox process.
+tabs and crashes/OOMs the shared Camoucat process.
 """
 
 import asyncio

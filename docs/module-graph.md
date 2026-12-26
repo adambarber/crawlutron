@@ -1405,7 +1405,7 @@ graph LR
     transport_document --> transport_timeouts
     transport_document --> vocabulary_limits
     transport_document --> normalized_url
-    transport_driver_config --> camoufox
+    transport_driver_config --> camoucat
     transport_driver_config --> config_settings_cache
     transport_driver_config --> models_browser_profile_record
     transport_driver_config --> vocabulary_browser

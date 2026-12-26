@@ -59,7 +59,7 @@ _REPLAY_RESPONSES: dict[int | str, dict[str, object]] = {
         "options (fetch strategies, tried in order) are HTTP_DECLARED_CRAWLER for transparent direct HTTP, "
         "HTTP_CFFI_IMPERSONATE for TLS-fingerprint-impersonated HTTP via curl_cffi with browser-like "
         "headers, "
-        "BROWSER_HEADLESS for headless Firefox rendering via Camoufox, and BROWSER_HEADED_WARMED for headed "
+        "BROWSER_HEADLESS for headless Firefox rendering via Camoucat, and BROWSER_HEADED_WARMED for headed "
         "Firefox "
         "with warmup URLs. How retrieved content is parsed is controlled separately by policy.extraction "
         "(full or document); extraction is orthogonal to the fetch strategy. "

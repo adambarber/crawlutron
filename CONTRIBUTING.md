@@ -10,8 +10,8 @@ submitting a change, from prerequisites through a green first commit.
 - git and make. `make install` runs the sync and installs the git hooks.
 - Optional: Docker, for the compose/container instructions and the slow-marked
   egress tests that build an image.
-- Optional: Camoufox, for browser-marked tests. After setup, fetch it once with
-  `.venv/bin/python -m camoufox fetch`.
+- Optional: Camoucat, for browser-marked tests. After setup, fetch it once with
+  `.venv/bin/python -m camoucat fetch`.
 
 ## Development Setup
 
@@ -78,7 +78,7 @@ repository root, and forwards its arguments to pytest.
 ./scripts/run-tests.sh -o addopts= tests/invariants/test_readme_port_contract.py::test_every_port_a_readme_states_is_the_service_port
 
 # The whole suite, no markers deselected (only honest on a machine with
-# Camoufox, a reachable network, and a docker daemon).
+# Camoucat, a reachable network, and a docker daemon).
 ./scripts/run-tests.sh -o addopts=
 ```
 
@@ -96,9 +96,9 @@ default run before committing.
 The suite is hermetic by default: `tests/network_guard.py` fails any test that
 dials a real host, so a test that needs the network must mock it or carry a
 deselected marker. That is also why `-o addopts=` is only honest when the
-machine can host the excluded tests: without Camoufox the browser tests fail on
+machine can host the excluded tests: without Camoucat the browser tests fail on
 the guard (they download a fingerprint model) and without Docker the slow-marked
-egress tests error on the image build. On a machine without Camoufox, network or
+egress tests error on the image build. On a machine without Camoucat, network or
 Docker, run the default suite; CI's dedicated jobs cover the excluded tests.
 
 ### Pre-commit hooks

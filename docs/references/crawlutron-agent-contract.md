@@ -107,7 +107,7 @@ Supported strategy names (fetch strategies):
 
 - `HTTP_DECLARED_CRAWLER` — Transparent direct HTTP with declared crawler User-Agent
 - `HTTP_CFFI_IMPERSONATE` — TLS-fingerprint-impersonated HTTP via curl_cffi (browser-shaped headers, for sites that reject non-browser clients)
-- `BROWSER_HEADLESS` — Headless Firefox rendering via Camoufox
+- `BROWSER_HEADLESS` — Headless Firefox rendering via Camoucat
 - `BROWSER_HEADED_WARMED` — Headed Firefox with warmup URLs
 
 Supported extraction methods (parsing pipelines, orthogonal to fetch strategy):

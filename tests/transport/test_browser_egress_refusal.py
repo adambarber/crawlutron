@@ -36,7 +36,8 @@ async def test_the_launch_path_refuses_before_any_browser_is_built(monkeypatch):
         launched.append(kwargs)
         raise AssertionError("the launch factory must not run without egress settings")
 
-    monkeypatch.setattr(module, "create_camoufox_browser", factory)
+    monkeypatch.setattr(module, "create_camoucat_browser", factory)
+    assert module.create_camoucat_browser is factory, "the factory seam must be renamed"
     driver = BrowserDriver()
     with pytest.raises(DirectEgressRefused):
         await driver.open_page({})
@@ -64,7 +65,7 @@ def test_settings_install_the_egress_proxy_and_stay_quiet(caplog):
     driver = BrowserDriver(settings=settings)
     with caplog.at_level("WARNING"):
         kwargs = driver.browser_kwargs({})
-    # The launch spelling: Camoufox exempts loopback only as ``localhost``.
+    # The launch spelling: Camoucat exempts loopback only as ``localhost``.
     assert kwargs["proxy"] == {"server": "http://localhost:3128"}
     assert "browser_launch_direct_egress" not in caplog.text
 

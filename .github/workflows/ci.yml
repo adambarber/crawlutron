@@ -76,7 +76,7 @@ jobs:
               - 'README.md'
               - 'LICENSE'
               - 'uvicorn-log-config.json'
-              - 'scripts/camoufox_offline_fetch.py'
+              - 'scripts/camoucat_offline_fetch.py'
               - 'scripts/egress_proxy_sidecar.py'
               - 'scripts/api_ingress_sidecar.py'
               - 'scripts/healthcheck.py'

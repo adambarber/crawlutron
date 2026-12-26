@@ -249,7 +249,7 @@ class TestStrategyChainGuardsRaisingStrategies:
             async def __call__(self, job):
                 attempts.append(job.url.raw)
                 if len(attempts) == 1:
-                    raise RuntimeError("camoufox binding vanished mid-render")
+                    raise RuntimeError("camoucat binding vanished mid-render")
                 return _rendered(job)
 
         result = await run_chain(

@@ -176,10 +176,10 @@ def _manual_plan_offenders(plan_text: str, dockerfile_stages: tuple[str, ...]) -
     for stale in _STALE_COUNTS:
         if stale in plan_text:
             offenders.append(f"{_MANUAL_PLAN}: stale roster/count {stale!r}")
-    if "python -m camoufox fetch" in plan_text:
-        offenders.append(f"{_MANUAL_PLAN}: image-build Camoufox offender ('python -m camoufox fetch')")
-    if "scripts/camoufox_offline_fetch.py" not in plan_text:
-        offenders.append(f"{_MANUAL_PLAN}: drops scripts/camoufox_offline_fetch.py")
+    if "python -m camoucat fetch" in plan_text:
+        offenders.append(f"{_MANUAL_PLAN}: image-build Camoucat offender ('python -m camoucat fetch')")
+    if "scripts/camoucat_offline_fetch.py" not in plan_text:
+        offenders.append(f"{_MANUAL_PLAN}: drops scripts/camoucat_offline_fetch.py")
     for stage in dockerfile_stages:
         if stage not in plan_text:
             offenders.append(f"{_MANUAL_PLAN}: stage list mismatch (missing {stage})")
@@ -328,33 +328,33 @@ def test_manual_plan_live_defaults_and_deploy():
 def test_manual_plan_detector_bites_crawlutron_deploy(tmp_path: pathlib.Path):
     text = (
         "Run:\n```\ndocker compose up -d crawlutron\n```\n"
-        "See the Dockerfile stages builder, camoufox-binary, runtime-base, development, runtime.\n"
+        "See the Dockerfile stages builder, camoucat-binary, runtime-base, development, runtime.\n"
     )
     offenders = _manual_plan_offenders(text, _dockerfile_stages())
     assert any("omits api-ingress port publishing" in o for o in offenders), offenders
 
 
 def test_manual_plan_detector_bites_stale_counts():
-    """M-M-STALE-COUNTS-DEFAULTS: stale counts plus missing camoufox step -> offender."""
+    """M-M-STALE-COUNTS-DEFAULTS: stale counts plus missing camoucat step -> offender."""
     text = (
         "10 endpoints, 4 extractions, max_retries=2, max_discovered_links=250.\n"
-        "See the Dockerfile stages builder, camoufox-binary, runtime-base, development, runtime.\n"
+        "See the Dockerfile stages builder, camoucat-binary, runtime-base, development, runtime.\n"
     )
     offenders = _manual_plan_offenders(text, _dockerfile_stages())
     # 4 stale-count offenders (endpoints, extractions, max_retries=2, max_discovered_links=250)
-    # plus 1 missing scripts/camoufox_offline_fetch.py offender = 5 total.
+    # plus 1 missing scripts/camoucat_offline_fetch.py offender = 5 total.
     assert len(offenders) >= 5, offenders
 
 
-def test_manual_plan_detector_bites_missing_camoufox_step():
-    """M-M-CAMOUFOX-STEP: plan uses python -m camoufox fetch -> offender."""
+def test_manual_plan_detector_bites_missing_camoucat_step():
+    """M-M-CAMOUCAT-STEP: plan uses python -m camoucat fetch -> offender."""
     text = (
-        "Fetch with python -m camoufox fetch as appuser.\n"
-        "Stages: builder, camoufox-binary, runtime-base, development, runtime.\n"
+        "Fetch with python -m camoucat fetch as appuser.\n"
+        "Stages: builder, camoucat-binary, runtime-base, development, runtime.\n"
     )
     offenders = _manual_plan_offenders(text, _dockerfile_stages())
-    assert any("drops scripts/camoufox_offline_fetch.py" in o for o in offenders), offenders
-    assert any("image-build Camoufox offender" in o for o in offenders), offenders
+    assert any("drops scripts/camoucat_offline_fetch.py" in o for o in offenders), offenders
+    assert any("image-build Camoucat offender" in o for o in offenders), offenders
 
 
 def test_manual_plan_detector_bites_ghost_route():
@@ -392,9 +392,9 @@ def test_manual_plan_detector_bites_stale_stage_list(tmp_path: pathlib.Path):
     """M-M-STAGES-STALE: plan renames a Dockerfile stage -> stage-list offender."""
     text = (
         "Build: docker compose build crawlutron. "
-        "See the Dockerfile stages builder, camoufox-binary, runtime-base, "
-        "dev-stage, runtime. The camoufox-binary stage runs "
-        "scripts/camoufox_offline_fetch.py.\n"
+        "See the Dockerfile stages builder, camoucat-binary, runtime-base, "
+        "dev-stage, runtime. The camoucat-binary stage runs "
+        "scripts/camoucat_offline_fetch.py.\n"
     )
     offenders = _manual_plan_offenders(text, _dockerfile_stages())
     assert any("stage list mismatch (missing development)" in o for o in offenders), offenders

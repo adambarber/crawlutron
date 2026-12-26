@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
-from camoufox.async_api import AsyncCamoufox
+from camoucat.async_api import AsyncCamoucat
 
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.models.browser_profile_record import BrowserProfileRecord
@@ -175,9 +175,9 @@ async def async_sleep(sleep: Callable[[float], None], seconds: float) -> None:
     sleep(seconds)
 
 
-def create_camoufox_browser(**kwargs: object) -> AsyncCamoufox:
-    """Factory for AsyncCamoufox browser."""
-    return AsyncCamoufox(**kwargs)
+def create_camoucat_browser(**kwargs: object) -> AsyncCamoucat:
+    """Factory for AsyncCamoucat browser."""
+    return AsyncCamoucat(**kwargs)
 
 
 async def exit_quietly(cm: Closable) -> None:
@@ -213,9 +213,9 @@ def validate_storage_state_path(storage_state: str, cache_dir: str | Path | None
 
 
 def _proxy_kwarg(proxy_url: str) -> dict[str, str]:
-    """Camoufox ``proxy`` mapping, with a loopback endpoint spelled ``localhost``.
+    """Camoucat ``proxy`` mapping, with a loopback endpoint spelled ``localhost``.
 
-    Camoufox raises ``proxy_without_geoip`` for a proxied launch whose server
+    Camoucat raises ``proxy_without_geoip`` for a proxied launch whose server
     lacks that literal, and pytest turns the warning into an error.
     """
     try:
@@ -237,7 +237,7 @@ def browser_kwargs(
     proxy_url: str | None = None,
     settings: CrawlerSettings | None = None,
 ) -> dict[str, object]:
-    """Launch kwargs for Camoufox; sets loopback egress proxy when provided (S4)."""
+    """Launch kwargs for Camoucat; sets loopback egress proxy when provided (S4)."""
     kwargs: dict[str, object] = {
         "headless": headless_enabled(settings),
         "humanize": True,

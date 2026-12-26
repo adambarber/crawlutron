@@ -28,9 +28,9 @@ below is therefore this host's (macOS) install set, 74 third-party
 distributions; the Linux image installs 71.
 
   MIT
-    annotated-doc, annotated-types, anyio, blessed, brotli, camoufox,
-    charset-normalizer, curl-cffi, editor, fastapi, h11, h2, hpack, httptools,
-    hyperframe, indexed-zstd, inquirer, language-tags, markdown-it-py, mdurl,
+    annotated-doc, annotated-types, anyio, blessed, brotli, camoucat,
+    camoucore, charset-normalizer, curl-cffi, editor, fastapi, h11, h2, hpack,
+    httptools, hyperframe, inquirer, language-tags, markdown-it-py, mdurl,
     pdfminer-six, platformdirs, pydantic, pydantic-core, pyee, pyobjc-core,
     pyobjc-framework-cocoa, pyyaml, readchar, rich, rich-click, runs,
     screeninfo, tabulate, typing-inspection, urllib3, uvloop, watchfiles,
@@ -38,11 +38,11 @@ distributions; the Linux image installs 71.
 
   BSD-3-Clause
     click, httpcore, httpx, idna, lxml, pycparser, python-dotenv, starlette,
-    uvicorn, websockets, zstandard
+    uvicorn, websockets
 
   Apache-2.0
-    cython, fpgen, importlib-metadata, opentelemetry-api, playwright, requests,
-    ua-parser, ua-parser-builtins, yoyo-migrations
+    browserforge, cython, importlib-metadata, opentelemetry-api, playwright,
+    requests, ua-parser, ua-parser-builtins, yoyo-migrations
 
   MPL-2.0
     certifi, jinxed, publicsuffixlist
@@ -68,8 +68,8 @@ distributions; the Linux image installs 71.
   MIT-0
     cffi
 
-  MPL-2.0 AND (Apache-2.0 OR MIT)
-    orjson
+  LGPL-3.0-or-later
+    cursory, myuri
 
   PSF-2.0
     typing-extensions
@@ -87,11 +87,12 @@ license can be read from installed metadata here, and neither is guessed.
 
 MPL-2.0 is weak (file-scope) copyleft: a party that distributes modified
 MPL-covered files must publish those modifications under the MPL. The MPL-2.0
-entries above, and orjson (whose expression includes MPL-2.0), are used
-unmodified, as installed dependencies, and this project does not modify or
-relicense their files. They are recorded here because they are the runtime
-dependencies that are not purely permissive, so a reader redistributing this
-software can see that without inspecting the dependency tree.
+entries above are used unmodified, as installed dependencies, and this project
+does not modify or relicense their files. The LGPL-3.0-or-later entries above
+(cursory and myuri) are likewise used unmodified. They are recorded here
+because they are the runtime dependencies that are not purely permissive, so a
+reader redistributing this software can see that without inspecting the
+dependency tree.
 
 
 BINARY BUNDLES AND CONTAINER CONTENT
@@ -100,37 +101,35 @@ BINARY BUNDLES AND CONTAINER CONTENT
 The service image ships more than Python packages. Each item below keeps its own
 license; this section records what is bundled and where it comes from.
 
-Camoufox browser binary
-  The image downloads the Camoufox build of Mozilla Firefox, pinned to
-  v158.0.1-beta.41 (sha256 3f2eb1d0451fa58e45e43e55f5e6181565069791ae60c0574f0ceb1f01341c33)
-  by `scripts/camoufox_offline_fetch.py`, fetched in `apps/service/Dockerfile`
-  lines 63-99 and copied into the runtime image at line 176. The browser is
+Camoucat browser binary
+  The image downloads the Camoucat build of Mozilla Firefox, pinned to
+  v159.0-beta.52 (sha256 182a155bdab91dde5fc09274a16dcbb252533820a60449ae6fde366893c98dcf
+  on amd64; a397ff29b969250beb21a427bee110a055c49739c3aca0378721229110c29a45 on arm64)
+  by `scripts/camoucat_offline_fetch.py`, fetched in `apps/service/Dockerfile`
+  lines 64-126 and copied into the runtime image at line 214. The browser is
   distributed under the Mozilla Public License 2.0 (MPL-2.0); the license and
   notices for its bundled components ship inside the downloaded archive. The
-  camoufox Python wrapper is a separate MIT-licensed package (listed above).
+  camoucat Python wrapper is a separate MIT-licensed package (listed above).
 
-fpgen model data
-  `apps/service/Dockerfile` lines 178-180 bake the pinned fpgen model
-  (model-2/2026, sha256 6530b8322cdaa4ec042921c8d9a0369a0e6e0269ba636c01a7203e4a2f109936)
-  into the venv. It is a release asset of the fpgen project
-  (scrapfly/fingerprint-generator), whose published distribution is
-  Apache-2.0 (listed above). The model archive carries no separate license
-  metadata readable on this host, so none is asserted beyond the project's.
+BrowserForge fingerprint dataset
+  The `browserforge` 2.0.1 wheel (Apache-2.0, listed above) carries its public
+  fingerprint dataset; `apps/service/Dockerfile` verifies it at build time
+  through `camoucore.browserforge_model.ensure_browserforge_data()`. No
+  separate model download or external license assertion is needed.
 
 Native code inside wheels
   Several runtime wheels embed compiled native code and the libraries it links:
   numpy (BLAS/LAPACK and other bundled code), cryptography (OpenSSL), curl-cffi
   (libcurl), lxml (libxml2 and libxslt), pyyaml (libyaml), pydantic-core,
-  watchfiles and orjson (Rust), greenlet, httptools, uvloop, brotli, zstandard,
-  indexed-zstd and cffi. Each distribution's own license files cover its code
-  and what it bundles; the compound expressions above are its metadata's own
-  declaration.
+  watchfiles (Rust), greenlet, httptools, uvloop, brotli and cffi. Each
+  distribution's own license files cover its code and what it bundles; the
+  compound expressions above are its metadata's own declaration.
 
 Container system packages
   The runtime stage installs pinned Debian bookworm packages -- the GTK, X11,
   GLib and ALSA shared libraries, fonts-liberation, fonts-noto-core,
   ca-certificates, curl, libstdc++ and others -- at `apps/service/Dockerfile`
-  lines 140-156, on the python:3.12-slim-bookworm base pinned by digest at line
-  19. They are unmodified Debian packages and keep their own licenses; the
+  lines 171-187, on the python:3.12-slim-bookworm base pinned by digest at line
+  20. They are unmodified Debian packages and keep their own licenses; the
   authoritative text for each is its copyright file under /usr/share/doc in
   the image.

@@ -59,7 +59,7 @@ class CrawlPolicy(BaseModel):
         "result. Available fetch strategies: HTTP_DECLARED_CRAWLER (transparent direct HTTP with the "
         "service's declared crawler identity), HTTP_CFFI_IMPERSONATE (TLS-fingerprint-impersonated HTTP via "
         "curl_cffi with browser-shaped headers, for sites that reject non-browser clients), BROWSER_HEADLESS "
-        "(headless Firefox rendering via Camoufox), BROWSER_HEADED_WARMED (headed Firefox with warmup URLs).",
+        "(headless Firefox rendering via Camoucat), BROWSER_HEADED_WARMED (headed Firefox with warmup URLs).",
     )
     extraction: Annotated[
         CrawlExtractionMethod,

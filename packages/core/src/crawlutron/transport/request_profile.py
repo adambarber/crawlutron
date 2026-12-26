@@ -184,7 +184,7 @@ def headers_for_strategy(
 def _browser_like_identity_headers(strategy: str) -> dict[str, str]:
     """The identity a browser-like strategy presents when no fingerprint supplies one.
 
-    Firefox must match CFFI_IMPERSONATE_TARGET and Camoufox (consistent UA on
+    Firefox must match CFFI_IMPERSONATE_TARGET and Camoucat (consistent UA on
     cookie-bootstrap sessions); Chrome is the headless default with its hints.
     """
     if strategy == HTTP_CFFI_IMPERSONATE:
