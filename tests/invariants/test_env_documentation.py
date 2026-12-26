@@ -3,24 +3,18 @@
 from __future__ import annotations
 
 import ast
-import re
-from functools import cache, lru_cache
+from functools import cache
 
-from scripts.env_knob_walk import READER_CALL_NAMES as _ENV_READER_ATTRS
+from scripts.env_knob_walk import default_site_index, reader_knob_names
 from tests._walk_primitives import SCAN_ROOTS, python_files_under, string_constants
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree
-from tests.invariants._env_knobs import _consumed_knobs
+from tests.invariants._env_knobs import _consumed_knobs, documented_env_values
 
 
 #: The .env.example lines that document a live knob (not commented-out examples).
 def _documented_env() -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in (REPO_ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
-        match = re.match(r"\s*(CRAWLUTRON_[A-Z0-9_]+)=(.*)", line)
-        if match:
-            values[match.group(1)] = match.group(2).strip()
-    return values
+    return documented_env_values((REPO_ROOT / ".env.example").read_text(encoding="utf-8"))
 
 
 @cache
@@ -33,84 +27,24 @@ def _app_and_scripts_sources() -> list[tuple[str, ast.Module]]:
     return found
 
 
-def _literal_number(node: ast.AST) -> int | float | str | bool | bytes | None:
-    """A numeric/string/bool literal, or a simple ``48 * 1024 * 1024`` product."""
-    if isinstance(node, ast.Constant):
-        value = node.value
-        return value if isinstance(value, (int, float, str, bool, bytes)) else None
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
-        left, right = _literal_number(node.left), _literal_number(node.right)
-        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-            return left * right
-        return None
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        value = _literal_number(node.operand)
-        return -value if isinstance(value, (int, float)) else None
-    return None
+def _default_site_index() -> dict[str, tuple[tuple[str, int, object], ...]]:
+    """Every knob's literal default read sites, through the one shared walk."""
+    return default_site_index(REPO_ROOT, roots=tuple(REPO_ROOT / root for root in SCAN_ROOTS))
 
 
-def _reader_calls(sources: list[tuple[str, ast.Module]]) -> list[tuple[str, ast.Call]]:
-    """Every (file, call) in these sources that goes through an env-reader face."""
-    found: list[tuple[str, ast.Call]] = []
-    for relative, tree in sources:
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and getattr(node.func, "attr", getattr(node.func, "id", "")) in _ENV_READER_ATTRS
-            ):
-                found.append((relative, node))
-    return found
-
-
-def _call_name_arg(call: ast.Call, name_index: int) -> str | None:
-    """The string in a reader call's name slot, or None."""
-    if len(call.args) > name_index:
-        arg = call.args[name_index]
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            return arg.value
-    return None
-
-
-def _call_default_arg(call: ast.Call, name_index: int) -> int | float | str | bool | bytes | None:
-    """The literal default argument of a reader call: positional after the name, or ``default=``."""
-    default_node = call.args[name_index + 1] if len(call.args) > name_index + 1 else None
-    for keyword in call.keywords:
-        if keyword.arg == "default":
-            default_node = keyword.value
-    value = _literal_number(default_node) if default_node is not None else None
-    return value if isinstance(value, (int, float, str, bool, bytes)) else None
-
-
-def _default_site_index() -> dict[str, list[tuple[str, int, int | float | str | bool | bytes]]]:
-    """Every knob's (file, line, default) literal read sites, in one tree walk."""
-    index: dict[str, list[tuple[str, int, int | float | str | bool | bytes]]] = {}
-    for relative, call in _reader_calls(_app_and_scripts_sources()):
-        for name_index in (0, 1):
-            knob = _call_name_arg(call, name_index)
-            if knob is None:
-                continue
-            default = _call_default_arg(call, name_index)
-            if default is not None:
-                index.setdefault(knob, []).append((relative, call.lineno, default))
-    return index
-
-
-@lru_cache(maxsize=1)
-def _default_site_index_cached() -> dict[str, list[tuple[str, int, int | float | str | bool | bytes]]]:
-    """The walk is one cost per process, not one cost per knob (was ~11s of 23s)."""
-    return _default_site_index()
-
-
-def _code_default_sites(knob: str) -> list[tuple[str, int, int | float | str | bool | bytes]]:
+def _code_default_sites(
+    knob: str, index: dict[str, tuple[tuple[str, int, object], ...]] | None = None
+) -> list[tuple[str, int, object]]:
     """Every (file, line, default) where crawlutron/ or scripts/ reads ``knob`` with a literal default."""
-    return list(_default_site_index_cached().get(knob, ()))
+    sites = _default_site_index() if index is None else index
+    return list(sites.get(knob, ()))
 
 
 def _parse_bool(raw: str) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _value_matches(raw: str, default: int | float | str | bool | bytes) -> bool:
+def _value_matches(raw: str, default: object) -> bool:
     if isinstance(default, bool):
         return _parse_bool(raw) == default
     if isinstance(default, (int, float)):
@@ -118,7 +52,9 @@ def _value_matches(raw: str, default: int | float | str | bool | bytes) -> bool:
             return type(default)(raw) == default
         except (ValueError, TypeError):
             return False
-    return raw == default
+    if isinstance(default, (str, bytes)):
+        return raw == default
+    return False
 
 
 def _dead_documented_knobs() -> list[str]:
@@ -131,14 +67,8 @@ def _dead_documented_knobs() -> list[str]:
 
 
 def _reader_names_in_calls(tree: ast.Module) -> set[str]:
-    """Every string passed in a name slot of an env-reader call in this tree."""
-    found: set[str] = set()
-    for _relative, call in _reader_calls([("", tree)]):
-        for name_index in (0, 1):
-            name = _call_name_arg(call, name_index)
-            if name is not None:
-                found.add(name)
-    return found
+    """Every knob name passed in a reader call's positional arguments in this tree."""
+    return set(reader_knob_names(tree))
 
 
 def _script_consumed_undocumented() -> list[str]:
@@ -157,8 +87,9 @@ def _value_drift_offenders() -> list[str]:
     not a knob default, so drift checks read production and scripts/ sites alone.
     """
     offenders: list[str] = []
+    index = _default_site_index()
     for knob, raw in sorted(_documented_env().items()):
-        for relative, line, default in _code_default_sites(knob):
+        for relative, line, default in _code_default_sites(knob, index):
             if "tests/" not in relative and not _value_matches(raw, default):
                 offenders.append(
                     f"{knob}={raw} in .env.example but {relative}:{line} defaults to {default!r}"
@@ -181,3 +112,25 @@ def test_documented_env_values_match_code_defaults():
     assert not (drift := _value_drift_offenders()), (
         ".env.example values disagree with the code defaults:\n  " + "\n  ".join(drift)
     )
+
+
+def test_documented_env_values_parser_handles_comments_malformed_quoted():
+    """The finite ``=``-split parser skips comments and malformed lines and keeps quoted values."""
+    text = (
+        "# a comment line with CRAWLUTRON_COMMENTED=ignored\n"
+        "# another comment\n"
+        "CRAWLUTRON_REAL=plain\n"
+        'CRAWLUTRON_QUOTED="hello world"\n'
+        "CRAWLUTRON_MALFORMED\n"
+        "not_a_knob=ignored\n"
+        "  CRAWLUTRON_SPACED= spaced value  \n"
+    )
+    values = documented_env_values(text)
+    assert values == {
+        "CRAWLUTRON_REAL": "plain",
+        "CRAWLUTRON_QUOTED": '"hello world"',
+        "CRAWLUTRON_SPACED": "spaced value",
+    }
+    assert "CRAWLUTRON_COMMENTED" not in values
+    assert "CRAWLUTRON_MALFORMED" not in values
+    assert "not_a_knob" not in values

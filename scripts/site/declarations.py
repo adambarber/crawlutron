@@ -18,6 +18,11 @@ HEAD_LINES = 5
 #: Enough for a module docstring or a comment head; no generated document is longer.
 HEAD_BYTES = 4096
 
+#: One (document, module) pair whose generated content is an embedded table, not a head banner.
+type EmbeddedDeclaration = tuple[str, str]
+#: Documents a generator owns in place without a head banner (the README table cannot carry one).
+EMBEDDED_DECLARATIONS: tuple[EmbeddedDeclaration, ...] = (("README.md", "scripts.site.env_knob_table"),)
+
 
 def declaration(module: str) -> str:
     """The sentence a generated document carries: the one command that rewrites it."""
@@ -33,10 +38,11 @@ def _head_text(path: pathlib.Path) -> str:
 
 
 def declared_documents(root: pathlib.Path | None = None) -> dict[str, str]:
-    """Every tracked file naming its own repair command in its head: path -> module."""
+    """Every tracked file naming its own repair command in its head, plus embedded tables."""
     base = REPO_ROOT if root is None else root
+    tracked = set(tracked_paths(base))
     declared: dict[str, str] = {}
-    for name in tracked_paths(base):
+    for name in tracked:
         path = base / name
         if not path.is_file():
             continue
@@ -44,6 +50,9 @@ def declared_documents(root: pathlib.Path | None = None) -> dict[str, str]:
         match = DECLARATION.search(head)
         if match:
             declared[name] = match.group(1)
+    for document, module in EMBEDDED_DECLARATIONS:
+        if document in tracked:
+            declared[document] = module
     return declared
 
 
