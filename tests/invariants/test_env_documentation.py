@@ -115,7 +115,10 @@ def test_documented_env_values_match_code_defaults():
 
 
 def test_documented_env_values_parser_handles_comments_malformed_quoted():
-    """The finite ``=``-split parser skips comments and malformed lines and keeps quoted values."""
+    """The finite ``=``-split parser skips comments, malformed lines and invalid suffixes.
+
+    Kills M-env-suffix-guard, M-env-empty-suffix and M-env-suffix-charset.
+    """
     text = (
         "# a comment line with CRAWLUTRON_COMMENTED=ignored\n"
         "# another comment\n"
@@ -123,6 +126,10 @@ def test_documented_env_values_parser_handles_comments_malformed_quoted():
         'CRAWLUTRON_QUOTED="hello world"\n'
         "CRAWLUTRON_MALFORMED\n"
         "not_a_knob=ignored\n"
+        "CRAWLUTRON_=empty suffix\n"
+        "CRAWLUTRON_BAD-NAME=hyphen\n"
+        "CRAWLUTRON_lower=lowercase\n"
+        "CRAWLUTRON_SPACED =space before equals\n"
         "  CRAWLUTRON_SPACED= spaced value  \n"
     )
     values = documented_env_values(text)
@@ -134,3 +141,7 @@ def test_documented_env_values_parser_handles_comments_malformed_quoted():
     assert "CRAWLUTRON_COMMENTED" not in values
     assert "CRAWLUTRON_MALFORMED" not in values
     assert "not_a_knob" not in values
+    assert "CRAWLUTRON_" not in values
+    assert "CRAWLUTRON_BAD-NAME" not in values
+    assert "CRAWLUTRON_lower" not in values
+    assert "CRAWLUTRON_SPACED " not in values

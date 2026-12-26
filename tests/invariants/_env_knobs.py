@@ -24,7 +24,7 @@ __all__ = [
 
 _KNOB_PATTERN = re.compile(r"\bCRAWLUTRON_[A-Z0-9_]+\b")
 
-#: Valid knob-name suffix after the ``CRAWLUTRON_`` prefix, matching the reader walk.
+#: Valid uppercase/digit/underscore knob-name suffix after the ``CRAWLUTRON_`` prefix.
 _KNOB_SUFFIX_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 
 

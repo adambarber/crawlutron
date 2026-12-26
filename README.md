@@ -436,7 +436,7 @@ The `/v1/render` request body is a typed `RenderRequest` (`url`/`urls` plus an
 
 All settings are read from `CRAWLUTRON_*` environment variables (defaults shown). The table below is generated from the live env census and `docs/operator-env-meanings.toml`; re-render it with `.venv/bin/python -m scripts.site.env_knob_table --render`.
 
-See [.env.example](.env.example) for the rationale behind each default.
+See [.env.example](.env.example) for a copyable template of these variables grouped by subsystem; entries whose default is derived or overridden in the container image are shown comment-only.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
