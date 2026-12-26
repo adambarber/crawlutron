@@ -145,7 +145,9 @@ def _token_ident(selector: str, i: int, n: int, tokens: list[tuple[str, str]]) -
 # Parser
 
 
-def _parse_simple_selector(tokens: list[tuple[str, str]], pos: int) -> tuple[list[tuple], int]:
+def _parse_simple_selector(
+    tokens: list[tuple[str, str]], pos: int, depth: int = 0
+) -> tuple[list[tuple], int]:
     """Parse a simple selector (type + optional class/id/attr/pseudo parts)."""
     parts: list[tuple] = []
 
@@ -158,20 +160,24 @@ def _parse_simple_selector(tokens: list[tuple[str, str]], pos: int) -> tuple[lis
         pos += 1
         parts.append(("UNIVERSAL",))
 
-    pos = _parse_simple_selector_parts(tokens, pos, parts)
+    pos = _parse_simple_selector_parts(tokens, pos, parts, depth)
     return parts, pos
 
 
-def _parse_simple_selector_parts(tokens: list[tuple[str, str]], pos: int, parts: list[tuple]) -> int:
+def _parse_simple_selector_parts(
+    tokens: list[tuple[str, str]], pos: int, parts: list[tuple], depth: int = 0
+) -> int:
     """Parse the parts following a simple selector's head (class/id/attr/pseudo)."""
     while True:
-        pos, keep_going = _handle_part(tokens, pos, parts)
+        pos, keep_going = _handle_part(tokens, pos, parts, depth)
         if not keep_going:
             break
     return pos
 
 
-def _handle_part(tokens: list[tuple[str, str]], pos: int, parts: list[tuple]) -> tuple[int, bool]:
+def _handle_part(
+    tokens: list[tuple[str, str]], pos: int, parts: list[tuple], depth: int = 0
+) -> tuple[int, bool]:
     """Handle one selector part at ``pos``; return (next pos, whether to continue)."""
     tok = peek(tokens, pos)
     if tok is None:
@@ -209,11 +215,13 @@ def _handle_part(tokens: list[tuple[str, str]], pos: int, parts: list[tuple]) ->
         parts.append(("ATTR_EXISTS", attr_name))
         return pos, True
     if tok[0] == "PSEUDO":
-        return _handle_pseudo(tokens, pos, parts)
+        return _handle_pseudo(tokens, pos, parts, depth)
     return pos, False
 
 
-def _handle_pseudo(tokens: list[tuple[str, str]], pos: int, parts: list[tuple]) -> tuple[int, bool]:
+def _handle_pseudo(
+    tokens: list[tuple[str, str]], pos: int, parts: list[tuple], depth: int = 0
+) -> tuple[int, bool]:
     """Handle one pseudo-class part; return (next pos, whether to continue)."""
     pseudo_tok, pos = consume(tokens, pos, "PSEUDO")
     pseudo = pseudo_tok[1]
@@ -229,15 +237,22 @@ def _handle_pseudo(tokens: list[tuple[str, str]], pos: int, parts: list[tuple]) 
         parts.append(("PSEUDO_NTH_CHILD", a, b))
         return pos, True
     if pseudo.startswith(":not("):
+        if depth >= _MAX_NOT_DEPTH:
+            raise SelectorError(f":not() nested more than {_MAX_NOT_DEPTH} levels deep", pseudo[:40])
         inner = pseudo[len(":not(") : -1]
         inner_tokens = _tokenize(inner)
-        inner_parts, inner_pos = _parse_simple_selector(inner_tokens, 0)
+        inner_parts, inner_pos = _parse_simple_selector(inner_tokens, 0, depth + 1)
         if inner_pos < len(inner_tokens):
             raise SelectorError(f"Invalid :not() selector: {inner}")
         parts.append(("PSEUDO_NOT", inner_parts))
         return pos, True
     raise SelectorError(f"Unknown pseudo-class: {pseudo}")
 
+
+#: Guards against pathological inputs: recursion depth for :not() and the
+#: number of digits accepted in an :nth-child() An+B argument.
+_MAX_NOT_DEPTH = 16
+_MAX_AN_B_DIGITS = 9
 
 _AN_PLUS_B_RE = compile_bounded(r"^\s*([+-]?\d*)n(?:\s*([+-])\s*(\d+))?\s*$")
 _INTEGER_RE = compile_bounded(r"^\s*([+-]?\d+)\s*$")
@@ -252,6 +267,8 @@ def _parse_an_plus_b(inner: str) -> tuple[int, int]:
         return (2, 2)
     integer = match_bounded(_INTEGER_RE, text, op="fullmatch")
     if integer:
+        if len(integer.group(1).lstrip("+-")) > _MAX_AN_B_DIGITS:
+            raise SelectorError(f":nth-child() argument {inner!r} is too large")
         return (0, int(integer.group(1)))
     match = match_bounded(_AN_PLUS_B_RE, text, op="fullmatch")
     if match:
@@ -261,8 +278,12 @@ def _parse_an_plus_b(inner: str) -> tuple[int, int]:
         elif a_text == "-":
             a = -1
         else:
+            if len(a_text.lstrip("+-")) > _MAX_AN_B_DIGITS:
+                raise SelectorError(f":nth-child() argument {inner!r} is too large")
             a = int(a_text)
         b_sign, b_digits = match.group(2), match.group(3)
+        if b_digits is not None and len(b_digits) > _MAX_AN_B_DIGITS:
+            raise SelectorError(f":nth-child() argument {inner!r} is too large")
         b = int(b_sign + b_digits) if b_sign is not None else 0
         return (a, b)
     raise SelectorError(f":nth-child() argument {inner!r} is not a valid An+B form")
@@ -301,6 +322,13 @@ def parse_selector_list(selector: str) -> list[SelectorChain]:
     Each chain is a list of (simple_selector, combinator) pairs.
     The last pair in each chain has combinator None.
     """
+    try:
+        return _parse_selector_list(selector)
+    except (RecursionError, ValueError) as exc:
+        raise SelectorError(f"Unsupported selector: {exc}", selector) from exc
+
+
+def _parse_selector_list(selector: str) -> list[SelectorChain]:
     tokens = _tokenize(selector)
     pos = 0
     selectors: list[SelectorChain] = []

@@ -478,3 +478,15 @@ def test_schema_attr_of_a_frame_src_is_masked_and_keeps_its_fragment():
     html = b'<div class="record"><iframe class="f" src="https://e.test/x?token=TOK#frag"></iframe></div>'
     result = _extract_schema(html, ".record", _f("src", ".f", kind=FieldKind.ATTR, attribute="src"))
     assert result.records == ({"src": "https://e.test/x?[REDACTED]#frag"},)
+
+
+def test_schema_pathological_selectors_fail_without_raising():
+    """Pathological selectors report selector_invalid and never escape extract_records."""
+    html = "<div class='record'><p>hi</p></div>"
+    for selector in (
+        ":not(" * 350 + "p" + ")" * 350,
+        f"p:nth-child({'9' * 5000})",
+    ):
+        result = _extract_schema(html, ".record", _f("x", selector))
+        assert result.quality == Quality.FAILED
+        assert "selector_invalid" in result.flags
