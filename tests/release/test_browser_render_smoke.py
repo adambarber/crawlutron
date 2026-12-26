@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -111,3 +114,51 @@ def test_the_report_counts_the_faces_the_bundle_carries(
 
     assert report.startswith(f"{sum(_every_linux_group().values()) + 9} linux font face(s)")
     assert "runtime fontconfig present" in report
+
+
+def test_the_cache_home_is_camoucat_under_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Kills a stale camoufox cache path: the launch writes under ~/.cache/camoucat."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    assert browser_render_smoke._cache_home() == tmp_path / ".cache" / "camoucat"
+
+
+def test_render_launches_camoucat_with_the_linux_smoke_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Kills a stale camoufox import/option: the smoke drives AsyncCamoucat."""
+    seen: dict[str, object] = {}
+
+    class _Page:
+        async def goto(self, url: str) -> None:
+            seen["url"] = url
+
+        async def title(self) -> str:
+            return "smoke"
+
+    class _Browser:
+        def is_connected(self) -> bool:
+            return True
+
+        async def __aenter__(self) -> _Browser:
+            return self
+
+        async def __aexit__(self, *args: object) -> bool:
+            return False
+
+        async def new_page(self) -> _Page:
+            return _Page()
+
+    def _factory(**kwargs: object) -> _Browser:
+        seen.update(kwargs)
+        return _Browser()
+
+    fake_api = types.ModuleType("camoucat.async_api")
+    fake_api.__dict__["AsyncCamoucat"] = _factory
+    monkeypatch.setitem(sys.modules, "camoucat.async_api", fake_api)
+
+    assert asyncio.run(browser_render_smoke._render()) == "smoke"
+    assert seen == {
+        "headless": True,
+        "humanize": True,
+        "i_know_what_im_doing": True,
+        "url": "data:text/html,<title>smoke</title><p>rendered</p>",
+    }
