@@ -3,24 +3,18 @@
 from __future__ import annotations
 
 import ast
-import re
 from functools import cache
 
 from scripts.env_knob_walk import default_site_index, reader_knob_names
 from tests._walk_primitives import SCAN_ROOTS, python_files_under, string_constants
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import canonical_tree
-from tests.invariants._env_knobs import _consumed_knobs
+from tests.invariants._env_knobs import _consumed_knobs, documented_env_values
 
 
 #: The .env.example lines that document a live knob (not commented-out examples).
 def _documented_env() -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in (REPO_ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
-        match = re.match(r"\s*(CRAWLUTRON_[A-Z0-9_]+)=(.*)", line)
-        if match:
-            values[match.group(1)] = match.group(2).strip()
-    return values
+    return documented_env_values((REPO_ROOT / ".env.example").read_text(encoding="utf-8"))
 
 
 @cache
@@ -118,3 +112,25 @@ def test_documented_env_values_match_code_defaults():
     assert not (drift := _value_drift_offenders()), (
         ".env.example values disagree with the code defaults:\n  " + "\n  ".join(drift)
     )
+
+
+def test_documented_env_values_parser_handles_comments_malformed_quoted():
+    """The finite ``=``-split parser skips comments and malformed lines and keeps quoted values."""
+    text = (
+        "# a comment line with CRAWLUTRON_COMMENTED=ignored\n"
+        "# another comment\n"
+        "CRAWLUTRON_REAL=plain\n"
+        'CRAWLUTRON_QUOTED="hello world"\n'
+        "CRAWLUTRON_MALFORMED\n"
+        "not_a_knob=ignored\n"
+        "  CRAWLUTRON_SPACED= spaced value  \n"
+    )
+    values = documented_env_values(text)
+    assert values == {
+        "CRAWLUTRON_REAL": "plain",
+        "CRAWLUTRON_QUOTED": '"hello world"',
+        "CRAWLUTRON_SPACED": "spaced value",
+    }
+    assert "CRAWLUTRON_COMMENTED" not in values
+    assert "CRAWLUTRON_MALFORMED" not in values
+    assert "not_a_knob" not in values

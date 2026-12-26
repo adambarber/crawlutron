@@ -14,9 +14,40 @@ from scripts.env_knob_walk import app_consumed_names, reader_reference, script_c
 from tests._walk_primitives import discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 
-__all__ = ["_KNOB_PATTERN", "_consumed_knobs", "_dockerfile_knobs", "_image_dockerfiles"]
+__all__ = [
+    "_KNOB_PATTERN",
+    "_consumed_knobs",
+    "_dockerfile_knobs",
+    "_image_dockerfiles",
+    "documented_env_values",
+]
 
 _KNOB_PATTERN = re.compile(r"\bCRAWLUTRON_[A-Z0-9_]+\b")
+
+#: Valid knob-name suffix after the ``CRAWLUTRON_`` prefix, matching the reader walk.
+_KNOB_SUFFIX_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+
+
+def documented_env_values(text: str) -> dict[str, str]:
+    """Parse CRAWLUTRON_*=value lines from .env.example-shaped text.
+
+    Strip, skip blanks/comments, check the prefix, keep the value after =.
+    """
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        name, sep, value = stripped.partition("=")
+        if not sep:
+            continue  # malformed line with no ``="
+        if not name.startswith("CRAWLUTRON_"):
+            continue
+        suffix = name[len("CRAWLUTRON_") :]
+        if not suffix or not set(suffix) <= _KNOB_SUFFIX_CHARS:
+            continue  # name does not abut ``="
+        values[name] = value.strip()
+    return values
 
 
 def _environment_reader_reference(tree: ast.AST, node: ast.Constant) -> str | None:

@@ -134,7 +134,11 @@ def test_cli_compare_mode_names_its_document(capsys: pytest.CaptureFixture[str])
 
 
 def test_table_names_equal_the_recognized_set_with_no_duplicates(live_render: str) -> None:
-    """Set equality and uniqueness: a replacement or duplicate row cannot hide in the table."""
+    """Set equality and uniqueness: a replacement or duplicate row cannot hide.
+
+    Kills M-duplicate-row (51 rows reds length) and M-replacement-row (WORKERZ
+    differs from RECOGNIZED_ENV_NAMES).
+    """
     names = _table_names(live_render)
     assert len(names) == len(set(names))
     assert set(names) == set(RECOGNIZED_ENV_NAMES)
@@ -142,7 +146,11 @@ def test_table_names_equal_the_recognized_set_with_no_duplicates(live_render: st
 
 
 def test_exact_value_rows_for_trusted_proxy_hops_and_private_targets(live_render: str) -> None:
-    """The two mis-rendered live defaults are shown with their exact values and operator meanings."""
+    """Exact values and operator meanings for the two mis-rendered live defaults.
+
+    Kills M-get-env-count-roster: without get_env_count in the reader roster,
+    TRUSTED_PROXY_HOPS renders unset instead of 0.
+    """
     assert _line_for(live_render, "CRAWLUTRON_TRUSTED_PROXY_HOPS") == (
         "| `CRAWLUTRON_TRUSTED_PROXY_HOPS` | 0 | Reverse-proxy hops the anonymous per-IP meter trusts. "
         "0 keys on the direct peer and reads no forwarded header; N keys on the rightmost "
@@ -242,7 +250,11 @@ def test_planted_door_compares_then_renders_the_planted_readme(
 def test_missing_meaning_is_refused_through_the_public_door(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A recognized knob without an operator meaning refuses with exit 2, never a derived label."""
+    """A knob without an operator meaning refuses with exit 2, never a label.
+
+    Kills M-missing-meaning-fallback: neutralizing the missing-meaning refusal
+    lets the render proceed with a derived label instead of refusing.
+    """
     _plant(
         tmp_path,
         knobs=("CRAWLUTRON_ALPHA", "CRAWLUTRON_BETA"),
@@ -316,7 +328,11 @@ def test_refusals_cover_a_missing_or_empty_manifest(tmp_path: pathlib.Path) -> N
 def test_non_scalar_default_is_an_explicit_refusal_through_the_door(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A dict default refuses with its own verdict instead of a str() fallback."""
+    """A dict default refuses with its own verdict instead of str().
+
+    Kills M-non-scalar-fallback: neutralizing the unsupported-default refusal
+    lets str() be used instead of refusing.
+    """
     _plant(
         tmp_path,
         sources={
@@ -350,7 +366,11 @@ def test_readme_without_the_table_header_is_refused_through_the_door(
 
 
 def test_non_knob_constant_reader_arg_is_ignored_and_render_is_exact(tmp_path: pathlib.Path) -> None:
-    """A non-prefix reader argument leaves the exact render and the shared site index unchanged."""
+    """A non-prefix reader argument leaves the exact render and index unchanged.
+
+    Kills M-prefix-guard: dropping the PREFIX check leaks NOT_A_KNOB into the
+    site index, so the default_site_index equality reds.
+    """
     clean = _plant(tmp_path / "clean")
     noisy = _plant(tmp_path / "noisy")
     _write(

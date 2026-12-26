@@ -436,6 +436,8 @@ The `/v1/render` request body is a typed `RenderRequest` (`url`/`urls` plus an
 
 All settings are read from `CRAWLUTRON_*` environment variables (defaults shown). The table below is generated from the live env census and `docs/operator-env-meanings.toml`; re-render it with `.venv/bin/python -m scripts.site.env_knob_table --render`.
 
+See [.env.example](.env.example) for the rationale behind each default.
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `CRAWLUTRON_ADAPTIVE_THROTTLING` | true | Adaptive throttling: per-domain delay is driven by observed latency. |
@@ -493,8 +495,8 @@ Engine sizing that was once env-tunable now lives in
 `packages/core/src/crawlutron/vocabulary/limits.py` as module constants — search
 result limits and provider timeout, the webhook body cap/attempts/backoff band,
 log rotation, the sitemap `lastmod` skew, browser render caps, extraction
-deadlines and caps, and the adaptive pacing band. Those constants are the code
-defaults below; the deployment-facing knobs among them appear in the table
+deadlines and caps, and the adaptive pacing band. Those constants are code
+defaults; the deployment-facing knobs among them appear in the table
 above.
 
 Two DNS posture values are **not** env-tunable — they are module constants in
