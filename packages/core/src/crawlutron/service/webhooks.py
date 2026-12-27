@@ -355,17 +355,6 @@ async def post_webhook_guarded(
         raise
 
 
-def start_webhook_delivery(
-    target: WebhookTarget,
-    payload: Mapping[str, object],
-) -> asyncio.Task | None:
-    """Spawn the delivery as a tracked background task and return at once.
-
-    The sweep pass must not stall on a slow receiver; the task joins ``_DELIVERIES``
-    so shutdown drains it. ``None``: refused at the in-flight cap (#655)."""
-    return _tracked_delivery(target, payload)
-
-
 async def admit_webhook_target(webhook_url: str, *, host_policy: HostPolicy) -> WebhookTarget:
     """One chokepoint: validate (https, SSRF) then admit (no userinfo/secret
     params). Returns the validated, admitted target."""

@@ -5,8 +5,6 @@ the store-offload guard need the same app.
 
 from __future__ import annotations
 
-import asyncio
-
 from httpx import ASGITransport, AsyncClient
 
 from crawlutron.config.settings import CrawlerSettings
@@ -22,6 +20,30 @@ from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from tests._app_harnesses import harness_app
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
+
+# The sandbox has no reliable external DNS, so admit the sample webhook target
+# through a stub: the delivery URL passes through unchanged and SSRF/host policy
+# admission is exercised by the webhook-door tests, not by the sweep mechanics.
+class _StubTarget:
+    def __init__(self, raw: str, host_policy):
+        self._raw = raw
+        self.target = _StubPolicy(host_policy)
+
+    def delivery_url(self) -> str:
+        return self._raw
+
+    def redacted(self) -> str:
+        return self._raw
+
+
+class _StubPolicy:
+    def __init__(self, host_policy):
+        self.policy = host_policy
+
+
+WebhookTarget.admit = classmethod(  # type: ignore[assignment]
+    lambda cls, raw, *, host_policy: _StubTarget(raw, host_policy)
+)
 
 WATCH_INTERVAL = 3600
 WATCH_WEBHOOK = "https://watcher.example.com/hook"
@@ -75,18 +97,17 @@ def stub_transient_failure(monkeypatch) -> None:
 
 
 def capture_announcements(monkeypatch):
-    """The announcements a pass handed the delivery funnel, in order; the spawn
-    seam is stubbed so tests observe the completed delivery."""
-    calls: list[tuple[str, dict[str, object]]] = []
+    """The deliveries the drain POSTed, in order; the outbound HTTP seam is
+    stubbed to a capturing transport double, and the caller drives the public
+    drain (``drain_watch_deliveries``) to deliver each ready row."""
+    from crawlutron.storage import watch_deliveries
 
-    async def _capture(target: WebhookTarget, payload: dict[str, object]) -> None:
-        # The endpoint actually POSTed to, never the log projection.
-        calls.append((target.delivery_url(), payload))
+    calls: list[tuple[str, object]] = []
 
-    def _spawn(target: WebhookTarget, payload: dict[str, object]):
-        return asyncio.create_task(_capture(target, payload))
+    async def _capture(url: str, payload: object, *, host_policy=None, delivery_id=None, **_kwargs) -> None:
+        calls.append((url, payload))
 
-    monkeypatch.setattr(watch_sweep, "start_webhook_delivery", _spawn)
+    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _capture)
     return calls
 
 

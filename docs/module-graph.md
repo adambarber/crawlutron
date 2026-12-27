@@ -1051,14 +1051,13 @@ graph LR
     service_watch_sweep --> models_crawl_request
     service_watch_sweep --> models_crawl_strategy
     service_watch_sweep --> models_fetch_validators
-    service_watch_sweep --> models_watch_announcement
     service_watch_sweep --> models_watch_state
     service_watch_sweep --> runtime_logging_config
     service_watch_sweep --> service_caller_auth
     service_watch_sweep --> service_crawl_executor
     service_watch_sweep --> service_errors
-    service_watch_sweep --> service_webhooks
     service_watch_sweep --> storage_spill_store
+    service_watch_sweep --> storage_watch_deliveries
     service_watch_sweep --> storage_watch_store
     service_watch_sweep --> transport_freshness
     service_watch_sweep --> vocabulary_strategies
@@ -1225,6 +1224,8 @@ graph LR
     storage_migrations_0006_watches_seal --> storage_migrations_manifest
     storage_migrations_0006_watches_seal --> storage_migrations_runner
     storage_migrations_0007_crawl_jobs_add_runner_claim --> storage_migrations_ddl
+    storage_migrations_0007_watches_add_delivery_outbox --> storage_migrations_ddl
+    storage_migrations_0007_watches_add_delivery_outbox --> storage_migrations_manifest
     storage_migrations_0008_crawl_jobs_add_generation --> storage_migrations_ddl
     storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest
     storage_migrations_0009_crawl_jobs_add_indexes --> yoyo
@@ -1235,6 +1236,7 @@ graph LR
     storage_migrations_ddl --> storage_migrations_runner
     storage_migrations_ddl --> storage_sqlite_store
     storage_migrations_drift --> storage_sqlite_store
+    storage_migrations_manifest --> storage_migrations_manifest_schemas
     storage_migrations_runner --> storage_migrations_drift
     storage_migrations_runner --> storage_migrations_manifest
     storage_migrations_runner --> storage_sqlite_store
@@ -1270,6 +1272,10 @@ graph LR
     storage_url_admission_memo --> runtime_process_state
     storage_url_admission_memo --> host_policy
     storage_url_admission_memo --> normalized_url
+    storage_watch_deliveries --> models_webhook_target
+    storage_watch_deliveries --> service_webhooks
+    storage_watch_deliveries --> storage_watch_store
+    storage_watch_deliveries --> vocabulary_limits
     storage_watch_store --> models_content_validators
     storage_watch_store --> models_watch_state
     storage_watch_store --> models_watch_status

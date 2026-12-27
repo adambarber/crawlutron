@@ -411,9 +411,11 @@ class TestShutdownDrainIsBounded:
 
         monkeypatch.setattr(webhooks, "deliver_pinned_webhook", hung_delivery)
 
-        webhooks.start_webhook_delivery(
-            WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted()),
-            {"results": []},
+        task = asyncio.create_task(
+            webhooks.post_webhook_guarded(
+                WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted()),
+                {"results": []},
+            )
         )
         await started.wait()
 
