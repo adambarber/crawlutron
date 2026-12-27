@@ -279,6 +279,22 @@ def test_trace_ledger_counts_only_safe_url_frames() -> None:
     assert outside.events == 0
 
 
+def test_traced_package_root_derives_from_imported_module():
+    """Kills the old REPO_ROOT-derived root: under mutmut staging the imported
+    safe_url frames live under mutants/src while REPO_ROOT is the staged tree, so
+    the old root matches no frame and the tracer observes zero work."""
+    from pathlib import Path
+
+    import safe_url
+    import tests._probe_counters as counters
+
+    assert counters._safe_url_package_root() == str(Path(safe_url.__file__).resolve().parent)
+
+    with counters.trace_work() as ledger:
+        safe_url.is_secret_name("token", sink=NameSink.CALLER_VISIBLE)
+    assert ledger.events > 0
+
+
 # ---------------------------------------------------------------- typed finding and admission door
 
 

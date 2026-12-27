@@ -9,14 +9,18 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from types import FrameType
 from typing import Protocol, SupportsIndex
 
-from tests.chokepoint_paths import REPO_ROOT
+import safe_url
 
 __all__ = ["ProbedPath", "ProbedText", "WorkLedger", "assert_linear_work", "trace_work"]
 
-_SAFE_URL_ROOT = str(REPO_ROOT / "packages" / "safe-url" / "src" / "safe_url")
+
+def _safe_url_package_root() -> str:
+    """Traced safe-url root: the real imported module's directory, staged-safe."""
+    return str(Path(safe_url.__file__).resolve().parent)
 
 
 class ProbedPath(str):
@@ -71,7 +75,7 @@ def trace_work() -> Generator[WorkLedger, None, None]:
     ledger = WorkLedger()
 
     def tracer(frame: FrameType, event: str, _arg: object) -> _Tracer | None:
-        if not frame.f_code.co_filename.startswith(_SAFE_URL_ROOT):
+        if not frame.f_code.co_filename.startswith(_safe_url_package_root()):
             return None
         if event == "line":
             ledger.events += 1
