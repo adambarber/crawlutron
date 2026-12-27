@@ -9,14 +9,23 @@ import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from types import FrameType
 from typing import Protocol, SupportsIndex
 
-from tests.chokepoint_paths import REPO_ROOT
+import safe_url
 
 __all__ = ["ProbedPath", "ProbedText", "WorkLedger", "assert_linear_work", "trace_work"]
 
-_SAFE_URL_ROOT = str(REPO_ROOT / "packages" / "safe-url" / "src" / "safe_url")
+
+def _safe_url_package_root() -> str:
+    """Traced safe-url root: the real imported module's directory, staged-safe."""
+    return str(Path(safe_url.__file__).resolve().parent)
+
+
+# Resolved once at import: the tracer runs on every frame event, so re-deriving
+# the root per frame would pay a filesystem resolve for every frame (P1, #2509).
+_SAFE_URL_ROOT = _safe_url_package_root()
 
 
 class ProbedPath(str):

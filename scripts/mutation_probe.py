@@ -88,14 +88,19 @@ def _mutmut_config(staging: Path, tests: str) -> str:
         f"also_copy = {json.dumps(copy)}\n"
         f"pytest_add_cli_args_test_selection = {json.dumps([tests])}\n"
         'pytest_add_cli_args = ["-p", "no:randomly"]\n'
+        f"pytest_add_cli_args_stats_run = {json.dumps(['-q'])}\n"
     )
 
 
 def _staged_pytest_ini(root: Path, tests: str) -> str:
-    """The root pytest.ini's own settings with ``testpaths`` narrowed to the selected test home."""
+    """The root pytest.ini's own settings with ``testpaths`` narrowed to the staged tests.
+
+    ``filterwarnings`` is relaxed to ``default`` only in this scratch copy.
+    Production keeps ``filterwarnings=error`` untouched."""
     parser = configparser.ConfigParser(interpolation=None)
     parser.read_string(read_file_text(root / "pytest.ini"))
     parser["pytest"]["testpaths"] = tests
+    parser["pytest"]["filterwarnings"] = "default"
     output = io.StringIO()
     parser.write(output)
     return output.getvalue()
