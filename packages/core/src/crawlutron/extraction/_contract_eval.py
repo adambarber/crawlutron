@@ -83,7 +83,6 @@ def _validate_object(
     obj: Any,
     spec: _CompiledSchema,
     loc: str,
-    defs: dict[str, _CompiledSchema],
     issues: list[ContractViolation],
     level: int,
 ) -> None:
@@ -95,7 +94,7 @@ def _validate_object(
             issues.append(_v(f"{loc}/{req}", "required field is missing"))
     for prop_name, prop_schema in spec.properties.items():
         if prop_name in obj:
-            _validate_value(obj[prop_name], prop_schema, f"{loc}/{prop_name}", defs, issues, level + 1)
+            _validate_value(obj[prop_name], prop_schema, f"{loc}/{prop_name}", issues, level + 1)
 
 
 def _validate_string(
@@ -173,22 +172,22 @@ def _validate_value(
     value: Any,
     schema: _CompiledSchema,
     path: str,
-    defs: dict[str, _CompiledSchema],
     violations: list[ContractViolation],
     depth: int,
 ) -> None:
     """Validate one value against a compiled schema, appending JSON-pointer violations."""
     if depth > _MAX_DEFS_DEPTH:
+        violations.append(_v(path, "schema nesting exceeds the depth cap"))
         return
     if schema.ref is not None:
-        target = defs.get(schema.ref)
+        target = schema.defs.get(schema.ref)
         if target is not None:
-            _validate_value(value, target, path, defs, violations, depth + 1)
+            _validate_value(value, target, path, violations, depth + 1)
         return
 
     if schema.type is not None:
         if schema.type == "object":
-            _validate_object(value, schema, path, defs, violations, depth)
+            _validate_object(value, schema, path, violations, depth)
         elif schema.type == "string":
             _validate_string(value, schema, path, violations)
         elif schema.type in ("number", "integer"):
@@ -256,7 +255,7 @@ def evaluate_contracts(html: str, contracts: list[Any]) -> dict[str, ContractBlo
                 entries.append({"selector": selector_text, "kind": kind, "text": text})
             citations[str(field_name)] = entries
         violations: list[ContractViolation] = []
-        _validate_value(data, compiled, "#", {}, violations, 0)
+        _validate_value(data, compiled, "#", violations, 0)
         # Map extractor's required-missing into validation violations too.
         if "schema_required_missing" in extraction.flags:
             violations.append(_v("#", "a required selector field matched nothing"))

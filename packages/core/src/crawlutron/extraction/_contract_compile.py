@@ -104,8 +104,6 @@ def _refuse_unknown_keywords(raw: Any, path: str) -> None:
         elif key == "$defs" and _is_mapping(value):
             for sub in value.values():
                 _refuse_unknown_keywords(sub, f"{path}/$defs")
-        elif key == "items" and _is_mapping(value):
-            _refuse_unknown_keywords(value, f"{path}/items")
         elif isinstance(value, dict):
             _refuse_unknown_keywords(value, f"{path}/{key}")
         elif isinstance(value, list):
@@ -129,6 +127,7 @@ class _CompiledSchema:
     max_items: int | None
     pattern: Any  # compiled BoundedPattern
     ref: str | None  # resolved $defs key, or None
+    defs: dict[str, _CompiledSchema]  # root defs for $ref resolution
 
 
 def _compile_pattern(raw: Any, path: str) -> Any:
@@ -167,8 +166,11 @@ def _compile_properties(
     resolving: frozenset[str],
     depth: int,
     node_budget: list[int],
+    seen: set[int] | None = None,
 ) -> None:
     """Compile an object's properties, refusing oversize or non-string keys."""
+    if seen is None:
+        seen = set()
     if raw_properties is None:
         return
     if not _is_mapping(raw_properties) or len(raw_properties) > _MAX_FIELDS:
@@ -183,6 +185,7 @@ def _compile_properties(
             defs=defs,
             resolving=resolving,
             node_budget=node_budget,
+            seen=seen,
         )
 
 
@@ -221,9 +224,12 @@ def _compile_node(
     defs: dict[str, _CompiledSchema],
     resolving: frozenset[str],
     node_budget: list[int],
+    seen: set[int] | None = None,
 ) -> _CompiledSchema:
     """Compile one schema node into a typed, bounded structure."""
-    _schema_node_budget(raw, set(), node_budget)
+    if seen is None:
+        seen = set()
+    _schema_node_budget(raw, seen, node_budget)
     if not _is_mapping(raw):
         _refuse(f"{path}: schema node must be an object")
     _refuse_unknown_keywords(raw, path)
@@ -251,13 +257,22 @@ def _compile_node(
 
     properties: dict[str, _CompiledSchema] = {}
     if compiled_type == "object":
-        _compile_properties(path, raw.get("properties"), properties, defs, resolving, depth, node_budget)
+        _compile_properties(
+            path, raw.get("properties"), properties, defs, resolving, depth, node_budget, seen
+        )
+
+    raw_required = raw.get("required")
+    compiled_required: frozenset[str] = frozenset()
+    if raw_required is not None:
+        if not isinstance(raw_required, list) or any(not isinstance(item, str) for item in raw_required):
+            _refuse(f"{path}: required must be a list of strings")
+        compiled_required = frozenset(raw_required)
 
     # $defs entries compile once at the root; nested $ref targets resolve here.
     return _CompiledSchema(
         type=compiled_type,
         properties=properties,
-        required=frozenset(raw.get("required") or ()),
+        required=compiled_required,
         enum=compiled_enum,
         format=compiled_format,
         minimum=minimum if "minimum" in raw else None,
@@ -268,11 +283,16 @@ def _compile_node(
         max_items=_bounded_int("maxItems"),
         pattern=pattern,
         ref=compiled_ref,
+        defs=defs,
     )
 
 
-def _compile_defs(raw: Any, path: str, depth: int, node_budget: list[int]) -> dict[str, _CompiledSchema]:
+def _compile_defs(
+    raw: Any, path: str, depth: int, node_budget: list[int], seen: set[int] | None = None
+) -> dict[str, _CompiledSchema]:
     """Compile the ``$defs`` table once; a schema with no ``$defs`` is empty."""
+    if seen is None:
+        seen = set()
     if not _is_mapping(raw):
         return {}
     defs: dict[str, _CompiledSchema] = {}
@@ -286,6 +306,7 @@ def _compile_defs(raw: Any, path: str, depth: int, node_budget: list[int]) -> di
             defs=defs,
             resolving=frozenset(),
             node_budget=node_budget,
+            seen=seen,
         )
     return defs
 
@@ -299,7 +320,8 @@ def compile_schema(raw: Any) -> _CompiledSchema:
     if not _is_mapping(raw):
         _refuse("schema must be an object")
     node_budget: list[int] = [0]
-    defs = _compile_defs(raw.get("$defs"), "#/$defs", depth=0, node_budget=node_budget)
+    seen: set[int] = set()
+    defs = _compile_defs(raw.get("$defs"), "#/$defs", depth=0, node_budget=node_budget, seen=seen)
     return _compile_node(
         raw,
         "#",
@@ -307,4 +329,5 @@ def compile_schema(raw: Any) -> _CompiledSchema:
         defs=defs,
         resolving=frozenset(),
         node_budget=node_budget,
+        seen=seen,
     )
