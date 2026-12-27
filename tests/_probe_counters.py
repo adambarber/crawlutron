@@ -23,6 +23,11 @@ def _safe_url_package_root() -> str:
     return str(Path(safe_url.__file__).resolve().parent)
 
 
+# Resolved once at import: the tracer runs on every frame event, so re-deriving
+# the root per frame would pay a filesystem resolve for every frame (P1, #2509).
+_SAFE_URL_ROOT = _safe_url_package_root()
+
+
 class ProbedPath(str):
     """A path whose searches record how many characters they scanned."""
 
@@ -75,7 +80,7 @@ def trace_work() -> Generator[WorkLedger, None, None]:
     ledger = WorkLedger()
 
     def tracer(frame: FrameType, event: str, _arg: object) -> _Tracer | None:
-        if not frame.f_code.co_filename.startswith(_safe_url_package_root()):
+        if not frame.f_code.co_filename.startswith(_SAFE_URL_ROOT):
             return None
         if event == "line":
             ledger.events += 1

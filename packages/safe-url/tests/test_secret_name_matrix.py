@@ -295,6 +295,25 @@ def test_traced_package_root_derives_from_imported_module():
     assert ledger.events > 0
 
 
+def test_tracer_does_not_resolve_package_root_per_frame(monkeypatch):
+    """Kills M-PER-FRAME-ROOT-LOOKUP: tracer calls _safe_url_package_root per frame.
+
+    The tracer must read the module-level _SAFE_URL_ROOT constant once, not
+    re-derive the root on every frame event (a per-frame filesystem resolve).
+    """
+    import safe_url
+    import tests._probe_counters as counters
+
+    def _boom() -> str:
+        raise RuntimeError("_safe_url_package_root must not be called per frame")
+
+    monkeypatch.setattr(counters, "_safe_url_package_root", _boom)
+
+    with counters.trace_work() as ledger:
+        safe_url.is_secret_name("token", sink=NameSink.CALLER_VISIBLE)
+    assert ledger.events > 0
+
+
 # ---------------------------------------------------------------- typed finding and admission door
 
 
