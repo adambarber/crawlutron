@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from crawlutron.config.settings import CrawlerSettings
 from tests.chokepoint_paths import REPO_ROOT
+from tests.invariants._env_knobs import documented_env_values
 
 
-def _documented_knobs() -> dict[str, str]:
-    """Live CRAWLUTRON knobs from the operator's .env.example."""
-    found: dict[str, str] = {}
-    for line in (REPO_ROOT / ".env.example").read_text(encoding="utf-8").splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            key, _, value = line.partition("=")
-            found[key.strip()] = value.strip()
-    return found
+def _documented_knobs(root: Path = REPO_ROOT) -> dict[str, str]:
+    """Live CRAWLUTRON knobs from .env.example through the shared documented_env_values parser."""
+    return documented_env_values((root / ".env.example").read_text(encoding="utf-8"))
 
 
 def _read(**env: str) -> CrawlerSettings:
@@ -87,10 +85,29 @@ class TestEgressProxyUrlKnob:
 
 
 def test_migrated_knobs_keep_their_documented_defaults():
-    """The three migrated knobs stay in parity with the operator's .env.example."""
+    """The three migrated knobs stay in parity with .env.example through the shared parser."""
     documented = _documented_knobs()
     defaults = _read()
     assert defaults.user_agent == documented["CRAWLUTRON_USER_AGENT"]
     assert defaults.headless is (documented["CRAWLUTRON_HEADLESS"].lower() == "true")
     assert defaults.warmup_urls == ()
     assert documented["CRAWLUTRON_WARMUP_URLS"] == ""
+
+
+def test_documented_knobs_ignore_malformed_and_unprefixed_lines(tmp_path: Path) -> None:
+    """The shared parser skips malformed and unprefixed lines and keeps valid knobs exactly.
+
+    Kills M-settings-manual-parser: a local partition parser keeps unprefixed and malformed keys.
+    """
+    (tmp_path / ".env.example").write_text(
+        "CRAWLUTRON_USER_AGENT= ua \n"
+        "MALFORMED\n"
+        "OTHER=ignored\n"
+        "CRAWLUTRON_BAD-NAME=hyphen\n"
+        "CRAWLUTRON_HEADLESS=true\n",
+        encoding="utf-8",
+    )
+    assert _documented_knobs(tmp_path) == {
+        "CRAWLUTRON_USER_AGENT": "ua",
+        "CRAWLUTRON_HEADLESS": "true",
+    }

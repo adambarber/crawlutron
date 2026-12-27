@@ -177,6 +177,14 @@ def test_the_repair_table_declares_every_generated_document() -> None:
     )
 
 
+def test_the_embedded_readme_table_is_a_declared_repair_target() -> None:
+    """README cannot carry a head banner, so the typed embedded roster names its generator."""
+    assert _declared_documents().get("README.md") == "scripts.site.env_knob_table"
+    assert any(
+        case.document == "README.md" and case.module == "scripts.site.env_knob_table" for case in GENERATORS
+    )
+
+
 @pytest.mark.parametrize("case", GENERATORS, ids=lambda case: case.module)
 def test_compare_mode_rejects_a_drifted_copy(case: _RepairCase, tmp_path: pathlib.Path) -> None:
     """A drifted copy exits non-zero and the generator prints its own exported verdict."""

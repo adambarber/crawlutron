@@ -18,22 +18,18 @@ from tests.invariants._env_knobs import (
     _dockerfile_knobs,
     _environment_reader_reference,
     _image_dockerfiles,
+    documented_env_values,
 )
 from tests.invariants._shared import _relative_app_path
 from tests.property_registry import Property
 
 
-def _documented_browser_knobs() -> set[str] | None:
-    env_path = REPO_ROOT / ".env.example"
-    readme_path = REPO_ROOT / "README.md"
+def _documented_browser_knobs(root: pathlib.Path = REPO_ROOT) -> set[str] | None:
+    env_path = root / ".env.example"
+    readme_path = root / "README.md"
     if not env_path.exists() or not readme_path.exists():
         return None
-    env_names = {
-        match.group(0)
-        for line in env_path.read_text(encoding="utf-8").splitlines()
-        if "=" in line and not line.lstrip().startswith("#")
-        for match in _KNOB_PATTERN.finditer(line)
-    }
+    env_names = set(documented_env_values(env_path.read_text(encoding="utf-8")))
     readme_names = set(_KNOB_PATTERN.findall(readme_path.read_text(encoding="utf-8")))
     return {name for name in env_names | readme_names if not name.endswith("_")}
 
@@ -204,3 +200,26 @@ def test_documented_browser_knobs_have_consumers():
         _production_browser_knob_references(),
     )
     assert not failures, "; ".join(failures)
+
+
+def test_documented_browser_knobs_ignore_comments_and_invalid_names(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The shared parser ignores comments and invalid suffixes and keeps the exact set.
+
+    Kills M-knob-contracts-local-parser: a local regex accepts CRAWLUTRON_BAD and
+    CRAWLUTRON_SPACED from hyphenated and space-before-equals lines.
+    """
+    (tmp_path / ".env.example").write_text(
+        "# CRAWLUTRON_COMMENTED=ignored\n"
+        "CRAWLUTRON_REAL=plain\n"
+        "CRAWLUTRON_=empty suffix\n"
+        "CRAWLUTRON_BAD-NAME=hyphen\n"
+        "CRAWLUTRON_lower=lowercase\n"
+        "CRAWLUTRON_SPACED =space before equals\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text(
+        "# Planted README\n\nCRAWLUTRON_DOC_ONLY is described here.\n", encoding="utf-8"
+    )
+    assert _documented_browser_knobs(tmp_path) == {"CRAWLUTRON_REAL", "CRAWLUTRON_DOC_ONLY"}

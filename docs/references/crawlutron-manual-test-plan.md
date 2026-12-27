@@ -54,23 +54,6 @@ loopback-only inside the internal network, reachable through the relay.
 - `curl` + `jq` on the host for executing cases.
 - For SSRF/private-target cases: default deny behavior (no `CRAWLUTRON_ALLOW_PRIVATE_TARGETS=1`).
 
-### 2.1 Environment variables (defaults shown)
-
-| Variable | Default | Effect |
-|---|---|---|
-| `CRAWLUTRON_WORKERS` | 1 | uvicorn workers |
-| `CRAWLUTRON_GLOBAL_CONCURRENCY` | RAM-derived | Concurrency floor for the recursive dispatcher |
-| `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | 2 | Per-host parallel crawls |
-| `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | 500 | Delay between same-domain jobs |
-| `CRAWLUTRON_MAX_BATCH_SIZE` | 50 | Max URLs per request |
-| `CRAWLUTRON_DEFAULT_TIMEOUT_SECONDS` | 30 | Per-strategy timeout |
-| `CRAWLUTRON_DEFAULT_MAX_RETRIES` | 5 | Retries inside a strategy |
-| `CRAWLUTRON_RESPECT_ROBOTS` | true | Honor robots.txt |
-| `CRAWLUTRON_ALLOWED_HOSTS` | "" | Allowlist (empty = all public) |
-| `CRAWLUTRON_DENIED_HOSTS` | "" | Denylist |
-| `CRAWLUTRON_LOG_LEVEL` | info | Log verbosity |
-| `CRAWLUTRON_ALLOW_PRIVATE_TARGETS` | unset | SSRF override |
-
 ## 3. Capability contracts (live, not enumerated here)
 
 The endpoint count, strategy count, extraction count, tool roster and classification

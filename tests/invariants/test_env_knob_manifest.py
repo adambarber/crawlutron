@@ -7,7 +7,6 @@ than letting the settings parser trust a key no reader consumes.
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 import pytest
@@ -16,6 +15,7 @@ from crawlutron.config.env_reader_keys import DRIFT_VERDICT, RECOGNIZED_ENV_NAME
 from scripts import env_knob_walk
 from scripts.env_knob_walk import DOC, consumed_names, render
 from scripts.walk_primitives import read_file_text
+from tests.invariants._env_knobs import documented_env_values
 from utils.paths import REPO_ROOT
 
 
@@ -79,8 +79,7 @@ def test_the_raw_env_forms_are_readers_seen_only_where_they_are_read():
 
 def _documented_knobs() -> set[str]:
     """Every ``CRAWLUTRON_*`` name ``.env.example`` documents."""
-    text = read_file_text(REPO_ROOT / ".env.example")
-    return set(re.findall(r"^\s*(CRAWLUTRON_[A-Z0-9_]+)=", text, flags=re.MULTILINE))
+    return set(documented_env_values(read_file_text(REPO_ROOT / ".env.example")))
 
 
 def test_every_documented_knob_is_one_a_reader_consumes():

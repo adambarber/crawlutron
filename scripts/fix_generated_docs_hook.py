@@ -1,7 +1,7 @@
 """Render every machine-derived document before the gates run.
 
-The documents are pure functions of the tree, so rendering is safe and needs no decision;
-the set is the documents' own repair declarations, so a new generator cannot be forgotten.
+The documents are pure functions of the tree, including embedded-table owners declared
+beside head-banner docs; the roster is their own declarations, so a new generator cannot be forgotten.
 """
 
 from __future__ import annotations

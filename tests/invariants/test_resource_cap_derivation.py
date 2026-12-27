@@ -15,6 +15,7 @@ from crawlutron.runtime.cap_inventory_model import CONFIGURED, DERIVED, SAFETY
 from tests._walk_primitives import canonical_tree, discovered_files
 from tests.chokepoint_paths import REPO_ROOT
 from tests.chokepoint_walks import tree_paths_under, trees_under
+from tests.invariants._env_knobs import documented_env_values
 from tests.rules import Bites, Registry, Rule, RuleScope
 from utils.paths import member_src_roots
 
@@ -181,7 +182,8 @@ def test_every_inventory_row_states_a_decision() -> None:
 
 def test_configured_caps_name_a_documented_knob() -> None:
     """A 'configured' row must point at a knob that is documented and actually read."""
-    documented = discovered_files(REPO_ROOT, ".env.example", include_content=True)[REPO_ROOT / ".env.example"]
+    env_text = discovered_files(REPO_ROOT, ".env.example", include_content=True)[REPO_ROOT / ".env.example"]
+    documented = documented_env_values(env_text)
     trees = {_relative(path): tree for path, tree in _production_trees()}
     for row in CAPS:
         if row.klass != CONFIGURED:
