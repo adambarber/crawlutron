@@ -32,6 +32,7 @@ from crawlutron.service.job_lease_keeper import LeaseKeeper
 from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.service.job_runner import arecord_terminal_failure
 from crawlutron.service.main_helpers import record_crawl_completion
+from crawlutron.service.receipts import receipt_signer_for
 from crawlutron.service.response_shaping import (
     EnvelopeOptions,
     abuild_unified_crawl_response,
@@ -342,6 +343,7 @@ async def _crawl_and_build_response(
             chunking=payload.policy.chunking,
             policy_manifest=result.get("policy_manifest"),
             delivery_failures=[item for item in result.get("delivery_failures", []) if isinstance(item, int)],
+            receipt_signer=receipt_signer_for(crawl_settings),
         ),
         delta_context=delta_context,
     )

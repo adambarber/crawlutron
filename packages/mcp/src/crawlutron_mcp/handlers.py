@@ -29,6 +29,7 @@ from crawlutron.service.errors import BrowserPoolUnavailable, DomainError
 from crawlutron.service.job_cores import create_job_core
 from crawlutron.service.main_helpers import crawl_tail, request_gate
 from crawlutron.service.map_endpoint import map_site
+from crawlutron.service.receipts import receipt_signer_for
 from crawlutron.service.render_endpoint import render as render_endpoint_handler
 from crawlutron.storage.job_store import JobStore
 from crawlutron.storage.result_store import CrawlResultStore
@@ -198,6 +199,7 @@ async def _crawled(
         pass_through=(ValueError,),
     )
     delta_context = await delta_context_for(payload, caller_id, result_store)
+    signer = receipt_signer_for(settings) if settings is not None else None
     return await crawl_tail(
         result,
         _crawl_started,
@@ -208,6 +210,7 @@ async def _crawled(
         chunking=payload.policy.chunking,
         result_store=result_store,
         owner=caller_id,
+        receipt_signer=signer,
     )
 
 

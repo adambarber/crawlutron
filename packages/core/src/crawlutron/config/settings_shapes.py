@@ -72,6 +72,13 @@ class RetentionFields(TypedDict):
     retention_seconds: int
 
 
+class ReceiptFields(TypedDict):
+    """The keys `read_receipt_fields` reads: the dedicated receipt keyring pair."""
+
+    receipt_hmac_keyring: str
+    receipt_active_key_id: str
+
+
 class OpsFields(TypedDict):
     """The keys `_ops_fields` reads: the formerly-direct operator knobs."""
 

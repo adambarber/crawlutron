@@ -346,6 +346,12 @@ ANONYMOUS_METERED: tuple[ExemptRow, ...] = (
         "The stored trace read is caller-scoped like the replay door: an anonymous caller "
         "reads only anonymous-owned records and a keyed id answers 404.",
     ),
+    ExemptRow(
+        "get",
+        "/v1/receipts/{request_id}",
+        "The signed receipt read is caller-scoped like the replay doors: an anonymous caller "
+        "reads only anonymous-owned receipts and a keyed id answers 404.",
+    ),
 )
 
 

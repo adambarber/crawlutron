@@ -14,6 +14,7 @@ from crawlutron.models.discovered_link_response import DiscoveredLinkResponse
 from crawlutron.models.json_value import JsonValue
 from crawlutron.models.page_metadata_response import PageMetadataResponse
 from crawlutron.models.provenance_block import ProvenanceBlock
+from crawlutron.models.provenance_receipt import ProvenanceReceipt
 from crawlutron.models.strategy_attempt import StrategyAttempt
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from safe_url.normalized_url import NormalizedUrl
@@ -142,5 +143,12 @@ class UnifiedCrawlResult(BaseModel):
         Field(
             description="Unsigned per-result provenance evidence derived from this result's existing fields; "
             "null when the result was not shaped through the response shaping seam.",
+        ),
+    ] = None
+    receipt: Annotated[
+        ProvenanceReceipt | None,
+        Field(
+            description="Signed provenance receipt when signing is configured; null when signing is disabled "
+            "or the result was not shaped through the response shaping seam.",
         ),
     ] = None

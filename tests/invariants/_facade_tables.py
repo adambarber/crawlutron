@@ -95,6 +95,7 @@ SDK_KNOB_ROWS: dict[tuple[str, str], frozenset[str]] = {
     ("GET", "/v1/crawl/{request_id}/trace"): frozenset({"request_id"}),
     ("GET", "/v1/explain"): frozenset({"url", "check_robots", "scope", "max_pages", "occupied_pages"}),
     ("GET", "/v1/explain/{request_id}"): frozenset({"request_id", "limit", "offset"}),
+    ("GET", "/v1/receipts/{request_id}"): frozenset({"request_id"}),
     ("POST", "/v1/keys"): frozenset({"label", "max_concurrency", "max_pages"}),
     ("DELETE", "/v1/keys/{key_id}"): frozenset({"key_id"}),
     ("POST", "/v1/keys/{key_id}/rotate"): frozenset({"key_id"}),
@@ -120,6 +121,7 @@ CLI_EXCLUDED_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/v1/explain/{request_id}"),
     ("DELETE", "/v1/keys/{key_id}"),
     ("POST", "/v1/keys/{key_id}/rotate"),
+    ("GET", "/v1/receipts/{request_id}"),
 )
 
 #: CLI flags consumed client-side (polling, output shaping, auth transport);

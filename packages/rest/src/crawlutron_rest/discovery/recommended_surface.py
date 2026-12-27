@@ -30,6 +30,7 @@ _ADVERTISEMENT_ORDER = (
     "crawlutron_rest.api.admit_router",
     "crawlutron_rest.api.explain_router",
     "crawlutron_rest.api.crawl_router",
+    "crawlutron_rest.api.receipts_router",
     "crawlutron_rest.api.identity_router",
     "crawlutron_rest.api.jobs_router",
     "crawlutron_rest.api.keys_router",

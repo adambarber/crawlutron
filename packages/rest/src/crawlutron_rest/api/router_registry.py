@@ -20,6 +20,7 @@ _ROUTER_MODULE_NAMES = (
     "crawlutron_rest.api.keys_router",
     "crawlutron_rest.api.watch_router",
     "crawlutron_rest.api.crawl_router",
+    "crawlutron_rest.api.receipts_router",
     "crawlutron_rest.api.policy_router",
     "crawlutron_rest.api.admit_router",
     "crawlutron_rest.api.explain_router",

@@ -33,6 +33,7 @@ from crawlutron.service.effects import EffectBounds, EffectContainer, EffectOutc
 from crawlutron.service.errors import AuthRefusal, DomainError, JobStateConflict, validation_refusal
 from crawlutron.service.job_lifecycle import start_tracked_task
 from crawlutron.service.main_helpers import crawl_tail, request_gate
+from crawlutron.service.receipts import receipt_signer_for
 from crawlutron.service.request_identity import IDEMPOTENCY_HEADER, derive_request_id
 from crawlutron.service.webhooks import admit_webhook_target
 from crawlutron.storage.ids import new_request_id
@@ -351,6 +352,7 @@ async def _run_sync_crawl(
         chunking=payload.policy.chunking,
         result_store=result_store,
         owner=owner,
+        receipt_signer=receipt_signer_for(settings),
     )
     output_format = payload.output_format
     if output_format and output_format.lower() != "json":
@@ -426,17 +428,27 @@ async def _stored_payload_or_not_found(
     try:
         payload = await stored_response_payload(request_id, job_store, result_store, caller_id)
     except CrawlPendingError as error:
-        raise http_error(
-            202,
-            "pending",
-            f"Job {error.request_id} is still {error.job_status}",
-            {"status": str(error.job_status)},
-        ) from error
+        raise pending_http_error(error) from error
     if payload is None:
         # The REST wire envelope the replay doors have always answered; the MCP
         # read core raises the same typed refusal for its own door.
-        raise http_error(404, "not_found", f"Unknown or expired request_id: {request_id}")
+        raise not_found_http_error(request_id)
     return payload
+
+
+def pending_http_error(error: CrawlPendingError) -> HTTPException:
+    """The exact 202 pending envelope every replay-style read answers."""
+    return http_error(
+        202,
+        "pending",
+        f"Job {error.request_id} is still {error.job_status}",
+        {"status": str(error.job_status)},
+    )
+
+
+def not_found_http_error(request_id: str) -> HTTPException:
+    """The exact 404 not_found envelope every replay-style miss answers."""
+    return http_error(404, "not_found", f"Unknown or expired request_id: {request_id}")
 
 
 async def get_crawl_result(
@@ -477,4 +489,6 @@ __all__ = [
     "crawl",
     "get_crawl_result",
     "get_crawl_trace",
+    "not_found_http_error",
+    "pending_http_error",
 ]

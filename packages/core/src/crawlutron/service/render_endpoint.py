@@ -10,6 +10,7 @@ from crawlutron.models.browser_pool_exhausted import BrowserPoolExhaustedError
 from crawlutron.models.render_request import RenderRequest
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.service.errors import BrowserPoolUnavailable, DomainError, ValidationRefusal
+from crawlutron.service.receipts import receipt_signer_for
 from crawlutron.service.render import render_request
 from crawlutron.service.response_shaping import arender_response_from_result
 from crawlutron.transport.browser_pool import PooledBrowserWorker, get_browser_pool
@@ -56,7 +57,7 @@ async def render(
     )
     # the SAME per-item shape guard /v1/crawl uses, so a result the adapter cannot read
     # degrades to a terminal failure for that item instead of 500ing the response.
-    return await arender_response_from_result(result)
+    return await arender_response_from_result(result, receipt_signer=receipt_signer_for(settings))
 
 
 __all__ = ["render", "render_rejection"]

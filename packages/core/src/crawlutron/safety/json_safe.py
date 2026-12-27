@@ -97,7 +97,23 @@ def _validate_payload(payload: JsonValue, max_depth: int, depth_message: str) ->
         raise ParseRefused("JSON payload carries an unpaired surrogate")
 
 
-def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: int) -> JsonValue:
+def _duplicate_refusing_pairs(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    """Decode an object refusing duplicate keys, including escaped duplicate spellings."""
+    result: dict[str, JsonValue] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ParseRefused("JSON payload carries duplicate object keys")
+        result[key] = value
+    return result
+
+
+def parse_json(
+    text: object,
+    *,
+    expected: type | tuple[type, ...],
+    max_depth: int,
+    refuse_duplicate_keys: bool = False,
+) -> JsonValue:
     """Admit-or-refuse JSON door: cap bytes, bound depth, enforce type, refuse."""
     if not isinstance(text, str):
         raise ParseRefused("JSON input must be str, not bytes")
@@ -112,7 +128,11 @@ def parse_json(text: object, *, expected: type | tuple[type, ...], max_depth: in
         if len(encoded) > MAX_JSON_INPUT_BYTES:
             raise ParseRefused("JSON payload exceeds byte cap")
     try:
-        decoder = json.JSONDecoder(parse_constant=_finite_number, parse_float=_finite_number)
+        decoder = json.JSONDecoder(
+            parse_constant=_finite_number,
+            parse_float=_finite_number,
+            object_pairs_hook=_duplicate_refusing_pairs if refuse_duplicate_keys else None,
+        )
         payload: JsonValue = decoder.decode(text)
     except RecursionError as error:
         raise DepthRefused("JSON depth exceeds max_depth") from error
@@ -159,10 +179,19 @@ def redacted_projection(obj: object) -> dict[str, object]:
     specs = getattr(type(obj), "__dataclass_fields__", {})
     hidden = {name for name, spec in specs.items() if not spec.repr}
     return {
-        name: redacted_marker() if name in hidden or is_secret_name(name) else value
+        name: redacted_marker() if name in hidden or is_secret_name(name) else _project_value(value)
         for name, value in vars(obj).items()
         if not name.startswith("_")
     }
+
+
+def _project_value(value: object) -> object:
+    """Project one field value; non-JSON objects go through the default door."""
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        return value
+    return json_default(value)
 
 
 def _has_declared_str(obj: object) -> bool:

@@ -127,6 +127,7 @@ outcome is terminal. Use `crawl` for a single blocking call instead.
 | **Self-tuning admission** | cgroup-aware, two-tier weighted admission that keeps the HTTP lane riding free CPU while the browser lane stays inside its memory ceiling. |
 | **Agent surfaces** | MCP at `POST /mcp`; discovery at `/.well-known/crawler-service`, `/v1/capabilities`, `/v1/agent-hints`. |
 | **Observability** | Prometheus `/metrics`, structured JSONL logs, and a per-URL strategy trace at `/v1/crawl/{request_id}/trace` (statuses, classifications, timings — no page bodies). |
+| **Signed provenance receipts** | Configure the dedicated receipt keyring and each result carries an HMAC-SHA256 `receipt` signing its `provenance` block; read them owner-scoped at `GET /v1/receipts/{request_id}` and verify offline. |
 
 ## Trust boundary
 
@@ -213,6 +214,7 @@ how to run it.
 | `POST` | `/v1/crawl` | Submit one URL (or a batch of URLs) for crawling. |
 | `GET` | `/v1/crawl/{request_id}` | Fetch the result of an async crawl submission. |
 | `GET` | `/v1/crawl/{request_id}/trace` | Per-URL strategy attempt trace (statuses, classifications, timings; no page bodies). |
+| `GET` | `/v1/receipts/{request_id}` | Owner-scoped signed provenance receipts for a completed `/v1/crawl` request, in submission order (`202` while a single-shot crawl runs; `404` absent/expired/unsigned/foreign/whole-site/render). |
 | `POST` | `/v1/render` | Render a URL with the browser engine and return structured output. |
 | `POST` | `/v1/search` | Discover public URLs from a query via the configured search provider. |
 | `POST` | `/v1/map` | Crawl a site's link graph and return the discovered URL set (no content extraction). |
@@ -478,6 +480,8 @@ See [.env.example](.env.example) for a copyable template of these variables grou
 | `CRAWLUTRON_PER_DOMAIN_CONCURRENCY` | 2 | Max concurrent tasks per host. |
 | `CRAWLUTRON_PER_DOMAIN_DELAY_MS` | 500 | Delay in milliseconds between requests to the same host. |
 | `CRAWLUTRON_POLICY_FILE` | unset | Optional TOML policy file (hosts, ports, robots, limits). File values win over env; wire request policy wins over the file; refusals exit 2 at startup. Roster: docs/policy-file.md. |
+| `CRAWLUTRON_RECEIPT_ACTIVE_KEY_ID` | "" | Active key id used to sign new provenance receipts; must be present in CRAWLUTRON_RECEIPT_HMAC_KEYRING. A blank keyring plus blank active key id disables signing (receipt: null; GET /v1/receipts/{request_id} answers 404). |
+| `CRAWLUTRON_RECEIPT_HMAC_KEYRING` | "" | Dedicated receipt HMAC-SHA256 keyring JSON object mapping key id to opaque UTF-8 secret (key ids 1..64 chars of A-Za-z0-9._-; secrets 32..4096 UTF-8 bytes; duplicate key ids refused). Blank with a blank active key id disables signing; new receipts sign with the active key while old key ids stay available for offline verification. |
 | `CRAWLUTRON_RESPECT_ROBOTS` | true | Respect robots.txt by default (fail-closed); unrecognized non-empty values warn and fall back to the default. |
 | `CRAWLUTRON_RESULT_MAX_ENTRIES` | 1000 | Maximum entries kept in the async crawl result store. |
 | `CRAWLUTRON_RESULT_TTL_SECONDS` | 3600.0 | Time-to-live in seconds for async crawl results. |

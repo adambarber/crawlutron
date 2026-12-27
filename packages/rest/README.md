@@ -38,7 +38,7 @@ explicit setting; `policy_file=None` keeps the explicit settings unchanged. The 
 | --- | --- |
 | Discovery, read this first | `/.well-known/crawler-service`, `/v1/capabilities`, `/v1/agent-hints` |
 | Liveness | `/health`, `/ready`, `/metrics` |
-| Crawl | `/v1/crawl`, `/v1/crawl/{request_id}`, `/v1/crawl/{request_id}/trace`, `/v1/jobs`, `/v1/jobs/{job_id}`, `/v1/jobs/{job_id}/control` |
+| Crawl | `/v1/crawl`, `/v1/crawl/{request_id}`, `/v1/crawl/{request_id}/trace`, `/v1/receipts/{request_id}`, `/v1/jobs`, `/v1/jobs/{job_id}`, `/v1/jobs/{job_id}/control` |
 | One-shot work | `/v1/map`, `/v1/search`, `/v1/render`, `/v1/admit`, `/v1/policy-suggestions` |
 | Crawl forensics | `/v1/explain`, `/v1/explain/{request_id}` |
 | Watches | `/v1/watches`, `/v1/watches/{watch_id}` |

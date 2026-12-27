@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields
+from functools import cached_property
 from urllib.parse import urlsplit
 
 from crawlutron.config.env import (
@@ -13,6 +14,10 @@ from crawlutron.config.env import (
 )
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX, RECOGNIZED_ENV_NAMES
+from crawlutron.config.receipt_keyring import (
+    ReceiptKeyring,
+    parse_receipt_keyring,
+)
 from crawlutron.config.settings_diagnostics import warning
 from crawlutron.config.settings_retention import retention_fields
 from crawlutron.config.settings_shapes import (
@@ -21,6 +26,7 @@ from crawlutron.config.settings_shapes import (
     OpsFields,
     PersistenceFields,
     PolicyFields,
+    ReceiptFields,
     SearchFields,
 )
 from crawlutron.models.crawl_policy_limits import CrawlPolicyLimits
@@ -107,6 +113,9 @@ class CrawlerSettings:
     key_admin_token: str = field(repr=False, default="")
     # Shared HMAC key for outbound webhook signatures; empty disables signing.
     webhook_secret: str = field(repr=False, default="")
+    # Dedicated receipt HMAC keyring JSON and its active key id; a blank pair disables signing.
+    receipt_hmac_keyring: str = field(repr=False, default="")
+    receipt_active_key_id: str = ""
     # Cookie-at-rest encryption key; empty refuses to persist cookie state
     # rather than storing it verbatim (plaintext session replay is a breach).
     cookie_encryption_key: str = field(repr=False, default="")
@@ -121,6 +130,17 @@ class CrawlerSettings:
     # Operator-configured egress proxy endpoint. Empty → in-process loopback
     # listener; configured → use that sidecar and do not start a listener.
     egress_proxy_url: str = ""
+
+    # Parsed receipt keyring, validated once at construction and cached.
+    @cached_property
+    def receipt_keyring(self) -> ReceiptKeyring:
+        return parse_receipt_keyring(self.receipt_hmac_keyring, self.receipt_active_key_id)
+
+    def __post_init__(self) -> None:
+        # Parse and cache the keyring once at construction when both knobs are
+        # configured; otherwise parsing defers to the cached property.
+        if self.receipt_hmac_keyring and self.receipt_active_key_id:
+            _ = self.receipt_keyring
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, str] | None = None) -> CrawlerSettings:
@@ -140,8 +160,18 @@ class CrawlerSettings:
             **_browser_fields(cls, source),
             **_search_fields(cls, source),
             **retention_fields(cls, source),
+            **read_receipt_fields(cls, source),
             **_ops_fields(cls, source),
         )
+
+
+def read_receipt_fields(cls: type[CrawlerSettings], source: Mapping[str, str]) -> ReceiptFields:
+    """Read the dedicated receipt keyring env pair from a mapping."""
+    del cls
+    return {
+        "receipt_hmac_keyring": source.get("CRAWLUTRON_RECEIPT_HMAC_KEYRING", ""),
+        "receipt_active_key_id": source.get("CRAWLUTRON_RECEIPT_ACTIVE_KEY_ID", ""),
+    }
 
 
 def _warn_unmapped_mapping_keys(values: Mapping[str, str]) -> None:
