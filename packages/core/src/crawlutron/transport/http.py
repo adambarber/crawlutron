@@ -120,23 +120,9 @@ def _evaluate_http_contracts(
     contracts_blocks: dict[str, object] | None = None
     contracts = getattr(ctx.policy, "extraction_contracts", None)
     if contracts and extracted.html is not None:
-        from crawlutron.extraction.contracts import evaluate_contracts
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
 
-        raw_blocks = evaluate_contracts(extracted.html, list(contracts))
-        contracts_blocks = {
-            name: {
-                "data": block.data,
-                "citations": block.citations,
-                "validation": block.validation,
-            }
-            for name, block in raw_blocks.items()
-        }
-        unsatisfied = any(
-            not bool(block.get("validation", {}).get("schema_valid", True))
-            or bool(block.get("validation", {}).get("violations"))
-            for block in contracts_blocks.values()
-            if isinstance(block, dict)
-        )
+        contracts_blocks, unsatisfied = evaluate_contracts_blocks(extracted.html, list(contracts))
         if unsatisfied and classification == Classification.rendered:
             classification = Classification.contract_unsatisfied
             status = status_for_classification(classification)

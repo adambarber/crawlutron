@@ -273,9 +273,7 @@ payload = {
     "issued_at": receipt["issued_at"],
     "provenance": provenance,
 }
-canonical = json.dumps(
-    payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
-).encode("utf-8")
+canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 expected = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
 assert hmac.compare_digest(receipt["signature"], expected)
 ```

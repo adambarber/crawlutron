@@ -273,3 +273,29 @@ def _empty_dom() -> DOMNode:
 
     node = DOMNode(tag="html", attrs={})
     return node
+
+
+def evaluate_contracts_blocks(html: str, contracts: list[Any]) -> tuple[dict[str, object] | None, bool]:
+    """Evaluate contracts into a wire block dict plus an unsatisfied flag.
+
+    Shared by the HTTP and browser result builders so the evaluation shape
+    lives in one owner instead of two copies.
+    """
+    if not contracts or html is None:
+        return None, False
+    raw_blocks = evaluate_contracts(html, list(contracts))
+    blocks: dict[str, object] = {
+        name: {
+            "data": block.data,
+            "citations": block.citations,
+            "validation": block.validation,
+        }
+        for name, block in raw_blocks.items()
+    }
+    unsatisfied = any(
+        not bool(block.get("validation", {}).get("schema_valid", True))
+        or bool(block.get("validation", {}).get("violations"))
+        for block in blocks.values()
+        if isinstance(block, dict)
+    )
+    return blocks, unsatisfied

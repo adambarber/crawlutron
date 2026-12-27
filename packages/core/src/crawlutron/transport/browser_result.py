@@ -222,25 +222,11 @@ async def browser_strategy_result(
     # Schema-first extraction contracts (F3): evaluate once, before HTML stripping.
     contracts_blocks: dict[str, object] | None = None
     contracts = getattr(request.policy, "extraction_contracts", None)
+    unsatisfied = False
     if contracts and result.html is not None:
-        from crawlutron.extraction.contracts import evaluate_contracts
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
 
-        raw_blocks = evaluate_contracts(result.html, list(contracts))
-        contracts_blocks = {
-            name: {
-                "data": block.data,
-                "citations": block.citations,
-                "validation": block.validation,
-            }
-            for name, block in raw_blocks.items()
-        }
-        unsatisfied = any(
-            not bool(block.get("validation", {}).get("schema_valid", True))
-            or bool(block.get("validation", {}).get("violations"))
-            for block in contracts_blocks.values()
-            if isinstance(block, dict)
-        )
-        # unsatisfied already computed above
+        contracts_blocks, unsatisfied = evaluate_contracts_blocks(result.html, list(contracts))
     return _build_browser_result(
         original_url=request.original_url,
         normalized_url=request.normalized_url,

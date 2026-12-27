@@ -26,6 +26,13 @@ def _contract(name: str = "c", **overrides):
     return ExtractionContract(**base)
 
 
+_CONTRACT_PAYLOAD = {
+    "name": "c",
+    "schema": {"type": "object", "properties": {"t": {"type": "string"}}},
+    "selectors": {"t": {"css": "h1"}},
+}
+
+
 def test_valid_contract_data_and_citations_exact_text():
     c = _contract()
     html = "<html><body><h1>Hello</h1></body></html>"
@@ -67,26 +74,13 @@ def test_schema_mismatch_violations_path():
     blocks = evaluate_contracts(html, [c])
     assert blocks["c"].validation["schema_valid"] is False
     _violations2 = cast(list[dict[str, str]], blocks["c"].validation["violations"])
-    assert any(
-        "minLength" in v["message"] or "shorter" in v["message"] for v in _violations2
-    )
+    assert any("minLength" in v["message"] or "shorter" in v["message"] for v in _violations2)
 
 
 def test_fallback_llm_refused_exact_code():
     with pytest.raises(ValueError) as exc:
-        validate_wire_policy(
-            {
-                "extraction_contracts": [
-                    {
-                        "name": "c",
-                        "schema": {"type": "object", "properties": {"t": {"type": "string"}}},
-                        "selectors": {"t": {"css": "h1"}},
-                        "fallback": "llm",
-                    }
-                ]
-            },
-            None,
-        )
+        payload = dict(_CONTRACT_PAYLOAD, fallback="llm")
+        validate_wire_policy({"extraction_contracts": [payload]}, None)
     assert "invalid_policy_extraction_contracts" in str(exc.value)
 
 
@@ -170,18 +164,7 @@ def test_quiet_no_contracts():
 def test_stored_policy_roundtrip():
     from crawlutron.admission.policy import read_policy, stored_policy
 
-    p = read_policy(
-        {
-            "extraction_contracts": [
-                {
-                    "name": "c",
-                    "schema": {"type": "object", "properties": {"t": {"type": "string"}}},
-                    "selectors": {"t": {"css": "h1"}},
-                }
-            ]
-        },
-        None,
-    )
+    p = read_policy({"extraction_contracts": [_CONTRACT_PAYLOAD]}, None)
     dumped = stored_policy(p, None)
     p2 = read_policy(dumped, None)
     assert p.extraction_contracts == p2.extraction_contracts
