@@ -215,7 +215,10 @@ async def test_crawl_holds_exactly_one_slot_for_the_whole_request(monkeypatch):
     """
     held: list[int] = []
 
-    async def _record_slot(payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None):
+    async def _record_slot(
+        payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        del url_pairs, spill_store, policy_file_sha256
         held.append(_active())
         return await ScriptedExecute(results=[])(
             payload_dict, settings=settings, shutdown_event=shutdown_event
@@ -265,7 +268,10 @@ async def test_crawl_succeeds_at_a_cap_of_one(monkeypatch):
     """
     monkeypatch.setattr(main_helpers, "readiness_state", ReadinessState(max_active_requests=1))
 
-    async def _execute(payload_dict, *, settings, shutdown_event, url_pairs=None, spill_store=None):
+    async def _execute(
+        payload_dict, *, shutdown_event, settings, url_pairs=None, spill_store=None, policy_file_sha256=None
+    ):
+        del url_pairs, spill_store, policy_file_sha256
         return await ScriptedExecute(results=[engine_result("http://example.test/", "rendered")])(
             payload_dict, settings=settings, shutdown_event=shutdown_event
         )

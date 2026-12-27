@@ -108,6 +108,7 @@ class PipelineState:
     spill_max_payload_bytes: int | None = None
     delivery_failures: list[int] = field(default_factory=list)
     decisions: PolicyDecisionLog = field(default_factory=PolicyDecisionLog)
+    policy_file_sha256: str | None = None
 
 
 def build_jobs(state: PipelineState) -> list[CrawlTask]:
@@ -428,6 +429,8 @@ async def _response(state: PipelineState) -> ProducerEnvelope:
         "policy_manifest": state.decisions.manifest(),
         "results": await state.spill.aload_ordered(state.request_id, policy=state.host_policy),
     }
+    if state.policy_file_sha256 is not None:
+        response["policy_file_sha256"] = state.policy_file_sha256
     if state.delivery_failures:
         response["delivery_failures"] = sorted(set(state.delivery_failures))
     if state.webhook_url is not None:

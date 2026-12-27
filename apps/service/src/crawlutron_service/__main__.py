@@ -14,6 +14,7 @@ import uvicorn
 from crawlutron.config.env import set_env_int, set_env_text
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.config.policy_file import PolicyFileRefusal
+from crawlutron.config.policy_path import PolicyPathRefusal, resolve_policy_path
 from crawlutron.config.settings_cache import get_cached_settings
 from crawlutron.console import Flag, console_parser, redacted_text
 
@@ -63,13 +64,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     set_env_int(_WORKERS_ENV, workers)
     if arguments.host is not None:
         set_env_text(_HOST_ENV, arguments.host.strip() or "127.0.0.1")
-    if arguments.policy is not None and arguments.policy.strip():
-        set_env_text(_POLICY_FILE_ENV, arguments.policy.strip())
+    try:
+        policy_path = resolve_policy_path(arguments.policy)
+    except PolicyPathRefusal as refusal:
+        sys.stderr.write(redacted_text(f"crawlutron-service: {refusal}") + "\n")
+        return _EXIT_USAGE
+    if policy_path is not None:
+        set_env_text(_POLICY_FILE_ENV, policy_path)
     if arguments.log_level is not None and arguments.log_level.strip():
         set_env_text(_LOG_LEVEL_ENV, arguments.log_level.strip())
     try:
         settings = get_cached_settings()
-    except PolicyFileRefusal as refusal:
+    except (PolicyFileRefusal, PolicyPathRefusal) as refusal:
         sys.stderr.write(redacted_text(f"crawlutron-service: {refusal}") + "\n")
         return _EXIT_USAGE
     runtime = runtime_from(

@@ -131,6 +131,7 @@ async def render_request(
     *,
     settings: CrawlerSettings | None = None,
     worker: CrawlWorker,
+    policy_file_sha256: str | None = None,
 ) -> RenderEnvelope:
     """Run one /v1/render request through the per-domain scheduler.
 
@@ -162,7 +163,7 @@ async def render_request(
     )
     _fill_missing_results(by_index, worker_errors, urls, started)
 
-    return _render_envelope(by_index, submitted, urls, decisions)
+    return _render_envelope(by_index, submitted, urls, decisions, policy_file_sha256)
 
 
 def _admitted_pairs(
@@ -351,10 +352,11 @@ def _render_envelope(
     submitted: list[str],
     urls: list[NormalizedUrl],
     decisions: PolicyDecisionLog,
+    policy_file_sha256: str | None = None,
 ) -> RenderEnvelope:
     """The wire envelope, every result stamped with its caller's submitted text."""
     ordered_results = [replace(by_index[index], original_url=submitted[index]) for index in range(len(urls))]
-    return {
+    envelope: RenderEnvelope = {
         "request_id": new_request_id(),
         "submitted_count": len(urls),
         # Same envelope key as the engine crawl envelope, so one adapter reads
@@ -365,6 +367,9 @@ def _render_envelope(
         # and the record's key set stays declared once, by the class it is.
         "results": list(ordered_results),
     }
+    if policy_file_sha256 is not None:
+        envelope["policy_file_sha256"] = policy_file_sha256
+    return envelope
 
 
 __all__ = ["render_options_for", "render_request", "render_scheduler"]

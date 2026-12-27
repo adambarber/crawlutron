@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from crawlutron.config.env_reader_keys import RECOGNIZED_ENV_NAMES
 from crawlutron.config.file_read import read_bytes
+from crawlutron.config.policy_path import PolicyPathRefusal, ensure_policy_path_text
 from crawlutron.config.settings_shapes import (
     BrowserFields,
     CoreFields,
@@ -24,6 +25,7 @@ from crawlutron.config.settings_shapes import (
     RetentionFields,
     SearchFields,
 )
+from crawlutron.console import redacted_text
 from crawlutron.models.crawl_policy import POLICY_SCHEMA_VERSION
 from crawlutron.vocabulary.limits import MAX_HTTP_TIMEOUT_SECONDS, MAX_RETRIES
 
@@ -64,12 +66,17 @@ class _RefusalMeta(NamedTuple):
 
 
 class PolicyFileRefusal(ValueError):
-    """One named refusal carrying the key path, accepted set, nearest spelling and example."""
+    """One named refusal carrying the path, key path, accepted set, nearest spelling and example."""
 
-    def __init__(self, reason: str, detail: str, meta: _RefusalMeta | None = None) -> None:
-        super().__init__(f"{reason}: {detail}")
+    def __init__(
+        self, reason: str, detail: str, meta: _RefusalMeta | None = None, *, path: str | None = None
+    ) -> None:
+        rendered = f"{reason}: {detail}" if path is None else f"{reason}: {path}: {detail}"
+        super().__init__(redacted_text(rendered))
         resolved = _RefusalMeta() if meta is None else meta
         self.reason = reason
+        self.detail = detail
+        self.path = path
         self.key_path = resolved.key_path
         self.accepted = resolved.accepted
         self.nearest = resolved.nearest
@@ -190,9 +197,9 @@ def _refusal(
     nearest: str | None = None,
     example: str = "",
 ) -> PolicyFileRefusal:
-    """Build one refusal with the path prefix and its structured attributes."""
+    """Build one refusal with the path field and its structured attributes."""
     meta = _RefusalMeta(key_path=key_path, accepted=accepted, nearest=nearest, example=example)
-    return PolicyFileRefusal(reason, f"{path}: {detail}", meta)
+    return PolicyFileRefusal(reason, detail, meta, path=str(path))
 
 
 def _unknown_refusal(
@@ -410,9 +417,9 @@ def _parse_toml(path: pathlib.Path) -> tuple[str, str, Mapping[str, object]]:
     return digest, text, parsed
 
 
-def load_policy_file(path: str | pathlib.Path) -> PolicyFile:
-    """Load and validate one TOML policy file, refusing with its named reason."""
-    target = pathlib.Path(path)
+def _existing_policy_target(path: str | pathlib.Path) -> pathlib.Path:
+    """Validate path text, suffix and existence, refusing with the typed path or missing reason."""
+    target = pathlib.Path(ensure_policy_path_text(str(path)))
     if target.suffix.lower() != ".toml":
         remedy = f"rename {target.name} to {target.stem}.toml"
         raise _refusal(
@@ -423,7 +430,13 @@ def load_policy_file(path: str | pathlib.Path) -> PolicyFile:
             accepted=(".toml",),
             example=remedy,
         )
-    if not target.is_file():
+    try:
+        present = target.is_file()
+    except OSError as error:
+        raise PolicyPathRefusal(
+            f"expected a usable path: {error.strerror or error}; use an existing policy.toml"
+        ) from error
+    if not present:
         raise _refusal(
             MISSING,
             target,
@@ -431,6 +444,12 @@ def load_policy_file(path: str | pathlib.Path) -> PolicyFile:
             key_path="path",
             example=_TABLE_EXAMPLES["schema_version"],
         )
+    return target
+
+
+def load_policy_file(path: str | pathlib.Path) -> PolicyFile:
+    """Load and validate one TOML policy file, refusing with its named reason."""
+    target = _existing_policy_target(path)
     digest, _text, parsed = _parse_toml(target)
     if not isinstance(parsed, Mapping):
         raise _refusal(SCHEMA_REFUSAL, target, "the policy file must be a TOML table")

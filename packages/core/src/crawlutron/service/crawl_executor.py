@@ -53,6 +53,7 @@ async def execute_crawl(
     shutdown_event: asyncio.Event | None,
     url_pairs: list[tuple[str, NormalizedUrl]] | None = None,
     spill_store: CrawlSpillStore | None = None,
+    policy_file_sha256: str | None = None,
 ) -> ProducerEnvelope:
     """Run a crawl shared by every crawl entry point. ``payload`` is the declared
     :class:`CrawlRequest`; invalid URL 422, missing pool 503 for browser-needed
@@ -76,6 +77,7 @@ async def execute_crawl(
         browser_worker=pooled_worker,
         shutdown_event=shutdown_event,
         spill_store=spill_store,
+        policy_file_sha256=policy_file_sha256,
     )
 
 

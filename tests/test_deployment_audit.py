@@ -132,6 +132,23 @@ def test_missing_policy_file_is_the_missing_refusal(monkeypatch, tmp_path) -> No
     assert report["verdict"] == "FAIL"
 
 
+def test_invalid_utf8_policy_path_env_is_a_named_path_refusal(monkeypatch) -> None:
+    """A surrogate env path becomes the typed path refusal, never a traceback.
+    Killer mutant: drop PolicyPathRefusal from the audit refusal catch mutant M16g.
+    """
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", "\udcff/policy\udcff.toml")
+    report = audit_report()
+    info = report["policy_file"]
+    assert isinstance(info, dict)
+    assert info["detail"] == (
+        "policy_file_path_refusal: expected valid UTF-8 path text "
+        "(for example --policy policy.toml); omit it for no assertion"
+    )
+    assert info["path"] is None and info["reason"] == "policy_file_path_refusal"
+    assert report["verdict"] == "FAIL" and "Traceback" not in dump_json(report)
+
+
 def test_invalid_environment_settings_are_a_named_refusal(monkeypatch) -> None:
     _clean_env(monkeypatch)
     monkeypatch.setenv("CRAWLUTRON_EGRESS_PROXY_URL", "ftp://example.com")

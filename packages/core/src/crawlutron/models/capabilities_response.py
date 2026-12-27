@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from pydantic import BaseModel
 
@@ -9,6 +9,7 @@ from crawlutron.models.crawl_extraction_method import CrawlExtractionMethod
 from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron.models.crawl_timing import CrawlTiming
 from crawlutron.models.crawl_timing_record import CrawlTimingRecord
+from crawlutron.models.discovery_response import PolicyFileShaField
 from crawlutron.models.mcp_capabilities import McpCapabilities
 from crawlutron.models.mcp_capabilities_record import McpCapabilitiesRecord
 from crawlutron.models.search_capabilities import SearchCapabilities
@@ -26,6 +27,7 @@ class CapabilitiesPayload(TypedDict):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: NotRequired[str | None]
     supported_strategies: list[str]
     supported_extractions: list[str]
     supported_classifications: list[str]
@@ -44,6 +46,7 @@ class CapabilitiesResponse(BaseModel):
     service: str
     version: str
     policy_schema_version: str
+    policy_file_sha256: PolicyFileShaField = None
     supported_strategies: list[CrawlStrategy]
     supported_extractions: list[CrawlExtractionMethod]
     supported_classifications: list[CrawlClassification]

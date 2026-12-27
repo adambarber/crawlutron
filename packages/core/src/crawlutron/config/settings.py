@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields
@@ -14,6 +13,7 @@ from crawlutron.config.env import (
 )
 from crawlutron.config.env_census import warn_unknown_env_names
 from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX, RECOGNIZED_ENV_NAMES
+from crawlutron.config.settings_diagnostics import warning
 from crawlutron.config.settings_retention import retention_fields
 from crawlutron.config.settings_shapes import (
     BrowserFields,
@@ -152,7 +152,8 @@ def _warn_unmapped_mapping_keys(values: Mapping[str, str]) -> None:
     """
     unmapped = sorted(set(values) - _field_keys())
     for name in unmapped:
-        logging.getLogger(__name__).warning(
+        warning(
+            __name__,
             "unmapped_env_key for %s: a reader consumes it, but no settings field lands it",
             name,
             extra={"env_name": name},
@@ -321,7 +322,8 @@ def _setting_choice(source: Mapping[str, str], key: str, accepted: Iterable[str]
     chosen = raw.strip().lower()
     if chosen in names:
         return chosen
-    logging.getLogger(__name__).warning(
+    warning(
+        __name__,
         "invalid_setting_choice for %s: not one of %s (using %r)",
         key,
         ", ".join(names),

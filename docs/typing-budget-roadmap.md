@@ -77,8 +77,7 @@ or holds forces an edit there. Every module below is marked **doable now** or
   crawl_endpoint.
 - `policy.py:159-342` (13): the policy repair machinery operates on arbitrary
   nested JSON → per task guidance, `JsonValue` for the wire param with guarded
-  local narrowing where it reads keys. `CrawlPolicy.applied()`'s
-  `{timeout_seconds, max_retries}` → a small TypedDict. **Check entanglements**:
+  local narrowing where it reads keys. **Check entanglements**:
   policy is consumed widely; several `dict[str, Any]` positions are return records
   that routers read — likely doable for the JsonValue/spill parts, blocked where
   a forbidden consumer key-reads.

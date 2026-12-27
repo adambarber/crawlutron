@@ -54,6 +54,7 @@ class _ParkedEngine:
         shutdown_event: asyncio.Event | None = None,
         url_pairs: object = None,
         spill_store: object = None,
+        policy_file_sha256: object = None,
     ) -> dict[str, object]:
         self.admitted += 1
         await self.release.wait()

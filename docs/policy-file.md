@@ -5,6 +5,14 @@
 A TOML policy file named by `CRAWLUTRON_POLICY_FILE` is a front-end to the settings builder.
 Precedence is wire request policy > policy file > environment > omitted defaults.
 The file validates its own `schema_version` against the model's `2026-06-23`.
+The server records the file's SHA-256 and advertises `policy_file_sha256` on discovery and
+response envelopes only when a policy file is loaded (the key is omitted otherwise).
+`crawlutron crawl --policy PATH` trims surrounding whitespace, loads the same file, refuses
+invalid UTF-8 or control-character paths and a hash mismatch with the server's loaded policy
+before posting. Refusal first tokens are policy_file_parse_error, policy_file_schema_refusal,
+policy_file_bound_refusal, policy_file_missing and policy_file_path_refusal.
+Diagnostics redact credential-bearing tokens whole (over-redaction accepted) across CLI, service,
+logs and audit for URL userinfo and query secrets.
 
 | Table | Key | Env home | Type | Bound | Example |
 | --- | --- | --- | --- | --- | --- |
