@@ -22,6 +22,7 @@ from crawlutron.config.settings_shapes import (
     OpsFields,
     PersistenceFields,
     PolicyFields,
+    ReceiptFields,
     RetentionFields,
     SearchFields,
 )
@@ -128,6 +129,7 @@ _SHAPES = (
     BrowserFields,
     SearchFields,
     RetentionFields,
+    ReceiptFields,
     OpsFields,
 )
 _SETTINGS_FIELDS = frozenset(name for shape in _SHAPES for name in shape.__annotations__)

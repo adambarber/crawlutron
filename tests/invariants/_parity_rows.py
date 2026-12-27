@@ -32,6 +32,11 @@ PRINCIPLED_ROWS: tuple[ParityRow, ...] = (
     ParityRow("DELETE", "/v1/keys/{key_id}", "keys are the operator trust plane"),
     ParityRow("POST", "/v1/keys/{key_id}/rotate", "keys are the operator trust plane"),
     ParityRow("GET", "/metrics", "operator metrics endpoint, not a crawl capability"),
+    ParityRow(
+        "GET",
+        "/v1/receipts/{request_id}",
+        "REST-only signed receipt read with no MCP tool by design",
+    ),
 )
 
 EXCLUDED_ROUTES = {(row.method, row.path) for row in (*ACCIDENT_ROWS, *PRINCIPLED_ROWS)}

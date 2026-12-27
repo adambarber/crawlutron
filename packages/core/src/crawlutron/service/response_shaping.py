@@ -22,6 +22,7 @@ from crawlutron.models.result_record import AnyResult, ProducerEnvelope, RenderE
 from crawlutron.models.unified_crawl_response import UnifiedCrawlResponse
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
 from crawlutron.runtime.logging_config import TRACEBACK, redact_traceback
+from crawlutron.service.receipts import ReceiptSigner
 from crawlutron.service.unified_shaping import (
     build_unified_result,
     render_result_to_unified,
@@ -83,6 +84,7 @@ class EnvelopeOptions:
     chunking: CrawlChunkingConfig | None = None
     policy_manifest: PolicyManifest | None = None
     delivery_failures: list[int] = field(default_factory=list)
+    receipt_signer: ReceiptSigner | None = field(default=None, repr=False)
 
 
 def _removed_urls(shaped: list[UnifiedCrawlResult], delta_context: DeltaContext | None) -> tuple[str, ...]:
@@ -158,7 +160,12 @@ def build_unified_crawl_response(
     if delta_context is not None:
         options = replace(options, delta_context=delta_context)
     return _response_envelope(
-        _shape_all(results, adapt=_adapt_with_delta(adapt, delta_context, options.chunking)),
+        _shape_all(
+            results,
+            adapt=_adapt_with_delta(adapt, delta_context, options.chunking),
+            receipt_signer=options.receipt_signer,
+            request_id=options.request_id,
+        ),
         len(results),
         options,
     )
@@ -168,6 +175,8 @@ def _shape_all[ResultT: AnyResult](
     results: Sequence[ResultT],
     *,
     adapt: Callable[[ResultT], UnifiedCrawlResult],
+    receipt_signer: ReceiptSigner | None = None,
+    request_id: str = "",
 ) -> list[UnifiedCrawlResult]:
     """Shape a whole batch in one pass (the worker-thread side), so one malformed
     item degrades to a terminal failure for that item, not the batch.
@@ -185,9 +194,11 @@ def _shape_all[ResultT: AnyResult](
                 extra={TRACEBACK: redact_traceback(error)},
             )
             shaped_result = failed_unified_result(item)
-        shaped.append(
-            shaped_result.model_copy(update={"provenance": ProvenanceBlock.from_result(shaped_result)})
-        )
+        provenance = ProvenanceBlock.from_result(shaped_result)
+        update: dict[str, object] = {"provenance": provenance}
+        if receipt_signer is not None:
+            update["receipt"] = receipt_signer.sign_receipt(receipt_id=request_id, provenance=provenance)
+        shaped.append(shaped_result.model_copy(update=update))
     return shaped
 
 
@@ -268,7 +279,11 @@ async def abuild_unified_crawl_response[ResultT: AnyResult](
         options = replace(options, delta_context=delta_context)
     shaped = (
         await asyncio.to_thread(
-            _shape_all, results, adapt=_adapt_with_delta(adapt, delta_context, options.chunking)
+            _shape_all,
+            results,
+            adapt=_adapt_with_delta(adapt, delta_context, options.chunking),
+            receipt_signer=options.receipt_signer,
+            request_id=options.request_id,
         )
         if results
         else []
@@ -297,27 +312,47 @@ def _envelope_options(result: ProducerEnvelope | RenderEnvelope) -> EnvelopeOpti
     )
 
 
+async def _response_from_envelope(
+    result: ProducerEnvelope | RenderEnvelope,
+    *,
+    adapt: Callable[[AnyResult], UnifiedCrawlResult],
+    delta_context: DeltaContext | None,
+    chunking: CrawlChunkingConfig | None,
+    receipt_signer: ReceiptSigner | None,
+) -> UnifiedCrawlResponse:
+    """Shared adapter body for both producers: one options build reaches both doors."""
+    return await abuild_unified_crawl_response(
+        result["results"],
+        options=replace(_envelope_options(result), chunking=chunking, receipt_signer=receipt_signer),
+        adapt=adapt,
+        delta_context=delta_context,
+    )
+
+
 async def aunified_response_from_result(
     result: ProducerEnvelope,
     *,
     delta_context: DeltaContext | None = None,
     chunking: CrawlChunkingConfig | None = None,
+    receipt_signer: ReceiptSigner | None = None,
 ) -> UnifiedCrawlResponse:
     """The one adapter from a crawl producer's envelope to the unified response.
     Both wire endpoints read the envelope here, so an envelope field is passed once
     and reaches both (a dropped field is silent). Paired with :func:`arender_response_from_result`.
     """
-    return await abuild_unified_crawl_response(
-        result["results"],
-        options=replace(_envelope_options(result), chunking=chunking),
-        adapt=build_unified_result,
+    return await _response_from_envelope(
+        result,
+        adapt=cast("Callable[[AnyResult], UnifiedCrawlResult]", build_unified_result),
         delta_context=delta_context,
+        chunking=chunking,
+        receipt_signer=receipt_signer,
     )
 
 
 async def arender_response_from_result(
     result: RenderEnvelope,
     *,
+    receipt_signer: ReceiptSigner | None = None,
     delta_context: DeltaContext | None = None,
     chunking: CrawlChunkingConfig | None = None,
 ) -> UnifiedCrawlResponse:
@@ -325,11 +360,12 @@ async def arender_response_from_result(
     Same one-adapter-per-shape decision and shared options builder; the per-item
     guard in ``_shape_all`` still degrades one unshapable result to a terminal failure.
     """
-    return await abuild_unified_crawl_response(
-        result["results"],
-        options=replace(_envelope_options(result), chunking=chunking),
-        adapt=render_result_to_unified,
+    return await _response_from_envelope(
+        result,
+        adapt=cast("Callable[[AnyResult], UnifiedCrawlResult]", render_result_to_unified),
         delta_context=delta_context,
+        chunking=chunking,
+        receipt_signer=receipt_signer,
     )
 
 

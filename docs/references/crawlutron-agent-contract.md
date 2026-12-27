@@ -198,6 +198,8 @@ Persist these fields downstream for auditability and policy review:
 - `provenance` (unsigned per-result provenance block derived from existing result fields:
   schema version, selected strategy, user-agent token, allowlisted robots diagnostics, and
   sha256 hashes of delivered raw/extracted content)
+- `receipt` (signed provenance receipt `{receipt_id, key_id, issued_at, signature}` when the
+  operator configured a receipt keyring; `null` when signing is disabled)
 - `policy_manifest` (bounded rule-level policy decisions recorded during the crawl)
 - `validators` (origin `etag` / `last_modified`; feed back via
   `CrawlRequest.validators` keyed by URL with `if_none_match` / `if_modified_since`
@@ -224,6 +226,59 @@ For large or recursive crawls, submit with `async_mode=true` (or `webhook_url`) 
 get an immediate 202 + `status_url` and poll it, or use `POST /v1/jobs` for durable,
 resumable whole-site jobs. Use `GET /v1/crawl/{request_id}` both to poll an async
 result and to recover a result if your HTTP connection drops mid-response.
+
+## Signed Provenance Receipts
+
+Signing is operator-configured with two dedicated knobs: `CRAWLUTRON_RECEIPT_HMAC_KEYRING`
+(JSON object mapping key id to an opaque UTF-8 secret; key ids are 1-64 chars of
+`A-Za-z0-9._-`, secrets are 32-4096 UTF-8 bytes, duplicate key ids refuse at startup) and
+`CRAWLUTRON_RECEIPT_ACTIVE_KEY_ID` (a key in the ring; a blank pair disables signing, while
+half-configured or malformed settings refuse at startup). Old key ids stay in the ring so
+existing receipts verify across redeploys; new receipts sign under the active key id.
+
+Every shaped result (`POST /v1/crawl` sync or async single-shot, shared MCP shaping, and inline
+`POST /v1/render` results) carries `receipt` beside `provenance`, including failed-result rows.
+When signing is disabled the field is present as `receipt: null`. Receipts never include the
+keyring secrets, raw pinned IPs, or webhook URLs. Receipts ride the existing result row and
+its TTL (no new table or retention window) and are never re-signed on read; `admin_audit_store`
+stays the operator-action ledger, while receipts are the fetch ledger.
+
+`GET /v1/receipts/{request_id}` is owner-scoped like the replay doors and returns
+`{receipt_id, receipts: [{receipt_id, key_id, issued_at, provenance, signature}, ...]}` in
+result submission order. It answers `202 pending` while a single-shot crawl is running, `404
+not_found` for unknown, expired, foreign, unsigned, legacy or malformed rows, and for whole-site
+`/v1/jobs` rows or inline `/v1/render` ids (both excluded in this slice), and `401` for a wrong
+presented credential. There is no verify endpoint; verification is offline only.
+
+The signed canonical payload is exactly these four keys, serialized as compact sorted-key ASCII
+JSON (`ensure_ascii=True`, `separators=(",", ":")`, `sort_keys=True`):
+
+```json
+{"issued_at":1700000000,"key_id":"2026-12","provenance":{"extracted_content_sha256":null,"raw_content_sha256":null,"robots_allowed":true,"robots_evaluation":"evaluated","robots_source_url":"https://example.com/robots.txt","schema_version":"1","strategy":"HTTP_DECLARED_CRAWLER","ua_token":"crawlutron"},"receipt_id":"crawl_golden_receipt_0001"}
+```
+
+`signature` is the lowercase hex HMAC-SHA256 digest of those exact canonical UTF-8 bytes keyed
+with the secret for `key_id`; `issued_at` is integer epoch seconds from the service clock.
+Offline verification uses only the receipt, the provenance block, and the operator's key for
+`key_id`:
+
+```python
+import hashlib
+import hmac
+import json
+
+payload = {
+    "receipt_id": receipt["receipt_id"],
+    "key_id": receipt["key_id"],
+    "issued_at": receipt["issued_at"],
+    "provenance": provenance,
+}
+canonical = json.dumps(
+    payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+).encode("utf-8")
+expected = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+assert hmac.compare_digest(receipt["signature"], expected)
+```
 
 ## Retry Identity
 

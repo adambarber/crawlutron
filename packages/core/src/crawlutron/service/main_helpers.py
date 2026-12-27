@@ -23,6 +23,7 @@ from crawlutron.service.errors import (
     result_store_refusal,
     validation_refusal,
 )
+from crawlutron.service.receipts import ReceiptSigner
 from crawlutron.service.response_shaping import aunified_response_from_result
 from crawlutron.storage.job_store import JobStatusView
 from crawlutron.storage.result_store import CrawlResultStore
@@ -67,6 +68,7 @@ async def crawl_tail(
     chunking: CrawlChunkingConfig | None = None,
     result_store: CrawlResultStore | None = None,
     owner: str = "",
+    receipt_signer: ReceiptSigner | None = None,
 ) -> UnifiedCrawlResponse:
     """The shared crawl tail: completion metric, unified response, and a typed
     refusal when the replay store rejects the completed response. Both doors call
@@ -80,7 +82,7 @@ async def crawl_tail(
         caller_id=caller_id,
     )
     response_model = await aunified_response_from_result(
-        result, delta_context=delta_context, chunking=chunking
+        result, delta_context=delta_context, chunking=chunking, receipt_signer=receipt_signer
     )
     if result_store is not None:
         try:

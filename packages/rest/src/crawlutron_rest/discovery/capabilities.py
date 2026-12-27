@@ -48,6 +48,7 @@ OUTPUT_FIELDS = [
     "chunks",
     "diagnostics",
     "provenance",
+    "receipt",
     "error",
 ]
 

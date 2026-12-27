@@ -86,7 +86,7 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/rest/src/crawlutron_rest/api/security_headers.py": (2, 1),
     # #645: the two read cores joined. #714: delta_context_for is the shared
     # delta loader. #849: the cores moved to service.crawl_endpoint_cores.
-    "packages/rest/src/crawlutron_rest/api/crawl_endpoint.py": (4, 4),
+    "packages/rest/src/crawlutron_rest/api/crawl_endpoint.py": (6, 6),
     # #127: the pool concept splits on a real async/sync axis -- AsyncPool for
     # BrowserPool, SyncPool for DocExtractionPool -- plus ThreadPool, the one pool type (#1672).
     "packages/core/src/crawlutron/runtime/pool.py": (4, 3),
@@ -173,4 +173,12 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/archive_sink.py": (3, 2),
     # #784: unsigned per-result provenance block and its one from_result door.
     "packages/core/src/crawlutron/models/provenance_block.py": (1, 1),
+    # #784: signed receipt key-id/signature alphabets (two shape predicates).
+    "packages/core/src/crawlutron/vocabulary/receipts.py": (2, 2),
+    # #784: dedicated receipt keyring owner and its two parsing doors.
+    "packages/core/src/crawlutron/config/receipt_keyring.py": (2, 2),
+    # #784: receipt signer, memoized signer door, owner-scoped receipt read core.
+    "packages/core/src/crawlutron/service/receipts.py": (3, 3),
+    # #784: owner-scoped GET /v1/receipts/{request_id} router and handler.
+    "packages/rest/src/crawlutron_rest/api/receipts_router.py": (2, 1),
 }

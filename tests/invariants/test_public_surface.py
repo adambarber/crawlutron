@@ -326,6 +326,7 @@ _COHESIVE_MODULES = frozenset(
         "policy_manifest.py",  # PolicyManifest + PolicyDecision + PolicyDecisionLog + PolicyRule
         "result_record.py",  # AnyResult union + Producer/RenderEnvelope
         "watch_state.py",  # WatchState + IntervalSeconds field helper
+        "receipt_claims.py",  # ReceiptClaims + its ReceiptSignature alias helper
     }
 )
 

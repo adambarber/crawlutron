@@ -84,9 +84,12 @@ graph LR
     config_pool_sizing --> runtime_pressure_sizing
     config_pool_sizing --> sensing_pressure_memory
     config_published_env --> runtime_process_state
+    config_receipt_keyring --> safety_json_safe
+    config_receipt_keyring --> vocabulary_receipts
     config_settings --> config_env
     config_settings --> config_env_census
     config_settings --> config_env_reader_keys
+    config_settings --> config_receipt_keyring
     config_settings --> config_settings_diagnostics
     config_settings --> config_settings_retention
     config_settings --> config_settings_shapes
@@ -350,8 +353,16 @@ graph LR
     models_provenance_block --> models_crawl_strategy
     models_provenance_block --> vocabulary_identity
     models_provenance_block --> pydantic
+    models_provenance_receipt --> models_receipt_claims
     models_quota_count --> pydantic
     models_readiness_response --> pydantic
+    models_receipt_claims --> vocabulary_receipts
+    models_receipt_claims --> pydantic
+    models_receipt_entry --> models_provenance_block
+    models_receipt_entry --> models_receipt_claims
+    models_receipt_entry --> pydantic
+    models_receipt_response --> models_receipt_entry
+    models_receipt_response --> pydantic
     models_render_options --> models_browser_profile_record
     models_render_options_request --> models_numeric_knob
     models_render_options_request --> pydantic
@@ -412,6 +423,7 @@ graph LR
     models_unified_crawl_result --> models_json_value
     models_unified_crawl_result --> models_page_metadata_response
     models_unified_crawl_result --> models_provenance_block
+    models_unified_crawl_result --> models_provenance_receipt
     models_unified_crawl_result --> models_strategy_attempt
     models_unified_crawl_result --> vocabulary_taxonomy
     models_unified_crawl_result --> pydantic
@@ -682,6 +694,7 @@ graph LR
     service_async_crawl_runner --> service_job_lifecycle
     service_async_crawl_runner --> service_job_runner
     service_async_crawl_runner --> service_main_helpers
+    service_async_crawl_runner --> service_receipts
     service_async_crawl_runner --> service_response_shaping
     service_async_crawl_runner --> service_unified_shaping
     service_async_crawl_runner --> storage_job_store
@@ -846,6 +859,7 @@ graph LR
     service_main_helpers --> runtime_metrics
     service_main_helpers --> runtime_readiness_state
     service_main_helpers --> service_errors
+    service_main_helpers --> service_receipts
     service_main_helpers --> service_response_shaping
     service_main_helpers --> storage_job_store
     service_main_helpers --> storage_result_store
@@ -877,6 +891,16 @@ graph LR
     service_policy_suggestions --> host_policy
     service_policy_suggestions --> normalized_url
     service_policy_suggestions --> url_redaction
+    service_receipts --> config_receipt_keyring
+    service_receipts --> models_crawl_pending
+    service_receipts --> models_json_value
+    service_receipts --> models_provenance_block
+    service_receipts --> models_provenance_receipt
+    service_receipts --> models_receipt_entry
+    service_receipts --> models_receipt_response
+    service_receipts --> runtime_process_state
+    service_receipts --> safety_json_safe
+    service_receipts --> storage_job_store
     service_render --> admission_admission_scope
     service_render --> admission_payload_helpers
     service_render --> admission_render_options
@@ -905,6 +929,7 @@ graph LR
     service_render_endpoint --> models_render_request
     service_render_endpoint --> models_unified_crawl_response
     service_render_endpoint --> service_errors
+    service_render_endpoint --> service_receipts
     service_render_endpoint --> service_render
     service_render_endpoint --> service_response_shaping
     service_render_endpoint --> transport_browser_pool
@@ -923,6 +948,7 @@ graph LR
     service_response_shaping --> models_unified_crawl_response
     service_response_shaping --> models_unified_crawl_result
     service_response_shaping --> runtime_logging_config
+    service_response_shaping --> service_receipts
     service_response_shaping --> service_unified_shaping
     service_response_shaping --> vocabulary_taxonomy
     service_response_shaping --> host_policy
@@ -1850,6 +1876,7 @@ graph LR
     handlers --> service_job_cores
     handlers --> service_main_helpers
     handlers --> service_map_endpoint
+    handlers --> service_receipts
     handlers --> service_render_endpoint
     handlers --> storage_job_store
     handlers --> storage_result_store
@@ -2000,6 +2027,7 @@ graph LR
     api_crawl_endpoint --> service_errors
     api_crawl_endpoint --> service_job_lifecycle
     api_crawl_endpoint --> service_main_helpers
+    api_crawl_endpoint --> service_receipts
     api_crawl_endpoint --> service_request_identity
     api_crawl_endpoint --> service_webhooks
     api_crawl_endpoint --> storage_ids
@@ -2146,6 +2174,14 @@ graph LR
     api_policy_router --> api_exceptions
     api_policy_router --> api_route_layer
     api_policy_router --> fastapi
+    api_receipts_router --> models_crawl_pending
+    api_receipts_router --> models_error_response
+    api_receipts_router --> models_receipt_response
+    api_receipts_router --> service_receipts
+    api_receipts_router --> api_crawl_endpoint
+    api_receipts_router --> api_dependencies
+    api_receipts_router --> api_route_layer
+    api_receipts_router --> fastapi
     api_route_boot --> api_route_layer
     api_route_boot --> api_route_policy
     api_route_boot --> api_route_postures

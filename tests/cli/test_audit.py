@@ -24,7 +24,7 @@ def test_audit_json_emits_the_report_and_exits_zero(monkeypatch, capsys) -> None
     captured = capsys.readouterr()
     report = json.loads(captured.out)
     assert report["report"] == "crawlutron-audit-v1"
-    assert report["operator_roster"]["count"] == 50
+    assert report["operator_roster"]["count"] == 52
     assert report["operator_roster"]["hatches"]
     assert report["policy_file"]["status"] == "unset"
     assert report["allow_private_targets"] is False
