@@ -192,7 +192,9 @@ def build_unified_result(
         chunks=chunks,
         chunks_truncated=chunks_truncated,
         chunks_next_offset=chunks_next_offset,
-        contracts=dict(item.contracts) if item.contracts is not None else None,
+        contracts=cast(dict[str, dict[str, object]] | None, dict(item.contracts))
+        if item.contracts is not None
+        else None,
     )
 
 
