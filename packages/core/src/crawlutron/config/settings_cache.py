@@ -6,10 +6,13 @@ Production composition installs the real store; a test installs its article.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import NamedTuple, Protocol
 
 from crawlutron.config.env import get_env_text
 from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX
 from crawlutron.config.policy_file import PolicyFile, load_policy_file
 from crawlutron.config.policy_path import resolve_policy_path
 from crawlutron.config.settings import CrawlerSettings, setting_field_keys
@@ -52,24 +55,61 @@ def _configured_policy_file() -> PolicyFile | None:
     return load_policy_file(target)
 
 
-def configuration_from_policy(loaded: PolicyFile | None) -> ConfigurationSnapshot:
-    """Build the coherent snapshot for an already-loaded policy file without emitting logs."""
-    merged = {name: value for name in setting_field_keys() if (value := get_env_text(name)) is not None}
+def _merge_policy_over(
+    base: Mapping[str, str], loaded: PolicyFile | None
+) -> tuple[dict[str, str], tuple[PolicyFileOverride, ...]]:
+    """Merge the policy file mapping over base env text and record differing overrides."""
+    merged = dict(base)
     overrides: list[PolicyFileOverride] = []
     if loaded is not None:
         for env_name, value in loaded.mapping.items():
             if env_name in merged and not _same_setting_value(merged[env_name], value):
                 overrides.append(PolicyFileOverride(env_name, value))
             merged[env_name] = value
+    return merged, tuple(overrides)
+
+
+def configuration_from_policy(loaded: PolicyFile | None) -> ConfigurationSnapshot:
+    """Build the coherent snapshot for an already-loaded policy file without emitting logs."""
+    base = {name: value for name in setting_field_keys() if (value := get_env_text(name)) is not None}
+    merged, overrides = _merge_policy_over(base, loaded)
     with capture_diagnostics() as diagnostics:
         settings = CrawlerSettings.from_mapping(merged)
     return ConfigurationSnapshot(
         settings,
         loaded,
-        tuple(overrides),
+        overrides,
         tuple(diagnostics),
         warn_unknown_env_names(report=False),
     )
+
+
+def _field_name(env_name: str) -> str:
+    """The CrawlerSettings field name for one CRAWLUTRON_<FIELD> home."""
+    return env_name.removeprefix(ENV_KEY_PREFIX).lower()
+
+
+def _setting_env_text(settings: CrawlerSettings, env_name: str) -> str:
+    """The canonical env spelling an explicit settings field contributes for one home."""
+    value = getattr(settings, _field_name(env_name))
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def configuration_from_settings(
+    settings: CrawlerSettings, loaded: PolicyFile | None
+) -> ConfigurationSnapshot:
+    """Build the snapshot for explicit settings, merging an optional policy file over them."""
+    if loaded is None:
+        return ConfigurationSnapshot(settings, None, ())
+    base = {env_name: _setting_env_text(settings, env_name) for env_name in loaded.mapping}
+    _merged, overrides = _merge_policy_over(base, loaded)
+    with capture_diagnostics() as diagnostics:
+        parsed = CrawlerSettings.from_mapping(dict(loaded.mapping))
+    changes = {_field_name(env_name): getattr(parsed, _field_name(env_name)) for env_name in loaded.mapping}
+    merged_settings = settings if not changes else replace(settings, **changes)
+    return ConfigurationSnapshot(merged_settings, loaded, overrides, tuple(diagnostics), ())
 
 
 def load_configuration() -> ConfigurationSnapshot:

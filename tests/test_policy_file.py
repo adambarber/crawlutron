@@ -387,16 +387,38 @@ def test_load_policy_file_refuses_an_oversized_path_as_a_path_refusal() -> None:
     ids=["raw-userinfo", "normalized-userinfo", "query-secret"],
 )
 def test_hostile_paths_are_redacted_in_str_and_args(tmp_path: Path, raw: str, expected: str) -> None:
-    """Both str() and args[0] of a refusal render through redacted_text, path kept structured.
-    Killer mutant: render the raw f-string detail mutant M1.
+    """Both str()/args[0] and the structured fields render redacted, never raw credentials.
+    Killer mutants: render the raw f-string mutant M1, store raw path mutant M1b, store raw detail mutant M1c.
     """
     with pytest.raises(PolicyFileRefusal) as caught:
         load_policy_file(raw)
     refusal = caught.value
     assert str(refusal) == expected
     assert refusal.args == (expected,)
-    assert refusal.path is not None
-    assert "user:secret" in refusal.path or "token=secret" in refusal.path
+    assert refusal.path == "[REDACTED]"
+    assert "secret" not in refusal.detail
+    assert "secret" not in str(refusal)
+
+
+def test_a_hostile_unknown_key_redacts_every_exported_refusal_field(tmp_path: Path) -> None:
+    """A credential-bearing unknown key never survives on key_path/detail/example fields.
+    Killer mutant: store raw key_path mutant M1d.
+    """
+    body = 'schema_version = "2026-06-23"\n[hosts]\n"https://user:secret@example.com" = ["x"]\n'
+    refusal = _refusal(tmp_path, body)
+    assert "secret" not in refusal.key_path
+    assert "secret" not in refusal.detail
+    assert "secret" not in refusal.example
+    assert "secret" not in str(refusal)
+
+
+def test_a_path_refusal_redacts_its_stored_detail() -> None:
+    """PolicyPathRefusal stores and renders its detail redacted at construction.
+    Killer mutant: skip redacting the stored path detail mutant M28.
+    """
+    refusal = PolicyPathRefusal("bad https://user:secret@example.com/x")
+    assert refusal.detail == "bad [REDACTED]"
+    assert refusal.args == ("policy_file_path_refusal: bad [REDACTED]",)
     assert "secret" not in str(refusal)
 
 

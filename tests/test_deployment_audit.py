@@ -134,7 +134,7 @@ def test_missing_policy_file_is_the_missing_refusal(monkeypatch, tmp_path) -> No
 
 def test_invalid_utf8_policy_path_env_is_a_named_path_refusal(monkeypatch) -> None:
     """A surrogate env path becomes the typed path refusal, never a traceback.
-    Killer mutant: drop PolicyPathRefusal from the audit refusal catch mutant M16g.
+    Killer mutant: catch only PolicyFileRefusal in the audit resolve guard mutant M16g.
     """
     _clean_env(monkeypatch)
     monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", "\udcff/policy\udcff.toml")

@@ -99,6 +99,7 @@ graph LR
     config_settings --> url_redaction
     config_settings_cache --> config_env
     config_settings_cache --> config_env_census
+    config_settings_cache --> config_env_reader_keys
     config_settings_cache --> config_policy_file
     config_settings_cache --> config_policy_path
     config_settings_cache --> config_settings
@@ -2318,7 +2319,6 @@ graph LR
     wire --> httpx
     crawlutron_service___main__ --> config_env
     crawlutron_service___main__ --> config_env_census
-    crawlutron_service___main__ --> config_policy_file
     crawlutron_service___main__ --> config_policy_path
     crawlutron_service___main__ --> config_settings_cache
     crawlutron_service___main__ --> console

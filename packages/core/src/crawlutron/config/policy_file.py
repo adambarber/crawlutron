@@ -15,7 +15,7 @@ from typing import NamedTuple
 
 from crawlutron.config.env_reader_keys import RECOGNIZED_ENV_NAMES
 from crawlutron.config.file_read import read_bytes
-from crawlutron.config.policy_path import PolicyPathRefusal, ensure_policy_path_text
+from crawlutron.config.policy_path import PolicyPathRefusal, PolicyRefusal, ensure_policy_path_text
 from crawlutron.config.settings_shapes import (
     BrowserFields,
     CoreFields,
@@ -65,7 +65,7 @@ class _RefusalMeta(NamedTuple):
     example: str = ""
 
 
-class PolicyFileRefusal(ValueError):
+class PolicyFileRefusal(PolicyRefusal):
     """One named refusal carrying the path, key path, accepted set, nearest spelling and example."""
 
     def __init__(
@@ -75,17 +75,12 @@ class PolicyFileRefusal(ValueError):
         super().__init__(redacted_text(rendered))
         resolved = _RefusalMeta() if meta is None else meta
         self.reason = reason
-        self.detail = detail
-        self.path = path
-        self.key_path = resolved.key_path
-        self.accepted = resolved.accepted
-        self.nearest = resolved.nearest
-        self.example = resolved.example
-
-    @property
-    def token(self) -> str:
-        """The first token of the rendered refusal, pinned to ``reason``."""
-        return self.reason
+        self.detail = redacted_text(detail)
+        self.path = None if path is None else redacted_text(path)
+        self.key_path = redacted_text(resolved.key_path)
+        self.accepted = tuple(redacted_text(item) for item in resolved.accepted)
+        self.nearest = None if resolved.nearest is None else redacted_text(resolved.nearest)
+        self.example = redacted_text(resolved.example)
 
 
 def _env_name(field_name: str) -> str:

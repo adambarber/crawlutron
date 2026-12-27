@@ -12,6 +12,7 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.config.settings_cache import (
     ConfigurationSnapshot,
     configuration_from_policy,
+    configuration_from_settings,
     get_cached_configuration,
 )
 from crawlutron.runtime.app_module_ref import set_module_app_provider
@@ -72,7 +73,7 @@ async def run_shutdown_steps(steps: Sequence[_TeardownStep]) -> None:
 
 
 def create_app(settings: CrawlerSettings | None = None, *, policy_file: PolicyFile | None = None) -> FastAPI:
-    """Build the wired service app; importing stays side-effect free."""
+    """Build the wired service app; explicit settings merge a policy file over them."""
     if FastAPI is None:
         raise RuntimeError("create_app requires FastAPI, which is not importable here")
     if settings is None and policy_file is None:
@@ -80,7 +81,7 @@ def create_app(settings: CrawlerSettings | None = None, *, policy_file: PolicyFi
     elif settings is None:
         snapshot = configuration_from_policy(policy_file)
     else:
-        snapshot = ConfigurationSnapshot(settings, policy_file, ())
+        snapshot = configuration_from_settings(settings, policy_file)
     settings = snapshot.settings
     stores = build_stores(settings)
     job_store = stores.job_store

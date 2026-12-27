@@ -170,14 +170,15 @@ _LOCAL = object()
             200,
             "crawlutron: server has no policy file loaded; start it with --policy or "
             "CRAWLUTRON_POLICY_FILE, or omit --policy\n",
-            id="unloaded",
+            id="synthetic-null-hostile-server",
         ),
         pytest.param(
             _OMIT,
             _OMIT,
             200,
-            "crawlutron: service does not advertise policy_file_sha256; upgrade the service to "
-            "assert --policy, or omit --policy\n",
+            "crawlutron: service does not advertise policy_file_sha256: the service predates this "
+            "assertion (upgrade it), or no policy file is loaded there (start it with --policy or "
+            "CRAWLUTRON_POLICY_FILE); omit --policy to skip\n",
             id="field-absent",
         ),
         pytest.param(
@@ -185,8 +186,9 @@ _LOCAL = object()
             _OMIT,
             404,
             "warning: /.well-known/crawler-service is absent (service older than 0.6.0); using the "
-            "documented default routes\ncrawlutron: service does not advertise policy_file_sha256; "
-            "upgrade the service to assert --policy, or omit --policy\n",
+            "documented default routes\ncrawlutron: service does not advertise policy_file_sha256: "
+            "the service predates this assertion (upgrade it), or no policy file is loaded there "
+            "(start it with --policy or CRAWLUTRON_POLICY_FILE); omit --policy to skip\n",
             id="old-service",
         ),
         pytest.param(
@@ -292,7 +294,7 @@ def test_server_policy_refusals_stop_before_post_with_exact_full_lines(
     capsys, tmp_path, well_known_sha: object, capabilities_sha: object, status: int, expected: str
 ) -> None:
     """Every server-side policy assertion refusal exits 4 before any crawl POST, exact full line.
-    Killer mutants: M17 skew orientation, M18 explicit null, M19 order no HTTP.
+    Killer mutants: M17 skew orientation, M18 explicit null, M19 order no HTTP, M30 absent remedy.
     """
     path, local_sha = _policy(tmp_path)
     well_value = local_sha if well_known_sha is _LOCAL else well_known_sha

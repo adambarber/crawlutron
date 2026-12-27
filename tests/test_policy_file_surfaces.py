@@ -256,7 +256,7 @@ async def test_the_failure_webhook_envelope_carries_or_omits_the_policy_sha(monk
 
 async def test_the_render_producer_stamps_the_explicit_policy_sha(monkeypatch, tmp_path) -> None:
     """The render envelope carries the snapshot hash and adapter preserves it.
-    Killer mutant: _render_envelope ignores policy_file_sha256 or reads a global.
+    Killer mutant: _render_envelope ignores policy_file_sha256 mutant M21b.
     """
     expected = _sha_of_text(SCHEMA_ONLY)
     envelope = await render_stub_request({"url": "http://127.0.0.1:1/x"}, policy_file_sha256=expected)

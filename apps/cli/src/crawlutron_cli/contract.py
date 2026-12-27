@@ -73,8 +73,9 @@ class ServiceContract:
         """Why the local policy file cannot be asserted against this service, or None."""
         if not self.policy_file.advertised:
             return (
-                "service does not advertise policy_file_sha256; upgrade the service to assert --policy, "
-                "or omit --policy"
+                "service does not advertise policy_file_sha256: the service predates this assertion "
+                "(upgrade it), or no policy file is loaded there (start it with --policy or "
+                "CRAWLUTRON_POLICY_FILE); omit --policy to skip"
             )
         if self.policy_file.sha256 is None:
             return (

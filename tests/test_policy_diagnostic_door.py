@@ -31,7 +31,7 @@ ORDINARY = "/opt/ordinary/policy.toml"
 )
 def test_redacted_text_masks_whole_tokens_and_keeps_ordinary_paths(raw: str, expected: str) -> None:
     """The shared door redacts credential-bearing whole tokens and preserves ordinary paths.
-    Killer mutant: a sink bypasses redacted_text mutant M2.
+    Killer mutant: redacted_text returns raw text mutant M27.
     """
     assert redacted_text(raw) == expected
     assert "secret" not in redacted_text(raw) or raw == ORDINARY
@@ -72,21 +72,19 @@ def test_the_service_stderr_refusal_is_redacted_with_the_exact_line(monkeypatch,
     assert "secret" not in err and "Traceback" not in err
 
 
-def test_the_service_value_error_line_is_redacted_with_exact_line(monkeypatch, capsys) -> None:
-    """A raw service ValueError line passes redacted_text before stderr.
-    Killer mutant: service writes the raw ValueError text mutant M6.
+def test_the_service_bad_workers_flag_path_is_redacted_with_exact_line(capsys) -> None:
+    """A URL-shaped bad --workers value refuses through the redacted parser error line.
+    Killer mutant: parser error renders the raw value mutant M7.
     """
     from crawlutron_service import __main__ as service_main
 
-    def _refuse(*args, **kwargs):
-        raise ValueError(f"bad {RAW} and {QUERY}")
-
-    monkeypatch.setattr(service_main, "resolve_workers", _refuse)
-    monkeypatch.setattr(service_main.uvicorn, "run", lambda *a, **k: None)
-    assert service_main.main([]) == 2
-    err = capsys.readouterr().err
-    assert err == "crawlutron-service: bad [REDACTED] and [REDACTED]\n"
-    assert "secret" not in err
+    with pytest.raises(SystemExit) as caught:
+        service_main.main(["--workers", RAW])
+    assert caught.value.code == 2
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0].startswith("usage: crawlutron-service")
+    assert lines[-1] == "crawlutron-service: error: argument --workers: invalid int value: [REDACTED]"
+    assert "secret" not in "\n".join(lines)
 
 
 def test_the_json_log_sink_redacts_message_extras_exception_and_traceback(tmp_path) -> None:

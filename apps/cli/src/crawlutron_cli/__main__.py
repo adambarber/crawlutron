@@ -11,8 +11,8 @@ import sys
 import time
 
 from crawlutron.config.env_census import warn_unknown_env_names
-from crawlutron.config.policy_file import PolicyFile, PolicyFileRefusal, load_policy_file
-from crawlutron.config.policy_path import PolicyPathRefusal, resolve_policy_path
+from crawlutron.config.policy_file import PolicyFile, load_policy_file
+from crawlutron.config.policy_path import PolicyPathRefusal, PolicyRefusal, resolve_policy_path
 from crawlutron.console import SafeArgumentParser
 from crawlutron.deployment import run_up
 from crawlutron.deployment_audit import audit_report
@@ -360,15 +360,16 @@ def _policy_from_args(args: argparse.Namespace) -> tuple[PolicyFile | None, int 
     """Resolve and load ``--policy``; report a shared path or loader refusal and return usage."""
     try:
         policy_path = resolve_policy_path(args.policy)
-    except PolicyPathRefusal as path_refusal:
-        report_line(redacted_line(f"crawlutron: invalid --policy: {path_refusal.detail}"))
-        return None, EXIT_USAGE
-    if policy_path is None:
-        return None, None
-    try:
+        if policy_path is None:
+            return None, None
         return load_policy_file(policy_path), None
-    except PolicyFileRefusal as policy_refusal:
-        report_line(redacted_line(f"crawlutron: {policy_refusal}"))
+    except PolicyRefusal as refusal:
+        detail = (
+            f"crawlutron: invalid --policy: {refusal.detail}"
+            if isinstance(refusal, PolicyPathRefusal)
+            else f"crawlutron: {refusal}"
+        )
+        report_line(redacted_line(detail))
         return None, EXIT_USAGE
 
 

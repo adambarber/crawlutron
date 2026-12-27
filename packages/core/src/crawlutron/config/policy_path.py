@@ -15,12 +15,18 @@ INVALID_CONTROL_LINE = (
 )
 
 
-class PolicyPathRefusal(ValueError):
+class PolicyRefusal(ValueError):
+    """Base class for every named policy-file refusal a door may render."""
+
+    reason: str
+
+
+class PolicyPathRefusal(PolicyRefusal):
     """One shared path-text refusal carrying its redacted rendered line."""
 
     def __init__(self, detail: str, *, reason: str = PATH_REFUSAL) -> None:
         self.reason = reason
-        self.detail = detail
+        self.detail = redacted_text(detail)
         super().__init__(redacted_text(f"{reason}: {detail}"))
 
     @property

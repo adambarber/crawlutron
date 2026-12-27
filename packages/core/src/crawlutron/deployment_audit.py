@@ -12,13 +12,12 @@ from crawlutron.config.env import get_env_text
 from crawlutron.config.env_reader_keys import ENV_KEY_PREFIX, RECOGNIZED_ENV_NAMES
 from crawlutron.config.policy_file import (
     PolicyFile,
-    PolicyFileRefusal,
     accepted_field_names,
     load_policy_file,
     process_hatches,
     refused_field_homes,
 )
-from crawlutron.config.policy_path import PolicyPathRefusal, resolve_policy_path
+from crawlutron.config.policy_path import PolicyRefusal, resolve_policy_path
 from crawlutron.config.settings_cache import configuration_from_policy
 from crawlutron.console import redacted_text
 from crawlutron.safety.json_safe import redacted_projection
@@ -96,7 +95,7 @@ def _policy_info() -> tuple[dict[str, object], PolicyFile | None]:
     raw = get_env_text("CRAWLUTRON_POLICY_FILE")
     try:
         target = resolve_policy_path(raw)
-    except PolicyPathRefusal as refusal:
+    except PolicyRefusal as refusal:
         return {
             "status": "refused",
             "path": None,
@@ -111,7 +110,7 @@ def _policy_info() -> tuple[dict[str, object], PolicyFile | None]:
         return {"status": "unset", "path": None, "sha256": None}, None
     try:
         loaded = load_policy_file(target)
-    except (PolicyFileRefusal, PolicyPathRefusal) as refusal:
+    except PolicyRefusal as refusal:
         return {
             "status": "refused",
             "path": redacted_text(str(getattr(refusal, "path", None) or target)),

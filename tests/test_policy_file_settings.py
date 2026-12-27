@@ -333,7 +333,7 @@ def test_service_startup_refuses_bad_policy_files_with_exit_two(
     monkeypatch, capsys, tmp_path, text: str, expected: str
 ) -> None:
     """Startup refuses before serving, naming the reason token and exiting 2 like bind_posture.
-    Killer mutant: drop the service startup PolicyFileRefusal catch.
+    Killer mutant: drop the service startup policy refusal catch.
     """
     error = _startup_refusal(monkeypatch, capsys, tmp_path, text=text)
     assert error.startswith(f"crawlutron-service: {expected}")
