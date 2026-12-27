@@ -62,7 +62,7 @@ async def test_six_quiet_surfaces_match_the_base_raw_bytes(tmp_path) -> None:
         well, 1655, "8093f3a4271d1dab6bc48a38af9cf3436c9fa5bc8f29ceb5241e29384cbfb881", "discovery"
     )
     _assert_golden(
-        caps, 3971, "dd3c4702ade43c238e78fb12944df9b5e80ac4bdd3f2857c98145c4460ee0016", "capabilities"
+        caps, 4023, "c98f05e212501bcd04ff526470cd16c8ae3b8526df0da668928131c3bf59a50a", "capabilities"
     )
 
 
@@ -78,8 +78,8 @@ async def test_quiet_surfaces_match_the_base_raw_bytes(tmp_path) -> None:
     )
     _assert_golden(
         _starlette_json(sync),
-        1495,
-        "532cf7d5bbdace26d25573e774c2c4815b611dea9bd8cd4ae5fda5fd5332a46d",
+        1512,
+        "cab222a9b19d0e36906dc8fd1b82a1bc2404ecc225289b489d5d4cbac879d555",
         "crawl-sync",
     )
 
@@ -92,8 +92,8 @@ async def test_quiet_surfaces_match_the_base_raw_bytes(tmp_path) -> None:
     )
     _assert_golden(
         _starlette_json(async_resp.model_dump()),
-        1496,
-        "74ee2d87b5ce874b563f5d6be1f01fb6835725310f9d2b02a188ee847b3640ed",
+        1513,
+        "2b9b34d129d975bf82d763f1709042cab06879756ef5af53dd51806ca1178da2",
         "async-stored",
     )
 
@@ -104,8 +104,8 @@ async def test_quiet_surfaces_match_the_base_raw_bytes(tmp_path) -> None:
     render_resp = await arender_response_from_result(envelope)
     _assert_golden(
         _starlette_json(render_resp),
-        1728,
-        "3263e51867abe86ad3eb0bbeded33ed3bc052f0e1f83ef0210b4a90d59b458e1",
+        1745,
+        "f491e198a5a820299d36e2ee7d3705947eaf130db4683acd88cd39ffba0bf29e",
         "render",
     )
 

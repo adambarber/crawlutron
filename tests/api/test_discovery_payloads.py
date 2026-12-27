@@ -68,6 +68,7 @@ class TestCapabilitiesPayload:
             "conditional_fetch",
             "per_request_trace",
             "provenance",
+            "contracts",
             "policy_suggestions",
             "watches",
             "delta_crawl",

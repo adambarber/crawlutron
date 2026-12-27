@@ -137,12 +137,21 @@ graph LR
     deployment_audit --> host_policy
     deployment_audit --> url_redaction
     deployment_docker --> deployment_errors
+    extraction__contract_compile --> safety_safe_regex
+    extraction__contract_eval --> extraction__contract_compile
+    extraction__contract_eval --> extraction__contract_types
+    extraction__contract_eval --> css_match
+    extraction__contract_eval --> css_select
+    extraction__contract_eval --> html_dom
     extraction_chunking --> delta
     extraction_chunking --> models_content_chunk
     extraction_chunking --> vocabulary_limits
     extraction_classify --> models_classification_evidence
     extraction_classify --> models_taxonomy
     extraction_classify --> safety_bounded_io
+    extraction_contracts --> extraction__contract_compile
+    extraction_contracts --> extraction__contract_eval
+    extraction_contracts --> extraction__contract_types
     extraction_discovery --> extraction_trees
     extraction_discovery --> models_discovered_link
     extraction_discovery --> models_json_value
@@ -223,6 +232,7 @@ graph LR
     models_crawl_policy --> models_crawl_strategy
     models_crawl_policy --> models_credential
     models_crawl_policy --> models_discovery_config
+    models_crawl_policy --> models_extraction_contract
     models_crawl_policy --> models_request_profile_record
     models_crawl_policy --> safety_header_authority
     models_crawl_policy --> safety_header_values
@@ -293,6 +303,8 @@ graph LR
     models_extracted_page --> vocabulary_taxonomy
     models_extracted_page --> pydantic
     models_extracted_page --> normalized_url
+    models_extraction_contract --> extraction_contracts
+    models_extraction_contract --> pydantic
     models_fetch_envelope --> models_json_value
     models_fetch_validators --> safety_header_values
     models_fetch_validators --> pydantic
@@ -589,9 +601,11 @@ graph LR
     runtime_cap_inventory --> runtime_cap_inventory_model
     runtime_cap_inventory --> runtime_cap_inventory_resource_rows
     runtime_cap_inventory --> runtime_cap_inventory_safety_rows
+    runtime_cap_inventory --> runtime_cap_inventory_safety_rows_extraction
     runtime_cap_inventory_limits_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_resource_rows --> runtime_cap_inventory_model
     runtime_cap_inventory_safety_rows --> runtime_cap_inventory_model
+    runtime_cap_inventory_safety_rows_extraction --> runtime_cap_inventory_model
     runtime_capacity_sensing --> runtime_process_state
     runtime_capacity_sensing --> sensing_cgroup_sense
     runtime_logging_config --> console
@@ -1510,6 +1524,7 @@ graph LR
     transport_fetchers --> url_redaction
     transport_http --> admission_policy
     transport_http --> config_settings
+    transport_http --> extraction_contracts
     transport_http --> models_classification_evidence
     transport_http --> models_crawl_diagnostics
     transport_http --> models_crawl_result

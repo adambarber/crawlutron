@@ -210,13 +210,14 @@ _ADMISSION_TABLE: dict[str, tuple[str, bool, str | None]] = {
     "userinfo_refused": ("disallowed", False, "evidence_incomplete"),
     "unknown_error": ("failed", True, None),
     "not_modified": ("success", True, None),
+    "contract_unsatisfied": ("failed", True, None),
 }
 
 
 def test_classification_expectation_table_covers_the_taxonomy():
     """Kills a literal classification table missing or inventing a taxonomy member."""
     assert set(_ADMISSION_TABLE) == {member.value for member in CrawlClassification}
-    assert len(_ADMISSION_TABLE) == 40
+    assert len(_ADMISSION_TABLE) == 41
 
 
 async def test_every_stored_classification_has_exact_admission_projection():

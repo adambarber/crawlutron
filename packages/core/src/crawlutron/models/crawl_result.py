@@ -103,6 +103,9 @@ class EngineCrawlResult(LiteralChecked):
     # Page metadata from the engine's discovery tree; None when no tree existed.
     # Persisted in the spill, never on the wire (shaping maps it).
     llm_metadata: PageMetadata | None = None
+    # Per-contract evaluation blocks (data, citations, validation) when policy
+    # declared extraction_contracts; None when none were declared.
+    contracts: Mapping[str, object] | None = None
 
     def __post_init__(self) -> None:
         """Coerce the collection fields to their immutable forms at the one
@@ -113,6 +116,8 @@ class EngineCrawlResult(LiteralChecked):
         object.__setattr__(self, "discovered_links", tuple(self.discovered_links))
         object.__setattr__(self, "headers", MappingProxyType(dict(self.headers)))
         object.__setattr__(self, "validators", MappingProxyType(dict(self.validators)))
+        if self.contracts is not None:
+            object.__setattr__(self, "contracts", MappingProxyType(dict(self.contracts)))
         super().__post_init__()
 
     @property

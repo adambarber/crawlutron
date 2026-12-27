@@ -152,3 +152,11 @@ class UnifiedCrawlResult(BaseModel):
             "or the result was not shaped through the response shaping seam.",
         ),
     ] = None
+    contracts: Annotated[
+        dict[str, dict[str, object]] | None,
+        Field(
+            description="Per-contract evaluation blocks (data, citations, validation) when "
+            "policy.extraction_contracts was declared; null otherwise. A schema miss is the loud "
+            "contract_unsatisfied classification."
+        ),
+    ] = None

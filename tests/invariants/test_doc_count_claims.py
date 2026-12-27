@@ -107,8 +107,8 @@ def test_stale_claim_detectors_bite(tmp_path: pathlib.Path):
     path.write_text(stale, encoding="utf-8")
     text = path.read_text(encoding="utf-8")
     offenders = _stated_count_offenders(text)
-    assert "README hardcodes 36 classifications; live enum has 40" in offenders
-    assert "manual plan hardcodes 36 classifications; live enum has 40" in (
+    assert "README hardcodes 36 classifications; live enum has 41" in offenders
+    assert "manual plan hardcodes 36 classifications; live enum has 41" in (
         _stated_count_offenders("all 36 classifications (see §7)", "manual plan")
     )
     assert "README hardcodes 4 MCP tools; live registry has 20" in offenders

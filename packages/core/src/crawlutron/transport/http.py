@@ -52,7 +52,7 @@ from crawlutron.transport.http_response import (
 from crawlutron.transport.results import engine_result_from_exception
 from crawlutron.transport.strategy_request import StrategyRequest
 from crawlutron.vocabulary.extraction import EXTRACTION_DOCUMENT
-from crawlutron.vocabulary.taxonomy import status_for_classification
+from crawlutron.vocabulary.taxonomy import ResultStatus, status_for_classification
 
 
 class _FetchedWithRetries(NamedTuple):
@@ -110,6 +110,39 @@ def _http_diagnostics(
     }
 
 
+def _evaluate_http_contracts(
+    extracted: ExtractedHttpContent,
+    ctx: HttpStrategyContext,
+    classification: Classification,
+    status: ResultStatus,
+) -> tuple[dict[str, object] | None, Classification, ResultStatus]:
+    """Evaluate declared extraction contracts; override classification on miss."""
+    contracts_blocks: dict[str, object] | None = None
+    contracts = getattr(ctx.policy, "extraction_contracts", None)
+    if contracts and extracted.html is not None:
+        from crawlutron.extraction.contracts import evaluate_contracts
+
+        raw_blocks = evaluate_contracts(extracted.html, list(contracts))
+        contracts_blocks = {
+            name: {
+                "data": block.data,
+                "citations": block.citations,
+                "validation": block.validation,
+            }
+            for name, block in raw_blocks.items()
+        }
+        unsatisfied = any(
+            not bool(block.get("validation", {}).get("schema_valid", True))
+            or bool(block.get("validation", {}).get("violations"))
+            for block in contracts_blocks.values()
+            if isinstance(block, dict)
+        )
+        if unsatisfied and classification == Classification.rendered:
+            classification = Classification.contract_unsatisfied
+            status = status_for_classification(classification)
+    return contracts_blocks, classification, status
+
+
 async def _construct_http_result(
     ctx: HttpStrategyContext,
     resp: FetchedResponse,
@@ -134,6 +167,9 @@ async def _construct_http_result(
     next_page_url = post_fetch["next_page_url"]
     diagnostics.update(post_fetch_diagnostics(post_fetch, resp.final_url, ctx.host_policy))
     quality = _http_quality_score(status, classification, resp, extracted)
+    contracts_blocks, classification, status = _evaluate_http_contracts(
+        extracted, ctx, classification, status
+    )
     error_classification: Classification | None = None if status == "success" else classification
     result_http_status = 304 if revalidated_304 else resp.status_code
     attempt = CrawlStrategyAttempt(
@@ -155,6 +191,7 @@ async def _construct_http_result(
         text=extracted.text,
         markdown=extracted.markdown,
         extraction_method=extracted.extraction_method,
+        contracts=contracts_blocks,
         quality_score=quality,
         diagnostics=diagnostics,
         **discovery_result_fields(

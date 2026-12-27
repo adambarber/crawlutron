@@ -49,6 +49,7 @@ OUTPUT_FIELDS = [
     "diagnostics",
     "provenance",
     "receipt",
+    "contracts",
     "error",
 ]
 
@@ -106,6 +107,7 @@ def _feature_flag_fields() -> dict[str, bool]:
         "per_request_trace": True,
         # Unsigned per-result provenance block derived from existing result fields.
         "provenance": True,
+        "contracts": True,
         # Candidate host rules proposed from recorded evidence, for a person
         # to review. Nothing here applies a rule.
         "policy_suggestions": True,

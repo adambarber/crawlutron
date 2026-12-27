@@ -68,6 +68,9 @@ class CrawlClassification(StrEnum):
     userinfo_refused = "userinfo_refused"
     unknown_error = "unknown_error"
     not_modified = "not_modified"
+    # A schema-first extraction contract could not be satisfied by the extracted
+    # data: loud per-result classification, never a silent null or network_error.
+    contract_unsatisfied = "contract_unsatisfied"
 
 
 # Classification groupings: set operations over one another -- each member is
@@ -110,6 +113,7 @@ FAILED_CLASSIFICATIONS = _classification_values(
     CrawlClassification.site_error,
     CrawlClassification.gone,
     CrawlClassification.binary_no_text,
+    CrawlClassification.contract_unsatisfied,
 )
 
 # Crawl result status (a URL's high-level outcome). CLASSIFICATION_STATUS_BY_LABEL

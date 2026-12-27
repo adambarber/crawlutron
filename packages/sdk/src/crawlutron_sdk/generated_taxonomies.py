@@ -45,4 +45,5 @@ WatchOutcome = Literal[
     "userinfo_refused",
     "unknown_error",
     "not_modified",
+    "contract_unsatisfied",
 ]

@@ -46,6 +46,7 @@ ERROR_CODE_BY_FIELD: dict[str, str] = {
     "scope": "invalid_policy",
     "css_selector": "invalid_policy",
     "xpath": "invalid_policy",
+    "extraction_contracts": "invalid_policy_extraction_contracts",
 }
 
 

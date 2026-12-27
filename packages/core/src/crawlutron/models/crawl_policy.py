@@ -20,6 +20,7 @@ from crawlutron.models.crawl_policy_vocabulary import (
 from crawlutron.models.crawl_strategy import CrawlStrategy
 from crawlutron.models.credential import Credential
 from crawlutron.models.discovery_config import DiscoveryConfig
+from crawlutron.models.extraction_contract import ExtractionContract
 from crawlutron.models.request_profile_record import RequestProfileRecord
 from crawlutron.safety.header_authority import refusal_reason
 from crawlutron.safety.header_values import reject_injectable_header_name, reject_injectable_header_values
@@ -161,6 +162,19 @@ class CrawlPolicy(BaseModel):
             "and ``css_selector`` together is a conflict, and neither is honoured.",
         ),
     ] = None
+    extraction_contracts: Annotated[
+        list[ExtractionContract],
+        Field(
+            default_factory=list,
+            max_length=16,
+            description="Schema-first extraction contracts. Each contract declares a bounded "
+            "JSON-Schema subset plus CSS selectors run through the existing bounded "
+            "extraction pool; a schema miss is the loud per-result "
+            "``contract_unsatisfied`` classification, never a silent null. "
+            "Additive: omitting it leaves every wire field and byte unchanged apart "
+            "from the empty ``contracts`` block per result.",
+        ),
+    ] = Field(default_factory=list)
 
     @field_validator("scope")
     @classmethod
