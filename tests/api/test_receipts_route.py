@@ -13,7 +13,7 @@ from crawlutron.models.json_value import JsonValue
 from crawlutron.models.provenance_block import ProvenanceBlock
 from crawlutron.models.provenance_receipt import ProvenanceReceipt
 from crawlutron.models.unified_crawl_result import UnifiedCrawlResult
-from crawlutron.service.receipts import ReceiptSigner
+from crawlutron.service.receipts import ReceiptSigner, receipts_for_request
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.result_store import CrawlResultStore
@@ -241,6 +241,23 @@ async def test_completed_single_shot_answers_from_the_job_row_when_cache_expired
         response = await _stored_receipts(client, _results, request_id, _signed_payload(request_id))
     assert response.status_code == 200, response.text
     assert response.json()["receipts"][0]["key_id"] == _KEY_ID
+
+
+async def test_job_store_owner_filter_is_sole_discriminator_when_result_store_is_none(tmp_path):
+    """With no result_store, the job-store owner filter alone blocks foreign reads."""
+    request_id = "crawl_job_store_owner_filter"
+    pages = cast("list[dict[str, object]]", _signed_payload(request_id, count=1)["results"])
+    jobs = make_job_store(tmp_path / "jobs.db")
+    keys = CallerKeyStore(tmp_path / "keys.db")
+    owner_secret, owner, owner_headers = await issue_agent_key(keys)
+    _foreign_secret, _foreign, foreign_headers = await issue_agent_key(keys)
+    await seed_job(jobs, request_id, pages, owner=owner, status=JobStatus.COMPLETED)
+    try:
+        result = await receipts_for_request(request_id, jobs, None, caller_id=_foreign)
+        assert result is None, f"foreign caller read job-owned receipt without result_store: {result}"
+    finally:
+        jobs.close()
+        keys.close()
 
 
 async def test_expired_result_row_is_404(tmp_path):

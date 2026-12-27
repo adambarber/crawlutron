@@ -9,7 +9,14 @@ import pytest
 
 from tests._walk_resolution import call_leaf_name, resolved_call_name
 from tests.chokepoint_paths import REPO_ROOT, relative_posix
-from tests.chokepoint_walks import app_python_files, call_nodes, canonical_tree, offender_at
+from tests.chokepoint_walks import (
+    app_python_files,
+    call_nodes,
+    canonical_tree,
+    enclosing_function,
+    offender_at,
+    parent_map,
+)
 
 _RECEIPTS_OWNER = "packages/core/src/crawlutron/service/receipts.py"
 _SHAPING_OWNER = "packages/core/src/crawlutron/service/response_shaping.py"
@@ -27,14 +34,20 @@ def _construction_violations(tree: ast.Module, path: pathlib.Path) -> list[str]:
 
 
 def _sign_violations(tree: ast.Module, path: pathlib.Path) -> list[str]:
-    """The signer's sign_receipt() may be invoked only from the shaping seam."""
-    if relative_posix(path) == _SHAPING_OWNER:
-        return []
-    return [
-        offender_at(path, node, "receipt signing invoked outside response_shaping._shape_all")
-        for node in call_nodes(tree)
-        if resolved_call_name(tree, node) == "sign_receipt" or call_leaf_name(node) == "sign_receipt"
-    ]
+    """The signer's sign_receipt() may be invoked only from response_shaping._shape_all."""
+    parents = parent_map(tree)
+    offenders = []
+    for node in call_nodes(tree):
+        if resolved_call_name(tree, node) != "sign_receipt" and call_leaf_name(node) != "sign_receipt":
+            continue
+        if relative_posix(path) == _SHAPING_OWNER:
+            enclosing = enclosing_function(node, parents)
+            if enclosing is not None and enclosing.name == "_shape_all":
+                continue
+        offenders.append(
+            offender_at(path, node, "receipt signing invoked outside response_shaping._shape_all")
+        )
+    return offenders
 
 
 def _verify_symbol_violations(tree: ast.Module, path: pathlib.Path) -> list[str]:
@@ -94,6 +107,21 @@ def test_sign_rule_bites_a_rogue_signer_call():
         "packages/core/src/crawlutron/service/rogue_signing.py:2 "
         "receipt signing invoked outside response_shaping._shape_all"
     ]
+
+
+def test_sign_rule_bites_a_second_call_in_shaping_file_outside_shape_all():
+    """A second sign_receipt call in response_shaping.py outside _shape_all is caught."""
+    rogue = REPO_ROOT / _SHAPING_OWNER
+    source = (
+        "def _shape_all():\n"
+        "    sign_receipt(receipt_id='r', provenance=None)\n"
+        "\n"
+        "def rogue_sign():\n"
+        "    sign_receipt(receipt_id='r', provenance=None)\n"
+    )
+    offenders = _sign_violations(ast.parse(source), rogue)
+    assert len(offenders) == 1
+    assert "response_shaping._shape_all" in offenders[0]
 
 
 def test_no_server_side_receipt_verifier_symbol_exists():
