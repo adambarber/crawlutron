@@ -87,11 +87,19 @@ def assert_settings_point_at(settings: CrawlerSettings, *, cache_dir: Path, log_
     assert Path(settings.log_file).resolve() == log_file.resolve()
 
 
-def checked_create_app(settings: CrawlerSettings | None = None) -> FastAPI:
+def checked_create_app(settings: CrawlerSettings | None = None, *, policy_file=None) -> FastAPI:
     """Create a fresh app through the scratch-path guard."""
     from crawlutron_rest.main import create_app
 
-    return create_app(_checked_settings(settings, "create_app"))
+    return create_app(_checked_settings(settings, "create_app"), policy_file=policy_file)
+
+
+def checked_create_app_from_env(*, policy_file=None) -> FastAPI:
+    """Create the env-resolved app with an explicit policy, guarding scratch paths first."""
+    from crawlutron_rest.main import create_app
+
+    _checked_settings(None, "create_app_from_env")
+    return create_app(policy_file=policy_file)
 
 
 class _StoreWithConn(Protocol):
@@ -155,6 +163,8 @@ def close_fresh_app(app: FastAPI) -> None:
 @asynccontextmanager
 async def serve_fresh_app(
     settings: CrawlerSettings | None = None,
+    *,
+    policy_file=None,
 ) -> AsyncGenerator[tuple[FastAPI, AsyncClient], None]:
     """Serve a fresh app over ASGI, then close the stores create_app opened.
 
@@ -165,7 +175,7 @@ async def serve_fresh_app(
     from crawlutron_rest.main import create_app
     from tests._async_harnesses import serve
 
-    app = create_app(_checked_settings(settings, "serve_fresh_app"))
+    app = create_app(_checked_settings(settings, "serve_fresh_app"), policy_file=policy_file)
     try:
         async with serve(app) as client:
             yield app, client

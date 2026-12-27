@@ -13,7 +13,9 @@ if TYPE_CHECKING:
     from crawlutron.models.result_record import RenderEnvelope
 
 
-async def render_stub_request(payload: dict[str, object], *, worker=None) -> RenderEnvelope:
+async def render_stub_request(
+    payload: dict[str, object], *, worker=None, policy_file_sha256: str | None = None
+) -> RenderEnvelope:
     """The envelope ``/v1/render`` produces for `payload`, with a worker defaulting
     to success on a fixed body -- the shape an endpoint test asserts on; pass
     ``worker`` for scenarios that are about the worker itself.
@@ -26,6 +28,7 @@ async def render_stub_request(payload: dict[str, object], *, worker=None) -> Ren
         RenderRequest.model_validate(payload),
         settings=CrawlerSettings.from_mapping(),
         worker=_fake_browser(html="<html></html>", text="t") if worker is None else worker,
+        policy_file_sha256=policy_file_sha256,
     )
 
 

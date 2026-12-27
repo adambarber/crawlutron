@@ -211,6 +211,22 @@ class TestAsyncCrawlApi:
         assert len(wire_results(body)) == 1
         assert "request_id" in body
 
+    async def test_v1_crawl_async_changed_since_classifies_the_stored_result(self, crawl_api):
+        """The HTTP async /v1/crawl door threads changed_since into the stored result.
+        Killer mutant: drop delta_context=delta_context from _admitted_crawl's async call M-reg.
+        """
+        payload = make_crawl_payload(f"{crawl_api.base}/with_lastmod", async_mode=True)
+        payload["changed_since"] = 1_735_689_600.0
+        _request_id, response = await submit_async_crawl(crawl_api.client, payload)
+        body = response.json()
+        assert isinstance(body, dict)
+        result = wire_result(body)
+        assert result["delta_classification"] == "unchanged"
+        evidence = result["delta_evidence"]
+        assert isinstance(evidence, dict) and evidence["why"] == "last_modified_not_newer"
+        summary = body["delta_summary"]
+        assert isinstance(summary, dict) and summary["unchanged"] == 1
+
     async def test_v1_crawl_async_mode_counts_failed_results(self, crawl_api):
         """Job stats must count failed results, not hardcode zero."""
         from tests._app_factory import service_app

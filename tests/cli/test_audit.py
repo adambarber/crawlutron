@@ -71,6 +71,25 @@ def test_audit_malformed_policy_file_emits_a_structured_refusal(monkeypatch, cap
     assert "Traceback" not in out
 
 
+@pytest.mark.parametrize(
+    "raw", ["\udcff", "\udcff/policy\udcff.toml", "  \udcff  "], ids=["bare", "path", "padded"]
+)
+def test_audit_invalid_utf8_policy_path_exits_six_as_json_refusal(monkeypatch, capsys, raw: str) -> None:
+    """Invalid UTF-8 policy path reports a structured failure and exit 6, never 70.
+    Killer mutant: let PolicyPathRefusal escape audit main mutant M16g.
+    """
+    _clean_env(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", raw)
+    status = main(["audit", "--json"])
+    captured = capsys.readouterr()
+    assert status == 6 and not captured.err
+    body = json.loads(captured.out)
+    assert body["policy_file"]["reason"] == "policy_file_path_refusal"
+    assert body["policy_file"]["status"] == "refused"
+    assert body["verdict"] == "FAIL"
+    assert "Traceback" not in captured.out
+
+
 @pytest.mark.parametrize("argv", [["audit"], ["audit", "--json", "extra"], ["audit", "--pretty"]])
 def test_audit_requires_json_only(monkeypatch, capsys, argv) -> None:
     _clean_env(monkeypatch)

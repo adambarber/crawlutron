@@ -11,6 +11,8 @@ import sys
 import time
 
 from crawlutron.config.env_census import warn_unknown_env_names
+from crawlutron.config.policy_file import PolicyFile, load_policy_file
+from crawlutron.config.policy_path import PolicyPathRefusal, PolicyRefusal, resolve_policy_path
 from crawlutron.console import SafeArgumentParser
 from crawlutron.deployment import run_up
 from crawlutron.deployment_audit import audit_report
@@ -100,6 +102,11 @@ def _crawl_url_argument(token: str) -> str:
 def _crawl_args() -> argparse.ArgumentParser:
     parser = SafeArgumentParser(prog="crawlutron")
     parser.add_argument("url", type=_crawl_url_argument, help="URL to crawl (http(s)://host or host.tld).")
+    parser.add_argument(
+        "--policy",
+        metavar="PATH",
+        help="TOML policy file to assert against the server's loaded policy sha256.",
+    )
     _add_output_and_recursion_args(parser)
     _add_limit_args(parser)
     _add_strategy_extraction_args(parser)
@@ -349,21 +356,39 @@ def _handle_sync(client: CrawlClient, response: ServiceBody, args: argparse.Name
     return exit_code
 
 
+def _policy_from_args(args: argparse.Namespace) -> tuple[PolicyFile | None, int | None]:
+    """Resolve and load ``--policy``; report a shared path or loader refusal and return usage."""
+    try:
+        policy_path = resolve_policy_path(args.policy)
+        if policy_path is None:
+            return None, None
+        return load_policy_file(policy_path), None
+    except PolicyRefusal as refusal:
+        detail = (
+            f"crawlutron: invalid --policy: {refusal.detail}"
+            if isinstance(refusal, PolicyPathRefusal)
+            else f"crawlutron: {refusal}"
+        )
+        report_line(redacted_line(detail))
+        return None, EXIT_USAGE
+
+
 def run_crawl(
     argv: list[str],
     client: CrawlClient | None = None,
 ) -> int:
     """Run the crawl command; ``client`` is injected for tests (MockTransport)."""
-    parser = _crawl_args()
-    parsed = _parse_args(parser, argv)
+    parsed = _parse_args(_crawl_args(), argv)
     if isinstance(parsed, int):
         return parsed
     args = parsed
-
     refusal = flag_refusal(args)
     if refusal is not None:
         report_line(redacted_line(f"crawlutron: {refusal}"))
         return EXIT_USAGE
+    policy_file, refusal_code = _policy_from_args(args)
+    if refusal_code is not None:
+        return refusal_code
     target = resolve_target(args)
     if isinstance(target, int):
         return target
@@ -371,6 +396,11 @@ def run_crawl(
     payload = _build_payload(args)
     try:
         with opened_client(client, base_url=base_url, api_key=api_key, factory=CrawlClient) as active:
+            if policy_file is not None:
+                mismatch = active.prove_contract().policy_file_refusal(policy_file)
+                if mismatch is not None:
+                    report_line(redacted_line(f"crawlutron: {mismatch}"))
+                    return EXIT_PROTOCOL
             payload = async_door_payload(args, payload)
             response = active.crawl(payload)
             if args.wait and response.status_code == 202:

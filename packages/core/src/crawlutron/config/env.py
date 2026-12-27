@@ -5,13 +5,13 @@ env faces are the mapping faces bound to ``os.environ``.
 
 from __future__ import annotations
 
-import logging
 import math
 import os
 from collections.abc import Callable, Mapping
 from functools import partial
 
 from crawlutron.config.published_env import record_published
+from crawlutron.config.settings_diagnostics import warning as defer_warning
 from crawlutron.runtime import process_state
 from safe_url.url_redaction import redacted_marker
 
@@ -29,7 +29,8 @@ def parse_bool_value(raw: str | None, default: bool, *, env_name: str) -> bool:
         return True
     if lowered in {"0", "false", "no", "off"}:
         return False
-    logging.getLogger(__name__).warning(
+    defer_warning(
+        __name__,
         "invalid_bool_env for %s (using default %r)",
         env_name,
         default,
@@ -77,7 +78,8 @@ class EnvDecisionMemo:
         decision = parse_bool_value(raw, self._default, env_name=self._env_name)
         self._decision = (raw, decision)
         if decision:
-            logging.getLogger(self._logger_name).warning(
+            defer_warning(
+                self._logger_name,
                 self._warning,
                 redacted_marker(),
                 extra={"env_name": self._env_name, "env_value": redacted_marker()},
@@ -128,7 +130,8 @@ def get_env_count(
     count = get_env_int(name, default, lo=lo)
     _HATCH_COUNTS[key] = count
     if count > lo:
-        logging.getLogger(logger_name).warning(
+        defer_warning(
+            logger_name,
             warning,
             name,
             redacted_marker(),
@@ -164,8 +167,8 @@ def in_range[T: (int, float)](lo: T, hi: T) -> Callable[[T], T | None]:
 
 
 def _warn_invalid_default(name: str, error: object, fallback: int | float) -> None:
-    logging.getLogger(__name__).warning(
-        "invalid_env_default", extra={"env_name": name, "fallback": fallback, "error": str(error)}
+    defer_warning(
+        __name__, "invalid_env_default", extra={"env_name": name, "fallback": fallback, "error": str(error)}
     )
 
 
@@ -192,9 +195,7 @@ def _as_float_default(value, *, name) -> float:
         _warn_invalid_default(name, error, 0.0)
         return 0.0
     if not math.isfinite(result):
-        logging.getLogger(__name__).warning(
-            "non_finite_env_default", extra={"env_name": name, "fallback": 0.0}
-        )
+        defer_warning(__name__, "non_finite_env_default", extra={"env_name": name, "fallback": 0.0})
         return 0.0
     return result
 
@@ -222,7 +223,8 @@ def _mapping_number[T: (int, float)](
     try:
         value = parse(str(raw).strip())
     except (TypeError, ValueError, OverflowError):
-        logging.getLogger(__name__).warning(
+        defer_warning(
+            __name__,
             invalid_event,
             extra={"env_name": name, "env_value": redacted_marker(), "fallback": fallback},
         )
@@ -230,7 +232,8 @@ def _mapping_number[T: (int, float)](
     if validate is not None and validate_event is not None:
         checked = validate(value)
         if checked is None:
-            logging.getLogger(__name__).warning(
+            defer_warning(
+                __name__,
                 validate_event,
                 extra={
                     "env_name": name,

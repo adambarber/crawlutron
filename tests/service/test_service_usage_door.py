@@ -83,7 +83,9 @@ def test_resolve_port_refuses_with_the_accepted_range_and_an_example(port: objec
 
 @pytest.mark.parametrize("flag", ["-5", "0", "70000"])
 def test_an_out_of_range_port_flag_exits_two_without_starting(monkeypatch, capsys, flag: str) -> None:
-    """DISTINGUISH: the port refusal is its own named line, exit 2, never a traceback."""
+    """DISTINGUISH: the port refusal is its own named line, exit 2, never a traceback.
+    Killer mutant: drop the service ValueError refusal catch mutant M6.
+    """
     recorded = _start_uvicorn(monkeypatch)
     assert service_main.main(["--port", flag]) == EXIT_USAGE
     assert recorded == {}

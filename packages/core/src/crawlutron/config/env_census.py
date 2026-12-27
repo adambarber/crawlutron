@@ -34,20 +34,31 @@ def _has_reported() -> bool:
 process_state.register(__name__, _reset_reported, _has_reported)
 
 
-def warn_unknown_env_names(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+def warn_unknown_env_names(
+    environ: Mapping[str, str] | None = None,
+    *,
+    report: bool = True,
+    names: tuple[str, ...] | None = None,
+) -> tuple[str, ...]:
     """Warn once per unhonoured knob and return the names reported.
 
     A blank value is a passthrough, not a typo; each name is named once per process.
     """
     source = os.environ if environ is None else environ
     known = RECOGNIZED_ENV_NAMES | published_env_names()
-    unknown = tuple(
-        sorted(
-            name
-            for name, value in source.items()
-            if name.startswith(ENV_KEY_PREFIX) and name not in known and value.strip()
+    unknown = (
+        names
+        if names is not None
+        else tuple(
+            sorted(
+                name
+                for name, value in source.items()
+                if name.startswith(ENV_KEY_PREFIX) and name not in known and value.strip()
+            )
         )
     )
+    if not report:
+        return unknown
     for name in unknown:
         if name in _REPORTED:
             continue

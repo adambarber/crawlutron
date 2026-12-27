@@ -10,11 +10,13 @@ the `crawlutron` command line lives in its own app member (`apps/cli`, the
 import asyncio
 
 import httpx
+from crawlutron.config.policy_file import load_policy_file
 from crawlutron_rest.main import create_app
 
 
 async def main() -> None:
-    transport = httpx.ASGITransport(app=create_app())
+    app = create_app(policy_file=load_policy_file("policy.toml"))
+    transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
         print((await client.get("/health")).json())  # {'status': 'ok'}
         print((await client.get("/v1/keys")).status_code)  # 401 — no API key
@@ -23,8 +25,12 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`create_app(settings=None) -> FastAPI` takes no other argument; the module-level `app` in
-`crawlutron_rest.main` is what uvicorn imports.
+`create_app(settings=None, *, policy_file=None) -> FastAPI` builds one wired app. With neither
+argument it reads the process configuration; passing `policy_file` threads its SHA-256 into
+discovery and envelopes. When `settings` are also given, the file's keys override those explicit
+settings (each differing key is recorded as an override) and every key the file omits keeps the
+explicit setting; `policy_file=None` keeps the explicit settings unchanged. The module-level
+`app` in `crawlutron_rest.main` is what uvicorn imports.
 
 ## What it serves
 

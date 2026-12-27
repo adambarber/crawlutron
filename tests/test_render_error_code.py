@@ -4,8 +4,10 @@ and clients key error handling on ``code`` -- a free-text code is unenumerable.
 """
 
 import pytest
+from starlette.requests import Request
 
 from crawlutron.config.settings import CrawlerSettings
+from crawlutron.config.settings_cache import ConfigurationSnapshot
 from crawlutron.models.caller_identity import CallerIdentity
 from crawlutron.models.render_request import RenderRequest
 from crawlutron.service.caller_auth import CALLER_QUOTA_ADMISSION
@@ -32,8 +34,18 @@ async def test_render_value_error_reports_validation_error_code(monkeypatch, _po
     active_before = READINESS_STATE.snapshot().active_requests
 
     payload = RenderRequest(urls=["http://example.com/", "http://example.com/2"])
+    from types import SimpleNamespace
+
+    request = Request(
+        {
+            "type": "http",
+            "app": SimpleNamespace(
+                state=SimpleNamespace(configuration=ConfigurationSnapshot(settings, None))
+            ),
+        }
+    )
     with pytest.raises(ValidationRefusal) as exc_info:
-        await render_door(payload, CallerIdentity(), Tracking(), CALLER_QUOTA_ADMISSION, settings)
+        await render_door(payload, CallerIdentity(), Tracking(), CALLER_QUOTA_ADMISSION, request, settings)
 
     # The carrier IS the envelope triplet the service raises (the render door pins
     # the 400 status through its own rejection factory at the gate).
