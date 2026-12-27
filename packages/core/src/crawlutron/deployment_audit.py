@@ -191,7 +191,7 @@ def _policy_check(policy: dict[str, object]) -> dict[str, object]:
     """The policy file projection: loaded, unset, or a named refusal verdict."""
     status = policy["status"]
     if status == "refused":
-        detail = f"{policy['reason']}: {policy['detail']}"
+        detail = str(policy["detail"])
         return _check("policy_file", "fail", detail, _INVARIANT_POLICY, (_POLICY_KNOB,))
     if status == "loaded":
         detail = f"loaded schema {policy['schema_version']} sha256 {policy['sha256']}"

@@ -29,11 +29,6 @@ class PolicyPathRefusal(PolicyRefusal):
         self.detail = redacted_text(detail)
         super().__init__(redacted_text(f"{reason}: {detail}"))
 
-    @property
-    def token(self) -> str:
-        """The first token of the rendered refusal, pinned to ``reason``."""
-        return self.reason
-
 
 def ensure_policy_path_text(raw: str) -> str:
     """Validate path text: UTF-8 encodable, with no embedded Cc control characters."""

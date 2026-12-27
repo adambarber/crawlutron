@@ -120,16 +120,38 @@ def test_malformed_policy_file_is_a_named_refusal_not_a_traceback(monkeypatch, t
 
 
 def test_missing_policy_file_is_the_missing_refusal(monkeypatch, tmp_path) -> None:
+    """The missing-file refusal carries one reason prefix in detail and the check row.
+    Killer mutant: prepend the reason twice in the audit check row mutant M31.
+    """
     _clean_env(monkeypatch)
     path = tmp_path / "gone.toml"
     monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", str(path))
     report = audit_report()
     info = report["policy_file"]
     assert isinstance(info, dict)
-    assert info["status"] == "refused"
-    assert info["reason"] == "policy_file_missing"
-    assert "gone.toml" in str(info["detail"])
+    expected = (
+        f"policy_file_missing: {path}: policy file not found; point CRAWLUTRON_POLICY_FILE "
+        "at an existing policy.toml or unset it"
+    )
+    assert info["status"] == "refused" and info["reason"] == "policy_file_missing"
+    assert info["detail"] == expected
+    assert _check(report, "policy_file")["detail"] == expected
     assert report["verdict"] == "FAIL"
+
+
+def test_schema_refusal_detail_appears_once_in_the_check_row(monkeypatch, tmp_path) -> None:
+    """A schema refusal detail carries its reason prefix once in the policy_file check row.
+    Killer mutant: prepend the reason twice in the audit check row mutant M31.
+    """
+    _clean_env(monkeypatch)
+    path, report, info = _policy_report(monkeypatch, tmp_path, 'schema_version = "1999-01-01"\n')
+    expected = (
+        f"policy_file_schema_refusal: {path}: stale schema_version: this build accepts "
+        "'2026-06-23'; set schema_version = \"2026-06-23\""
+    )
+    assert info["status"] == "refused" and info["reason"] == "policy_file_schema_refusal"
+    assert info["detail"] == expected
+    assert _check(report, "policy_file")["detail"] == expected
 
 
 def test_invalid_utf8_policy_path_env_is_a_named_path_refusal(monkeypatch) -> None:
@@ -141,10 +163,12 @@ def test_invalid_utf8_policy_path_env_is_a_named_path_refusal(monkeypatch) -> No
     report = audit_report()
     info = report["policy_file"]
     assert isinstance(info, dict)
-    assert info["detail"] == (
+    expected = (
         "policy_file_path_refusal: expected valid UTF-8 path text "
         "(for example --policy policy.toml); omit it for no assertion"
     )
+    assert info["detail"] == expected
+    assert _check(report, "policy_file")["detail"] == expected
     assert info["path"] is None and info["reason"] == "policy_file_path_refusal"
     assert report["verdict"] == "FAIL" and "Traceback" not in dump_json(report)
 

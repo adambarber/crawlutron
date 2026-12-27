@@ -27,6 +27,16 @@ _CONTROL_DETAIL = (
 )
 _CLI_CONTROL_LINE = f"crawlutron: invalid --policy: {_CONTROL_DETAIL}\n"
 _SERVICE_OVERSIZED_LINE = f"crawlutron-service: {PATH_REFUSAL}: {_USABLE_DETAIL}\n"
+_SERVICE_CONTROL_LINE = f"crawlutron-service: {PATH_REFUSAL}: {_CONTROL_DETAIL}\n"
+_CONTROL_CASES = (
+    pytest.param("a\x00b.toml", id="nul"),
+    pytest.param("a\nb.toml", id="newline"),
+    pytest.param("\x1bpolicy.toml", id="esc"),
+)
+_ENV_CONTROL_CASES = (
+    pytest.param("a\nb.toml", id="newline"),
+    pytest.param("\x1bpolicy.toml", id="esc"),
+)
 
 
 def _clean_service_env(monkeypatch) -> None:
@@ -112,9 +122,7 @@ def test_cli_refuses_an_oversized_policy_path_with_exact_line_and_no_http(capsys
     assert "Traceback" not in err
 
 
-@pytest.mark.parametrize(
-    "raw", ["a\x00b.toml", "a\nb.toml", "\x1bpolicy.toml"], ids=["nul", "newline", "esc"]
-)
+@pytest.mark.parametrize("raw", _CONTROL_CASES)
 def test_cli_refuses_control_character_policy_paths_with_exact_line(capsys, raw: str) -> None:
     """Control characters in --policy refuse as invalid --policy, exact line, zero HTTP.
     Killer mutants: revert CLI catch to PolicyFileRefusal only M23b; drop the Cc branch M16b.
@@ -124,6 +132,49 @@ def test_cli_refuses_control_character_policy_paths_with_exact_line(capsys, raw:
     assert record == []
     assert err == _CLI_CONTROL_LINE
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("raw", _CONTROL_CASES)
+def test_service_flag_refuses_control_character_policy_paths_with_exact_line(
+    monkeypatch, capsys, raw: str
+) -> None:
+    """The service flag renders the shared control-character path refusal line exactly.
+    Killer mutants: drop the --policy base refusal catch M16d; drop the Cc branch M16b.
+    """
+    err = _service_start_refusal(monkeypatch, capsys, ["--policy", raw])
+    assert err == _SERVICE_CONTROL_LINE
+
+
+@pytest.mark.parametrize("raw", _ENV_CONTROL_CASES)
+def test_service_env_refuses_control_character_policy_paths_with_exact_line(
+    monkeypatch, capsys, raw: str
+) -> None:
+    """The service env renders the shared control-character path refusal line exactly.
+    Killer mutants: catch only PolicyFileRefusal at service startup M16e; drop the Cc branch M16b.
+    """
+    err = _service_start_refusal(monkeypatch, capsys, [], env_path=raw)
+    assert err == _SERVICE_CONTROL_LINE
+
+
+@pytest.mark.parametrize("raw", _ENV_CONTROL_CASES)
+def test_audit_env_control_character_policy_path_is_a_named_refusal(monkeypatch, raw: str) -> None:
+    """An env control-character path is a structured path refusal with exact detail once.
+    Killer mutants: audit resolve catch M16g; Cc branch M16b; duplicate prefix M31.
+    """
+    clean_audit_env(monkeypatch)
+    monkeypatch.setenv("CRAWLUTRON_POLICY_FILE", raw)
+    report = audit_report()
+    info = report["policy_file"]
+    assert isinstance(info, dict)
+    expected = f"{PATH_REFUSAL}: {_CONTROL_DETAIL}"
+    assert [info["status"], info["reason"], info["path"]] == ["refused", PATH_REFUSAL, None]
+    assert info["detail"] == expected
+    rows = report["checks"]
+    assert isinstance(rows, list)
+    row = next(row for row in rows if isinstance(row, dict) and row["name"] == "policy_file")
+    assert row["detail"] == expected
+    assert report["verdict"] == "FAIL"
+    assert "Traceback" not in dump_json(report)
 
 
 def test_service_env_oversized_policy_path_refuses_exit_two_without_serving(monkeypatch, capsys) -> None:
