@@ -10,6 +10,7 @@ import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service import job_runner
+from crawlutron.service.job_controls import cancel_job
 from crawlutron.storage.job_store import JobStatus, JobStore
 from tests._clocks import await_until, bounded_join
 from tests._job_drivers import _seed_job
@@ -50,7 +51,7 @@ async def test_cancel_stops_the_runner_so_no_batch_runs_after_the_row_says_cance
     try:
         await _wait_status(store, job.job_id, {"running"})
         await await_until(scripted.started.is_set, "the scripted crawl to start")
-        await job_runner.cancel_job(job.job_id, store)
+        await cancel_job(job.job_id, store)
         cancelled = await _row(store, job.job_id)
         assert cancelled.status is JobStatus.CANCELLED
         assert cancelled.claimed_by is None, "a terminal row must not carry a live runner's claim"

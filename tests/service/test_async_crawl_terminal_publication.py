@@ -29,24 +29,16 @@ _assert_failed_row = _pub.assert_failed_row
 CRAWLER_LOG = "crawlutron.service.async_crawl_runner"
 
 
-class _RecordingResultStore:
-    """A result store that records accepted puts."""
-
-    def __init__(self) -> None:
-        self.accepted: list[tuple[str, str]] = []
-
-    async def aput(self, request_id: str, _payload: dict[str, object], *, owner: str = "") -> None:
-        self.accepted.append((request_id, owner))
-
-
-class _RefusingResultStore:
-    """A result store whose every put is refused with the configured failure."""
+class _RefusingResultStore(_pub._StagedStore):
+    """A result store whose every staged put is refused with the configured failure."""
 
     def __init__(self, refusal: Exception) -> None:
         self.refusal = refusal
         self.attempts = 0
 
-    async def aput(self, _request_id: str, _payload: dict[str, object], *, owner: str = "") -> None:
+    async def aput_staged(
+        self, _request_id: str, _payload: dict[str, object], *, owner: str = "", claim_token: str = ""
+    ) -> None:
         self.attempts += 1
         raise self.refusal
 
@@ -128,9 +120,9 @@ async def test_a_retired_single_shot_row_is_recovered_to_completed(tmp_path, mon
     """Recovery retiring the row mid-crawl must not drop the finished payload."""
     request_id = "crawl_retired_recovered"
     store = _shot_store(tmp_path, request_id)
+    result_store = CrawlResultStore(tmp_path / "results.db")
 
     _set_execute(monkeypatch, _retiring_execute(store, request_id))
-    result_store = _RecordingResultStore()
     try:
         await _run_logged(request_id, store, result_store, caplog)
         row, traces = await _published_state(store, request_id, caplog)
@@ -138,11 +130,12 @@ async def test_a_retired_single_shot_row_is_recovered_to_completed(tmp_path, mon
             "a retired row with a finished crawl must be recovered to COMPLETED"
         )
         assert row.results, "the recovered row must carry its finished payload"
-        assert result_store.accepted == [(request_id, "caller")]
+        assert await result_store.aget(request_id) is not None, "the recovered payload must be stored"
         assert "crawl_completion_recovered_retired_row" in traces
         assert "crawl_completion_cas_lost" not in traces
     finally:
         store.close()
+        result_store.close()
 
 
 @pytest.mark.parametrize(

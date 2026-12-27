@@ -36,12 +36,7 @@ from crawlutron.service.job_lifecycle import (
     tracked_task,
 )
 from crawlutron.service.job_liveness import (
-    claim_for_resume,
-    hand_back_claim,
-    predecessor_still_running,
     retire_predecessor,
-    return_claim,
-    revert_to_paused,
 )
 from crawlutron.service.job_recovery import (
     pause_for_recovery,
@@ -54,6 +49,7 @@ from crawlutron.service.job_runner_state import (
     mark_complete_if_empty,
     should_stop,
 )
+from crawlutron.service.lease_signal import RunAbort
 from crawlutron.storage.job_store import (
     DEFAULT_JOB_CLAIM_SECONDS,
     CrawlJobState,
@@ -193,6 +189,7 @@ async def _run_batch(
     *,
     settings: CrawlerSettings,
     shutdown_event: asyncio.Event,
+    abort: RunAbort,
     container: EffectContainer,
     job_store: JobStore,
     job_id: str,
@@ -213,15 +210,23 @@ async def _run_batch(
     claim = await run_crawl_with_claim(
         container, _crawl_op, batch[0].url.raw, timeout, job_store, job_id, token
     )
-    if claim.outcome not in (EffectOutcome.SUCCESS, EffectOutcome.TIMED_OUT):
-        _effects.raise_for_effect_failure(claim)
     reloaded = await job_store.areload_state(job_id, frontier_limit=BATCH_SIZE)
-    if reloaded is None or reloaded.claimed_by != token:
+    if reloaded is None:
         return None
     job = reloaded
     resolved = _resolved_items(cast("Sequence[EngineCrawlResult]", claim.items), job.host_policy)
     candidates = [link for item in resolved.values() for link in item.discovered_links]
     known = await known_for_candidates(job_store, job, candidates, context)
+    if abort.lost:
+        if not (job.claimed_by == token and job.status in {JobStatus.PAUSED, JobStatus.CANCELLED}):
+            # A genuine claim loss: another owner took the row, discard the batch.
+            return None
+        # Our own pause/cancel dropped the claim: absorb the finished batch before stopping.
+    else:
+        if claim.outcome not in (EffectOutcome.SUCCESS, EffectOutcome.TIMED_OUT):
+            _effects.raise_for_effect_failure(claim)
+        if job.claimed_by != token:
+            return None
     if job.status in {JobStatus.PAUSED, JobStatus.CANCELLED}:
         if job.in_flight:
             await _absorb_claim(job, batch, claim, resolved, context, known)
@@ -244,9 +249,12 @@ async def _run_claimed_loop(
     context,
     token: str,
     container: EffectContainer,
+    abort: RunAbort,
     priority: Callable[[FrontierEntry], float] | None = None,
 ) -> None:
     while True:
+        if abort.lost:
+            return
         if await renew_claim(job_store, job_id, token) is False:
             return
         # A ranker needs the whole queue; the window is the FIFO fast path only.
@@ -271,6 +279,7 @@ async def _run_claimed_loop(
             context,
             settings=settings,
             shutdown_event=shutdown_event,
+            abort=abort,
             container=container,
             job_store=job_store,
             job_id=job_id,
@@ -289,6 +298,7 @@ async def _run_job_body(
     shutdown_event: asyncio.Event,
     fetch_and_decode: FetchAndDecode | None,
     token: str,
+    abort: RunAbort,
     priority: Callable[[FrontierEntry], float] | None = None,
 ) -> None:
     """One job attempt: context, optional sitemap seed, claim loop.
@@ -309,7 +319,7 @@ async def _run_job_body(
             # between the reload and this write.
             return
     await _run_claimed_loop(
-        job, job_id, job_store, settings, shutdown_event, context, token, container, priority=priority
+        job, job_id, job_store, settings, shutdown_event, context, token, container, abort, priority=priority
     )
 
 
@@ -336,10 +346,28 @@ async def run_job(
     )
     if job is None:
         return
-    # One keeper renews for the job's whole life: a batch outlives the claim bound.
-    keeper = LeaseKeeper(job_store, job_id, token, claim_seconds=claim_seconds)
+    abort = RunAbort()
+    keeper = LeaseKeeper(job_store, job_id, token, claim_seconds=claim_seconds, abort=abort)
+    await _run_job_under_claim(
+        job, job_id, token, abort, job_store, settings, shutdown_event, fetch_and_decode, priority, keeper
+    )
+
+
+async def _run_job_under_claim(
+    job: CrawlJobState,
+    job_id: str,
+    token: str,
+    abort: RunAbort,
+    job_store: JobStore,
+    settings: CrawlerSettings,
+    shutdown_event: asyncio.Event,
+    fetch_and_decode: FetchAndDecode | None,
+    priority: Callable[[FrontierEntry], float] | None,
+    keeper: LeaseKeeper,
+) -> None:
+    """Run the retry loop under one claim, then pause for recovery on failure."""
+    last_error: StorageError | TimeoutError | None = None
     try:
-        last_error: StorageError | TimeoutError | None = None
         for _attempt in range(_STORAGE_RETRY_ATTEMPTS):
             try:
                 await _run_job_body(
@@ -350,39 +378,36 @@ async def run_job(
                     shutdown_event,
                     fetch_and_decode,
                     token,
+                    abort,
                     priority=priority,
                 )
                 return
             except (StorageError, TimeoutError) as exc:
                 last_error = exc
+                if abort.lost:
+                    return
                 if isinstance(exc, TimeoutError) or _attempt + 1 == _STORAGE_RETRY_ATTEMPTS:
                     break
                 await asyncio.sleep(_STORAGE_RETRY_BACKOFF_SECONDS)
+        if abort.lost:
+            return
         await pause_for_recovery(
             job_store, job_id, token, _scrubbed(str(last_error)) if last_error is not None else None
         )
-        return
     except Exception as exc:
-        logger.error(
-            "job_runner_failed",
-            extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
-        )
-        await arecord_terminal_failure(job_store, job_id, str(exc), claimed_by=token)
+        if not abort.lost:
+            logger.error(
+                "job_runner_failed",
+                extra={"job_id": redact_urls_in_text(job_id), "error": redact_urls_in_text(str(exc))},
+            )
+            await arecord_terminal_failure(job_store, job_id, str(exc), claimed_by=token)
     finally:
+        if abort.lost:
+            logger.warning(
+                "job_runner_lease_lost",
+                extra={"job_id": redact_urls_in_text(job_id), "reason": abort.lost_reason},
+            )
         await keeper.aclose()
-
-
-async def _transition(
-    job_store: JobStore,
-    job_id: str,
-    to: JobStatus,
-    *,
-    expected: JobStatus | frozenset[JobStatus],
-    clear_claim: bool = False,
-) -> str:
-    if await job_store.aset_status(job_id, to, expected=expected, clear_claim=clear_claim):
-        return "ok"
-    return "missing" if await job_store.aload(job_id) is None else "conflict"
 
 
 def reset_job_runner() -> None:
@@ -415,85 +440,18 @@ def start_job(
     )
 
 
-async def pause_job(job_id: str, job_store: JobStore) -> str:
-    return await _transition(job_store, job_id, JobStatus.PAUSED, expected=JobStatus.RUNNING)
-
-
-async def resume_job(
-    job_id: str,
-    job_store: JobStore,
-    settings: CrawlerSettings,
-    shutdown_event: asyncio.Event,
-    wedge_grace_seconds: float = 5.0,
-    claim_seconds: float = DEFAULT_JOB_CLAIM_SECONDS,
-) -> str:
-    if shutdown_event.is_set():
-        return "conflict"
-    token = new_claim_token(job_id)
-    outcome = await claim_for_resume(job_store, job_id, token, claim_seconds)
-    if outcome != "ok":
-        return outcome
-    if shutdown_event.is_set():
-        # The CAS won after shutdown was set: hand the row back before reporting.
-        await revert_to_paused(job_store, job_id, token)
-        return "conflict"
-    old = tracked_task(job_id)
-    if old is not None:
-        try:
-            if await predecessor_still_running(old, wedge_grace_seconds):
-                if not await retire_predecessor(old, wedge_grace_seconds):
-                    # Predecessor still running; do not start a duplicate runner.
-                    # Revert status to PAUSED so the caller can retry later.
-                    await revert_to_paused(job_store, job_id, token)
-                    return "busy"
-        except BaseException:
-            # A caller cancelled mid-retire gets its claim back as PAUSED rather
-            # than leaving a RUNNING row whose runner never started.
-            await return_claim(lambda: hand_back_claim(job_store, job_id, token, JobStatus.PAUSED), job_id)
-            raise
-    start_job(
-        job_id,
-        job_store,
-        settings,
-        shutdown_event,
-        preclaimed=True,
-        claim_token=token,
-        claim_seconds=claim_seconds,
-    )
-    return "ok"
-
-
-async def cancel_job(job_id: str, job_store: JobStore) -> str:
-    """Cancel a job and stop its runner: the CAS owns the row, this owns the task.
-
-    The transition releases the lease it ends, so no boot recovery or sweep pass
-    sees a CANCELLED row claiming, and no batch runs after the row said cancelled.
-    """
-    outcome = await _transition(
-        job_store,
-        job_id,
-        JobStatus.CANCELLED,
-        expected=frozenset({JobStatus.RUNNING, JobStatus.PAUSED, JobStatus.PENDING}),
-        clear_claim=True,
-    )
-    if outcome == "ok":
-        cancel_job_task(job_id)
-    return outcome
-
-
 __all__ = [
     "BATCH_SIZE",
-    "cancel_job",
     "cancel_job_task",
     "install_execute_crawl",
     "is_running",
-    "pause_job",
     "recover_and_start_pending_jobs",
     "recover_orphaned_running_jobs",
     "reset_job_runner",
-    "resume_job",
+    "retire_predecessor",
     "run_job",
     "shutdown_job_runner",
     "start_job",
     "start_tracked_task",
+    "tracked_task",
 ]

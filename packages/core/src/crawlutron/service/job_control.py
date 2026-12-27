@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from crawlutron.models.job_status_response import JobStatusResponse
-from crawlutron.service import job_runner
 from crawlutron.service.errors import JobNotFound, JobStateConflict
+from crawlutron.service.job_controls import cancel_job, pause_job, resume_job
 from crawlutron.service.main_helpers import build_job_status
 
 if TYPE_CHECKING:
@@ -44,11 +44,11 @@ async def control_job_core(
 
     match action:
         case "pause":
-            outcome = await job_runner.pause_job(job_id, job_store)
+            outcome = await pause_job(job_id, job_store)
         case "resume":
-            outcome = await job_runner.resume_job(job_id, job_store, settings, shutdown_event)
+            outcome = await resume_job(job_id, job_store, settings, shutdown_event)
         case "cancel":
-            outcome = await job_runner.cancel_job(job_id, job_store)
+            outcome = await cancel_job(job_id, job_store)
 
     if outcome == "missing":
         raise_job_not_found(job_id)

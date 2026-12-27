@@ -35,6 +35,7 @@ from crawlutron.storage.spill_store import (
 from crawlutron.storage.spill_store import (
     ResultOwnerCollisionError as ResultOwnerCollisionError,
 )
+from crawlutron.storage.staging_key import STAGING_SQL_LIKE, StagingKey
 from safe_url.url_redaction import redact_urls_in_text
 
 _logger = logging.getLogger(__name__)
@@ -42,10 +43,6 @@ _logger = logging.getLogger(__name__)
 
 # Staging helpers are module functions so the class surface stays compact; the
 # methods below delegate to them under the store lock.
-def _staging_key(request_id: str, claim_token: str) -> str:
-    return f"stage:{claim_token}:{request_id}"
-
-
 def _store_blob_in_txn(
     store: CrawlResultStore,
     key: str,
@@ -97,13 +94,12 @@ def _store_blob_in_txn(
 def put_staged_payload(
     store: CrawlResultStore, request_id: str, payload: JsonValue, *, owner: str, claim_token: str
 ) -> None:
-    store._store_blob(
-        _staging_key(request_id, claim_token), dump_json(payload), owner, reserved_key=request_id
-    )
+    key = StagingKey(claim_token=claim_token, request_id=request_id).render()
+    store._store_blob(key, dump_json(payload), owner, reserved_key=request_id)
 
 
 def promote_staged_payload(store: CrawlResultStore, request_id: str, *, owner: str, claim_token: str) -> bool:
-    staging = _staging_key(request_id, claim_token)
+    staging = StagingKey(claim_token=claim_token, request_id=request_id).render()
     with store._lock:
         with txn_write(store._conn, owner="result_store.promote_staged"):
             row = store._conn.execute("SELECT owner FROM results WHERE request_id = ?", (staging,)).fetchone()
@@ -134,7 +130,7 @@ def promote_staged_payload(store: CrawlResultStore, request_id: str, *, owner: s
 
 
 def discard_staged_payload(store: CrawlResultStore, request_id: str, *, claim_token: str) -> bool:
-    staging = _staging_key(request_id, claim_token)
+    staging = StagingKey(claim_token=claim_token, request_id=request_id).render()
     with store._lock, txn_write(store._conn, owner="result_store.discard_staged"):
         return delete_result(store._conn, staging)
 
@@ -261,31 +257,31 @@ class CrawlResultStore(PayloadStoreGuardrails):
                 if owner is None:
                     return self._conn.execute(
                         "SELECT stored_at, request_id, payload FROM results"
-                        " WHERE stored_at >= ? AND request_id NOT LIKE 'stage:%'"
+                        " WHERE stored_at >= ? AND request_id NOT LIKE ?"
                         " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                        (cutoff, limit),
+                        (cutoff, STAGING_SQL_LIKE, limit),
                     ).fetchall()
                 return self._conn.execute(
                     "SELECT stored_at, request_id, payload FROM results"
-                    " WHERE stored_at >= ? AND owner = ? AND request_id NOT LIKE 'stage:%'"
+                    " WHERE stored_at >= ? AND owner = ? AND request_id NOT LIKE ?"
                     " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                    (cutoff, owner, limit),
+                    (cutoff, owner, STAGING_SQL_LIKE, limit),
                 ).fetchall()
             at, after_id = scan
             if owner is None:
                 return self._conn.execute(
                     "SELECT stored_at, request_id, payload FROM results"
-                    " WHERE stored_at >= ? AND request_id NOT LIKE 'stage:%'"
+                    " WHERE stored_at >= ? AND request_id NOT LIKE ?"
                     " AND (stored_at < ? OR (stored_at = ? AND request_id < ?))"
                     " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                    (cutoff, at, at, after_id, limit),
+                    (cutoff, STAGING_SQL_LIKE, at, at, after_id, limit),
                 ).fetchall()
             return self._conn.execute(
                 "SELECT stored_at, request_id, payload FROM results"
-                " WHERE stored_at >= ? AND owner = ? AND request_id NOT LIKE 'stage:%'"
+                " WHERE stored_at >= ? AND owner = ? AND request_id NOT LIKE ?"
                 " AND (stored_at < ? OR (stored_at = ? AND request_id < ?))"
                 " ORDER BY stored_at DESC, request_id DESC LIMIT ?",
-                (cutoff, owner, at, at, after_id, limit),
+                (cutoff, owner, STAGING_SQL_LIKE, at, at, after_id, limit),
             ).fetchall()
 
     def payloads_page(
@@ -332,16 +328,44 @@ class CrawlResultStore(PayloadStoreGuardrails):
             with txn_read(self._conn, owner="result_store.retained_count"):
                 if owner is None:
                     row = self._conn.execute(
-                        "SELECT COUNT(*) FROM results WHERE stored_at >= ? AND request_id NOT LIKE 'stage:%'",
-                        (cutoff,),
+                        "SELECT COUNT(*) FROM results WHERE stored_at >= ? AND request_id NOT LIKE ?",
+                        (cutoff, STAGING_SQL_LIKE),
                     ).fetchone()
                 else:
                     row = self._conn.execute(
                         "SELECT COUNT(*) FROM results WHERE stored_at >= ? AND owner = ? "
-                        "AND request_id NOT LIKE 'stage:%'",
-                        (cutoff, owner),
+                        "AND request_id NOT LIKE ?",
+                        (cutoff, owner, STAGING_SQL_LIKE),
                     ).fetchone()
         return int(row[0]) if row is not None else 0
+
+    def staged_entries(self) -> list[tuple[StagingKey, str]]:
+        """Every staged row as (parsed key, owner), oldest first."""
+        with self._lock:
+            with txn_read(self._conn, owner="result_store.staged_entries"):
+                rows = self._conn.execute(
+                    "SELECT request_id, owner FROM results WHERE request_id LIKE ? ORDER BY rowid",
+                    (STAGING_SQL_LIKE,),
+                ).fetchall()
+        entries: list[tuple[StagingKey, str]] = []
+        for request_id, owner in rows:
+            key = StagingKey.parse(str(request_id))
+            if key is not None:
+                entries.append((key, str(owner)))
+        return entries
+
+    def has_live_result(self, request_id: str, *, now: float | None = None) -> bool:
+        """Whether a non-expired final result row exists for ``request_id``."""
+        at = self._clock() if now is None else float(now)
+        cutoff = at - self._ttl_seconds if self._ttl_seconds > 0 else 0.0
+        with self._lock:
+            with txn_read(self._conn, owner="result_store.has_live_result"):
+                row = self._conn.execute(
+                    "SELECT stored_at FROM results WHERE request_id = ?", (request_id,)
+                ).fetchone()
+        if row is None:
+            return False
+        return not (self._ttl_seconds > 0 and row[0] < cutoff)
 
     def delete(self, request_id: str) -> bool:
         """Drop a stored result row so a deleted job's content is not served past TTL.

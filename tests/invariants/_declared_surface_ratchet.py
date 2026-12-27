@@ -91,8 +91,8 @@ DECLARED_SURFACE_RATCHET = {
     # #2342: the bounded occupied-set view and its per-tick store match door.
     "packages/core/src/crawlutron/storage/job_digest.py": (2, 2),
     "packages/core/src/crawlutron/service/job_known.py": (2, 2),
-    # #552 slice 0: the frontier-to-batch stack moved to job_frontier.py at the file ceiling.
-    "packages/core/src/crawlutron/service/job_runner.py": (11, 9),
+    # pause/resume/cancel moved to job_controls.py (#2218 file-size split).
+    "packages/core/src/crawlutron/service/job_runner.py": (8, 6),
     # #1224 extraction: absorb_batch is the one public symbol + entry point.
     "packages/core/src/crawlutron/service/job_batch.py": (1, 1),
     "packages/rest/src/crawlutron_rest/api/jobs_router.py": (6, 5),

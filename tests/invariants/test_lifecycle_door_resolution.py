@@ -149,9 +149,9 @@ def test_retire_rows_append_door_rows_after_the_base_rows() -> None:
 # The three real consumers: a delete core, the runner's own reset and cancel. Anchoring on
 # the enclosing function keeps the pin stable when lines move inside it.
 _DOOR_CONSUMERS = (
+    ("packages/core/src/crawlutron/service/job_controls.py", "cancel_job"),
     ("packages/core/src/crawlutron/service/job_cores.py", "delete_job_core"),
     ("packages/core/src/crawlutron/service/job_runner.py", "reset_job_runner"),
-    ("packages/core/src/crawlutron/service/job_runner.py", "cancel_job"),
 )
 
 

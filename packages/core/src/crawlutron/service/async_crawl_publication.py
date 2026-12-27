@@ -58,22 +58,12 @@ def _cas_lost_reason(row: CrawlJobState | None, claim_token: str) -> str:
     return "cas_refused"
 
 
-def _supports_staging(store: object) -> bool:
-    """Whether a result store exposes the claim-fenced staging protocol."""
-    return all(
-        callable(getattr(store, name, None)) for name in ("aput_staged", "apromote_staged", "adiscard_staged")
-    )
-
-
 async def _store_payload(pub: _Publication, claim_token: str) -> bool:
     """Stage the publication payload before the terminal CAS; False on refusal."""
     request_id = pub.request_id
     try:
         payload = cast("JsonValue", pub.response_payload)
-        if _supports_staging(pub.result_store):
-            await pub.result_store.aput_staged(request_id, payload, owner=pub.owner, claim_token=claim_token)
-        else:
-            await pub.result_store.aput(request_id, payload, owner=pub.owner)
+        await pub.result_store.aput_staged(request_id, payload, owner=pub.owner, claim_token=claim_token)
     except Exception as exc:
         logger.warning(
             "crawl_result_store_failed",
@@ -96,8 +86,7 @@ async def _store_payload(pub: _Publication, claim_token: str) -> bool:
 
 async def _discard_staged(pub: _Publication, claim_token: str) -> None:
     """Drop a staged payload after a lost CAS; final result rows are untouched."""
-    if _supports_staging(pub.result_store):
-        await pub.result_store.adiscard_staged(pub.request_id, claim_token=claim_token)
+    await pub.result_store.adiscard_staged(pub.request_id, claim_token=claim_token)
 
 
 async def _lose_cas(pub: _Publication, claim_token: str, reason: str) -> None:
@@ -111,8 +100,6 @@ async def _lose_cas(pub: _Publication, claim_token: str, reason: str) -> None:
 
 async def _promote_staged(pub: _Publication, claim_token: str) -> bool:
     """Promote the staged payload once the terminal CAS won."""
-    if not _supports_staging(pub.result_store):
-        return True
     try:
         promoted = await pub.result_store.apromote_staged(
             pub.request_id, owner=pub.owner, claim_token=claim_token

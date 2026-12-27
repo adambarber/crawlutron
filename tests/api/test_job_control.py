@@ -11,6 +11,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle, job_runner
+from crawlutron.service.job_controls import resume_job
 from crawlutron.storage.job_store import FrontierEntry, JobStatus, JobStore
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._job_harnesses import (
@@ -389,9 +390,7 @@ class TestTheRunnerClaim:
         # is what distinguishes it from the case above.
         job, _engine = self._paused_after_claim(job_store)
 
-        outcome = await job_runner.resume_job(
-            job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event()
-        )
+        outcome = await resume_job(job.job_id, job_store, CrawlerSettings.from_mapping({}), asyncio.Event())
 
         assert outcome == "ok"
         assert await _wait_status(job_store, job.job_id, {"completed", "failed"}) == "completed"

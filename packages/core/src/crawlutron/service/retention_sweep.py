@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service.job_recovery import recover_and_start_pending_jobs
+from crawlutron.service.staged_recovery import recover_staged_results
 from crawlutron.service.sweep_loop import sweep_forever
 from crawlutron.storage.coordination_store import store_executor
 from crawlutron.storage.job_store import JobStore
@@ -50,6 +51,7 @@ def retention_maintenance_once(
     reclaimed = job_store.reap_tombstones(grace_seconds=grace_seconds, now=now)
     reclaimed += job_store.reap_terminal_jobs(retention_seconds=terminal_retention_seconds, now=now)
     reclaimed += job_store.reap_orphan_accumulators()
+    reclaimed += recover_staged_results(job_store, result_store)
     reclaimed += result_store.prune_expired(now=now)
     job_store.checkpoint()
     return reclaimed

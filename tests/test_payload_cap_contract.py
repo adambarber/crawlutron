@@ -32,6 +32,7 @@ from tests._crawl_runners import crawled_results
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 from tests._publication_harness import (
     ROOT,
+    _StagedStore,
 )
 from tests._publication_harness import (
     assert_failed_row as _assert_failed_row,
@@ -54,12 +55,14 @@ from tests._publication_harness import (
 from tests._result_builders import engine_result
 
 
-class _RecordingStore:
+class _RecordingStore(_StagedStore):
     def __init__(self, *, events: list[str] | None = None, captured: list[dict[str, object]] | None = None):
         self.events = events
         self.captured = captured
 
-    async def aput(self, request_id: str, payload: dict[str, object], *, owner: str = "") -> None:
+    async def aput_staged(
+        self, request_id: str, payload: dict[str, object], *, owner: str = "", claim_token: str = ""
+    ) -> None:
         if self.events is not None:
             self.events.append(f"put:{request_id}:{owner}")
         if self.captured is not None:
@@ -68,6 +71,9 @@ class _RecordingStore:
 
 class _RefusingStore:
     async def aput(self, *_args, **_kwargs) -> None:
+        raise PayloadTooLargeError("response past the retention budget")
+
+    async def aput_staged(self, *_args, **_kwargs) -> None:
         raise PayloadTooLargeError("response past the retention budget")
 
 

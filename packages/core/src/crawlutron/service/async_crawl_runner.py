@@ -31,6 +31,7 @@ from crawlutron.service.job_frontier import job_batch_timeout_seconds
 from crawlutron.service.job_lease_keeper import LeaseKeeper
 from crawlutron.service.job_lifecycle import shielded_with_naming
 from crawlutron.service.job_runner import arecord_terminal_failure
+from crawlutron.service.lease_signal import RunAbort
 from crawlutron.service.main_helpers import record_crawl_completion
 from crawlutron.service.receipts import receipt_signer_for
 from crawlutron.service.response_shaping import (
@@ -233,37 +234,49 @@ async def _crawl_under_semaphore(
     policy_file_sha256: str | None = None,
 ) -> tuple[CrawlJobState, dict[str, object]] | None:
     """Claim, then crawl under the bounded semaphore; return (job, payload) or None.
-
-    The claim precedes the semaphore: a runner cancelled while queued must leave a
-    RUNNING row, or the failure recorder has no row to fail and the webhook is lost.
-    """
+    A runner cancelled while queued must leave a RUNNING row, or the failure recorder
+    has no row to fail and the webhook is lost."""
     job = await _claim_running(request_id, job_store, claim_token, claim_seconds)
     if job is None:
         return None
-    abort = asyncio.Event()
-    forward = asyncio.create_task(_forward_shutdown(shutdown_event, abort))
-    # One keeper renews for the whole life, so neither the queue wait nor the crawl
-    # itself can outlive the lease; a refused renewal aborts the crawl.
+    abort = RunAbort()
+    forward = asyncio.create_task(abort.bind_shutdown(shutdown_event))
+    # One keeper renews for the whole life; a refused renewal aborts the crawl.
     keeper = LeaseKeeper(job_store, request_id, claim_token, claim_seconds=claim_seconds, abort=abort)
     try:
-        async with acquire_crawl_slot(payload, crawl_settings):
-            response_payload = await _crawl_and_build_response(
-                request_id,
-                payload,
-                crawl_settings,
-                abort,
-                url_pairs,
-                job,
-                job_store,
-                spill_store=spill_store,
-                delta_context=delta_context,
-                policy_file_sha256=policy_file_sha256,
-            )
+        try:
+            async with acquire_crawl_slot(payload, crawl_settings):
+                response_payload = await _crawl_and_build_response(
+                    request_id,
+                    payload,
+                    crawl_settings,
+                    abort,
+                    url_pairs,
+                    job,
+                    job_store,
+                    spill_store=spill_store,
+                    delta_context=delta_context,
+                    policy_file_sha256=policy_file_sha256,
+                )
+        except BaseException:
+            if abort.lost:
+                return None
+            raise
     finally:
         forward.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await forward
         await keeper.aclose()
+        if abort.lost:
+            logger.warning(
+                "async_crawl_lease_lost",
+                extra={
+                    "request_id": redact_urls_in_text(request_id),
+                    "reason": abort.lost_reason,
+                },
+            )
+    if response_payload is None:
+        return None
     return job, response_payload
 
 
@@ -289,11 +302,6 @@ async def _claim_running(
     return await job_store.aload(request_id)
 
 
-async def _forward_shutdown(shutdown_event: asyncio.Event, abort: asyncio.Event) -> None:
-    await shutdown_event.wait()
-    abort.set()
-
-
 __all__ = ["acquire_crawl_slot", "async_crawl_semaphore", "run_async_crawl"]
 
 
@@ -301,7 +309,7 @@ async def _crawl_and_build_response(
     request_id: str,
     payload: CrawlRequest,
     crawl_settings: CrawlerSettings,
-    shutdown_event: asyncio.Event,
+    abort: RunAbort,
     url_pairs: list[tuple[str, NormalizedUrl]] | None,
     job,
     job_store,
@@ -309,17 +317,13 @@ async def _crawl_and_build_response(
     spill_store: CrawlSpillStore | None = None,
     delta_context: DeltaContext | None = None,
     policy_file_sha256: str | None = None,
-) -> dict[str, object]:
-    """Execute the crawl, observe metrics, and build the unified response.
-
-    Job results and stats are written here: the store is the single source of
-    truth for async jobs; unified results are dict-tolerant (never crash stats).
-    """
+) -> dict[str, object] | None:
+    """Execute the crawl, observe metrics, and build the unified response."""
     _crawl_started = time.monotonic()
     result = await execute_crawl(
         payload,
         settings=crawl_settings,
-        shutdown_event=shutdown_event,
+        shutdown_event=abort.event,
         url_pairs=url_pairs,
         spill_store=spill_store,
         policy_file_sha256=policy_file_sha256,
@@ -348,6 +352,9 @@ async def _crawl_and_build_response(
         delta_context=delta_context,
     )
     _persist_unified_job_results(job, response_model)
+    # Lost claim: do not persist stale results or publish as owner.
+    if abort.lost:
+        return response_model.model_dump()
     if not await job_store.asave(job):
         # The row moved under the crawl; the terminal CAS below is fenced the same
         # way, so the pinned CAS-loss trace reports it and nothing here is silent.

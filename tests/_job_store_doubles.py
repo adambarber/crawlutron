@@ -338,6 +338,14 @@ class LoopGuardResultStore(CrawlResultStore):
         _refuse_on_loop("CrawlResultStore.prune_expired")
         return super().prune_expired(now=now)
 
+    def has_live_result(self, request_id, *, now=None):
+        _refuse_on_loop("CrawlResultStore.has_live_result")
+        return super().has_live_result(request_id, now=now)
+
+    def staged_entries(self):
+        _refuse_on_loop("CrawlResultStore.staged_entries")
+        return super().staged_entries()
+
     def delete(self, request_id):
         _refuse_on_loop("CrawlResultStore.delete")
         return super().delete(request_id)

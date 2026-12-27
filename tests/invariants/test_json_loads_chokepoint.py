@@ -128,7 +128,8 @@ def test_extract_json_door_exempted_by_exact_path():
 
 
 def test_json_scan_streams_unique_paths_without_retaining_ast_caches() -> None:
-    """570 unique paths (#784 added seven receipt modules) and empty caches after scan."""
+    """Unique source paths (#784 added seven receipt modules, #2218 added five lease/outbox modules)
+    and empty caches after scan."""
     from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 
     paths = _module_paths()

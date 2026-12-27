@@ -708,6 +708,7 @@ graph LR
     service_async_crawl_runner --> service_job_lease_keeper
     service_async_crawl_runner --> service_job_lifecycle
     service_async_crawl_runner --> service_job_runner
+    service_async_crawl_runner --> service_lease_signal
     service_async_crawl_runner --> service_main_helpers
     service_async_crawl_runner --> service_receipts
     service_async_crawl_runner --> service_response_shaping
@@ -791,8 +792,14 @@ graph LR
     service_job_batch --> url_redaction
     service_job_control --> models_job_status_response
     service_job_control --> service_errors
-    service_job_control --> service_job_runner
+    service_job_control --> service_job_controls
     service_job_control --> service_main_helpers
+    service_job_controls --> config_settings
+    service_job_controls --> service_job_lifecycle
+    service_job_controls --> service_job_liveness
+    service_job_controls --> service_job_runner
+    service_job_controls --> service_job_runner_lease
+    service_job_controls --> storage_job_store
     service_job_cores --> admission_payload_helpers
     service_job_cores --> admission_policy
     service_job_cores --> models_crawl_request
@@ -821,7 +828,9 @@ graph LR
     service_job_known --> admission_admission_scope
     service_job_known --> storage_job_store
     service_job_known --> normalized_url
+    service_job_lease_keeper --> models_lost_reason
     service_job_lease_keeper --> service_job_lifecycle
+    service_job_lease_keeper --> service_lease_signal
     service_job_lease_keeper --> storage_safe_db
     service_job_lease_keeper --> task_scope
     service_job_lease_keeper --> url_redaction
@@ -857,6 +866,7 @@ graph LR
     service_job_runner --> service_job_recovery
     service_job_runner --> service_job_runner_lease
     service_job_runner --> service_job_runner_state
+    service_job_runner --> service_lease_signal
     service_job_runner --> storage_job_store
     service_job_runner --> storage_safe_db
     service_job_runner --> transport_robots
@@ -866,6 +876,7 @@ graph LR
     service_job_runner_state --> service_job_lifecycle
     service_job_runner_state --> service_job_liveness
     service_job_runner_state --> storage_job_store
+    service_lease_signal --> models_lost_reason
     service_main_helpers --> delta
     service_main_helpers --> models_crawl_chunking_config
     service_main_helpers --> models_job_status_response
@@ -970,6 +981,7 @@ graph LR
     service_response_shaping --> normalized_url
     service_retention_sweep --> config_settings
     service_retention_sweep --> service_job_recovery
+    service_retention_sweep --> service_staged_recovery
     service_retention_sweep --> service_sweep_loop
     service_retention_sweep --> storage_coordination_store
     service_retention_sweep --> storage_job_store
@@ -988,6 +1000,8 @@ graph LR
     service_spill_sweep --> runtime_app_module_ref
     service_spill_sweep --> service_sweep_loop
     service_spill_sweep --> storage_spill_store
+    service_staged_recovery --> storage_job_store
+    service_staged_recovery --> storage_result_store
     service_store_bootstrap --> admission_policy
     service_store_bootstrap --> config_env
     service_store_bootstrap --> config_settings
@@ -1236,6 +1250,7 @@ graph LR
     storage_result_store --> storage_result_chunks
     storage_result_store --> storage_safe_db
     storage_result_store --> storage_spill_store
+    storage_result_store --> storage_staging_key
     storage_result_store --> url_redaction
     storage_safe_db --> runtime_process_state
     storage_safe_db --> storage__conn_state
