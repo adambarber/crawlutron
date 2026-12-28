@@ -477,10 +477,8 @@ def _has_walk_cache_state() -> bool:
 
 from crawlutron.runtime import process_state as _process_state
 
-_process_state.register(__name__, reset_walk_caches, _has_walk_cache_state, per_test=False)
-_process_state.register(
-    f"{__name__}.per_test", prune_walk_caches_per_test, _has_prunable_walk_state, per_test=True
-)
+_process_state.register(__name__, prune_walk_caches_per_test, _has_prunable_walk_state)
+_process_state.register(f"{__name__}.full", reset_walk_caches, _has_walk_cache_state, per_test=False)
 _process_state.register(
     _RESULT_CACHE_OWNER, reset_suite_result_caches, _has_suite_result_cache_state, per_test=False
 )
