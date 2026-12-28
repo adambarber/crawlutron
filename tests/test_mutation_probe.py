@@ -260,10 +260,9 @@ def test_the_derived_scope_fits_inside_the_workflow_timeout() -> None:
 
 def _fake_mutmut(monkeypatch: pytest.MonkeyPatch, climain: object) -> None:
     fake_main = types.ModuleType("mutmut.__main__")
-    fake_main.climain = climain  # type: ignore[attr-defined]
     fake_main.__dict__["climain"] = climain
     fake_pkg = types.ModuleType("mutmut")
-    fake_pkg.__main__ = fake_main  # type: ignore[attr-defined]
+    fake_pkg.__dict__["__main__"] = fake_main
     monkeypatch.setitem(sys.modules, "mutmut", fake_pkg)
     monkeypatch.setitem(sys.modules, "mutmut.__main__", fake_main)
 

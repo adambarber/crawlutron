@@ -21,7 +21,7 @@ from scripts.mutation_probe_logic import (
     SCORE_FLOOR,
     STAGING_SOURCE_DIR,
     _only_mutate_patterns,
-    _validate_shard,
+    _validated_shard,
     considered_mutants,
     merge_shard_stats,
     mutation_source_files,
@@ -138,7 +138,7 @@ def stage(
     if shard_index is not None or shard_count is not None:
         if shard_index is None or shard_count is None:
             raise ValueError("shard mode requires both shard_index and shard_count")
-        _validate_shard(shard_index, shard_count)
+        _validated_shard(shard_index, shard_count)
         files = mutation_source_files(root, scope)
         shard_files = partition_paths(files, shard_index, shard_count)
         if not shard_files:
@@ -337,7 +337,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if (shard_index is None) != (shard_count is None):
             raise ValueError("shard mode requires both --shard-index and --shard-count")
         if shard_index is not None and shard_count is not None:
-            _validate_shard(shard_index, shard_count)
+            _validated_shard(shard_index, shard_count)
 
         root = Path(REPO_ROOT)
         scope = mutation_scope(root)

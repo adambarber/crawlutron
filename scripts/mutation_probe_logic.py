@@ -32,7 +32,7 @@ def mutation_source_files(root: Path, scope: tuple[str, str, str]) -> tuple[Path
     return tuple(sorted(files_on_disk(root / source, "*.py")))
 
 
-def _validate_shard(shard_index: object, shard_count: object) -> None:
+def _validated_shard(shard_index: object, shard_count: object) -> tuple[int, int]:
     """Refuse an incomplete or out-of-range shard coordinate by name."""
     if not isinstance(shard_count, int) or isinstance(shard_count, bool) or shard_count <= 0:
         raise ValueError(f"shard count must be a positive integer, got {shard_count!r}")
@@ -40,16 +40,17 @@ def _validate_shard(shard_index: object, shard_count: object) -> None:
         raise ValueError(f"shard index must be an integer, got {shard_index!r}")
     if shard_index < 1 or shard_index > shard_count:
         raise ValueError(f"shard index {shard_index} is outside 1..{shard_count}")
+    return shard_index, shard_count
 
 
-def partition_paths(paths: Sequence[Path], shard_index: int, shard_count: int) -> tuple[Path, ...]:
+def partition_paths(paths: Sequence[Path], shard_index: object, shard_count: object) -> tuple[Path, ...]:
     """The contiguous slice of ``paths`` owned by one shard, 1-based."""
-    _validate_shard(shard_index, shard_count)
+    index, count = _validated_shard(shard_index, shard_count)
     ordered = tuple(sorted(paths))
     if not ordered:
         return ()
-    chunk_size = (len(ordered) + shard_count - 1) // shard_count
-    start = (shard_index - 1) * chunk_size
+    chunk_size = (len(ordered) + count - 1) // count
+    start = (index - 1) * chunk_size
     return ordered[start : start + chunk_size]
 
 
@@ -96,9 +97,9 @@ def score(stats: Mapping[str, object]) -> float:
     return round(100.0 * _count(stats, "killed") / considered, 2)
 
 
-def validate_stats(stats: Mapping[str, object]) -> None:
+def validate_stats(stats: object) -> None:
     """Refuse stats missing any required count or carrying a bad count."""
-    if not isinstance(stats, Mapping):
+    if not isinstance(stats, dict):
         raise ValueError(f"malformed mutation stats: expected a JSON object, got {stats!r}")
     for key in REQUIRED_STAT_KEYS:
         _count(stats, key)
@@ -120,7 +121,7 @@ def _shard_identity(stats: Mapping[str, object]) -> tuple[int, int]:
 
 def merge_shard_stats(
     stats_list: Sequence[Mapping[str, object] | Path | str],
-    expected_count: int | None = None,
+    expected_count: object = None,
 ) -> dict[str, int]:
     """Sum shard stats; fail closed on missing, duplicate, or bad identity."""
     if expected_count is None:

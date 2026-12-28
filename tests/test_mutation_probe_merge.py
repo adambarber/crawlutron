@@ -262,7 +262,7 @@ def test_workflow_preserves_permissions_and_concurrency() -> None:
 def test_partition_paths_refuses_non_integer_shard_index() -> None:
     """named mutant: type guard removed -> wrong shard selected silently."""
     with pytest.raises(ValueError) as caught:
-        probe.partition_paths([Path("a.py")], "1", 2)  # type: ignore[arg-type]
+        probe.partition_paths([Path("a.py")], "1", 2)
     assert "shard index must be an integer" in str(caught.value)
 
 
@@ -295,7 +295,7 @@ def test_only_mutate_patterns_are_staged_src_relative() -> None:
 
 def test_validate_stats_refuses_non_mapping() -> None:
     with pytest.raises(ValueError) as caught:
-        probe.validate_stats(["not", "a", "mapping"])  # type: ignore[arg-type]
+        probe.validate_stats(["not", "a", "mapping"])
     assert "expected a JSON object" in str(caught.value)
 
 
@@ -317,7 +317,7 @@ def test_merge_fails_closed_on_invalid_identity_values(
 @pytest.mark.parametrize("expected_count", [0, -1, "2", True])
 def test_merge_rejects_bad_expected_count(expected_count: object) -> None:
     with pytest.raises(ValueError) as caught:
-        probe.merge_shard_stats([], expected_count=expected_count)  # type: ignore[arg-type]
+        probe.merge_shard_stats([], expected_count=expected_count)
     assert "shard count must be a positive integer" in str(caught.value)
 
 
