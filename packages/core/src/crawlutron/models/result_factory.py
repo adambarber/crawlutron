@@ -159,16 +159,22 @@ def binary_no_text_result(
     headers: dict[str, str],
     content_type: str | None,
     elapsed_ms: int,
+    contracts: dict[str, object] | None = None,
 ) -> EngineCrawlResult:
     """Construct a binary/no-text EngineCrawlResult."""
+    classification = Classification.binary_no_text
+    status: ResultStatus = "failed"
+    if contracts:
+        classification = Classification.contract_unsatisfied
+        status = "failed"
     attempt = CrawlStrategyAttempt(
         strategy=strategy,
-        status="failed",
-        classification=Classification.binary_no_text,
+        status=status,
+        classification=classification,
         http_status=http_status,
         content_type=content_type,
         elapsed_ms=elapsed_ms,
-        error=Classification.binary_no_text,
+        error=classification,
     )
     return build_engine_result(
         original_url=original_url,
@@ -180,4 +186,5 @@ def binary_no_text_result(
         content_type=content_type,
         extraction_method=EXTRACTION_METHOD_BINARY_NO_TEXT,
         diagnostics=CrawlDiagnostics(),
+        contracts=contracts,
     )

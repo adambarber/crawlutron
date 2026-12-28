@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import cast
 
 import pytest
@@ -34,7 +35,7 @@ _CONTRACT_PAYLOAD: dict[str, JsonValue] = {
 }
 
 
-def _missing_html_validation(blocks: dict[str, object] | None, name: str = "c") -> dict[str, object]:
+def _missing_html_validation(blocks: Mapping[str, object] | None, name: str = "c") -> dict[str, object]:
     assert blocks is not None
     contract = cast(dict[str, object], blocks[name])
     validation = cast(dict[str, object], contract["validation"])
@@ -403,7 +404,7 @@ def test_type_object_required_missing_field_reports_violation():
         selectors={"t": {"css": "span.missing"}},
     )
     blocks = evaluate_contracts("<html><body><h1>x</h1></body></html>", [c])
-    validation = cast(dict[str, object], blocks["c"].validation)
+    validation = blocks["c"].validation
     violations = cast(list[dict[str, str]], validation["violations"])
     assert any(v["path"] == "#/t" for v in violations)
     assert validation["schema_valid"] is False
@@ -468,3 +469,61 @@ async def test_http_strategy_missing_html_contract_unsatisfied_public_door():
     )
     result = await http_strategy_result(request=req, http_fetcher=fetcher, cache=_HttpCache())
     _missing_html_validation(result.contracts)
+    # P2-2: non-HTML/missing-html contract path pins explicit unsatisfied classification.
+    assert result.classification == "contract_unsatisfied"
+    assert result.status == "failed"
+
+
+async def test_http_304_not_modified_with_contracts_unsatisfied_public_door():
+    """P1-1: 304 not_modified early return must not skip declared contracts."""
+    from tests._fetch_doubles import FetcherDouble
+    from tests._fetcher_factories import run_http_strategy
+
+    fetcher = FetcherDouble(lambda url, *_: {"status": 304, "headers": {}, "body": b""})
+    result = await run_http_strategy(
+        url="http://example.test/",
+        policy={
+            "strategies": ["HTTP_DECLARED_CRAWLER"],
+            "extraction_contracts": [
+                {
+                    "name": "c",
+                    "schema": {"type": "object", "properties": {"title": {"type": "string"}}},
+                    "selectors": {"title": {"css": "h1"}},
+                }
+            ],
+        },
+        http_fetcher=fetcher,
+        caller_validators={"if_none_match": '"v1"'},
+    )
+    _missing_html_validation(result.contracts)
+    assert result.classification == "contract_unsatisfied"
+
+
+async def test_http_binary_no_text_with_contracts_unsatisfied_public_door():
+    """P1-1: binary_no_text early return must not skip declared contracts."""
+    from tests._fetch_doubles import FetcherDouble
+    from tests._fetcher_factories import run_http_strategy
+
+    fetcher = FetcherDouble(
+        lambda url, *_: {
+            "status": 200,
+            "headers": {"content-type": "application/octet-stream"},
+            "body": b"\x00\x01\x02\x03",
+        }
+    )
+    result = await run_http_strategy(
+        url="http://example.test/",
+        policy={
+            "strategies": ["HTTP_DECLARED_CRAWLER"],
+            "extraction_contracts": [
+                {
+                    "name": "c",
+                    "schema": {"type": "object", "properties": {"title": {"type": "string"}}},
+                    "selectors": {"title": {"css": "h1"}},
+                }
+            ],
+        },
+        http_fetcher=fetcher,
+    )
+    _missing_html_validation(result.contracts)
+    assert result.classification == "contract_unsatisfied"
