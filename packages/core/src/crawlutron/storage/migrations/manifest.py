@@ -5,7 +5,7 @@ Schema declarations live in manifest_schemas.py; this module renders their DDL.
 
 from __future__ import annotations
 
-from crawlutron.storage.migrations.manifest_schemas import (  # noqa: F401
+from crawlutron.storage.migrations.manifest_schemas import (
     CALLER_KEYS_SCHEMA,
     COMPANION_SCHEMAS,
     COORDINATION_COOKIES_SCHEMA,
@@ -40,6 +40,42 @@ from crawlutron.storage.migrations.manifest_schemas import (  # noqa: F401
     TableSchema,
 )
 
+
+
+_REEXPORTS = (
+    CALLER_KEYS_SCHEMA,
+    COMPANION_SCHEMAS,
+    COORDINATION_COOKIES_SCHEMA,
+    COORDINATION_COOKIES_SEAL_SCHEMA,
+    COORDINATION_COUNTERS_SCHEMA,
+    COORDINATION_SYNC_SLOTS_SCHEMA,
+    COORDINATION_THROTTLE_BUCKETS_SCHEMA,
+    CRAWL_ARCHIVE_PAGES_SCHEMA,
+    CRAWL_ARCHIVE_PAYLOADS_SCHEMA,
+    CRAWL_ARCHIVES_SCHEMA,
+    CRAWL_JOB_FRONTIER_SCHEMA,
+    CRAWL_JOB_RESULTS_SCHEMA,
+    CRAWL_JOB_VISITED_SCHEMA,
+    CRAWL_JOBS_SCHEMA,
+    CRAWL_SPILL_LEASES_SCHEMA,
+    CRAWL_SPILLS_SCHEMA,
+    CURRENT_SCHEMAS,
+    INT64_EXCLUSIVE_BOUND,
+    KEY_ADMIN_EVENTS_SCHEMA,
+    LEGACY_COLUMNS,
+    MIGRATION_IDS,
+    MIGRATION_SEQUENCES,
+    RESULT_CHUNKS_SCHEMA,
+    RESULT_TOTALS_SCHEMA,
+    RESULTS_SCHEMA,
+    WATCH_DELIVERIES_SCHEMA,
+    WATCHES_SCHEMA,
+    WATCHES_SEAL_SCHEMA,
+    ColumnSchema,
+    IndexSchema,
+    StoreSchema,
+    TableSchema,
+)
 
 def _quote_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'

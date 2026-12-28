@@ -106,9 +106,8 @@ async def _prime(sweeper, watch_store, server, announced) -> WatchState:
     """
     watch = register(watch_store, canonical(origin_url(server)))
     await sweeper.sweep_once(now=NOW)
-    # The first pass's spawned delivery runs on the next loop turn; let it land
-    # before the buffer is cleared, or a late announcement leaks into the follow-up.
-    await asyncio.sleep(0)
+    # Deliver the enqueued outbox row so the follow-up starts with a clean ledger.
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
     announced.clear()
     return watch
 
@@ -303,9 +302,9 @@ async def test_the_sweep_loop_passes_on_the_injected_clock_and_stops_on_the_even
     def clock() -> float:
         """Three passes' worth of time, the last one raising the shutdown flag."""
         passes["n"] += 1
-        # clock() runs once in sweep_once and once in _one_watch per pass;
-        # stop after three full passes (six calls).
-        if passes["n"] >= 6:
+        # clock() runs once in sweep_watches_forever, once in _one_watch per pass,
+        # and once in the spawned outbox drain; stop after three full passes.
+        if passes["n"] >= 9:
             stop.set()
         return passes["n"] * INTERVAL
 

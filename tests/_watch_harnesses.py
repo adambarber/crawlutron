@@ -76,12 +76,15 @@ def capture_announcements(monkeypatch):
     """The deliveries the drain POSTed, in order; the outbound HTTP seam is
     stubbed to a capturing transport double, and the caller drives the public
     drain (``drain_watch_deliveries``) to deliver each ready row."""
+    import json
+
     from crawlutron.storage import watch_deliveries
 
     calls: list[tuple[str, object]] = []
 
     async def _capture(url: str, payload: object, *, host_policy=None, delivery_id=None, **_kwargs) -> None:
-        calls.append((url, payload))
+        body = json.loads(payload) if isinstance(payload, (bytes, bytearray)) else payload
+        calls.append((url, body))
 
     monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _capture)
     return calls

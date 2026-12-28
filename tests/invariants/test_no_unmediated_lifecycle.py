@@ -29,9 +29,9 @@ from tests.invariants._shared import assert_ratchet_within
 # #1492 six consumers, #2258 delete/teardown retire, #2361 drain, #2404 cffi close owner.
 _RATCHET = {
     "spawn.load_bearing": 9,
-    "spawn.removable": 67,
+    "spawn.removable": 62,
     "retire.load_bearing": 12,
-    "retire.removable": 73,
+    "retire.removable": 75,
     "substitution.load_bearing": 0,
     # #1404: five blanket closer no-ops became recording, resource-releasing doubles.
     "substitution.removable": 1,
@@ -172,9 +172,9 @@ def test_lifecycle_scan_streams_without_retaining_ast_caches() -> None:
     counts = assert_scan_leaves_no_walk_caches(_measured)
     assert counts == {
         "spawn.load_bearing": 9,
-        "spawn.removable": 67,
+        "spawn.removable": 62,
         "retire.load_bearing": 12,
-        "retire.removable": 73,
+        "retire.removable": 75,
         "substitution.load_bearing": 0,
         "substitution.removable": 1,
     }

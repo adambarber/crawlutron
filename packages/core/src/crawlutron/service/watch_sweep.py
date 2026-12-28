@@ -31,6 +31,7 @@ from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
 from crawlutron.vocabulary.taxonomy import CrawlClassification, status_for_classification
 from safe_url.host_policy import HostPolicy
+from safe_url.url_redaction import redact_urls_in_text
 
 if TYPE_CHECKING:
     from crawlutron.models.webhook_target import WebhookTarget
@@ -233,8 +234,8 @@ class WatchSweeper:
                     "watch_webhook_admission_failed",
                     extra={
                         "watch_id": watch.watch_id,
-                        "url": watch.model_dump()["webhook_url"],
-                        "reason": reason,
+                        "url": redact_urls_in_text(str(watch.model_dump()["webhook_url"])),
+                        "reason": redact_urls_in_text(reason),
                     },
                 )
         recorded = await self._store.arecord_check(

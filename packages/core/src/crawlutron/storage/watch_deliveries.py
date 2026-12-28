@@ -23,11 +23,12 @@ from crawlutron.storage.watch_store import WatchDeliveryRow, WatchStore
 from crawlutron.vocabulary.limits import WEBHOOK_BACKOFF_BASE_MS, WEBHOOK_MAX_ATTEMPTS
 from crawlutron_admit import Count, Duration, Grace, NamedRegistry, ScopeRefused, TaskScope
 from safe_url.normalized_url import refusal_literals
+from safe_url.url_redaction import redact_urls_in_text
 
 if TYPE_CHECKING:
     from safe_url.host_policy import HostPolicy
 
-logger = logging.getLogger(__name__)
+_logger = logging.getLogger(__name__)
 
 
 class WatchDeliveryKind(StrEnum):
@@ -82,46 +83,14 @@ def _refusal_reason(error: ValueError) -> str:
     return text if text in refusal_literals() else "credential_shaped_param"
 
 
-async def _deliver_one(
-    store: WatchStore,
-    host_policy: HostPolicy,
-    row: WatchDeliveryRow,
-    token: str,
-    clock: Callable[[], float],
+async def _drop_delivery(store: WatchStore, row: WatchDeliveryRow, token: str, outcome: str) -> str:
+    await store.adelete_delivery(row.delivery_id, token)
+    return outcome
+
+
+async def _post_delivery(
+    store: WatchStore, row: WatchDeliveryRow, token: str, clock: Callable[[], float], target: WebhookTarget, payload_bytes: bytes
 ) -> str:
-    """Claim-check one due delivery: resolve its target, POST once, then delete
-    or back off. Returns the outcome word the drain logs."""
-    if row.watch_id is None:
-        await store.adelete_delivery(row.delivery_id, token)
-        return "dropped"
-    watch = await store.aget(row.watch_id)
-    if watch is None or watch.webhook_url is None:
-        # The watch is gone or poll-only: drop the pending row.
-        await store.adelete_delivery(row.delivery_id, token)
-        return "dropped"
-    webhook_url = watch.webhook_url
-    try:
-        target = WebhookTarget.admit(webhook_url, host_policy=host_policy)
-    except ValueError as error:
-        reason = _refusal_reason(error)
-        await store.arecord_webhook_refusal(watch.watch_id)
-        logger.warning(
-            "watch_webhook_admission_failed",
-            extra={
-                "watch_id": watch.watch_id,
-                "url": webhook_url,
-                "reason": reason,
-            },
-        )
-        await store.adelete_delivery(row.delivery_id, token)
-        return "deleted_permanent"
-    payload = _announcement_payload(
-        watch.watch_id, watch.url, watch.interval_seconds, row.kind, row.checked_at
-    )
-    payload_bytes = _serialize_webhook_payload(payload, max_webhook_size())
-    if payload_bytes is None:
-        await store.adelete_delivery(row.delivery_id, token)
-        return "deleted_permanent"
     try:
         await deliver_pinned_webhook(
             target.delivery_url(),
@@ -129,8 +98,7 @@ async def _deliver_one(
             host_policy=target.target.policy,
             delivery_id=row.delivery_id,
         )
-        await store.adelete_delivery(row.delivery_id, token)
-        return "delivered"
+        return await _drop_delivery(store, row, token, "delivered")
     except DeliveryFailed as exc:
         if exc.retryable and row.attempts + 1 < WEBHOOK_MAX_ATTEMPTS:
             backoff = _backoff_seconds(row.attempts)
@@ -143,9 +111,43 @@ async def _deliver_one(
                 last_error=str(exc),
             )
             return "backed_off"
-        # Permanent or attempt budget exhausted: delete the row.
-        await store.adelete_delivery(row.delivery_id, token)
-        return "deleted_failed"
+        return await _drop_delivery(store, row, token, "deleted_failed")
+
+
+async def _deliver_one(
+    store: WatchStore,
+    host_policy: HostPolicy,
+    row: WatchDeliveryRow,
+    token: str,
+    clock: Callable[[], float],
+) -> str:
+    """Claim-check one due delivery: resolve its target, POST once, then delete
+    or back off. Returns the outcome word the drain logs."""
+    if row.watch_id is None:
+        return await _drop_delivery(store, row, token, "dropped")
+    watch = await store.aget(row.watch_id)
+    if watch is None or watch.webhook_url is None:
+        return await _drop_delivery(store, row, token, "dropped")
+    try:
+        target = WebhookTarget.admit(watch.webhook_url, host_policy=host_policy)
+    except ValueError as error:
+        await store.arecord_webhook_refusal(watch.watch_id)
+        _logger.warning(
+            "watch_webhook_admission_failed",
+            extra={
+                "watch_id": watch.watch_id,
+                "url": redact_urls_in_text(watch.webhook_url),
+                "reason": redact_urls_in_text(_refusal_reason(error)),
+            },
+        )
+        return await _drop_delivery(store, row, token, "deleted_permanent")
+    payload = _announcement_payload(
+        watch.watch_id, watch.url, watch.interval_seconds, row.outcome, row.checked_at
+    )
+    payload_bytes = _serialize_webhook_payload(payload, max_webhook_size())
+    if payload_bytes is None:
+        return await _drop_delivery(store, row, token, "deleted_permanent")
+    return await _post_delivery(store, row, token, clock, target, payload_bytes)
 
 
 async def drain_watch_deliveries(

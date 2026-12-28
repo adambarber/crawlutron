@@ -156,6 +156,8 @@ WATCH_DELIVERIES_SCHEMA = TableSchema(
         ColumnSchema("watch_id", "TEXT", True, None),
         # success or failure, matching the delivery-kind vocabulary.
         ColumnSchema("kind", "TEXT", True, None),
+        # The watch outcome announced (a CrawlClassification value).
+        ColumnSchema("outcome", "TEXT", True, None),
         ColumnSchema("state", "TEXT", True, None),
         # Instant the watch check completed; drives the drain schedule.
         ColumnSchema("checked_at", "REAL", True, None),
