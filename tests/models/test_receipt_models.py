@@ -50,6 +50,7 @@ _RESULT_FIELDS = [
     "chunks_next_offset",
     "provenance",
     "receipt",
+    "contracts",
 ]
 
 

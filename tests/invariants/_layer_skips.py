@@ -74,6 +74,7 @@ SKIP_UPWARD = frozenset(
         "packages/core/src/crawlutron/models/crawl_request.py",
         "packages/core/src/crawlutron/models/credential.py",
         "packages/core/src/crawlutron/models/fetch_validators.py",
+        "packages/core/src/crawlutron/models/extraction_contract.py",
     }
 )
 

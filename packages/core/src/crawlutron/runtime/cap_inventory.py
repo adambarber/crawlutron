@@ -12,11 +12,17 @@ from crawlutron.runtime.cap_inventory_limits_rows import PROMOTED_SAFETY_CAPS
 from crawlutron.runtime.cap_inventory_model import CapRow
 from crawlutron.runtime.cap_inventory_resource_rows import RESOURCE_CAPS
 from crawlutron.runtime.cap_inventory_safety_rows import SAFETY_CAPS
+from crawlutron.runtime.cap_inventory_safety_rows_extraction import EXTRACTION_SAFETY_CAPS
 
 __all__ = ["CAPS", "LITERAL_CAP_RATCHET"]
 
-CAPS: Final[tuple[CapRow, ...]] = (*SAFETY_CAPS, *PROMOTED_SAFETY_CAPS, *RESOURCE_CAPS)
+CAPS: Final[tuple[CapRow, ...]] = (
+    *SAFETY_CAPS,
+    *EXTRACTION_SAFETY_CAPS,
+    *PROMOTED_SAFETY_CAPS,
+    *RESOURCE_CAPS,
+)
 
-#: Measured literal-cap count; deriving a cap lowers it. #783 added two chunking
-#: safety caps; 96 after #2390 deleted the dead DNS cache TTL.
-LITERAL_CAP_RATCHET: Final[int] = 96
+#: Measured literal-cap count; deriving a cap lowers it. #782 added nine
+#: extraction-contract safety caps.
+LITERAL_CAP_RATCHET: Final[int] = 105

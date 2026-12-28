@@ -344,7 +344,7 @@ class TestRemedyOverHttp:
 
     async def test_r13_policy_unknown_field_omits_accepted(self, async_client):
         """CrawlPolicy accepted omitted by 8-key rendering bound (13 fields)."""
-        assert len(CrawlPolicy.model_fields) == 13
+        assert len(CrawlPolicy.model_fields) == 14
         nested = await _post_crawl(
             async_client,
             "/v1/crawl",

@@ -52,7 +52,7 @@ from crawlutron.transport.http_response import (
 from crawlutron.transport.results import engine_result_from_exception
 from crawlutron.transport.strategy_request import StrategyRequest
 from crawlutron.vocabulary.extraction import EXTRACTION_DOCUMENT
-from crawlutron.vocabulary.taxonomy import status_for_classification
+from crawlutron.vocabulary.taxonomy import ResultStatus, status_for_classification
 
 
 class _FetchedWithRetries(NamedTuple):
@@ -75,12 +75,21 @@ async def _fetch_http_phase(ctx: HttpStrategyContext) -> _FetchedWithRetries:
     return _FetchedWithRetries(response, retry_diagnostics)
 
 
-def _binary_result_if_needed(ctx: HttpStrategyContext, resp: FetchedResponse) -> EngineCrawlResult | None:
+def _binary_result_if_needed(
+    ctx: HttpStrategyContext,
+    resp: FetchedResponse,
+    contracts: list[object] | None = None,
+) -> EngineCrawlResult | None:
     """Return the terminal no-text result for a binary response."""
     if ctx.extraction == EXTRACTION_DOCUMENT or resp.status_code == 413:
         return None
     if not fetch_policy.looks_like_binary_body(resp.body, resp.content_type, resp.final_url):
         return None
+    contracts_blocks: dict[str, object] | None = None
+    if contracts:
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
+
+        contracts_blocks, _unsatisfied = evaluate_contracts_blocks(None, list(contracts))
     result = binary_no_text_result(
         original_url=ctx.original_url,
         normalized_url=ctx.normalized_url,
@@ -90,6 +99,7 @@ def _binary_result_if_needed(ctx: HttpStrategyContext, resp: FetchedResponse) ->
         headers=resp.headers,
         content_type=resp.content_type,
         elapsed_ms=resp.elapsed_ms,
+        contracts=contracts_blocks,
     )
     # ``replace``, not an ``asdict`` round-trip: asdict converts the frozen
     # CrawlStrategyAttempt list into plain dicts, which then fails on first read.
@@ -108,6 +118,25 @@ def _http_diagnostics(
         "content_metrics": extracted.content_metrics,
         "extraction_ms": extracted.extraction_ms,
     }
+
+
+def _evaluate_http_contracts(
+    extracted: ExtractedHttpContent,
+    ctx: HttpStrategyContext,
+    classification: Classification,
+    status: ResultStatus,
+) -> tuple[dict[str, object] | None, Classification, ResultStatus]:
+    """Evaluate declared extraction contracts; override classification on miss."""
+    contracts_blocks: dict[str, object] | None = None
+    contracts = getattr(ctx.policy, "extraction_contracts", None)
+    if contracts:
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
+
+        contracts_blocks, unsatisfied = evaluate_contracts_blocks(extracted.html, list(contracts))
+        if unsatisfied and classification == Classification.rendered:
+            classification = Classification.contract_unsatisfied
+            status = status_for_classification(classification)
+    return contracts_blocks, classification, status
 
 
 async def _construct_http_result(
@@ -134,6 +163,9 @@ async def _construct_http_result(
     next_page_url = post_fetch["next_page_url"]
     diagnostics.update(post_fetch_diagnostics(post_fetch, resp.final_url, ctx.host_policy))
     quality = _http_quality_score(status, classification, resp, extracted)
+    contracts_blocks, classification, status = _evaluate_http_contracts(
+        extracted, ctx, classification, status
+    )
     error_classification: Classification | None = None if status == "success" else classification
     result_http_status = 304 if revalidated_304 else resp.status_code
     attempt = CrawlStrategyAttempt(
@@ -155,6 +187,7 @@ async def _construct_http_result(
         text=extracted.text,
         markdown=extracted.markdown,
         extraction_method=extracted.extraction_method,
+        contracts=contracts_blocks,
         quality_score=quality,
         diagnostics=diagnostics,
         **discovery_result_fields(
@@ -251,7 +284,9 @@ def _http_quality_score(
     return quality
 
 
-def _http_error_result(ctx: HttpStrategyContext, error: Exception) -> EngineCrawlResult:
+def _http_error_result(
+    ctx: HttpStrategyContext, error: Exception, contracts: list[object] | None = None
+) -> EngineCrawlResult:
     """Build the redacted terminal result for a strategy exception."""
     elapsed_ms = int((time.monotonic() - ctx.started) * 1000)
     extra_diagnostics: CrawlDiagnostics = {
@@ -259,7 +294,7 @@ def _http_error_result(ctx: HttpStrategyContext, error: Exception) -> EngineCraw
         "runtime": {"elapsed_ms": elapsed_ms},
         "request_profile": request_profile_diagnostics(ctx.profile),
     }
-    return engine_result_from_exception(
+    result = engine_result_from_exception(
         error=error,
         original_url=ctx.original_url,
         normalized_url=ctx.normalized_url,
@@ -267,6 +302,12 @@ def _http_error_result(ctx: HttpStrategyContext, error: Exception) -> EngineCraw
         elapsed_ms=elapsed_ms,
         extra_diagnostics=extra_diagnostics,
     )
+    if contracts:
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
+
+        contracts_blocks, _unsatisfied = evaluate_contracts_blocks(None, list(contracts))
+        return replace(result, contracts=contracts_blocks)
+    return result
 
 
 async def http_strategy_result(
@@ -304,14 +345,15 @@ async def http_strategy_result(
             ctx.response, ctx.retry_diagnostics = await _fetch_http_phase(ctx)
         fetched = ctx.response
         resp = FetchedResponse.of(fetched)
-        not_modified = not_modified_result(ctx, resp)
+        contracts = getattr(ctx.policy, "extraction_contracts", None)
+        not_modified = not_modified_result(ctx, resp, contracts=contracts)
         if not_modified is not None:
             return not_modified
         await store_http_caches(ctx, resp)
-        binary_result = _binary_result_if_needed(ctx, resp)
+        binary_result = _binary_result_if_needed(ctx, resp, contracts=contracts)
         if binary_result is not None:
             return binary_result
         extracted = await extract_http_phase(ctx, resp)
         return await _construct_http_result(ctx, resp, extracted)
     except Exception as error:
-        return _http_error_result(ctx, error)
+        return _http_error_result(ctx, error, contracts=getattr(ctx.policy, "extraction_contracts", None))

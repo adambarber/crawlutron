@@ -177,7 +177,11 @@ async def _revalidate_with_validator(
         ctx.retry_diagnostics = {**ctx.retry_diagnostics, "content_cache": "revalidated_fresh"}
 
 
-def not_modified_result(ctx: HttpStrategyContext, resp: FetchedResponse) -> EngineCrawlResult | None:
+def not_modified_result(
+    ctx: HttpStrategyContext,
+    resp: FetchedResponse,
+    contracts: list[object] | None = None,
+) -> EngineCrawlResult | None:
     """Build the terminal result for a negotiated HTTP 304 response."""
     echoed_validators = resp.validators(ctx.caller_conditional)
     sent_conditional = any(key in ctx.request_headers for key in ("If-None-Match", "If-Modified-Since"))
@@ -191,6 +195,14 @@ def not_modified_result(ctx: HttpStrategyContext, resp: FetchedResponse) -> Engi
     # the result cannot disagree about it the day the taxonomy moves a default.
     classification: Classification = Classification.not_modified
     status = status_for_classification(classification)
+    contracts_blocks: dict[str, object] | None = None
+    if contracts:
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
+
+        contracts_blocks, unsatisfied = evaluate_contracts_blocks(None, list(contracts))
+        if unsatisfied:
+            classification = Classification.contract_unsatisfied
+            status = status_for_classification(classification)
     attempt = CrawlStrategyAttempt(
         strategy=ctx.strategy,
         status=status,
@@ -198,7 +210,7 @@ def not_modified_result(ctx: HttpStrategyContext, resp: FetchedResponse) -> Engi
         http_status=304,
         content_type=None,
         elapsed_ms=elapsed_ms,
-        error=None,
+        error=classification if status == "failed" else None,
     )
     diagnostics: CrawlDiagnostics = {"retry": ctx.retry_diagnostics}
     if ctx.cache is not None:
@@ -211,6 +223,7 @@ def not_modified_result(ctx: HttpStrategyContext, resp: FetchedResponse) -> Engi
         http_status=304,
         diagnostics=diagnostics,
         validators=echoed_validators,
+        contracts=contracts_blocks,
     )
 
 

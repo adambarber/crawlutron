@@ -5,6 +5,7 @@ both layers import one owner instead of ``crawlutron.transport`` reaching into o
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from types import MappingProxyType
 
 from crawlutron.models.classification_evidence import ClassificationEvidenceRecord
@@ -52,6 +53,7 @@ def build_engine_result(
     next_page_url: NormalizedUrl | None = None,
     validators: dict[str, str] | None = None,
     llm_metadata: PageMetadata | None = None,
+    contracts: Mapping[str, object] | None = None,
 ) -> EngineCrawlResult:
     """Construct an EngineCrawlResult from a pre-built attempt; status and
     classification are read off ``attempt``, never re-stated by the caller."""
@@ -84,6 +86,7 @@ def build_engine_result(
         next_page_url=next_page_url,
         validators=validators or {},
         llm_metadata=llm_metadata,
+        contracts=contracts,
     )
 
 
@@ -156,16 +159,22 @@ def binary_no_text_result(
     headers: dict[str, str],
     content_type: str | None,
     elapsed_ms: int,
+    contracts: dict[str, object] | None = None,
 ) -> EngineCrawlResult:
     """Construct a binary/no-text EngineCrawlResult."""
+    classification = Classification.binary_no_text
+    status: ResultStatus = "failed"
+    if contracts:
+        classification = Classification.contract_unsatisfied
+        status = "failed"
     attempt = CrawlStrategyAttempt(
         strategy=strategy,
-        status="failed",
-        classification=Classification.binary_no_text,
+        status=status,
+        classification=classification,
         http_status=http_status,
         content_type=content_type,
         elapsed_ms=elapsed_ms,
-        error=Classification.binary_no_text,
+        error=classification,
     )
     return build_engine_result(
         original_url=original_url,
@@ -177,4 +186,5 @@ def binary_no_text_result(
         content_type=content_type,
         extraction_method=EXTRACTION_METHOD_BINARY_NO_TEXT,
         diagnostics=CrawlDiagnostics(),
+        contracts=contracts,
     )

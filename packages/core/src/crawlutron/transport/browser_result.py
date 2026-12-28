@@ -158,11 +158,21 @@ def _build_browser_result(
     content: ExtractedContent,
     diagnostics: CrawlDiagnostics,
     post_fetch: PostFetchDiscovery,
+    contracts: dict[str, object] | None = None,
+    override_contract_unsatisfied: bool = False,
 ) -> EngineCrawlResult:
+    from crawlutron.models.taxonomy import Classification
+    from crawlutron.vocabulary.taxonomy import status_for_classification
+
+    classification = result.classification
+    status = result.status
+    if override_contract_unsatisfied and classification == Classification.rendered:
+        classification = Classification.contract_unsatisfied
+        status = status_for_classification(classification)
     attempt = CrawlStrategyAttempt(
         strategy=strategy,
-        status=result.status,
-        classification=result.classification,
+        status=status,
+        classification=classification,
         http_status=None,
         content_type=None,
         elapsed_ms=result.elapsed_ms,
@@ -172,7 +182,7 @@ def _build_browser_result(
         original_url=original_url,
         normalized_url=normalized_url,
         final_url=result.final_url,
-        selected_strategy=strategy if result.status == "success" else None,
+        selected_strategy=strategy if status == "success" else None,
         attempt=attempt,
         http_status=None,
         headers={},
@@ -183,6 +193,7 @@ def _build_browser_result(
         extraction_method=content.extraction_method,
         quality_score=quality_score(result.status, result.classification, content.text, result.html, None),
         diagnostics=diagnostics,
+        contracts=contracts,
         **discovery_result_fields(
             post_fetch,
             classification_evidence=[],
@@ -208,6 +219,14 @@ async def browser_strategy_result(
         result, request.policy, request.host_policy, llm_metadata=extracted.llm_metadata
     )
     diagnostics = _browser_diagnostics(result, extracted, request.policy, request.host_policy, post_fetch)
+    # Schema-first extraction contracts (F3): evaluate once, before HTML stripping.
+    contracts = getattr(request.policy, "extraction_contracts", None)
+    contracts_blocks: dict[str, object] | None = None
+    unsatisfied = False
+    if contracts:
+        from crawlutron.extraction.contracts import evaluate_contracts_blocks
+
+        contracts_blocks, unsatisfied = evaluate_contracts_blocks(result.html, list(contracts))
     return _build_browser_result(
         original_url=request.original_url,
         normalized_url=request.normalized_url,
@@ -216,6 +235,8 @@ async def browser_strategy_result(
         content=extracted,
         diagnostics=diagnostics,
         post_fetch=post_fetch,
+        contracts=contracts_blocks,
+        override_contract_unsatisfied=unsatisfied,
     )
 
 
