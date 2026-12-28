@@ -67,14 +67,14 @@ def test_a_full_cap_refuses_the_next_door_and_names_the_cap_and_holder(tmp_path,
     assert f"set {battery_door.WAIT_ENV}=" in refusal
 
 
-def test_two_batteries_run_together_under_the_cap(tmp_path, monkeypatch) -> None:
-    """QUIET: one held slot no longer blocks the second battery."""
+def test_a_second_battery_is_refused_under_the_single_slot_cap(tmp_path, monkeypatch) -> None:
+    """Kills the multi-slot mutant: one held battery refuses the second door."""
     monkeypatch.setenv(battery_door.WAIT_ENV, "0")
     path = tmp_path / battery_lock.LOCK_NAME
     first = battery_lock.acquire_battery_lock(path, 0)
     assert first is not None
     try:
-        assert battery_door.run_locked([sys.executable, "-c", "raise SystemExit(0)"], path) == 0
+        assert battery_door.run_locked([sys.executable, "-c", "raise SystemExit(0)"], path) == 75
     finally:
         os.close(first)
 

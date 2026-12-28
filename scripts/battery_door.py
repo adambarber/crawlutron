@@ -1,7 +1,7 @@
-"""The second door onto the battery admission: three ~1.1 GB xdist workers, up to four.
+"""The second door onto the battery admission: three ~1.1 GB xdist workers, ONE at a time.
 
-Every door funnels here, and the owner ruling of 2026-12-15 is what bounds it:
-at most four batteries at once (``scripts.gate_fanout`` admits the commit battery).
+Every door funnels here; the owner ruling of 2026-12-28 allows one battery at once
+(``scripts.gate_fanout`` admits the commit battery) and the worker cap bounds its cores.
 """
 
 from __future__ import annotations

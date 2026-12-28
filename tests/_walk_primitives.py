@@ -436,6 +436,38 @@ def reset_walk_caches() -> None:
         cached.cache_clear()
 
 
+_COMMITTED_PREFIX = str(REPO_ROOT) + "/"
+
+
+def _is_committed(entry_path: str) -> bool:
+    """Whether a cached path belongs to this checkout's read-only committed tree."""
+    return entry_path == str(REPO_ROOT) or entry_path.startswith(_COMMITTED_PREFIX)
+
+
+def prune_walk_caches_per_test() -> None:
+    """Drop temp-path parses and derived caches, keeping committed parse entries warm."""
+    for key in [key for key in _PARSE_CACHE if not _is_committed(key[0])]:
+        _PARSE_CACHE.pop(key, None)
+    for path in [path for path in _TREES_BY_PATH if not _is_committed(str(path))]:
+        _TREES_BY_PATH.pop(path, None)
+    _NODES_BY_ROOT.clear()
+    _PARENTS_BY_ROOT.clear()
+    _NODES_BY_KIND.clear()
+    for cached in _loaded_caches():
+        cached.cache_clear()
+
+
+def _has_prunable_walk_state() -> bool:
+    """Whether any temp-owned parse or derived cache state would survive pruning."""
+    if any(not _is_committed(str(path)) for path in _TREES_BY_PATH):
+        return True
+    if _NODES_BY_ROOT or _PARENTS_BY_ROOT or _NODES_BY_KIND:
+        return True
+    if any(cached.cache_info().currsize for cached in _loaded_caches()):
+        return True
+    return any(not _is_committed(key[0]) for key in _PARSE_CACHE)
+
+
 def _has_walk_cache_state() -> bool:
     """Whether the walk/AST caches hold anything right now."""
     if _PARSE_CACHE or _TREES_BY_PATH or _NODES_BY_ROOT or _PARENTS_BY_ROOT or _NODES_BY_KIND:
@@ -445,7 +477,10 @@ def _has_walk_cache_state() -> bool:
 
 from crawlutron.runtime import process_state as _process_state
 
-_process_state.register(__name__, reset_walk_caches, _has_walk_cache_state)
+_process_state.register(__name__, reset_walk_caches, _has_walk_cache_state, per_test=False)
+_process_state.register(
+    f"{__name__}.per_test", prune_walk_caches_per_test, _has_prunable_walk_state, per_test=True
+)
 _process_state.register(
     _RESULT_CACHE_OWNER, reset_suite_result_caches, _has_suite_result_cache_state, per_test=False
 )

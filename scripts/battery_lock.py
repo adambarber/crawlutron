@@ -1,7 +1,7 @@
-"""The battery admission: at most four batteries, with a caller-set wait.
+"""The battery admission: at most ONE battery at a time, with a caller-set wait.
 
-Owner ruling 2026-12-15: three xdist workers each; four concurrent measured ~7.1 GiB
-summed RSS under a 24 GB host. Slot inodes live in the shared git dir; child inherits the hold.
+Owner ruling 2026-12-28: one battery of at most three xdist workers runs at once
+on the shared machine. Slot inodes live in the shared git dir; child inherits the hold.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ FAIL_HELD = "LOCK_HELD"
 EXIT_HELD = 75
 LOCK_NAME = "battery-gate.lock"
 #: Concurrent batteries the owner ruling admits: the cap is this module's, never a caller's.
-BATTERY_SLOTS = 4
+BATTERY_SLOTS = 1
 LOCK_POLL_SECONDS = 0.2
 
 
@@ -151,7 +151,7 @@ def acquire_slots(path: Path, wait: float, slots: int) -> int | None:
 
 
 def acquire_battery_lock(path: Path, wait: float) -> int | None:
-    """One of the battery's four admissions: the cap is the owner ruling, not a caller's."""
+    """One of the battery's single-machine admission slots: the cap is the owner ruling, not a caller's."""
     return acquire_slots(path, wait, BATTERY_SLOTS)
 
 
@@ -171,6 +171,6 @@ def held_line(
     return (
         f"{prefix}: battery {FAIL_HELD} waited={waited:.1f}s budget={budget:.0f}s "
         f"holder_pid={holder if holder is not None else 'none'} cap={BATTERY_SLOTS} \u2014 "
-        f"at most {BATTERY_SLOTS} batteries run at once per machine; retry later "
+        f"at most {BATTERY_SLOTS} battery at once per machine; retry later "
         f"(set {knob}=<seconds> to hang up sooner)"
     )

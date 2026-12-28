@@ -1,7 +1,7 @@
-"""Cap xdist workers from PYTEST_WORKER_CAP; unset leaves the run untouched.
+"""Cap xdist workers so a battery never takes the whole machine.
 
-A cap, never a switch: it only lowers xdist's resolved count, so it never parallelises
-a serial run nor raises ``-n``; the name stays out of the ``CRAWLUTRON_`` namespace.
+Unset means the safe default (at most half the cores, never more than three);
+``PYTEST_WORKER_CAP`` may only lower that plan, never raise it.
 """
 
 from __future__ import annotations
@@ -11,13 +11,23 @@ import os
 import pytest
 
 WORKERS_ENV = "PYTEST_WORKER_CAP"
+#: The ceiling on xdist workers for one run, whatever the env or ini asks for.
+SAFE_WORKER_LIMIT = 3
+#: A run may use at most this fraction of the machine's cores.
+CORES_PER_WORKER_DIVISOR = 2
 
 
-def declared_workers() -> int | None:
-    """The cap this run asked for, or None when the knob is unset or empty."""
+def safe_worker_cap() -> int:
+    """The largest worker count this host safely gives one battery."""
+    cpus = os.cpu_count() or 1
+    return max(1, min(SAFE_WORKER_LIMIT, cpus // CORES_PER_WORKER_DIVISOR))
+
+
+def declared_workers() -> int:
+    """The cap this run asked for, or the safe default when unset."""
     text = os.environ.get(WORKERS_ENV, "")
     if not text:
-        return None
+        return safe_worker_cap()
     try:
         workers = int(text)
     except ValueError:
@@ -28,12 +38,10 @@ def declared_workers() -> int | None:
 
 
 def apply_worker_cap(config: pytest.Config) -> None:
-    """Lower xdist's resolved worker plan to the cap; the controller only, never a worker."""
+    """Lower xdist's resolved worker plan to the safe cap; the controller only, never a worker."""
     if getattr(config, "workerinput", None) is not None:
         return
-    workers = declared_workers()
-    if workers is None:
-        return
+    workers = min(declared_workers(), safe_worker_cap())
     resolved = getattr(config.option, "numprocesses", None)
     if not isinstance(resolved, int):
         return
