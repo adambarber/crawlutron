@@ -440,8 +440,8 @@ async def test_http_strategy_missing_html_contract_unsatisfied_public_door():
     from crawlutron.transport.http import http_strategy_result
     from crawlutron.transport.strategy_request import StrategyRequest
     from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
-    from safe_url.host_policy import HostPolicy
-    from safe_url.normalized_url import NormalizedUrl
+    from safe_url.host_policy import HostPolicy as _HostPolicy
+    from safe_url.normalized_url import NormalizedUrl as _NormalizedUrl
     from tests._fetch_doubles import FetcherDouble as _FetcherDouble
 
     fetcher = _FetcherDouble(
@@ -461,10 +461,10 @@ async def test_http_strategy_missing_html_contract_unsatisfied_public_door():
     )
     req = StrategyRequest(
         original_url="http://example.test/",
-        normalized_url=NormalizedUrl("http://example.test/", policy=HostPolicy.unrestricted()),
+        normalized_url=_NormalizedUrl("http://example.test/", policy=_HostPolicy.unrestricted()),
         strategy=HTTP_DECLARED_CRAWLER,
         policy=policy,
-        host_policy=HostPolicy.unrestricted(),
+        host_policy=_HostPolicy.unrestricted(),
     )
     result = await http_strategy_result(request=req, http_fetcher=fetcher, cache=_HttpCache())
     _missing_html_validation(result.contracts)
