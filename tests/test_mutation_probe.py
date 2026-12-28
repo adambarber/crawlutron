@@ -194,6 +194,33 @@ def test_malformed_stats_never_report_a_score(
     assert "no score was measured" in error, error
 
 
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--shard-index", "-1", "--shard-count", "4"], "shard index -1 is outside 1..4"),
+        (["--shard-index", "0", "--shard-count", "4"], "shard index 0 is outside 1..4"),
+        (["--shard-index", "5", "--shard-count", "4"], "shard index 5 is outside 1..4"),
+        (["--shard-index", "1", "--shard-count", "0"], "shard count must be a positive integer, got 0"),
+        (["--shard-index", "1", "--shard-count", "-2"], "shard count must be a positive integer, got -2"),
+        (["--shard-index", "foo", "--shard-count", "4"], "--shard-index must be an integer, got 'foo'"),
+        (["--shard-index", "1", "--shard-count", "bar"], "--shard-count must be an integer, got 'bar'"),
+        (["--shard-index", "1.5", "--shard-count", "4"], "--shard-index must be an integer, got '1.5'"),
+    ],
+)
+def test_invalid_shard_cli_args_fail_cleanly(
+    capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    """named mutant: uncaught shard validation -> traceback instead of refusal."""
+    assert probe.main(argv) == 1
+    captured = capsys.readouterr()
+    assert "mutation probe failed:" in captured.err
+    assert message in captured.err
+    assert "no score was measured" in captured.err
+    assert "Traceback" not in captured.err
+    assert "mutation score" not in captured.out
+    assert "mutation score" not in captured.err
+
+
 @pytest.mark.parametrize(("measured", "code"), [(100.0, 0), (49.0, 1), (50.0, 0)])
 def test_the_floor_comparison_is_numeric_not_lexical(
     measured: float,

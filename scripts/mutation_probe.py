@@ -292,12 +292,22 @@ def _measured(
     return _verdict(measured)
 
 
+def _parse_shard_arg(raw: str | None, name: str) -> int | None:
+    """Parse a shard CLI argument as an integer, or refuse it by name."""
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from None
+
+
 def _parser() -> argparse.ArgumentParser:
     """The probe's flags: staging, sharding, stats output, and merge."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep", action="store_true", help="leave the staging copy on disk")
-    parser.add_argument("--shard-index", type=int, default=None, help="1-based shard index")
-    parser.add_argument("--shard-count", type=int, default=None, help="total shard count")
+    parser.add_argument("--shard-index", default=None, help="1-based shard index")
+    parser.add_argument("--shard-count", default=None, help="total shard count")
     parser.add_argument("--stats-output", "--stats-out", dest="stats_output", type=Path, default=None)
     parser.add_argument(
         "--merge", dest="merge", nargs="?", const=True, default=None, help="merge shard stats from a path"
@@ -321,23 +331,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             merge_argv.extend(["--shard-count", str(args.shard_count)])
         return _merge_main(merge_argv)
 
-    if (args.shard_index is None) != (args.shard_count is None):
-        print("shard mode requires both --shard-index and --shard-count", file=sys.stderr)
-        return 1
-    if args.shard_index is not None and args.shard_count is not None:
-        _validate_shard(args.shard_index, args.shard_count)
-
-    root = Path(REPO_ROOT)
-    scope = mutation_scope(root)
-    member, source, tests = scope
-    print(f"mutation scope: {member} ({source}; tests {tests})")
-    if args.shard_index is not None:
-        print(f"mutation shard: {args.shard_index}/{args.shard_count}")
-    staging = stage(root, scope, shard_index=args.shard_index, shard_count=args.shard_count)
     try:
-        return _measured(
-            staging, args.stats_output, shard_index=args.shard_index, shard_count=args.shard_count
-        )
+        shard_index = _parse_shard_arg(args.shard_index, "--shard-index")
+        shard_count = _parse_shard_arg(args.shard_count, "--shard-count")
+        if (shard_index is None) != (shard_count is None):
+            raise ValueError("shard mode requires both --shard-index and --shard-count")
+        if shard_index is not None and shard_count is not None:
+            _validate_shard(shard_index, shard_count)
+
+        root = Path(REPO_ROOT)
+        scope = mutation_scope(root)
+        member, source, tests = scope
+        print(f"mutation scope: {member} ({source}; tests {tests})")
+        if shard_index is not None:
+            print(f"mutation shard: {shard_index}/{shard_count}")
+        staging = stage(root, scope, shard_index=shard_index, shard_count=shard_count)
+    except (ValueError, FileNotFoundError, OSError, json.JSONDecodeError) as failure:
+        print(f"mutation probe failed: {failure}; no score was measured", file=sys.stderr)
+        return 1
+    try:
+        return _measured(staging, args.stats_output, shard_index=shard_index, shard_count=shard_count)
     finally:
         if not args.keep:
             shutil.rmtree(staging, ignore_errors=True)
