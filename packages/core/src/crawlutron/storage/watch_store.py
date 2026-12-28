@@ -6,6 +6,7 @@ read-only, so a died sweep leaves the watch due and checks run at-least-once.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,7 +87,7 @@ class _WatchDeliveryOutbox:
     """Delivery outbox methods: claim, delete, and backoff durable webhook rows."""
 
     _conn: sqlite3.Connection
-    _lock: object
+    _lock: threading.RLock
 
     def claim_due_deliveries(self, now: float, token: str, *, claim_seconds: float) -> list[WatchDeliveryRow]:
         """Claim at most one sweep tick of due ready deliveries for this drainer."""
@@ -368,8 +369,35 @@ class WatchStore(_WatchDeliveryOutbox, WatchReads, CoordinationStore):
             etag=etag if modified else None,
             last_modified=(last_modified if modified else None),
         ).model_dump_json(exclude_none=True)
-        params = (now, outcome, modified, now, error, modified, validators, next_check_at, now, watch_id, claimed_by)
-        delivery = (new_handle_hex(), watch_id, "success", str(outcome.value), "ready", now, 0, 0.0, None, None, now, "", now, now)
+        params = (
+            now,
+            outcome,
+            modified,
+            now,
+            error,
+            modified,
+            validators,
+            next_check_at,
+            now,
+            watch_id,
+            claimed_by,
+        )
+        delivery = (
+            new_handle_hex(),
+            watch_id,
+            "success",
+            str(outcome.value),
+            "ready",
+            now,
+            0,
+            0.0,
+            None,
+            None,
+            now,
+            "",
+            now,
+            now,
+        )
         with self._lock, txn_write(self._conn, owner="watch_store.record_check"):
             landed = self._conn.execute(_RECORD_CHECK_SQL, params).rowcount == 1
             if landed and modified and webhook_target is not None:

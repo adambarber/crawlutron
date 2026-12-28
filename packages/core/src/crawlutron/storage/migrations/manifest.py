@@ -40,8 +40,6 @@ from crawlutron.storage.migrations.manifest_schemas import (
     TableSchema,
 )
 
-
-
 _REEXPORTS = (
     CALLER_KEYS_SCHEMA,
     COMPANION_SCHEMAS,
@@ -76,6 +74,7 @@ _REEXPORTS = (
     StoreSchema,
     TableSchema,
 )
+
 
 def _quote_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'

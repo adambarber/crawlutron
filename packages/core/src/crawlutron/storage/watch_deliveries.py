@@ -89,7 +89,12 @@ async def _drop_delivery(store: WatchStore, row: WatchDeliveryRow, token: str, o
 
 
 async def _post_delivery(
-    store: WatchStore, row: WatchDeliveryRow, token: str, clock: Callable[[], float], target: WebhookTarget, payload_bytes: bytes
+    store: WatchStore,
+    row: WatchDeliveryRow,
+    token: str,
+    clock: Callable[[], float],
+    target: WebhookTarget,
+    payload_bytes: bytes,
 ) -> str:
     try:
         await deliver_pinned_webhook(
