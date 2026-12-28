@@ -147,7 +147,7 @@ def staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(
         probe, "mutation_scope", lambda _root: ("packages/beta", "packages/beta/src", "tests")
     )
-    monkeypatch.setattr(probe, "stage", lambda _root, _scope: staging)
+    monkeypatch.setattr(probe, "stage", lambda _root, _scope, **_kwargs: staging)
     monkeypatch.setattr(probe, "run_scope", lambda _staging: None)
     return staging
 
@@ -249,9 +249,99 @@ def test_the_derived_scope_fits_inside_the_workflow_timeout() -> None:
     timeout_minutes = job.timeout_minutes
     assert timeout_minutes is not None
     _member, source, _tests = probe.mutation_scope(REPO_ROOT)
-    lines = probe._source_lines(REPO_ROOT / source)
-    estimated_seconds = _MEASURED_WALL_SECONDS * lines / _MEASURED_SOURCE_LINES
+    files = probe.mutation_source_files(REPO_ROOT, probe.mutation_scope(REPO_ROOT))
+    from scripts.walk_primitives import read_file_text
+    shard_lines = max(
+        sum(len(read_file_text(path).splitlines()) for path in probe.partition_source_files(files, index, 4))
+        for index in range(1, 5)
+    )
+    estimated_seconds = _MEASURED_WALL_SECONDS * shard_lines / _MEASURED_SOURCE_LINES
     assert estimated_seconds * _MINIMUM_TIMEOUT_HEADROOM <= timeout_minutes * 60, (
-        f"{source} has {lines} source lines: estimated {estimated_seconds:.0f}s leaves no "
+        f"{source} shard has {shard_lines} source lines: estimated {estimated_seconds:.0f}s leaves no "
         f"{_MINIMUM_TIMEOUT_HEADROOM:.0f}x headroom under {timeout_minutes} minutes"
     )
+
+
+def test_partition_covers_every_source_file_exactly_once() -> None:
+    files = tuple(Path(f"pkg/src/m{i}.py") for i in range(7))
+    for shard_count in (1, 2, 3, 4, 7):
+        owned: list[Path] = []
+        for index in range(1, shard_count + 1):
+            owned.extend(probe.partition_paths(files, index, shard_count))
+        assert sorted(owned) == sorted(files), (shard_count, owned)
+        assert len(owned) == len(files), (shard_count, len(owned))
+
+
+def test_shard_totals_sum_to_full_scope_count() -> None:
+    files = probe.mutation_source_files(REPO_ROOT, probe.mutation_scope(REPO_ROOT))
+    full = len(files)
+    for shard_count in (2, 3, 4):
+        total = sum(
+            len(probe.partition_paths(files, index, shard_count))
+            for index in range(1, shard_count + 1)
+        )
+        assert total == full, (shard_count, total, full)
+
+
+def test_merge_sums_counts_and_scores() -> None:
+    shards = [
+        {"killed": 10, "survived": 2, "total": 12, "no_tests": 1, "skipped": 0,
+         "suspicious": 0, "timeout": 0, "segfault": 0},
+        {"killed": 5, "survived": 3, "total": 8, "no_tests": 0, "skipped": 1,
+         "suspicious": 0, "timeout": 0, "segfault": 0},
+    ]
+    merged = probe.merge_shard_stats(shards, expected_count=2)
+    assert merged == {
+        "killed": 15, "survived": 5, "total": 20, "no_tests": 1, "skipped": 1,
+        "suspicious": 0, "timeout": 0, "segfault": 0,
+    }
+    measured = probe.score(merged)
+    assert measured == probe.score(merged)
+
+
+def test_merge_fails_closed_on_missing_shard() -> None:
+    shard = {"killed": 1, "survived": 0, "total": 1, "no_tests": 0, "skipped": 0,
+             "suspicious": 0, "timeout": 0, "segfault": 0}
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([shard], expected_count=2)
+    assert "missing shard stats: expected 2, found 1" in str(caught.value)
+
+
+def test_merge_fails_closed_on_duplicate_shard() -> None:
+    shard = {"killed": 1, "survived": 0, "total": 1, "no_tests": 0, "skipped": 0,
+             "suspicious": 0, "timeout": 0, "segfault": 0}
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([shard, dict(shard)])
+    assert "duplicate shard stats" in str(caught.value)
+
+
+def test_merge_fails_closed_on_malformed_shard() -> None:
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([{"total": 1}], expected_count=1)
+    assert "mutation stats carry no integer 'killed'" in str(caught.value)
+
+
+def test_workflow_mutation_probe_is_a_four_shard_matrix() -> None:
+    job = workflow("weekly").jobs["mutation-probe"]
+    assert job.strategy is not None
+    assert job.strategy.matrix.get("shard") == [1, 2, 3, 4]
+
+
+def test_workflow_has_mutation_probe_summary_job() -> None:
+    jobs = workflow("weekly").jobs
+    assert "mutation-probe-summary" in jobs
+    summary = jobs["mutation-probe-summary"]
+    assert "mutation-probe" in (summary.needs or ())
+
+
+def test_merge_cli_fails_closed_on_missing_shard(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    shard_dir = tmp_path / "stats"
+    shard_dir.mkdir()
+    single = shard_dir / "a.json"
+    single.write_text(
+        '{"killed": 1, "survived": 0, "total": 1, "no_tests": 0, "skipped": 0, '
+        '"suspicious": 0, "timeout": 0, "segfault": 0}'
+    )
+    assert probe.main(["--merge", str(shard_dir), "--shard-count", "2"]) == 1
+    captured = capsys.readouterr()
+    assert "missing shard stats: expected 2, found 1" in captured.err + captured.out

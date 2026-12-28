@@ -154,13 +154,17 @@ def test_the_post_release_verifier_holds_read_scopes_only() -> None:
 
 @decision("weekly", Decision.MUTATION_BOUNDED, jobs=("mutation-probe",))
 def test_the_mutation_probe_is_bounded_and_floor_gated() -> None:
-    """The job runs the probe module: a bare mutmut cannot see this layout, and a score
-    below the module's pinned floor is the only way the job fails on mutation."""
+    """The job runs the probe module in deterministic shards: a bare mutmut cannot see
+    this layout, and a score below the module's pinned floor is the only way the job fails
+    on mutation."""
     job = workflow("weekly").jobs["mutation-probe"]
-    step = job.step_named("Run the bounded weekly mutation probe")
-    assert (step.run or "").strip() == ".venv/bin/python -m scripts.mutation_probe"
+    step = job.step_named("Run the bounded weekly mutation probe shard")
+    assert (step.run or "").strip() == (
+        ".venv/bin/python -m scripts.mutation_probe --shard-index ${{ matrix.shard }} "
+        "--shard-count 4 --stats-output mutmut-cicd-stats.json"
+    )
     assert job.timeout_minutes == 30, (
-        "the measured run is 110s at 13.5 mutations/s; the ceiling is its own budget"
+        "each shard fits the 30-minute ceiling with headroom"
     )
     assert all(step.continue_on_error is None for step in job.steps), "a masked probe is not a probe"
     assert all("mutmut run" not in (item.run or "") for item in job.steps), (
