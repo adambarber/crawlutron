@@ -1293,6 +1293,9 @@ graph LR
     storage_watch_store --> vocabulary_limits
     storage_watch_store --> vocabulary_taxonomy
     storage_watch_store --> normalized_url
+    storage_watch_store_outbox --> storage_coordination_store
+    storage_watch_store_outbox --> storage_safe_db
+    storage_watch_store_outbox --> vocabulary_limits
     storage_watch_store_reads --> models_content_validators
     storage_watch_store_reads --> models_watch_state
     storage_watch_store_reads --> models_watch_status

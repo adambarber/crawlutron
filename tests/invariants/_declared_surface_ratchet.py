@@ -258,8 +258,10 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/migrations/ddl.py": (2, 2),
     # #2219: the watch store's read half -- one row becomes one state, owner-scoped.
     "packages/core/src/crawlutron/storage/watch_store_reads.py": (1, 1),
+    # #2218: durable delivery outbox rows claimed by the sweep drainer.
+    "packages/core/src/crawlutron/storage/watch_store_outbox.py": (1, 0),
     "packages/core/src/crawlutron/storage/watch_deliveries.py": (4, 2),
-    "packages/core/src/crawlutron/storage/watch_store.py": (2, 1),
+    "packages/core/src/crawlutron/storage/watch_store.py": (1, 1),
     "packages/core/src/crawlutron/transport/browser.py": (3, 2),
     "packages/core/src/crawlutron/transport/browser_cookies.py": (6, 3),
     "packages/core/src/crawlutron/transport/browser_result.py": (1, 1),
