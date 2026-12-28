@@ -96,6 +96,7 @@ DECLARED_SURFACE_KEYS = frozenset(
         "packages/core/src/crawlutron/storage/safe_db.py",
         "packages/core/src/crawlutron/storage/sync_slots.py",
         "packages/core/src/crawlutron/storage/url_admission_memo.py",
+        "packages/core/src/crawlutron/storage/watch_deliveries.py",
         "packages/core/src/crawlutron/storage/watch_store.py",
         "packages/core/src/crawlutron/storage/watch_store_reads.py",
         "packages/core/src/crawlutron/storage/watch_webhook_vault.py",

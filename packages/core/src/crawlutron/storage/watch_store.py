@@ -27,7 +27,7 @@ from crawlutron.vocabulary.taxonomy import (
 )
 from safe_url.normalized_url import NormalizedUrl
 
-__all__ = ["WatchStore", "WatchDeliveryRow"]
+__all__ = ["WatchDeliveryRow", "WatchStore"]
 
 # The one increment of the refusal counter (#744); a second speller is a second site.
 _BUMP_REFUSALS_SQL = "UPDATE watches SET webhook_refusals = webhook_refusals + 1 WHERE watch_id = ?"
@@ -35,9 +35,8 @@ _BUMP_REFUSALS_SQL = "UPDATE watches SET webhook_refusals = webhook_refusals + 1
 # One sweep tick of due deliveries may be claimed at most; the remainder waits.
 _DELIVERY_CLAIM_BATCH = WATCH_SWEEP_BATCH_SIZE
 
-# Insert one outbox row inside record_check's transaction: all-or-none with the
-# rescheduled watch row. state=ready so the drain claims it; kind=success because
-# record_check only lands a delivery row for a delivered (changed) verdict.
+# Insert one ready outbox row in record_check's transaction (all-or-none with
+# the rescheduled watch row) for a delivered (changed) verdict.
 _INSERT_DELIVERY_SQL = """
 INSERT INTO watch_deliveries (
     delivery_id, watch_id, kind, state, checked_at, attempts, backoff,
@@ -197,45 +196,17 @@ class WatchStore(WatchReads, CoordinationStore):
         return cursor.rowcount == 1
 
     def claim_due_deliveries(self, now: float, token: str, *, claim_seconds: float) -> list[WatchDeliveryRow]:
-        """Claim at most one sweep tick of due ready deliveries; CAS losers are
-        skipped, never double-claimed. Returns rows this drainer now owns."""
-        stale_before = now - claim_seconds
-        with self._lock:
-            with txn_write(self._conn, owner="watch_store.claim_due_deliveries"):
-                self._conn.execute(
-                    """
-                    UPDATE watch_deliveries SET claim_token = ?, claim_at = ?
-                    WHERE rowid IN (
-                        SELECT rowid FROM watch_deliveries
-                        WHERE state = ? AND next_attempt <= ?
-                          AND (claim_at IS NULL OR claim_at < ?)
-                        ORDER BY next_attempt
-                        LIMIT ?
-                    )
-                    """,
-                    (token, now, "ready", now, stale_before, _DELIVERY_CLAIM_BATCH),
-                )
-                rows = self._conn.execute(
-                    """
-                    SELECT delivery_id, watch_id, kind, state, checked_at, attempts, backoff,
-                           claim_token, claim_at, next_attempt, last_error, created_at, updated_at
-                    FROM watch_deliveries
-                    WHERE state = ? AND claim_token = ?
-                    ORDER BY next_attempt
-                    """,
-                    ("ready", token),
-                ).fetchall()
-        return [WatchDeliveryRow(*row) for row in rows]
+        """Claim at most one sweep tick of due ready deliveries for this drainer."""
+        with self._lock, txn_write(self._conn, owner="watch_store.claim_due_deliveries"):
+            return _claim_due_deliveries(self._conn, now, token, claim_seconds=claim_seconds)
 
     def delete_delivery(self, delivery_id: str, claim_token: str) -> bool:
         """Delete one terminal delivery row iff this drainer still claims it."""
-        with self._lock:
-            with txn_write(self._conn, owner="watch_store.delete_delivery"):
-                cursor = self._conn.execute(
-                    "DELETE FROM watch_deliveries WHERE delivery_id = ? AND claim_token = ?",
-                    (delivery_id, claim_token),
-                )
-        return cursor.rowcount == 1
+        with self._lock, txn_write(self._conn, owner="watch_store.delete_delivery"):
+            return self._conn.execute(
+                "DELETE FROM watch_deliveries WHERE delivery_id = ? AND claim_token = ?",
+                (delivery_id, claim_token),
+            ).rowcount == 1
 
     def update_delivery_backoff(
         self,
@@ -247,29 +218,17 @@ class WatchStore(WatchReads, CoordinationStore):
         next_attempt: float,
         last_error: str,
     ) -> bool:
-        """Re-schedule one retryable delivery: bump attempts/backoff, set the next
-        attempt, return the row to ready (unclaimed) so another drainer can claim
-        it once its backoff expires."""
-        with self._lock:
-            with txn_write(self._conn, owner="watch_store.update_delivery_backoff"):
-                cursor = self._conn.execute(
-                    """
-                    UPDATE watch_deliveries SET
-                        attempts = ?, backoff = ?, next_attempt = ?, last_error = ?,
-                        state = ?, claim_token = NULL, claim_at = NULL
-                    WHERE delivery_id = ? AND claim_token = ?
-                    """,
-                    (
-                        attempts,
-                        backoff,
-                        next_attempt,
-                        last_error,
-                        "ready",
-                        delivery_id,
-                        claim_token,
-                    ),
-                )
-        return cursor.rowcount == 1
+        """Re-schedule one retryable delivery and return it to ready (unclaimed)."""
+        with self._lock, txn_write(self._conn, owner="watch_store.update_delivery_backoff"):
+            return _update_delivery_backoff(
+                self._conn,
+                delivery_id,
+                claim_token,
+                attempts=attempts,
+                backoff=backoff,
+                next_attempt=next_attempt,
+                last_error=last_error,
+            )
 
     def claim_due(self, now: float, token: str, *, claim_seconds: float) -> list[WatchState]:
         """Claim at most one sweep tick of due watches; the remainder waits for
@@ -338,76 +297,48 @@ class WatchStore(WatchReads, CoordinationStore):
         claimed_by: str,
         webhook_target: WebhookTarget | None = None,
     ) -> bool:
-        """Persist a completed check's result and reschedule, only while
-        ``claimed_by`` still owns the row: a stale sweeper's late verdict must
-        not overwrite the new owner's fresher one. Returns whether it landed.
+        """Persist a completed check and reschedule, only while ``claimed_by`` owns the row.
 
-        When the verdict delivered a change (success, not not_modified) and names
-        an admitted webhook target, one outbox row is inserted in this same
-        transaction -- the watch row and its delivery row land together or not at
-        all. The row waits ready for the drain to claim and POST.
+        For a delivered change naming an admitted target, inserts one ready outbox row in
+        the same transaction so the watch row and delivery row land together or not at all.
         """
         status = status_for_classification(outcome)
         modified = status == "success" and outcome != CrawlClassification.not_modified
         error = status not in ("success", "skipped")
-        delivery_id = None
-        with self._lock:
-            with txn_write(self._conn, owner="watch_store.record_check"):
-                cursor = self._conn.execute(
-                    """
-                    UPDATE watches SET
-                        last_checked_at = ?,
-                        last_outcome = ?,
-                        -- a delivered change moves the change clock; nothing else does
-                        last_changed_at = CASE WHEN ? THEN ? ELSE last_changed_at END,
-                        -- a failure check extends the streak; any other verdict resets it
-                        consecutive_failures = CASE WHEN ? THEN consecutive_failures + 1 ELSE 0 END,
-                        -- a delivered body replaces the set outright; other verdicts keep it
-                        validators = CASE WHEN ? THEN ? ELSE validators END,
-                        next_check_at = ?,
-                        -- the claim ends with the check: a completed row is unclaimed
-                        claimed_at = NULL,
-                        updated_at = ?
-                    WHERE watch_id = ? AND claimed_by = ?
-                    """,
-                    (
-                        now,
-                        outcome,
-                        modified,
-                        now,
-                        error,
-                        modified,
-                        ContentValidators(
-                            etag=etag if modified else None,
-                            last_modified=(last_modified if modified else None),
-                        ).model_dump_json(exclude_none=True),
-                        next_check_at,
-                        now,
-                        watch_id,
-                        claimed_by,
-                    ),
-                )
-                landed = cursor.rowcount == 1
-                if landed and modified and webhook_target is not None:
-                    delivery_id = new_handle_hex()
-                    self._conn.execute(
-                        _INSERT_DELIVERY_SQL,
-                        (
-                            delivery_id,
-                            watch_id,
-                            "success",
-                            "ready",
-                            now,
-                            0,
-                            0.0,
-                            None,
-                            None,
-                            now,
-                            "",
-                            now,
-                            now,
-                        ),
-                    )
+        validators = ContentValidators(
+            etag=etag if modified else None,
+            last_modified=(last_modified if modified else None),
+        ).model_dump_json(exclude_none=True)
+        with self._lock, txn_write(self._conn, owner="watch_store.record_check"):
+            landed = self._conn.execute(
+                """
+                UPDATE watches SET
+                    last_checked_at = ?,
+                    last_outcome = ?,
+                    last_changed_at = CASE WHEN ? THEN ? ELSE last_changed_at END,
+                    consecutive_failures = CASE WHEN ? THEN consecutive_failures + 1 ELSE 0 END,
+                    validators = CASE WHEN ? THEN ? ELSE validators END,
+                    next_check_at = ?,
+                    claimed_at = NULL,
+                    updated_at = ?
+                WHERE watch_id = ? AND claimed_by = ?
+                """,
+                (
+                    now,
+                    outcome,
+                    modified,
+                    now,
+                    error,
+                    modified,
+                    validators,
+                    next_check_at,
+                    now,
+                    watch_id,
+                    claimed_by,
+                ),
+            ).rowcount == 1
+            if landed and modified and webhook_target is not None:
+                _insert_delivery(self._conn, watch_id, now)
         return landed
 
     def record_webhook_refusal(self, watch_id: str) -> bool:
@@ -475,6 +406,53 @@ class WatchStore(WatchReads, CoordinationStore):
     aupdate_delivery_backoff = atwin(update_delivery_backoff)
 
 
+def _claim_due_deliveries(
+    conn: sqlite3.Connection, now: float, token: str, *, claim_seconds: float
+) -> list[WatchDeliveryRow]:
+    stale_before = now - claim_seconds
+    conn.execute(
+        """
+        UPDATE watch_deliveries SET claim_token = ?, claim_at = ?
+        WHERE rowid IN (
+            SELECT rowid FROM watch_deliveries
+            WHERE state = ? AND next_attempt <= ? AND (claim_at IS NULL OR claim_at < ?)
+            ORDER BY next_check_at LIMIT ?
+        )
+        """,
+        (token, now, "ready", now, stale_before, _DELIVERY_CLAIM_BATCH),
+    )
+    rows = conn.execute(
+        """
+        SELECT delivery_id, watch_id, kind, state, checked_at, attempts, backoff,
+               claim_token, claim_at, next_attempt, last_error, created_at, updated_at
+        FROM watch_deliveries WHERE state = ? AND claim_token = ? ORDER BY next_check_at
+        """,
+        ("ready", token),
+    ).fetchall()
+    return [WatchDeliveryRow(*row) for row in rows]
+
+
+def _update_delivery_backoff(
+    conn: sqlite3.Connection,
+    delivery_id: str,
+    claim_token: str,
+    *,
+    attempts: int,
+    backoff: float,
+    next_attempt: float,
+    last_error: str,
+) -> bool:
+    return conn.execute(
+        """
+        UPDATE watch_deliveries SET
+            attempts = ?, backoff = ?, next_attempt = ?, last_error = ?,
+            state = ?, claim_token = NULL, claim_at = NULL
+        WHERE delivery_id = ? AND claim_token = ?
+        """,
+        (attempts, backoff, next_attempt, last_error, "ready", delivery_id, claim_token),
+    ).rowcount == 1
+
+
 def _drop_undatable_claims(conn: sqlite3.Connection, now: float, stale_before: float) -> None:
     """Clear a due claim whose stamp is no date: SQL sorts infinity and text after every instant."""
     with in_txn(conn):
@@ -487,6 +465,13 @@ def _drop_undatable_claims(conn: sqlite3.Connection, now: float, stale_before: f
             if stamp_or_warn(claimed_at, field="claimed_at") is not None:
                 continue
             conn.execute("UPDATE watches SET claimed_at = NULL, claimed_by = NULL WHERE rowid = ?", (rowid,))
+
+
+def _insert_delivery(conn: sqlite3.Connection, watch_id: str, now: float) -> None:
+    conn.execute(
+        _INSERT_DELIVERY_SQL,
+        (new_handle_hex(), watch_id, "success", "ready", now, 0, 0.0, None, None, now, "", now, now),
+    )
 
 
 def _new_watch_state(

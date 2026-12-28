@@ -133,7 +133,7 @@ def test_json_scan_streams_unique_paths_without_retaining_ast_caches() -> None:
     from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 
     paths = _module_paths()
-    assert len(paths) == 577 and len(set(paths)) == 577, "duplicate extract walk survived"
+    assert len(paths) == 585 and len(set(paths)) == 585, "duplicate extract walk survived"
     assert REPO_ROOT / "packages/extract/src/crawlutron_extract/json_door.py" in paths
     counts = assert_scan_leaves_no_walk_caches(_measured)
     assert counts == {"json_loads.load_bearing": 4}

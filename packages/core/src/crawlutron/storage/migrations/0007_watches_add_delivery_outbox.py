@@ -1,4 +1,5 @@
 """Create the watch_deliveries durable outbox table (#2218)."""
+
 from crawlutron.storage.migrations.ddl import table_steps
 from crawlutron.storage.migrations.manifest import WATCH_DELIVERIES_SCHEMA
 

@@ -295,9 +295,9 @@ async def test_a_row_in_webhook_delivery_is_unclaimable_until_its_reschedule_mat
 
     # Past the claim window (300s) but inside the reschedule (3600s): nothing is
     # due with the reschedule intact; with it dropped this sweep re-fires mid-delivery.
-    second = default_sweeper(watch_store)
-    pass_two = asyncio.create_task(second.sweep_once(now=NOW + 400.0))
-    outcomes_two = await asyncio.wait_for(pass_two, timeout=10)
+    outcomes_two = await asyncio.wait_for(
+        asyncio.create_task(default_sweeper(watch_store).sweep_once(now=NOW + 400.0)), timeout=10
+    )
     await _drain_ready(watch_store)
 
     assert outcomes_two == [], f"the second sweep re-claimed a row mid-delivery: {outcomes_two}"
@@ -352,9 +352,9 @@ async def test_a_slow_pass_keeps_its_claim_so_a_late_second_sweeper_skips_the_li
     releases[slow.url].set()
     await asyncio.wait_for(inside[watched.url].wait(), timeout=10)
 
-    second = default_sweeper(watch_store)
-    pass_two = asyncio.create_task(second.sweep_once(now=NOW + 400.0))
-    outcomes_two = await asyncio.wait_for(pass_two, timeout=10)
+    outcomes_two = await asyncio.wait_for(
+        asyncio.create_task(default_sweeper(watch_store).sweep_once(now=NOW + 400.0)), timeout=10
+    )
     releases[watched.url].set()
     outcomes_one = await asyncio.wait_for(pass_one, timeout=10)
     await asyncio.sleep(0)
@@ -448,7 +448,6 @@ async def test_a_hanging_webhook_does_not_stall_the_sweep_pass(watch_store, etag
     """A webhook that never answers must not hold the sweep pass: delivery is a
     bounded, non-blocking drain kicked by the sweep tick, so sweep_once returns
     while the drain still runs (#528)."""
-    from crawlutron.service import watch_sweep
     from crawlutron.storage import watch_deliveries
 
     watch = _registered_webhook_watch(watch_store, etag_server)

@@ -224,9 +224,8 @@ class WatchSweeper:
             ),
         ):
             classification, etag, last_modified = await self._revalidate(watch)
-        # Pre-admit the delivery target before record_check so the outbox row and
-        # the watch row land in one transaction. Only a delivered (changed)
-        # verdict naming a webhook target creates a delivery row.
+        # Pre-admit the target so record_check can insert the outbox row in the same
+        # transaction; only a delivered changed verdict creates a delivery row.
         target: WebhookTarget | None = None
         if (
             status_for_classification(classification) == "success"

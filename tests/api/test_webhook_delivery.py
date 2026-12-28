@@ -358,6 +358,15 @@ class TestWebhookRetryBackoff:
         )
 
 
+def _guarded_webhook_task(webhooks_mod):
+    return asyncio.create_task(
+        webhooks_mod.post_webhook_guarded(
+            WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted()),
+            {"results": []},
+        )
+    )
+
+
 class TestShutdownDrainsInFlightWebhookDelivery:
     """A cancelled runner must not drop the callback whose terminal write landed;
     shutdown drains in-flight deliveries before the store closes."""
@@ -377,12 +386,7 @@ class TestShutdownDrainsInFlightWebhookDelivery:
         monkeypatch.setattr(webhooks, "validate_webhook_url_async", AsyncMock())
         monkeypatch.setattr(webhooks, "deliver_pinned_webhook", slow_delivery)
 
-        task = asyncio.create_task(
-            webhooks.post_webhook_guarded(
-                WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted()),
-                {"results": []},
-            )
-        )
+        task = _guarded_webhook_task(webhooks)
         await started.wait()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -411,12 +415,7 @@ class TestShutdownDrainIsBounded:
 
         monkeypatch.setattr(webhooks, "deliver_pinned_webhook", hung_delivery)
 
-        task = asyncio.create_task(
-            webhooks.post_webhook_guarded(
-                WebhookTarget.admit("https://webhook.example.com/cb", host_policy=HostPolicy.unrestricted()),
-                {"results": []},
-            )
-        )
+        task = _guarded_webhook_task(webhooks)
         await started.wait()
 
         # The production budget derives from the retry constants (covered by the
@@ -431,6 +430,7 @@ class TestShutdownDrainIsBounded:
         )
         abandoned = [r for r in caplog.records if r.getMessage() == "webhook_drain_abandoned"]
         assert abandoned, "the drain abandoned a hung delivery without logging it"
+        task.cancel()
 
 
 def test_drain_deadline_is_the_retry_budget():

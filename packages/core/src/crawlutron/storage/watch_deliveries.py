@@ -1,9 +1,7 @@
 """Durable watch webhook delivery outbox drain.
 
-Claims due ready rows with CAS, POSTs the admission-resolved target, and
-deletes on delivery or permanent refusal, backs off on retryable, and leaves
-the row ready when the in-flight cap is hit. The stable delivery id is re-sent
-on every retry, so delivery is at-least-once across restart.
+Claims due rows with CAS, POSTs the admitted target, deletes on delivery or
+permanent failure, backs off on retryable. At-least-once by stable delivery id.
 """
 
 from __future__ import annotations
@@ -19,6 +17,7 @@ from crawlutron.service.webhooks import (
     deliver_pinned_webhook,
     max_webhook_size,
 )
+from crawlutron.storage.ids import new_handle_hex
 from crawlutron.storage.watch_store import WatchDeliveryRow, WatchStore
 from crawlutron.vocabulary.limits import WEBHOOK_BACKOFF_BASE_MS, WEBHOOK_MAX_ATTEMPTS
 from crawlutron_admit import Count, Duration, Grace, NamedRegistry, ScopeRefused, TaskScope
@@ -148,9 +147,7 @@ async def drain_watch_deliveries(
 
 def _drain_token() -> str:
     """One drain's claim token: stable for the pass, so its claim/fence is CAS-safe."""
-    import uuid
-
-    return uuid.uuid4().hex
+    return new_handle_hex()
 
 
 def kick_watch_delivery_drain(
@@ -160,9 +157,7 @@ def kick_watch_delivery_drain(
 ) -> object | None:
     """Spawn one bounded, non-blocking drain of the delivery outbox.
 
-    The sweep tick kicks this and never awaits it: a hung receiver cannot stall
-    the sweep. At the in-flight cap the drain is refused and every row stays
-    ready for the next tick.
+    The sweep tick never awaits it; at the in-flight cap the drain is refused.
     """
     try:
         handle = _DRAIN_SCOPE.spawn_now(lambda: drain_watch_deliveries(store, host_policy, clock))

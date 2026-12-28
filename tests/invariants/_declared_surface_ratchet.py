@@ -136,7 +136,7 @@ DECLARED_SURFACE_RATCHET = {
     # #2503 moves ErrorDoor to its lower owner errors.py (surface 5 -> 4).
     "packages/core/src/crawlutron/service/error_rendering.py": (4, 2),
     # #1082: admit_webhook_target is the validate-then-admit chokepoint facade.
-    "packages/core/src/crawlutron/service/webhooks.py": (16, 14),
+    "packages/core/src/crawlutron/service/webhooks.py": (15, 13),
     # #668 raised the row 18,0 -> 19,0 for the anonymous meter's /mcp refusal code
     # (then RATE_LIMITED, renamed THROTTLED in #2238; the count did not move).
     "packages/mcp/src/crawlutron_mcp/constants.py": (19, 0),
@@ -258,7 +258,8 @@ DECLARED_SURFACE_RATCHET = {
     "packages/core/src/crawlutron/storage/migrations/ddl.py": (2, 2),
     # #2219: the watch store's read half -- one row becomes one state, owner-scoped.
     "packages/core/src/crawlutron/storage/watch_store_reads.py": (1, 1),
-    "packages/core/src/crawlutron/storage/watch_store.py": (1, 1),
+    "packages/core/src/crawlutron/storage/watch_deliveries.py": (4, 2),
+    "packages/core/src/crawlutron/storage/watch_store.py": (2, 1),
     "packages/core/src/crawlutron/transport/browser.py": (3, 2),
     "packages/core/src/crawlutron/transport/browser_cookies.py": (6, 3),
     "packages/core/src/crawlutron/transport/browser_result.py": (1, 1),

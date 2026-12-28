@@ -21,9 +21,9 @@ from safe_url.normalized_url import NormalizedUrl
 from tests._app_harnesses import harness_app
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
-# The sandbox has no reliable external DNS, so admit the sample webhook target
-# through a stub: the delivery URL passes through unchanged and SSRF/host policy
-# admission is exercised by the webhook-door tests, not by the sweep mechanics.
+
+# The sandbox has no reliable external DNS, so admit the sample webhook target through a stub.
+# SSRF/host policy admission is exercised by the webhook-door tests, not sweep mechanics.
 class _StubTarget:
     def __init__(self, raw: str, host_policy):
         self._raw = raw
