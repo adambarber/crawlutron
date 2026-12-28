@@ -1840,7 +1840,6 @@ graph LR
     js_endpoints --> _html_common
     js_endpoints --> limits
     js_endpoints --> url_carrier
-    js_endpoints --> safe_regex
     links --> _html_common
     links --> limits
     links --> url_carrier
