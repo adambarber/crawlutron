@@ -268,13 +268,20 @@ def _fake_mutmut(monkeypatch: pytest.MonkeyPatch, climain: object) -> None:
     monkeypatch.setitem(sys.modules, "mutmut.__main__", fake_main)
 
 
+def _stats_staging(tmp_path: Path) -> Path:
+    staging = tmp_path / "staging"
+    (staging / "mutants").mkdir(parents=True)
+    return staging
+
+
 def test_stage_with_shard_limits_mutation_to_the_selected_files(tmp_path: Path) -> None:
     root = _workspace(tmp_path / "repo")
-    _member(root, "beta", lines=4)
-    staging = probe.stage(root, probe.mutation_scope(root), shard_index=1, shard_count=1)
+    _member(root, "gamma", lines=3)
+    scope = probe.mutation_scope(root)
+    staging = probe.stage(root, scope, shard_index=1, shard_count=1)
     try:
         manifest = read_file_text(staging / "pyproject.toml")
-        assert 'only_mutate = ["src/beta/__init__.py"]' in manifest, manifest
+        assert 'only_mutate = ["src/gamma/__init__.py"]' in manifest, manifest
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -324,8 +331,7 @@ def test_run_scope_passes_run_args_and_mutant_names(tmp_path: Path, monkeypatch:
 
 
 def test_stats_reads_exported_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    staging = tmp_path / "staging"
-    (staging / "mutants").mkdir(parents=True)
+    staging = _stats_staging(tmp_path)
     payload = {"killed": 1, "survived": 0, "total": 1}
 
     def fake_climain(argv: list[str]) -> None:
@@ -350,8 +356,7 @@ def test_stats_refuses_missing_file(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_stats_refuses_non_object_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    staging = tmp_path / "staging"
-    (staging / "mutants").mkdir(parents=True)
+    staging = _stats_staging(tmp_path)
 
     def fake_climain(_argv: list[str]) -> None:
         (staging / "mutants" / "mutmut-cicd-stats.json").write_text("[]", encoding="utf-8")
@@ -362,18 +367,21 @@ def test_stats_refuses_non_object_json(tmp_path: Path, monkeypatch: pytest.Monke
     assert "stats are not a JSON object" in str(caught.value)
 
 
-def test_merge_main_accepts_shards_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("flag", [["--shards"], []])
+def test_merge_main_accepts_file_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: list[str]
+) -> None:
     shard = tmp_path / "shard.json"
     shard.write_text(json.dumps(_shard(1, 1, killed=50, total=100)), encoding="utf-8")
-    assert probe._merge_main(["--shards", str(shard), "--shard-count", "1"]) == 0
+    assert probe._merge_main([*flag, str(shard), "--shard-count", "1"]) == 0
     assert "mutation score" in capsys.readouterr().out
 
 
 def test_merge_main_accepts_shards_dir(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    shard_dir = tmp_path / "stats"
-    shard_dir.mkdir()
-    (shard_dir / "1.json").write_text(json.dumps(_shard(1, 1, killed=50, total=100)), encoding="utf-8")
-    assert probe._merge_main(["--shards", str(shard_dir), "--shard-count", "1"]) == 0
+    stats_dir = tmp_path / "shards"
+    stats_dir.mkdir()
+    (stats_dir / "s1.json").write_text(json.dumps(_shard(1, 1, killed=50, total=100)), encoding="utf-8")
+    assert probe._merge_main(["--shards-dir", str(stats_dir), "--shard-count", "1"]) == 0
     assert "mutation score" in capsys.readouterr().out
 
 
@@ -381,13 +389,6 @@ def test_merge_main_refuses_missing_shards_path(tmp_path: Path, capsys: pytest.C
     assert probe._merge_main(["--shards", str(tmp_path / "nope"), "--shard-count", "1"]) == 1
     err = capsys.readouterr().err
     assert "missing shard stats directory" in err
-
-
-def test_merge_main_accepts_positional_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    shard = tmp_path / "shard.json"
-    shard.write_text(json.dumps(_shard(1, 1, killed=50, total=100)), encoding="utf-8")
-    assert probe._merge_main([str(shard), "--shard-count", "1"]) == 0
-    assert "mutation score" in capsys.readouterr().out
 
 
 def test_merge_main_refuses_missing_positional_path(
