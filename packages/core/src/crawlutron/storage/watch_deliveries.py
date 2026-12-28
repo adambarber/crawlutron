@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service.webhooks import (
-    DeliveryFailed,
     _serialize_webhook_payload,
     _should_retry,
     deliver_pinned_webhook,

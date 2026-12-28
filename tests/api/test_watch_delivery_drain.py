@@ -128,9 +128,11 @@ async def test_max_attempts_exhausted_deletes_row(watch_store, monkeypatch):
     monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _fail)
 
     for i in range(WEBHOOK_MAX_ATTEMPTS - 1):
-        resolved = await drain_watch_deliveries(
-            watch_store, UNRESTRICTED_HOST_POLICY, lambda i=i: NOW + i * 100
-        )
+
+        def _now(offset: int = i) -> float:
+            return NOW + offset * 100
+
+        resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, _now)
         assert resolved == 1
         rows = _rows(watch_store)
         assert len(rows) == 1

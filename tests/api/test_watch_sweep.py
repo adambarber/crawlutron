@@ -190,12 +190,8 @@ async def test_a_changed_origin_is_announced_again_with_the_new_validators(
 async def test_a_delivery_time_transport_failure_leaves_the_recorded_outcome_intact(
     sweeper, watch_store, etag_server, monkeypatch
 ):
-    """A transport failure during outbox drain must not turn a good check into a
-    failed one (#450, #2218): the outcome ``arecord_check`` already wrote stands,
-    and the drain's failure handling never touches the watch row.
-
-    Mutant: a drain delivery failure that corrupts/deactivates the watch row, or a
-    transport exception that escapes the drain, would fail this assertion.
+    """Transport failure during drain must not corrupt the recorded watch outcome (#450, #2218).
+    Mutant: drain failure that deactivates/corrupts the watch row or escapes the drain fails this.
     """
     import httpx
 
