@@ -6,7 +6,8 @@ nesting, JSONL, malformed JSON, XML with DTD (refused, not expanded).
 
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Sequence
+from typing import Any, cast
 
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.text_format import extract_text_format
@@ -76,6 +77,12 @@ def _assert_extract_refused(content: bytes, content_type: str, flag: str) -> Non
     assert result.quality == Quality.FAILED
     assert flag in result.flags
     assert result.text == ""
+
+
+def _assert_bounded_doctype_refused(result: dict[str, object], calls: Sequence[object]) -> None:
+    assert calls, "bounded deadline owner must be consulted for the DOCTYPE scan"
+    assert result.get("_quality", "failed") == "failed"
+    assert result["quality_flags"] == ["xml_dtd_refused"]
 
 
 def test_json_2000_deep_refused_never_raises():
@@ -350,18 +357,18 @@ def test_xml_doctype_scan_routes_through_bounded_deadline_owner(monkeypatch):
     """
     from crawlutron_extract import text_format
 
-    calls: list[dict[str, object]] = []
+    calls: list[tuple[object, ...]] = []
     real = text_format.match_bounded
 
-    def spy(*args, **kwargs):
-        calls.append({"args": args, "kwargs": kwargs})
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
         return real(*args, **kwargs)
 
     monkeypatch.setattr(text_format, "match_bounded", spy)
     result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
     assert calls, "DOCTYPE scan must route through match_bounded (bounded deadline owner)"
-    assert calls[0]["args"][0] is text_format.DOCTYPE_RE
-    assert calls[0]["args"][1] == "<!DOCTYPE root><root>ok</root>"
+    assert calls[0][0] is text_format.DOCTYPE_RE
+    assert calls[0][1] == "<!DOCTYPE root><root>ok</root>"
     assert result["quality_flags"] == ["xml_dtd_refused"]
 
 
@@ -383,9 +390,7 @@ def test_xml_doctype_scan_timeout_is_bounded_refusal_not_raise(monkeypatch):
 
     monkeypatch.setattr(text_format, "match_bounded", boom)
     result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
-    assert calls, "bounded deadline owner must be consulted for the DOCTYPE scan"
-    assert result.get("_quality", "failed") == "failed"
-    assert result["quality_flags"] == ["xml_dtd_refused"]
+    _assert_bounded_doctype_refused(result, calls)
 
 
 def test_xml_huge_unclosed_doctype_cannot_block_beyond_deadline_owner(monkeypatch):
@@ -411,6 +416,4 @@ def test_xml_huge_unclosed_doctype_cannot_block_beyond_deadline_owner(monkeypatc
 
     monkeypatch.setattr(text_format, "match_bounded", deadline_hit)
     result = extract_text_format(huge_unclosed, "application/xml", ExtractLimits())
-    assert calls, "bounded deadline owner must be consulted for the DOCTYPE scan"
-    assert result.get("_quality", "failed") == "failed"
-    assert result["quality_flags"] == ["xml_dtd_refused"]
+    _assert_bounded_doctype_refused(result, calls)
