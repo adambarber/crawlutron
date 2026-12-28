@@ -15,6 +15,7 @@ from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.service.webhooks import (
     DeliveryFailed,
     _serialize_webhook_payload,
+    _should_retry,
     deliver_pinned_webhook,
     max_webhook_size,
 )
@@ -104,8 +105,8 @@ async def _post_delivery(
             delivery_id=row.delivery_id,
         )
         return await _drop_delivery(store, row, token, "delivered")
-    except DeliveryFailed as exc:
-        if exc.retryable and row.attempts + 1 < WEBHOOK_MAX_ATTEMPTS:
+    except Exception as exc:
+        if _should_retry(exc, row.attempts, WEBHOOK_MAX_ATTEMPTS):
             backoff = _backoff_seconds(row.attempts)
             await store.aupdate_delivery_backoff(
                 row.delivery_id,

@@ -187,30 +187,34 @@ async def test_a_changed_origin_is_announced_again_with_the_new_validators(
     assert announced[0][1]["url"] == watch.url
 
 
-async def test_a_delivery_time_validation_failure_leaves_the_recorded_outcome_intact(
+async def test_a_delivery_time_transport_failure_leaves_the_recorded_outcome_intact(
     sweeper, watch_store, etag_server, monkeypatch
 ):
-    """One DNS blip at webhook-delivery time must not turn a good check into a
-    failed one (#450): the outcome ``arecord_check`` already wrote stands, and a
-    delivery-time raise never reaches the sweep's failure recorder."""
-    from crawlutron.service import webhooks
+    """A transport failure during outbox drain must not turn a good check into a
+    failed one (#450, #2218): the outcome ``arecord_check`` already wrote stands,
+    and the drain's failure handling never touches the watch row.
+
+    Mutant: a drain delivery failure that corrupts/deactivates the watch row, or a
+    transport exception that escapes the drain, would fail this assertion.
+    """
+    import httpx
+
+    from crawlutron.storage import watch_deliveries
 
     watch = register(watch_store, canonical(origin_url(etag_server)))
 
-    async def resolver_blip(url, *, host_policy):
-        raise OSError("resolver timeout")
+    async def _transport_blip(*args, **kwargs):
+        raise httpx.ConnectError("resolver timeout")
 
-    async def _no_delivery(url, payload, *, host_policy, **_kwargs):
-        return None
-
-    monkeypatch.setattr(webhooks, "validate_webhook_url_async", resolver_blip)
-    monkeypatch.setattr(webhooks, "deliver_pinned_webhook", _no_delivery)
+    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _transport_blip)
 
     outcomes = await sweeper.sweep_once(now=NOW)
-
     assert outcomes == [CrawlClassification.rendered], outcomes
-    # The row the pass already recorded is exactly what stands: same validators,
-    # no failure streak, still active, rescheduled -- delivery never touched it.
+
+    # Drain attempts delivery; transport failure must back off the outbox row and
+    # never touch the recorded watch outcome.
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
+
     reloaded = await watch_store.aget(watch.watch_id)
     assert (
         reloaded.validators.etag,
