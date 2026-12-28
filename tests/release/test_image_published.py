@@ -14,12 +14,10 @@ from types import ModuleType
 
 import pytest
 
-from scripts.release import image_smoke
+from scripts.browser_render_smoke import MARKER
+from tests.release._image_doubles import PLATFORMS, VERSION, answer_exec, wire_image
 from tests.release._recorded_runner import RecordedRunner
 from tests.release._script_loader import load_script
-
-PLATFORMS = ("linux/amd64", "linux/arm64")
-_VERSION = "0.5.2"
 
 
 def _platform_manifest(arch: str, *, config: str = "", layer: str = "") -> dict[str, object]:
@@ -45,8 +43,7 @@ def _platform_manifest(arch: str, *, config: str = "", layer: str = "") -> dict[
 def _index_manifest(platforms: tuple[str, ...] = PLATFORMS) -> dict[str, object]:
     return {
         "manifests": [
-            {"platform": {"os": p.split("/")[0], "architecture": p.split("/")[1]}}
-            for p in platforms
+            {"platform": {"os": p.split("/")[0], "architecture": p.split("/")[1]}} for p in platforms
         ]
     }
 
@@ -65,17 +62,12 @@ class _Docker(RecordedRunner):
         self.local = local or {}
         self.served = served or {}
         self.index = index
-        self.version = _VERSION
 
     def answer(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        if command[1] == "exec":
+            return answer_exec(command, version=VERSION, render_stdout=MARKER)
         if command[:3] == ["docker", "buildx", "imagetools"]:
             return self._imagetools(command)
-        if command[1] == "exec":
-            if image_smoke._RENDER_PROBE_PATH in command:
-                from scripts.browser_render_smoke import MARKER
-
-                return subprocess.CompletedProcess(command, 0, MARKER, "")
-            return subprocess.CompletedProcess(command, 0, self.version, "")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     def _imagetools(self, command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -102,23 +94,16 @@ class _Docker(RecordedRunner):
         return [c for c in self.commands if all(n in " ".join(c) for n in needles)]
 
 
-def _wire(monkeypatch: pytest.MonkeyPatch, image: ModuleType, docker: _Docker) -> None:
-    monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
-    monkeypatch.setattr(image, "_assert_checkout_matches_tag", lambda *args, **kwargs: None)
-    monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
-    monkeypatch.setattr(image, "_run", docker)
-    monkeypatch.setattr(image_smoke, "_run", docker)
-
-
 def _arrange(monkeypatch: pytest.MonkeyPatch, docker: _Docker) -> ModuleType:
     image = load_script("image")
-    _wire(monkeypatch, image, docker)
+    wire_image(monkeypatch, image, docker)
     monkeypatch.setattr(image, "_generate_sbom", lambda *args, **kwargs: None)
     monkeypatch.setattr(image, "_export_outputs", lambda *args, **kwargs: None)
     return image
 
 
 # --- pure helper ---
+
 
 def test_manifest_digest_chain_extracts_config_and_layers_in_order() -> None:
     image_manifest = load_script("image_manifest")
@@ -148,28 +133,30 @@ def test_manifest_digest_chain_rejects_missing_config_digest() -> None:
 def test_manifest_digest_chain_rejects_missing_layer_digest() -> None:
     image_manifest = load_script("image_manifest")
     with pytest.raises(ValueError, match="layer 0 digest"):
-        image_manifest._manifest_digest_chain(
-            {"config": {"digest": "sha256:cfg"}, "layers": [{"size": 1}]}
-        )
+        image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}, "layers": [{"size": 1}]})
 
 
 # --- integration ---
+
+
+def _refused_publish_err(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], docker: _Docker
+) -> str:
+    image = _arrange(monkeypatch, docker)
+    with pytest.raises(SystemExit) as refusal:
+        image.main()
+    assert refusal.value.code == 4
+    return capsys.readouterr().err
+
 
 def test_publish_refuses_on_served_manifest_chain_mismatch_naming_ref_and_both_sides(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A served platform manifest with a different layer chain is refused (exit 4)."""
     served_ref = "ghcr.io/owner/crawlutron:0.5.2-amd64"
-    docker = _Docker(
-        served={served_ref: _platform_manifest("amd64", layer="sha256:WRONG-LAYER")},
-    )
-    image = _arrange(monkeypatch, docker)
+    docker = _Docker(served={served_ref: _platform_manifest("amd64", layer="sha256:WRONG-LAYER")})
+    err = _refused_publish_err(monkeypatch, capsys, docker)
 
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
-
-    assert refusal.value.code == 4
-    err = capsys.readouterr().err
     assert served_ref in err
     assert "sha256:config-amd64" in err  # expected side carries local config
     assert "sha256:layer-amd64-0" in err  # expected side carries local layer
@@ -183,13 +170,8 @@ def test_publish_refuses_when_served_manifest_is_index_not_platform(
     """A source ref that serves an index is not a comparable single-platform manifest."""
     served_ref = "ghcr.io/owner/crawlutron:0.5.2-amd64"
     docker = _Docker(served={served_ref: _index_manifest()})
-    image = _arrange(monkeypatch, docker)
+    err = _refused_publish_err(monkeypatch, capsys, docker)
 
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
-
-    assert refusal.value.code == 4
-    err = capsys.readouterr().err
     assert served_ref in err
     assert "single-platform" in err.lower() or "index" in err.lower()
 
@@ -206,7 +188,7 @@ def test_identical_chain_passes_for_every_platform_and_image_ref(
     # for each published image ref, each platform has local+served inspect
     for platform in PLATFORMS:
         arch = platform.rsplit("/", 1)[-1]
-        local = image._local_image(_VERSION, platform)
+        local = image._local_image(VERSION, platform)
         source = f"ghcr.io/owner/crawlutron:0.5.2-{arch}"
         # local identity read
         assert docker.matching("imagetools", "inspect", "--raw", local)

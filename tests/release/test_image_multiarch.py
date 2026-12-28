@@ -13,11 +13,9 @@ from scripts.browser_render_smoke import MARKER as _RENDER_MARKER
 from scripts.release import image_smoke
 from tests._walk_primitives import read_file_text
 from tests.release._fake_run import FakeRun
+from tests.release._image_doubles import PLATFORMS, VERSION, answer_exec, wire_image
 from tests.release._recorded_runner import RecordedRunner
 from tests.release._script_loader import load_script
-
-PLATFORMS = ("linux/amd64", "linux/arm64")
-_VERSION = "0.5.2"
 
 
 class _Docker(RecordedRunner):
@@ -33,7 +31,7 @@ class _Docker(RecordedRunner):
         self.served = served
         self.fail = fail
         self.silent_render = silent_render
-        self.version = _VERSION
+        self.version = VERSION
 
     def answer(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         if command[:3] == ["docker", "buildx", "imagetools"]:
@@ -41,12 +39,8 @@ class _Docker(RecordedRunner):
         if command[1] in self.fail:
             return subprocess.CompletedProcess(command, 1, "", f"{command[1]} refused by registry")
         if command[1] == "exec":
-            # Two probes run through exec: the baked-version read and the render.
-            # Each answers with the marker only its own working path can produce.
-            if image_smoke._RENDER_PROBE_PATH in command:
-                stdout = "" if self.silent_render else _RENDER_MARKER
-                return subprocess.CompletedProcess(command, 0, stdout, "")
-            return subprocess.CompletedProcess(command, 0, self.version, "")
+            render = "" if self.silent_render else _RENDER_MARKER
+            return answer_exec(command, version=self.version, render_stdout=render)
         return subprocess.CompletedProcess(command, 0, "", "")
 
     def _index(self, command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -97,13 +91,9 @@ class _Docker(RecordedRunner):
 
 def _wire_docker(monkeypatch: pytest.MonkeyPatch, image: ModuleType, docker: _Docker) -> None:
     """Point the image and smoke modules at one docker double with a stub env."""
-    monkeypatch.setattr(image, "_validate_env", lambda: (_VERSION, "owner"))
-    monkeypatch.setattr(image, "_assert_checkout_matches_tag", lambda *args, **kwargs: None)
-    monkeypatch.setattr(image, "_docker_login", lambda *args, **kwargs: None)
-    monkeypatch.setattr(image, "_run", docker)
     # image.py imports the smoke functions from the real module, so the double
     # must answer on that module's ``_run`` too or the smoke would run for real.
-    monkeypatch.setattr(image_smoke, "_run", docker)
+    wire_image(monkeypatch, image, docker)
 
 
 def _arrange(
@@ -139,7 +129,7 @@ def _publish_case(monkeypatch: pytest.MonkeyPatch, targets: tuple[str, ...]):
     image = load_script("image")
     docker = _Docker()
     monkeypatch.setattr(image, "_run", docker)
-    local = {platform: image._local_image(_VERSION, platform) for platform in PLATFORMS}
+    local = {platform: image._local_image(VERSION, platform) for platform in PLATFORMS}
     image._publish(targets, local)
     return image, docker, local
 
@@ -186,7 +176,7 @@ def test_every_declared_platform_is_built_and_smoked_against_the_host(
     )
     runs = [command for command in docker.commands if command[1] == "run"]
     assert [command[-1] for command in runs] == [
-        image._local_image(_VERSION, platform) for platform in image.PLATFORMS
+        image._local_image(VERSION, platform) for platform in image.PLATFORMS
     ]
     curls = docker.matching("curl", "/health")
     assert len(curls) == len(image.PLATFORMS)
@@ -269,12 +259,12 @@ def test_a_published_index_listing_exactly_both_platforms_publishes(
     """The green path creates one index from both staged platforms and exports its digest."""
     docker = _Docker()
     image, recorded = _arrange(monkeypatch, tmp_path, docker)
-    version_ref = image._image_tags(_VERSION, "owner")[0]
+    version_ref = image._image_tags(VERSION, "owner")[0]
 
     assert image.main() == 0
 
     creates = docker.matching("manifest", "create")
-    assert len(creates) == len(image._image_tags(_VERSION, "owner"))
+    assert len(creates) == len(image._image_tags(VERSION, "owner"))
     assert version_ref in creates[0]
     manifest = load_script("image_manifest")
     for platform in image.PLATFORMS:
@@ -362,7 +352,7 @@ def test_the_attestation_digest_is_read_from_the_published_index(
 
     assert image.main() == 0
 
-    published = image._image_tags(_VERSION, "owner")
+    published = image._image_tags(VERSION, "owner")
     version_ref = published[0]
     digests = [
         command
@@ -411,7 +401,7 @@ def test_image_exports_every_published_ref_and_subject_digest(
     assert image.main() == 0
 
     outputs = dict(line.split("=", 1) for line in read_file_text(output).splitlines())
-    published = image._image_tags(_VERSION, "owner")
+    published = image._image_tags(VERSION, "owner")
     assert json.loads(outputs["refs"]) == list(published)
     subjects = json.loads(outputs["subjects"])
     expected = {(reference.rsplit(":", 1)[0], digests[reference]) for reference in published}
