@@ -339,3 +339,78 @@ def test_xml_valid_document_still_extracts():
 def test_xml_external_dtd_refused_before_parse():
     content = b'<!DOCTYPE root SYSTEM "http://example.invalid/evil.dtd"><root>ok</root>'
     _assert_extract_refused(content, "application/xml", "xml_dtd_refused")
+
+
+def test_xml_doctype_scan_routes_through_bounded_deadline_owner(monkeypatch):
+    """The DOCTYPE probe uses the bounded deadline owner, not a raw .search().
+
+    Mutant (named): revert line to `DOCTYPE_RE.search(content)` — the bounded
+    owner would never be called and the deadline contract would be lost.
+    Killed by the call assertion (the owner was consulted) and the args check.
+    """
+    from crawlutron_extract import text_format
+
+    calls: list[dict[str, object]] = []
+    real = text_format.match_bounded
+
+    def spy(*args, **kwargs):
+        calls.append({"args": args, "kwargs": kwargs})
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(text_format, "match_bounded", spy)
+    result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
+    assert calls, "DOCTYPE scan must route through match_bounded (bounded deadline owner)"
+    assert calls[0]["args"][0] is text_format.DOCTYPE_RE
+    assert calls[0]["args"][1] == "<!DOCTYPE root><root>ok</root>"
+    assert result["quality_flags"] == ["xml_dtd_refused"]
+
+
+def test_xml_doctype_scan_timeout_is_bounded_refusal_not_raise(monkeypatch):
+    """A DOCTYPE scan that exceeds the deadline owner is refused, never raised.
+
+    Mutant (named): revert to `DOCTYPE_RE.search(content)` — the bounded owner
+    is never called (call assertion fails). Mutant: drop the RegexTimeout
+    handler — the injected timeout propagates. Both killed by this row.
+    """
+    from crawlutron_extract import text_format
+    from safe_url.safe_regex import RegexTimeout
+
+    calls: list[object] = []
+
+    def boom(*args, **kwargs):
+        calls.append(args)
+        raise RegexTimeout("doctype deadline exceeded")
+
+    monkeypatch.setattr(text_format, "match_bounded", boom)
+    result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
+    assert calls, "bounded deadline owner must be consulted for the DOCTYPE scan"
+    assert result.get("_quality", "failed") == "failed"
+    assert result["quality_flags"] == ["xml_dtd_refused"]
+
+
+def test_xml_huge_unclosed_doctype_cannot_block_beyond_deadline_owner(monkeypatch):
+    """A huge unclosed DOCTYPE is bounded by the deadline owner (no hang).
+
+    The input is an unclosed DOCTYPE-like prefix followed by a large tail with
+    no closing '>' — the hostile shape named in #2480. The bounded owner is
+    forced to hit its deadline so the refusal is deterministic and the row
+    proves the deadline contract, not wall-clock luck.
+    Mutant (named): revert to `DOCTYPE_RE.search(content)` — the bounded owner
+    is never called (call assertion fails) and the deadline cannot fire.
+    """
+    from crawlutron_extract import text_format
+    from safe_url.safe_regex import RegexTimeout
+
+    huge_unclosed = "<!DOCTYPE " + "x" * 200_000  # no closing '>'
+
+    calls: list[object] = []
+
+    def deadline_hit(*args, **kwargs):
+        calls.append(args)
+        raise RegexTimeout("deadline")
+
+    monkeypatch.setattr(text_format, "match_bounded", deadline_hit)
+    result = extract_text_format(huge_unclosed, "application/xml", ExtractLimits())
+    assert calls, "bounded deadline owner must be consulted for the DOCTYPE scan"
+    assert result.get("_quality", "failed") == "failed"
+    assert result["quality_flags"] == ["xml_dtd_refused"]

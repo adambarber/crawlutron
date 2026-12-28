@@ -22,6 +22,7 @@ from crawlutron_extract.json_door import (
 from crawlutron_extract.limits import apply_caps, empty_result
 from safe_url.safe_regex import (
     DEFAULT_MATCH_TIMEOUT_SECONDS,
+    RegexTimeout,
     compile_bounded,
     match_bounded,
 )
@@ -213,7 +214,12 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     flags: list[str] = []
 
     truncated = False
-    if DOCTYPE_RE.search(content):
+    try:
+        doctype_hit = match_bounded(DOCTYPE_RE, content, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+    except RegexTimeout:
+        flags.append("xml_dtd_refused")
+        return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
+    if doctype_hit:
         flags.append("xml_dtd_refused")
         return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
 
