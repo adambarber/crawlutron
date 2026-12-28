@@ -225,24 +225,24 @@ def _merge_main(argv: Sequence[str] | None) -> int:
     parser.add_argument("--expected", type=int, default=None)
     args = parser.parse_args(argv)
 
-    files: list[Path] = []
-    if args.shards is not None:
-        if args.shards.is_file():
-            files.append(args.shards)
-        elif args.shards.is_dir():
-            files.extend(sorted(files_on_disk(args.shards, "*.json")))
-        else:
-            raise ValueError(f"missing shard stats directory: {args.shards}")
-    for path in args.paths:
-        if path.is_file():
-            files.append(path)
-        elif path.is_dir():
-            files.extend(sorted(files_on_disk(path, "*.json")))
-        else:
-            raise ValueError(f"missing shard stats path: {path}")
-
     expected = args.shard_count if args.shard_count is not None else args.expected
     try:
+        files: list[Path] = []
+        if args.shards is not None:
+            if args.shards.is_file():
+                files.append(args.shards)
+            elif args.shards.is_dir():
+                files.extend(sorted(files_on_disk(args.shards, "*.json")))
+            else:
+                raise ValueError(f"missing shard stats directory: {args.shards}")
+        for path in args.paths:
+            if path.is_file():
+                files.append(path)
+            elif path.is_dir():
+                files.extend(sorted(files_on_disk(path, "*.json")))
+            else:
+                raise ValueError(f"missing shard stats path: {path}")
+
         stats_list = []
         for path in files:
             data = json.loads(read_file_text(path))

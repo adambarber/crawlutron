@@ -257,3 +257,95 @@ def test_workflow_preserves_permissions_and_concurrency() -> None:
     wf = workflow("weekly")
     assert wf.permissions.get(PermissionScope.CONTENTS) == PermissionLevel.READ
     assert wf.concurrency is not None
+
+
+def test_partition_paths_refuses_non_integer_shard_index() -> None:
+    """named mutant: type guard removed -> wrong shard selected silently."""
+    with pytest.raises(ValueError) as caught:
+        probe.partition_paths([Path("a.py")], "1", 2)  # type: ignore[arg-type]
+    assert "shard index must be an integer" in str(caught.value)
+
+
+def test_partition_paths_empty_input_returns_empty() -> None:
+    assert probe.partition_paths([], 1, 2) == ()
+
+
+def test_shard_index_for_path_maps_position_to_contiguous_shard() -> None:
+    files = [Path("pkg/b.py"), Path("pkg/a.py"), Path("pkg/c.py")]
+    assert probe.shard_index_for_path(Path("pkg/a.py"), files, 2) == 1
+    assert probe.shard_index_for_path(Path("pkg/b.py"), files, 2) == 1
+    assert probe.shard_index_for_path(Path("pkg/c.py"), files, 2) == 2
+
+
+def test_shard_index_for_path_refuses_unknown_file() -> None:
+    with pytest.raises(ValueError) as caught:
+        probe.shard_index_for_path(Path("pkg/missing.py"), [Path("pkg/a.py")], 2)
+    assert "is not in the shard input set" in str(caught.value)
+
+
+def test_only_mutate_patterns_are_staged_src_relative() -> None:
+    root = Path("/repo")
+    scope = ("packages/beta", "packages/beta/src", "packages/beta/tests")
+    files = [root / "packages/beta/src/beta/__init__.py", root / "packages/beta/src/beta/util.py"]
+    assert probe._only_mutate_patterns(scope, files, root) == (
+        "src/beta/__init__.py",
+        "src/beta/util.py",
+    )
+
+
+def test_validate_stats_refuses_non_mapping() -> None:
+    with pytest.raises(ValueError) as caught:
+        probe.validate_stats(["not", "a", "mapping"])  # type: ignore[arg-type]
+    assert "expected a JSON object" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("shards", "expected_count", "message"),
+    [
+        ([{**_shard(1, 1), "shard_count": 0}], 1, "shard_count must be a positive integer, got 0"),
+        ([{**_shard(1, 2), "shard_index": 0}, _shard(2, 2)], 2, "shard_index 0 is outside 1..2"),
+    ],
+)
+def test_merge_fails_closed_on_invalid_identity_values(
+    shards: list[dict[str, object]], expected_count: int, message: str
+) -> None:
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats(shards, expected_count=expected_count)
+    assert message in str(caught.value)
+
+
+@pytest.mark.parametrize("expected_count", [0, -1, "2", True])
+def test_merge_rejects_bad_expected_count(expected_count: object) -> None:
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([], expected_count=expected_count)  # type: ignore[arg-type]
+    assert "shard count must be a positive integer" in str(caught.value)
+
+
+def test_merge_reads_shard_stats_from_paths(tmp_path: Path) -> None:
+    shard_file = tmp_path / "1.json"
+    shard_file.write_text(json.dumps(_shard(1, 1, killed=3, total=3)), encoding="utf-8")
+    merged = probe.merge_shard_stats([shard_file], expected_count=1)
+    assert merged["killed"] == 3
+    assert merged["total"] == 3
+
+
+def test_merge_rejects_missing_shard_file(tmp_path: Path) -> None:
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([tmp_path / "missing.json"], expected_count=1)
+    assert "missing shard stats file" in str(caught.value)
+
+
+def test_merge_rejects_malformed_shard_json_file(tmp_path: Path) -> None:
+    shard_file = tmp_path / "1.json"
+    shard_file.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([shard_file], expected_count=1)
+    assert "malformed shard stats" in str(caught.value)
+
+
+def test_merge_rejects_non_object_shard_json_file(tmp_path: Path) -> None:
+    shard_file = tmp_path / "1.json"
+    shard_file.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError) as caught:
+        probe.merge_shard_stats([shard_file], expected_count=1)
+    assert "expected a JSON object" in str(caught.value)
