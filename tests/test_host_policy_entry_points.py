@@ -187,7 +187,14 @@ async def _probe_sweep_watches_forever(monkeypatch, tmp_path):
     async def _claim_due_deliveries(*_a, **_kw):
         return []
 
-    store = type("Store", (), {"aclaim_due": staticmethod(_claim_due), "aclaim_due_deliveries": staticmethod(_claim_due_deliveries)})()
+    store = type(
+        "Store",
+        (),
+        {
+            "aclaim_due": staticmethod(_claim_due),
+            "aclaim_due_deliveries": staticmethod(_claim_due_deliveries),
+        },
+    )()
     await watch_sweep.sweep_watches_forever(
         store,
         host_policy=_denied_policy(),
