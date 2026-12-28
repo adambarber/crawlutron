@@ -148,19 +148,19 @@ def _registered_webhook_watch(watch_store, etag_server):
     )
 
 
-def _delivery_buffer(monkeypatch):
-    """A raw deliveries list with the spawn seam stubbed to a capturing task.
-    Unlike ``capture_announcements`` the caller parks deliveries itself."""
-    deliveries: list[str] = []
+async def _drain_ready(watch_store) -> None:
+    """Deliver every ready outbox row through the captured transport double."""
+    from crawlutron.storage.watch_deliveries import drain_watch_deliveries
 
-    def _spawn(target, payload):
-        async def _capture(t, p):
-            deliveries.append(t.delivery_url())
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + 10000.0)
 
-        return asyncio.create_task(_capture(target, payload))
 
-    monkeypatch.setattr(watch_sweep, "start_webhook_delivery", _spawn)
-    return deliveries
+async def _sweep_once_at(watch_store, *, now: float):
+    """Run one sweep tick and return its outcomes."""
+    return await asyncio.wait_for(
+        asyncio.create_task(default_sweeper(watch_store).sweep_once(now=now)),
+        timeout=10,
+    )
 
 
 async def test_two_concurrent_sweeps_deliver_one_webhook_not_two(watch_store, etag_server, monkeypatch):
@@ -169,7 +169,7 @@ async def test_two_concurrent_sweeps_deliver_one_webhook_not_two(watch_store, et
     from crawlutron.service import watch_sweep
 
     watch = _registered_webhook_watch(watch_store, etag_server)
-    deliveries = _delivery_buffer(monkeypatch)
+    calls = capture_announcements(monkeypatch)
     first_in_check = asyncio.Event()
     release = asyncio.Event()
 
@@ -192,8 +192,9 @@ async def test_two_concurrent_sweeps_deliver_one_webhook_not_two(watch_store, et
     await asyncio.wait_for(pass_two, timeout=10)
     release.set()
     await asyncio.wait_for(pass_one, timeout=10)
+    await _drain_ready(watch_store)
 
-    assert deliveries == [WEBHOOK], f"double-fired: {deliveries}"
+    assert [url for url, _ in calls] == [WEBHOOK], f"double-fired: {calls}"
     assert (await watch_store.aget(watch.watch_id)).next_check_at == NOW + INTERVAL
 
 
@@ -224,7 +225,7 @@ async def test_a_check_outliving_the_claim_window_fires_once_not_twice(watch_sto
     """A check that outlives its claim window must still fire once: the sweeper
     re-stamps the lease live before the webhook, so a second sweeper that
     re-claimed the lapsed row mid-check wins the CAS and the first skips."""
-    pass_one, parked, release, deliveries, state = _parked_pass_setup(watch_store, monkeypatch, etag_server)
+    pass_one, parked, release, calls, state = _parked_pass_setup(watch_store, monkeypatch, etag_server)
     await asyncio.wait_for(parked.wait(), timeout=10)
 
     # The claim window lapses while the first sweeper is mid-check.
@@ -233,8 +234,9 @@ async def test_a_check_outliving_the_claim_window_fires_once_not_twice(watch_sto
     await asyncio.sleep(0)
 
     await _release_and_await(release, pass_one)
+    await _drain_ready(watch_store)
 
-    assert [url for url, _ in deliveries] == [WEBHOOK], f"double-fired: {deliveries}"
+    assert [url for url, _ in calls] == [WEBHOOK], f"double-fired: {calls}"
 
 
 async def test_a_late_verdict_from_a_sweeper_that_lost_the_row_records_nothing(
@@ -242,7 +244,7 @@ async def test_a_late_verdict_from_a_sweeper_that_lost_the_row_records_nothing(
 ):
     """A sweeper that lost its claim mid-check must not record a stale verdict:
     the new owner's fresher record (streak, schedule, validators) stands."""
-    pass_one, parked, release, deliveries, state = _parked_pass_setup(
+    pass_one, parked, release, calls, state = _parked_pass_setup(
         watch_store, monkeypatch, etag_server, dead_after=True
     )
     await asyncio.wait_for(parked.wait(), timeout=10)
@@ -253,9 +255,10 @@ async def test_a_late_verdict_from_a_sweeper_that_lost_the_row_records_nothing(
     await asyncio.wait_for(pass_two, timeout=10)
 
     await _release_and_await(release, pass_one)
+    await _drain_ready(watch_store)
 
     reloaded = await watch_store.aget((await watch_store.alist_watches())[0].watch_id)
-    assert [url for url, _ in deliveries] == [WEBHOOK]
+    assert [url for url, _ in calls] == [WEBHOOK]
     assert reloaded.last_outcome == CrawlClassification.rendered
     assert reloaded.consecutive_failures == 0
     assert reloaded.next_check_at == NOW + 400.0 + INTERVAL
@@ -267,15 +270,16 @@ async def test_a_row_deleted_mid_check_is_neither_announced_nor_resurrected(
 ):
     """A row deleted while its check runs must stay gone: the stale verdict is
     dropped, so a deleted watch fires no webhook and is never written back."""
-    pass_one, parked, release, deliveries, _ = _parked_pass_setup(watch_store, monkeypatch, etag_server)
+    pass_one, parked, release, calls, _ = _parked_pass_setup(watch_store, monkeypatch, etag_server)
     await asyncio.wait_for(parked.wait(), timeout=10)
     watch_id = (await watch_store.alist_watches())[0].watch_id
     assert watch_store.delete(watch_id) is True
 
     outcomes, _ = await _release_and_await(release, pass_one)
+    await _drain_ready(watch_store)
 
     assert outcomes == [CrawlClassification.rendered]
-    assert deliveries == [], f"announced a deleted watch: {deliveries}"
+    assert calls == [], f"announced a deleted watch: {calls}"
     assert await watch_store.aget(watch_id) is None
 
 
@@ -286,38 +290,24 @@ async def test_a_row_in_webhook_delivery_is_unclaimable_until_its_reschedule_mat
     a full interval out, a second sweep mid-delivery finds nothing due to claim,
     so the in-flight delivery cannot be double-fired."""
     _registered_webhook_watch(watch_store, etag_server)
-    delivery_started = asyncio.Event()
-    release = asyncio.Event()
-
-    async def _parked(target, payload):
-        deliveries.append(target.delivery_url())
-        delivery_started.set()
-        await release.wait()
-
-    def _spawn_parked(target, payload):
-        return asyncio.create_task(_parked(target, payload))
+    calls = capture_announcements(monkeypatch)
 
     async def _always_rendered(payload, *, settings, shutdown_event, urls=None, spill_store=None):
         return _crawl_envelope(payload.url)
 
-    deliveries = _delivery_buffer(monkeypatch)
-    monkeypatch.setattr(watch_sweep, "start_webhook_delivery", _spawn_parked)
     monkeypatch.setattr(watch_sweep, "execute_crawl", _always_rendered)
 
     first = _sweeper_reading(watch_store, lambda: NOW)
     pass_one = asyncio.create_task(first.sweep_once(now=NOW))
-    await asyncio.wait_for(delivery_started.wait(), timeout=10)
+    await asyncio.wait_for(pass_one, timeout=10)
 
-    second = default_sweeper(watch_store)
     # Past the claim window (300s) but inside the reschedule (3600s): nothing is
     # due with the reschedule intact; with it dropped this sweep re-fires mid-delivery.
-    pass_two = asyncio.create_task(second.sweep_once(now=NOW + 400.0))
-    outcomes_two = await asyncio.wait_for(pass_two, timeout=10)
-
-    await _release_and_await(release, pass_one)
+    outcomes_two = await _sweep_once_at(watch_store, now=NOW + 400.0)
+    await _drain_ready(watch_store)
 
     assert outcomes_two == [], f"the second sweep re-claimed a row mid-delivery: {outcomes_two}"
-    assert deliveries == [WEBHOOK], f"double-fired: {deliveries}"
+    assert [url for url, _ in calls] == [WEBHOOK], f"double-fired: {calls}"
 
 
 @pytest.mark.parametrize(
@@ -351,7 +341,7 @@ async def test_a_slow_pass_keeps_its_claim_so_a_late_second_sweeper_skips_the_li
     each check re-stamps the lease at its start, so a second sweeper arriving
     past the window finds the live row fresh-claimed and checks nothing."""
     slow, watched, inside, releases = _slow_then_live(watch_store, etag_server, monkeypatch)
-    deliveries = capture_announcements(monkeypatch)
+    calls = capture_announcements(monkeypatch)
     # The clock idles at NOW until the slow check parks: the slow row's renewal
     # stamps NOW, the live row's stamps NOW+350; the attacker lands at NOW+400.
     state, _ = arrange_clock(start=NOW)
@@ -368,19 +358,18 @@ async def test_a_slow_pass_keeps_its_claim_so_a_late_second_sweeper_skips_the_li
     releases[slow.url].set()
     await asyncio.wait_for(inside[watched.url].wait(), timeout=10)
 
-    second = default_sweeper(watch_store)
-    pass_two = asyncio.create_task(second.sweep_once(now=NOW + 400.0))
-    outcomes_two = await asyncio.wait_for(pass_two, timeout=10)
+    outcomes_two = await _sweep_once_at(watch_store, now=NOW + 400.0)
     releases[watched.url].set()
     outcomes_one = await asyncio.wait_for(pass_one, timeout=10)
     await asyncio.sleep(0)
+    await _drain_ready(watch_store)
 
     # Only the LIVE row is protected: the completed slow row is legitimately
     # stale-claimable. The live row was never re-claimed; the webhook fired once.
     reloaded = await watch_store.aget(watched.watch_id)
     assert outcomes_two == [], f"the second sweeper re-claimed a live row: {outcomes_two}"
     assert reloaded.next_check_at == NOW + INTERVAL
-    assert [url for url, _ in deliveries] == [WEBHOOK], f"double-fired: {deliveries}"
+    assert [url for url, _ in calls] == [WEBHOOK], f"double-fired: {calls}"
     assert outcomes_one == [CrawlClassification.rendered, CrawlClassification.rendered]
 
 
@@ -391,7 +380,7 @@ async def test_a_row_reclaimed_by_a_second_sweeper_is_skipped_not_reworked(
     working sweeper must skip the row: reworking it is the double-fire the
     claim exists to prevent, and its verdict must not overwrite the new owner's."""
     slow, watched, inside, releases = _slow_then_live(watch_store, etag_server, monkeypatch)
-    deliveries = capture_announcements(monkeypatch)
+    calls = capture_announcements(monkeypatch)
     state, _ = arrange_clock(start=NOW)
 
     pass_one = _start_pass(lambda: state["now"], watch_store)
@@ -407,11 +396,12 @@ async def test_a_row_reclaimed_by_a_second_sweeper_is_skipped_not_reworked(
     releases[watched.url].set()
     await asyncio.wait_for(pass_two, timeout=10)
     await asyncio.sleep(0)
+    await _drain_ready(watch_store)
 
     # The first sweeper's renewal of the reclaimed row failed, so it checked
     # nothing past its parked check and recorded nothing over the new owner.
     assert len(outcomes_one) == 1, f"the first sweeper reworked a lost row: {outcomes_one}"
-    assert [url for url, _ in deliveries] == [WEBHOOK], f"double-fired: {deliveries}"
+    assert [url for url, _ in calls] == [WEBHOOK], f"double-fired: {calls}"
     reloaded = await watch_store.aget(watched.watch_id)
     assert reloaded.next_check_at == NOW + 400.0 + INTERVAL
 
@@ -460,33 +450,39 @@ async def test_the_forever_loop_forwards_its_clock_to_the_sweeper(watch_store, e
 
 async def test_a_hanging_webhook_does_not_stall_the_sweep_pass(watch_store, etag_server, monkeypatch):
     """A webhook that never answers must not hold the sweep pass: delivery is a
-    tracked background task, so sweep_once returns while it runs (#528)."""
-    from crawlutron.service import watch_sweep
-    from crawlutron.service.webhooks import drain_webhook_deliveries
+    bounded, non-blocking drain kicked by the sweep tick, so sweep_once returns
+    while the drain still runs (#528)."""
+    from crawlutron.storage import watch_deliveries
 
     watch = _registered_webhook_watch(watch_store, etag_server)
+    calls = capture_announcements(monkeypatch)
     started = asyncio.Event()
-    release = asyncio.Event()
+    never = asyncio.Event()
 
-    async def _hanging_delivery(target, payload):
+    async def hanging_post(url, payload, *, host_policy=None, delivery_id=None, **_kwargs):
+        calls.append((url, payload))
         started.set()
-        await release.wait()
+        await never.wait()
 
-    def _spawn_hanging(target, payload):
-        return asyncio.create_task(_hanging_delivery(target, payload))
-
-    monkeypatch.setattr(watch_sweep, "start_webhook_delivery", _spawn_hanging)
+    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", hanging_post)
 
     sweeper = default_sweeper(watch_store)
     sweep = asyncio.create_task(sweeper.sweep_once(now=NOW))
 
-    async def finish_sweep():
-        """The pass must end while the delivery still hangs (0.2s bound)."""
-        await asyncio.wait_for(started.wait(), timeout=5)
-        return await asyncio.wait_for(asyncio.shield(sweep), timeout=0.2)
+    # The sweep pass completes (no delivery inside it); delivery is a separate,
+    # non-blocking drain kicked once the row exists.
+    outcomes = await asyncio.wait_for(sweep, timeout=5)
+    assert outcomes, "the sweep pass did not complete"
 
-    outcomes = await asyncio.wait_for(finish_sweep(), timeout=6)
-    assert outcomes, "the sweep pass did not complete around the hanging delivery"
-    release.set()
-    await drain_webhook_deliveries()
+    from crawlutron.storage.watch_deliveries import kick_watch_delivery_drain
+
+    kick_watch_delivery_drain(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
+
+    # The drain now hangs on the receiver, but the sweep already returned.
+    await asyncio.wait_for(started.wait(), timeout=5)
     assert (await watch_store.aget(watch.watch_id)).next_check_at == NOW + INTERVAL
+
+    # The drain claimed the ready row and is hanging on the POST, not the sweep.
+    never.set()
+    await asyncio.sleep(0)
+    assert len(calls) == 1, "the hanging delivery never completed"

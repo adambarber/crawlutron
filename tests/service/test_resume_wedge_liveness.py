@@ -15,6 +15,7 @@ import pytest
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.service import job_lifecycle, job_runner
+from crawlutron.service.job_controls import resume_job
 from crawlutron.service.job_liveness import predecessor_still_running
 from crawlutron.storage import job_store_lease
 from crawlutron.storage.job_store import JobStatus
@@ -39,9 +40,7 @@ def _run_job_task(job, job_store, settings, **kwargs):
 def _resume_job_task(job, job_store, settings=None, **kwargs):
     """Start one resume pass as a task over fresh settings and shutdown event."""
     resolved = settings or CrawlerSettings.from_mapping({})
-    return asyncio.create_task(
-        job_runner.resume_job(job.job_id, job_store, resolved, asyncio.Event(), **kwargs)
-    )
+    return asyncio.create_task(resume_job(job.job_id, job_store, resolved, asyncio.Event(), **kwargs))
 
 
 def _register_failing_predecessor(job_id: str, release: asyncio.Event) -> asyncio.Task[object]:
@@ -108,9 +107,7 @@ async def test_a_predecessor_that_dies_on_its_terminal_write_does_not_strand_the
     hang = install_hung_scripted()
     settings = CrawlerSettings.from_mapping({})
     try:
-        outcome = await job_runner.resume_job(
-            job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=5.0
-        )
+        outcome = await resume_job(job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=5.0)
         assert looks, "resume never looked at the registered predecessor"
         assert outcome == "ok", f"resume returned {outcome!r} instead of retiring the dead predecessor"
         assert predecessor.done(), "the retired predecessor must have finished"

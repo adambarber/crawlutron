@@ -7,9 +7,9 @@ from collections.abc import Awaitable
 
 from crawlutron.service import async_crawl_runner
 from crawlutron.storage.job_store import JobStatus
+from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.safe_db import allow_on_loop
 from tests._async_crawl_harness import (
-    ResultStoreRecorder,
     crawl_store,
     create_single_shot_job,
     run_async_crawl_for_test,
@@ -82,14 +82,15 @@ async def test_renew_failure_aborts_inflight_crawl_without_foreign_clobber(tmp_p
     monkeypatch.setattr(store, "renew_job_claim", renew_then_lose)
     monkeypatch.setattr(store, "arenew_job_claim", arenew)
     monkeypatch.setattr(async_crawl_runner.asyncio, "wait_for", _immediate_timeout)
-    result_store = ResultStoreRecorder()
+    result_store = CrawlResultStore(tmp_path / "results.db")
     try:
         await _guard(run_async_crawl_for_test(request_id, "http://example.com/", store, result_store))
         assert aborted.is_set(), "in-flight crawl must be aborted on renew failure"
-        assert result_store.puts == []
+        assert await result_store.aget(request_id) is None, "an aborted crawl never stores its payload"
         reloaded = await store.aload(request_id)
         assert reloaded is not None and reloaded.status is JobStatus.RUNNING
         assert reloaded.claimed_by == "foreign"
     finally:
         # A red run must still close its store, or the leak guard hides the assertion.
         store.close()
+        result_store.close()

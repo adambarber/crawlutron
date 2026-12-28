@@ -14,6 +14,7 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service import async_crawl_runner, job_runner
 from crawlutron.storage.job_store import JobStatus, JobStore
+from crawlutron.storage.result_store import CrawlResultStore
 from crawlutron.storage.safe_db import StorageBusy, allow_on_loop
 from tests._clocks import await_until
 from tests._job_drivers import _seed_job, job_limits
@@ -144,13 +145,7 @@ async def test_a_busy_store_never_fails_an_async_crawl(tmp_path, monkeypatch):
 
     monkeypatch.setattr(async_crawl_runner, "execute_crawl", _execute)
     monkeypatch.setattr(async_crawl_runner, "DEFAULT_JOB_CLAIM_SECONDS", LEASE_SECONDS)
-    puts: list[str] = []
-
-    class _ResultStore:
-        async def aput(self, request_id: str, payload: dict[str, object], *, owner: str = "") -> None:
-            del payload, owner
-            puts.append(request_id)
-
+    result_store = CrawlResultStore(tmp_path / "results.db")
     try:
         await async_crawl_runner.run_async_crawl(
             JOB_ID,
@@ -158,16 +153,17 @@ async def test_a_busy_store_never_fails_an_async_crawl(tmp_path, monkeypatch):
             None,
             CrawlerSettings.from_mapping({}),
             ledger,
-            _ResultStore(),
+            result_store,
             asyncio.Event(),
         )
         reloaded = await ledger.aload(JOB_ID)
         assert reloaded is not None and reloaded.status is JobStatus.COMPLETED, (
             "a busy heartbeat failed a crawl that was still succeeding"
         )
-        assert puts == [JOB_ID], "the completed crawl never published its results"
+        assert await result_store.aget(JOB_ID) is not None, "the completed crawl never published its results"
     finally:
         store.close()
+        result_store.close()
 
 
 async def test_a_whole_site_job_survives_a_busy_loop_renewal(tmp_path):

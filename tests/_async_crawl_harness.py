@@ -13,22 +13,11 @@ from tests._job_harnesses import make_job_store
 from tests._policy_factories import canonical
 
 __all__ = [
-    "ResultStoreRecorder",
     "crawl_store",
     "create_single_shot_job",
     "finish_as_foreign_runner",
     "run_async_crawl_for_test",
 ]
-
-
-class ResultStoreRecorder:
-    """Records what the publisher would have stored."""
-
-    def __init__(self) -> None:
-        self.puts: list[tuple[str, dict[str, object], str]] = []
-
-    async def aput(self, request_id: str, payload: dict[str, object], *, owner: str = "") -> None:
-        self.puts.append((request_id, payload, owner))
 
 
 def crawl_store(tmp_path):

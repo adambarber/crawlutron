@@ -13,10 +13,11 @@ from crawlutron.models.watch_state import WatchState
 from crawlutron.models.watch_status import WatchStatus
 from crawlutron.models.webhook_target import WebhookTarget
 from crawlutron.storage.coordination_store import CoordinationStore, atwin
-from crawlutron.storage.ids import new_watch_id
+from crawlutron.storage.ids import new_handle_hex, new_watch_id
 from crawlutron.storage.job_store_lease import stamp_or_warn
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_write
+from crawlutron.storage.watch_store_outbox import WatchDeliveryRow, _WatchDeliveryOutbox
 from crawlutron.storage.watch_store_reads import WatchReads
 from crawlutron.storage.watch_webhook_vault import WebhookTargetVault
 from crawlutron.vocabulary.limits import WATCH_SWEEP_BATCH_SIZE
@@ -26,13 +27,39 @@ from crawlutron.vocabulary.taxonomy import (
 )
 from safe_url.normalized_url import NormalizedUrl
 
-__all__ = ["WatchStore"]
+__all__ = ["WatchDeliveryRow", "WatchStore"]
 
 # The one increment of the refusal counter (#744); a second speller is a second site.
 _BUMP_REFUSALS_SQL = "UPDATE watches SET webhook_refusals = webhook_refusals + 1 WHERE watch_id = ?"
 
+# Insert one ready outbox row in record_check's transaction (all-or-none with
+# the rescheduled watch row) for a delivered (changed) verdict.
+_INSERT_DELIVERY_SQL = """
+INSERT INTO watch_deliveries (
+    delivery_id, watch_id, kind, outcome, state, checked_at, attempts, backoff,
+    claim_token, claim_at, next_attempt, last_error, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
 
-class WatchStore(WatchReads, CoordinationStore):
+# Deleting a watch drops its pending outbox rows in the same transaction -- a
+# removed watch must never leak a delivery the drain could still fire.
+_DELETE_PENDING_DELIVERIES_SQL = "DELETE FROM watch_deliveries WHERE watch_id = ?"
+
+_RECORD_CHECK_SQL = """
+UPDATE watches SET
+    last_checked_at = ?,
+    last_outcome = ?,
+    last_changed_at = CASE WHEN ? THEN ? ELSE last_changed_at END,
+    consecutive_failures = CASE WHEN ? THEN consecutive_failures + 1 ELSE 0 END,
+    validators = CASE WHEN ? THEN ? ELSE validators END,
+    next_check_at = ?,
+    claimed_at = NULL,
+    updated_at = ?
+WHERE watch_id = ? AND claimed_by = ?
+"""
+
+
+class WatchStore(_WatchDeliveryOutbox, WatchReads, CoordinationStore):
     """SQLite-backed registry of watches. The connection, PRAGMAs, lock, and
     ``close`` are the base's (it needs nothing beyond a path); it owns no policy or
     tier -- a watch arrives already admitted and the row stores text identity.
@@ -138,16 +165,22 @@ class WatchStore(WatchReads, CoordinationStore):
         return WATCH_SWEEP_BATCH_SIZE
 
     def delete(self, watch_id: str) -> bool:
-        """Remove a watch; ``False`` means no such watch existed."""
+        """Remove a watch; ``False`` means no such watch existed. Pending
+        outbox rows for the watch are dropped in the same transaction.
+        """
         with self._lock:
             with txn_write(self._conn, owner="watch_store.delete"):
+                self._conn.execute(_DELETE_PENDING_DELIVERIES_SQL, (watch_id,))
                 cursor = self._conn.execute("DELETE FROM watches WHERE watch_id = ?", (watch_id,))
         return cursor.rowcount == 1
 
     def delete_for_caller(self, watch_id: str, caller_id: str) -> bool:
-        """Remove ``watch_id`` iff ``caller_id`` owns it; a foreign id deletes nothing."""
+        """Remove ``watch_id`` iff ``caller_id`` owns it; a foreign id deletes
+        nothing. Pending outbox rows are dropped in the same transaction.
+        """
         with self._lock:
             with txn_write(self._conn, owner="watch_store.delete_for_caller"):
+                self._conn.execute(_DELETE_PENDING_DELIVERIES_SQL, (watch_id,))
                 cursor = self._conn.execute(
                     "DELETE FROM watches WHERE watch_id = ? AND owner = ?", (watch_id, caller_id)
                 )
@@ -218,51 +251,54 @@ class WatchStore(WatchReads, CoordinationStore):
         etag: str | None = None,
         last_modified: str | None = None,
         claimed_by: str,
+        webhook_target: WebhookTarget | None = None,
     ) -> bool:
-        """Persist a completed check's result and reschedule, only while
-        ``claimed_by`` still owns the row: a stale sweeper's late verdict must
-        not overwrite the new owner's fresher one. Returns whether it landed.
+        """Persist a completed check and reschedule, only while ``claimed_by`` owns the row.
+
+        For a delivered change naming an admitted target, inserts one ready outbox row in
+        the same transaction so the watch row and delivery row land together or not at all.
         """
         status = status_for_classification(outcome)
         modified = status == "success" and outcome != CrawlClassification.not_modified
         error = status not in ("success", "skipped")
-        with self._lock:
-            with txn_write(self._conn, owner="watch_store.record_check"):
-                cursor = self._conn.execute(
-                    """
-                    UPDATE watches SET
-                        last_checked_at = ?,
-                        last_outcome = ?,
-                        -- a delivered change moves the change clock; nothing else does
-                        last_changed_at = CASE WHEN ? THEN ? ELSE last_changed_at END,
-                        -- a failure check extends the streak; any other verdict resets it
-                        consecutive_failures = CASE WHEN ? THEN consecutive_failures + 1 ELSE 0 END,
-                        -- a delivered body replaces the set outright; other verdicts keep it
-                        validators = CASE WHEN ? THEN ? ELSE validators END,
-                        next_check_at = ?,
-                        -- the claim ends with the check: a completed row is unclaimed
-                        claimed_at = NULL,
-                        updated_at = ?
-                    WHERE watch_id = ? AND claimed_by = ?
-                    """,
-                    (
-                        now,
-                        outcome,
-                        modified,
-                        now,
-                        error,
-                        modified,
-                        ContentValidators(
-                            etag=etag if modified else None,
-                            last_modified=(last_modified if modified else None),
-                        ).model_dump_json(exclude_none=True),
-                        next_check_at,
-                        now,
-                        watch_id,
-                        claimed_by,
-                    ),
-                )
-        return cursor.rowcount == 1
+        validators = ContentValidators(
+            etag=etag if modified else None,
+            last_modified=(last_modified if modified else None),
+        ).model_dump_json(exclude_none=True)
+        params = (
+            now,
+            outcome,
+            modified,
+            now,
+            error,
+            modified,
+            validators,
+            next_check_at,
+            now,
+            watch_id,
+            claimed_by,
+        )
+        delivery = (
+            new_handle_hex(),
+            watch_id,
+            "success",
+            str(outcome.value),
+            "ready",
+            now,
+            0,
+            0.0,
+            None,
+            None,
+            now,
+            "",
+            now,
+            now,
+        )
+        with self._lock, txn_write(self._conn, owner="watch_store.record_check"):
+            landed = self._conn.execute(_RECORD_CHECK_SQL, params).rowcount == 1
+            if landed and modified and webhook_target is not None:
+                self._conn.execute(_INSERT_DELIVERY_SQL, delivery)
+        return landed
 
     def record_webhook_refusal(self, watch_id: str) -> bool:
         """Count one refused webhook re-admission; ``False`` means the row is gone.

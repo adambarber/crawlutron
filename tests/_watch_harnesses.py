@@ -5,8 +5,6 @@ the store-offload guard need the same app.
 
 from __future__ import annotations
 
-import asyncio
-
 from httpx import ASGITransport, AsyncClient
 
 from crawlutron.config.settings import CrawlerSettings
@@ -75,18 +73,20 @@ def stub_transient_failure(monkeypatch) -> None:
 
 
 def capture_announcements(monkeypatch):
-    """The announcements a pass handed the delivery funnel, in order; the spawn
-    seam is stubbed so tests observe the completed delivery."""
-    calls: list[tuple[str, dict[str, object]]] = []
+    """The deliveries the drain POSTed, in order; the outbound HTTP seam is
+    stubbed to a capturing transport double, and the caller drives the public
+    drain (``drain_watch_deliveries``) to deliver each ready row."""
+    import json
 
-    async def _capture(target: WebhookTarget, payload: dict[str, object]) -> None:
-        # The endpoint actually POSTed to, never the log projection.
-        calls.append((target.delivery_url(), payload))
+    from crawlutron.storage import watch_deliveries
 
-    def _spawn(target: WebhookTarget, payload: dict[str, object]):
-        return asyncio.create_task(_capture(target, payload))
+    calls: list[tuple[str, object]] = []
 
-    monkeypatch.setattr(watch_sweep, "start_webhook_delivery", _spawn)
+    async def _capture(url: str, payload: object, *, host_policy=None, delivery_id=None, **_kwargs) -> None:
+        body = json.loads(payload) if isinstance(payload, (bytes, bytearray)) else payload
+        calls.append((url, body))
+
+    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _capture)
     return calls
 
 

@@ -2,53 +2,75 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
+from crawlutron.config.settings import CrawlerSettings
+from crawlutron.models.crawl_request import CrawlRequest
 from crawlutron.service import async_crawl_runner
-from tests._async_crawl_harness import (
-    ResultStoreRecorder,
-    crawl_store,
-    create_single_shot_job,
-    finish_as_foreign_runner,
-    run_async_crawl_for_test,
-)
+from crawlutron.storage.job_store import JobStatus
+from crawlutron.storage.result_store import CrawlResultStore
+from crawlutron.storage.safe_db import allow_on_loop
+from tests._async_crawl_harness import crawl_store, create_single_shot_job
+from tests._policy_factories import canonical
 
 REQUEST_ID = "crawl_async_terminal_cas_lost"
 ROOT = "http://example.com/"
 CRAWLER_LOG = "crawlutron.service.async_crawl_runner"
+FOREIGN_TOKEN = "foreign-runner-token"
 
 
-async def test_a_lost_terminal_cas_is_logged_and_stores_no_result(tmp_path, monkeypatch, caplog):
-    """Kills a silent terminal-CAS loss: the row and the webhook are the only evidence left.
+def _foreign_reclaim_execute(store, request_id: str):
+    """The execute_crawl re-claims the row as a foreign runner mid-crawl, so our
+    claim is genuinely lost (not a storage hiccup)."""
 
-    The refused results save names itself beside the pinned terminal-CAS trace.
-    """
-    store = crawl_store(tmp_path)
-    create_single_shot_job(store, REQUEST_ID, ROOT)
-
-    async def lapsing_execute(*args, **kwargs):
-        await finish_as_foreign_runner(store, REQUEST_ID)
+    async def execute(*args, **kwargs):
+        job = await store.aload(request_id)
+        current_token = job.claimed_by if job is not None else None
+        with allow_on_loop():
+            if current_token is not None:
+                store.release_job_claim(request_id, current_token)
+            store.claim_running(request_id, FOREIGN_TOKEN, now=10.0, claim_seconds=300.0)
         return {
-            "request_id": REQUEST_ID,
+            "request_id": request_id,
             "results": [],
             "submitted_count": 0,
             "policy_schema_version": "v1",
         }
 
-    monkeypatch.setattr(async_crawl_runner, "execute_crawl", lapsing_execute)
-    result_store = ResultStoreRecorder()
+    return execute
+
+
+async def test_a_lost_claim_aborts_before_publish_and_stores_nothing(tmp_path, monkeypatch, caplog):
+    """A genuinely lost claim aborts before the terminal CAS: no silent COMPLETED,
+    no stored result, and the loss is traced by name (keeper abort or CAS fencing).
+    """
+    store = crawl_store(tmp_path)
+    create_single_shot_job(store, REQUEST_ID, ROOT)
+    monkeypatch.setattr(async_crawl_runner, "execute_crawl", _foreign_reclaim_execute(store, REQUEST_ID))
+    result_store = CrawlResultStore(tmp_path / "results.db")
     try:
         with caplog.at_level(logging.WARNING, logger=CRAWLER_LOG):
-            await run_async_crawl_for_test(REQUEST_ID, ROOT, store, result_store)
+            await async_crawl_runner.run_async_crawl(
+                REQUEST_ID,
+                CrawlRequest.model_validate({"urls": [ROOT]}),
+                None,
+                CrawlerSettings.from_mapping({}),
+                store,
+                result_store,
+                asyncio.Event(),
+                url_pairs=[(ROOT, canonical(ROOT))],
+            )
         traces = [r.message for r in caplog.records if r.name == CRAWLER_LOG]
-        assert "crawl_completion_cas_lost" in traces, "a lost terminal CAS must leave a trace"
-        assert "async_crawl_results_write_refused" in traces, (
-            "the refused results save must name itself, not only fail the later CAS"
+        # The loss must be traced either by the keeper abort or by CAS fencing.
+        loss_traces = [t for t in traces if t in {"async_crawl_lease_lost", "crawl_completion_cas_lost"}]
+        assert loss_traces, f"no loss trace in {traces}"
+        assert await result_store.aget(REQUEST_ID) is None, "a lost claim must never store the payload"
+        reloaded = await store.aload(REQUEST_ID)
+        assert reloaded is not None and reloaded.status is JobStatus.RUNNING, (
+            "the row stays RUNNING (foreign), never completed by a lost claim"
         )
-        lost = next(r for r in caplog.records if r.message == "crawl_completion_cas_lost")
-        assert lost.reason == "row_status_completed", (
-            "the lost trace must name the row as a finished foreign row, not a retired row"
-        )
-        assert result_store.puts == [], "a lost claim must never store the payload"
+        assert reloaded.claimed_by == FOREIGN_TOKEN, "the foreign runner now owns the row"
     finally:
         store.close()
+        result_store.close()

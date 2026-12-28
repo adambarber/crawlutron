@@ -338,6 +338,14 @@ class LoopGuardResultStore(CrawlResultStore):
         _refuse_on_loop("CrawlResultStore.prune_expired")
         return super().prune_expired(now=now)
 
+    def has_live_result(self, request_id, *, now=None):
+        _refuse_on_loop("CrawlResultStore.has_live_result")
+        return super().has_live_result(request_id, now=now)
+
+    def staged_entries(self):
+        _refuse_on_loop("CrawlResultStore.staged_entries")
+        return super().staged_entries()
+
     def delete(self, request_id):
         _refuse_on_loop("CrawlResultStore.delete")
         return super().delete(request_id)
@@ -417,6 +425,18 @@ class LoopGuardWatchStore(WatchStore):
     def renew_claim(self, watch_id, token, **kwargs):
         _refuse_on_loop("WatchStore.renew_claim")
         return super().renew_claim(watch_id, token, **kwargs)
+
+    def claim_due_deliveries(self, now, token, *, claim_seconds):
+        _refuse_on_loop("WatchStore.claim_due_deliveries")
+        return super().claim_due_deliveries(now, token, claim_seconds=claim_seconds)
+
+    def delete_delivery(self, delivery_id, claim_token):
+        _refuse_on_loop("WatchStore.delete_delivery")
+        return super().delete_delivery(delivery_id, claim_token)
+
+    def update_delivery_backoff(self, delivery_id, claim_token, **kwargs):
+        _refuse_on_loop("WatchStore.update_delivery_backoff")
+        return super().update_delivery_backoff(delivery_id, claim_token, **kwargs)
 
     # Inherited from ``CoordinationStore`` rather than written here, and still covered: the base's ``close``
     # takes the same file-wide lock as a write.

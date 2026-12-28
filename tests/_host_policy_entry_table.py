@@ -21,6 +21,7 @@ def host_policy_entry_table() -> set[str]:
         "packages/core/src/crawlutron/service/response_shaping.py:frontier_link_url",
         "packages/rest/src/crawlutron_rest/api/watch_router.py:create_watch",
         "packages/core/src/crawlutron/service/watch_cores.py:register_watch_core",
+        "packages/core/src/crawlutron/service/watch_sweep.py:sweep_watches_forever",
         "packages/core/src/crawlutron/service/policy_suggestions.py:policy_suggestions",
         "packages/core/src/crawlutron/service/site_map.py:build_site_map",
         "packages/core/src/crawlutron/service/policy_suggestions.py:build_policy_suggestions",

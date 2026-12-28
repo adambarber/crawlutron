@@ -6,6 +6,7 @@ import asyncio
 
 from crawlutron.config.settings import CrawlerSettings
 from crawlutron.service import job_runner
+from crawlutron.service.job_controls import resume_job
 from crawlutron.service.job_liveness import revert_to_paused
 from crawlutron.storage.job_store import JobStatus
 from crawlutron.storage.safe_db import allow_on_loop
@@ -32,7 +33,7 @@ def _paused_row(store):
 
 async def _resume(store, job, shutdown):
     """Resume ``job`` through the real door with fresh settings."""
-    return await job_runner.resume_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
+    return await resume_job(job.job_id, store, CrawlerSettings.from_mapping({}), shutdown)
 
 
 def _set_running_claim(store, job, token: str) -> None:

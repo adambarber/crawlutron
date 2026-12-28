@@ -95,12 +95,6 @@ EXEMPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("packages/rest/src/crawlutron_rest/main.py", "TRACEBACK", "rendered", "already redact_traceback output"),
     ("packages/safe-url/src/safe_url/host_policy.py", "env_name", "env_name", "operator environment text"),
     ("packages/safe-url/src/safe_url/host_policy.py", "env_name", "env_name", "operator environment text"),
-    (
-        "packages/core/src/crawlutron/service/watch_sweep.py",
-        "reason",
-        "reason",
-        "a refusal-literal class name from a closed set, never a URL or a parameter value",
-    ),
 )
 
 Offender = tuple[str, str, str]

@@ -12,7 +12,9 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
+from crawlutron.models.lost_reason import LostReason
 from crawlutron.service.job_lifecycle import SHUTDOWN_GRACE_SECONDS
+from crawlutron.service.lease_signal import RunAbort
 from crawlutron.storage.safe_db import StorageError
 from crawlutron_admit import Count, Duration
 from crawlutron_admit.task_scope import Grace, Handle, NamedRegistry, ScopeRefused, TaskScope
@@ -70,6 +72,7 @@ class LeaseKeeper:
         "_job_id",
         "_last_renewed_at",
         "_lost",
+        "_lost_reason",
         "_scope",
         "_store",
         "_token",
@@ -82,7 +85,7 @@ class LeaseKeeper:
         token: str,
         *,
         claim_seconds: float,
-        abort: asyncio.Event | None = None,
+        abort: RunAbort | asyncio.Event | None = None,
         clock: Callable[[], float] = time.time,
         interval_seconds: float | None = None,
     ) -> None:
@@ -100,6 +103,7 @@ class LeaseKeeper:
         self._abort = abort
         self._last_renewed_at = clock()
         self._lost = asyncio.Event()
+        self._lost_reason: LostReason | None = None
         self._closed = False
         self._handle: Handle | None = None
         self._scope = TaskScope.process(
@@ -122,9 +126,17 @@ class LeaseKeeper:
         """Whether a renewal was refused: a closed keeper is never lost."""
         return self._lost.is_set()
 
+    @property
+    def lost_reason(self) -> LostReason | None:
+        """The typed cause of the lost claim, or None while the claim is ours."""
+        return self._lost_reason
+
     def aborted(self) -> bool:
         """Whether the keeper told its runner to stop the in-flight work."""
-        return self._abort is not None and self._abort.is_set()
+        abort = self._abort
+        if abort is None:
+            return False
+        return abort.lost if isinstance(abort, RunAbort) else abort.is_set()
 
     async def aclose(self) -> None:
         """Stop renewing through the lifecycle door; a repeated close is a no-op."""
@@ -149,10 +161,10 @@ class LeaseKeeper:
                 # One attempt per tick: the cadence IS the retry, so a held lock costs one attempt.
                 owned = await renew_claim(self._store, self._job_id, self._token, clock=self._clock)
                 if owned is False:
-                    self._mark_lost()
+                    self._mark_lost(LostReason.RENEWAL_REFUSED)
                     return
                 if owned is None:
-                    await self._note_unconfirmed()
+                    self._note_unconfirmed()
                     if self.lost:
                         return
                 else:
@@ -165,19 +177,23 @@ class LeaseKeeper:
                 "lease_keeper_crashed",
                 extra={"job_id": redact_urls_in_text(self._job_id), "reason": type(crashed).__name__},
             )
-            self._mark_lost()
+            self._mark_lost(LostReason.KEEPER_CRASHED)
 
-    def _mark_lost(self) -> None:
-        """Record the loss, and stop in-flight work whose results nobody may keep."""
+    def _mark_lost(self, reason: LostReason) -> None:
+        """Record the typed loss, and stop in-flight work whose results nobody may keep."""
+        if self._lost_reason is None:
+            self._lost_reason = reason
         self._lost.set()
-        if self._abort is not None:
-            self._abort.set()
+        abort = self._abort
+        if isinstance(abort, RunAbort):
+            abort.mark_lost(reason)
+        elif abort is not None:
+            abort.set()
 
-    async def _note_unconfirmed(self) -> None:
-        """One unconfirmed tick: the claim stays ours until a whole bound passes unrenewed."""
-        logger.warning("claim_renewal_unconfirmed", extra={"job_id": redact_urls_in_text(self._job_id)})
+    def _note_unconfirmed(self) -> None:
+        """One unconfirmed tick: renew_claim logged it; a whole silent bound is lost."""
         if self._clock() - self._last_renewed_at >= self._claim_seconds:
-            self._mark_lost()
+            self._mark_lost(LostReason.UNCONFIRMED_EXPIRED)
 
 
 __all__ = ["LeaseKeeper", "keeper_interval_seconds", "renew_claim"]

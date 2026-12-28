@@ -32,6 +32,7 @@ from crawlutron.storage.migrations.manifest import (
     RESULT_CHUNKS_SCHEMA,
     RESULT_TOTALS_SCHEMA,
     RESULTS_SCHEMA,
+    WATCH_DELIVERIES_SCHEMA,
     WATCHES_SCHEMA,
     WATCHES_SEAL_SCHEMA,
     TableSchema,
@@ -94,6 +95,9 @@ _EXPECTED_SQL: dict[str, list[tuple[str, str]]] = {
     "0006_watches_seal": [
         (create_table_sql(WATCHES_SEAL_SCHEMA), 'DROP TABLE "watch_seal"'),
         ('INSERT INTO "watch_seal" ("sealed_at") VALUES (NULL)', 'DELETE FROM "watch_seal"'),
+    ],
+    "0007_watches_add_delivery_outbox": [
+        (create_table_sql(WATCH_DELIVERIES_SCHEMA), 'DROP TABLE "watch_deliveries"'),
     ],
     "0001_coordination_throttle_buckets_initial": [
         (

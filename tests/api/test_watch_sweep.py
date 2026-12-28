@@ -15,6 +15,7 @@ from crawlutron.service.caller_concurrency import CallerConcurrencyTracker
 from crawlutron.service.watch_sweep import WatchSweeper, sweep_watches_forever
 from crawlutron.storage.caller_key_store import CallerKeyStore
 from crawlutron.storage.result_store import CrawlSpillStore
+from crawlutron.storage.watch_deliveries import drain_watch_deliveries
 from crawlutron.vocabulary.taxonomy import CrawlClassification
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, canonical
 from tests._watch_harnesses import (
@@ -105,9 +106,8 @@ async def _prime(sweeper, watch_store, server, announced) -> WatchState:
     """
     watch = register(watch_store, canonical(origin_url(server)))
     await sweeper.sweep_once(now=NOW)
-    # The first pass's spawned delivery runs on the next loop turn; let it land
-    # before the buffer is cleared, or a late announcement leaks into the follow-up.
-    await asyncio.sleep(0)
+    # Deliver the enqueued outbox row so the follow-up starts with a clean ledger.
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
     announced.clear()
     return watch
 
@@ -139,9 +139,8 @@ async def test_a_first_check_records_what_the_origin_returned_and_announces_it(
     watch = register(watch_store, canonical(origin_url(etag_server)))
 
     outcomes = await sweeper.sweep_once(now=NOW)
-    # The delivery is a spawned task now (#528): yield once so it runs before
-    # the assertions read the buffer.
-    await asyncio.sleep(0)
+    # Deliver the enqueued outbox row through the captured transport double.
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
 
     assert outcomes == [CrawlClassification.rendered]
     reloaded = await watch_store.aget(watch.watch_id)
@@ -179,8 +178,8 @@ async def test_a_changed_origin_is_announced_again_with_the_new_validators(
     origin_content("v2", b"<html><body>changed</body></html>")
 
     outcomes = await sweeper.sweep_once(now=NOW + INTERVAL)
-    # A spawned delivery lands on the next loop turn (#528).
-    await asyncio.sleep(0)
+    # Deliver the enqueued outbox row through the captured transport double.
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + INTERVAL)
 
     assert outcomes == [CrawlClassification.rendered]
     assert (await watch_store.aget(watch.watch_id)).validators.etag == "v2"
@@ -188,30 +187,30 @@ async def test_a_changed_origin_is_announced_again_with_the_new_validators(
     assert announced[0][1]["url"] == watch.url
 
 
-async def test_a_delivery_time_validation_failure_leaves_the_recorded_outcome_intact(
+async def test_a_delivery_time_transport_failure_leaves_the_recorded_outcome_intact(
     sweeper, watch_store, etag_server, monkeypatch
 ):
-    """One DNS blip at webhook-delivery time must not turn a good check into a
-    failed one (#450): the outcome ``arecord_check`` already wrote stands, and a
-    delivery-time raise never reaches the sweep's failure recorder."""
-    from crawlutron.service import webhooks
+    """Transport failure during drain must not corrupt the recorded watch outcome (#450, #2218).
+    Mutant: drain failure that deactivates/corrupts the watch row or escapes the drain fails this.
+    """
+    import httpx
+
+    from crawlutron.storage import watch_deliveries
 
     watch = register(watch_store, canonical(origin_url(etag_server)))
 
-    async def resolver_blip(url, *, host_policy):
-        raise OSError("resolver timeout")
+    async def _transport_blip(*args, **kwargs):
+        raise httpx.ConnectError("resolver timeout")
 
-    async def _no_delivery(url, payload, *, host_policy, **_kwargs):
-        return None
-
-    monkeypatch.setattr(webhooks, "validate_webhook_url_async", resolver_blip)
-    monkeypatch.setattr(webhooks, "deliver_pinned_webhook", _no_delivery)
+    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _transport_blip)
 
     outcomes = await sweeper.sweep_once(now=NOW)
-
     assert outcomes == [CrawlClassification.rendered], outcomes
-    # The row the pass already recorded is exactly what stands: same validators,
-    # no failure streak, still active, rescheduled -- delivery never touched it.
+
+    # Drain attempts delivery; transport failure must back off the outbox row and
+    # never touch the recorded watch outcome.
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
+
     reloaded = await watch_store.aget(watch.watch_id)
     assert (
         reloaded.validators.etag,
@@ -303,9 +302,9 @@ async def test_the_sweep_loop_passes_on_the_injected_clock_and_stops_on_the_even
     def clock() -> float:
         """Three passes' worth of time, the last one raising the shutdown flag."""
         passes["n"] += 1
-        # clock() runs once in sweep_once and once in _one_watch per pass;
-        # stop after three full passes (six calls).
-        if passes["n"] >= 6:
+        # clock() runs once in sweep_watches_forever, once in _one_watch per pass,
+        # and once in the spawned outbox drain; stop after three full passes.
+        if passes["n"] >= 9:
             stop.set()
         return passes["n"] * INTERVAL
 

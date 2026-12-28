@@ -708,6 +708,7 @@ graph LR
     service_async_crawl_runner --> service_job_lease_keeper
     service_async_crawl_runner --> service_job_lifecycle
     service_async_crawl_runner --> service_job_runner
+    service_async_crawl_runner --> service_lease_signal
     service_async_crawl_runner --> service_main_helpers
     service_async_crawl_runner --> service_receipts
     service_async_crawl_runner --> service_response_shaping
@@ -791,8 +792,14 @@ graph LR
     service_job_batch --> url_redaction
     service_job_control --> models_job_status_response
     service_job_control --> service_errors
-    service_job_control --> service_job_runner
+    service_job_control --> service_job_controls
     service_job_control --> service_main_helpers
+    service_job_controls --> config_settings
+    service_job_controls --> service_job_lifecycle
+    service_job_controls --> service_job_liveness
+    service_job_controls --> service_job_runner
+    service_job_controls --> service_job_runner_lease
+    service_job_controls --> storage_job_store
     service_job_cores --> admission_payload_helpers
     service_job_cores --> admission_policy
     service_job_cores --> models_crawl_request
@@ -821,7 +828,9 @@ graph LR
     service_job_known --> admission_admission_scope
     service_job_known --> storage_job_store
     service_job_known --> normalized_url
+    service_job_lease_keeper --> models_lost_reason
     service_job_lease_keeper --> service_job_lifecycle
+    service_job_lease_keeper --> service_lease_signal
     service_job_lease_keeper --> storage_safe_db
     service_job_lease_keeper --> task_scope
     service_job_lease_keeper --> url_redaction
@@ -857,6 +866,7 @@ graph LR
     service_job_runner --> service_job_recovery
     service_job_runner --> service_job_runner_lease
     service_job_runner --> service_job_runner_state
+    service_job_runner --> service_lease_signal
     service_job_runner --> storage_job_store
     service_job_runner --> storage_safe_db
     service_job_runner --> transport_robots
@@ -866,6 +876,7 @@ graph LR
     service_job_runner_state --> service_job_lifecycle
     service_job_runner_state --> service_job_liveness
     service_job_runner_state --> storage_job_store
+    service_lease_signal --> models_lost_reason
     service_main_helpers --> delta
     service_main_helpers --> models_crawl_chunking_config
     service_main_helpers --> models_job_status_response
@@ -970,6 +981,7 @@ graph LR
     service_response_shaping --> normalized_url
     service_retention_sweep --> config_settings
     service_retention_sweep --> service_job_recovery
+    service_retention_sweep --> service_staged_recovery
     service_retention_sweep --> service_sweep_loop
     service_retention_sweep --> storage_coordination_store
     service_retention_sweep --> storage_job_store
@@ -988,6 +1000,8 @@ graph LR
     service_spill_sweep --> runtime_app_module_ref
     service_spill_sweep --> service_sweep_loop
     service_spill_sweep --> storage_spill_store
+    service_staged_recovery --> storage_job_store
+    service_staged_recovery --> storage_result_store
     service_store_bootstrap --> admission_policy
     service_store_bootstrap --> config_env
     service_store_bootstrap --> config_settings
@@ -1037,20 +1051,19 @@ graph LR
     service_watch_sweep --> models_crawl_request
     service_watch_sweep --> models_crawl_strategy
     service_watch_sweep --> models_fetch_validators
-    service_watch_sweep --> models_watch_announcement
     service_watch_sweep --> models_watch_state
     service_watch_sweep --> runtime_logging_config
     service_watch_sweep --> service_caller_auth
     service_watch_sweep --> service_crawl_executor
     service_watch_sweep --> service_errors
-    service_watch_sweep --> service_webhooks
     service_watch_sweep --> storage_spill_store
+    service_watch_sweep --> storage_watch_deliveries
     service_watch_sweep --> storage_watch_store
     service_watch_sweep --> transport_freshness
     service_watch_sweep --> vocabulary_strategies
     service_watch_sweep --> vocabulary_taxonomy
     service_watch_sweep --> host_policy
-    service_watch_sweep --> normalized_url
+    service_watch_sweep --> url_redaction
     service_webhooks --> config_settings_cache
     service_webhooks --> models_webhook_target
     service_webhooks --> runtime_process_state
@@ -1211,6 +1224,8 @@ graph LR
     storage_migrations_0006_watches_seal --> storage_migrations_manifest
     storage_migrations_0006_watches_seal --> storage_migrations_runner
     storage_migrations_0007_crawl_jobs_add_runner_claim --> storage_migrations_ddl
+    storage_migrations_0007_watches_add_delivery_outbox --> storage_migrations_ddl
+    storage_migrations_0007_watches_add_delivery_outbox --> storage_migrations_manifest
     storage_migrations_0008_crawl_jobs_add_generation --> storage_migrations_ddl
     storage_migrations_0009_crawl_jobs_add_indexes --> storage_migrations_manifest
     storage_migrations_0009_crawl_jobs_add_indexes --> yoyo
@@ -1221,6 +1236,7 @@ graph LR
     storage_migrations_ddl --> storage_migrations_runner
     storage_migrations_ddl --> storage_sqlite_store
     storage_migrations_drift --> storage_sqlite_store
+    storage_migrations_manifest --> storage_migrations_manifest_schemas
     storage_migrations_runner --> storage_migrations_drift
     storage_migrations_runner --> storage_migrations_manifest
     storage_migrations_runner --> storage_sqlite_store
@@ -1236,6 +1252,7 @@ graph LR
     storage_result_store --> storage_result_chunks
     storage_result_store --> storage_safe_db
     storage_result_store --> storage_spill_store
+    storage_result_store --> storage_staging_key
     storage_result_store --> url_redaction
     storage_safe_db --> runtime_process_state
     storage_safe_db --> storage__conn_state
@@ -1255,6 +1272,13 @@ graph LR
     storage_url_admission_memo --> runtime_process_state
     storage_url_admission_memo --> host_policy
     storage_url_admission_memo --> normalized_url
+    storage_watch_deliveries --> models_webhook_target
+    storage_watch_deliveries --> service_webhooks
+    storage_watch_deliveries --> storage_ids
+    storage_watch_deliveries --> storage_watch_store
+    storage_watch_deliveries --> vocabulary_limits
+    storage_watch_deliveries --> normalized_url
+    storage_watch_deliveries --> url_redaction
     storage_watch_store --> models_content_validators
     storage_watch_store --> models_watch_state
     storage_watch_store --> models_watch_status
@@ -1263,11 +1287,15 @@ graph LR
     storage_watch_store --> storage_ids
     storage_watch_store --> storage_job_store_lease
     storage_watch_store --> storage_safe_db
+    storage_watch_store --> storage_watch_store_outbox
     storage_watch_store --> storage_watch_store_reads
     storage_watch_store --> storage_watch_webhook_vault
     storage_watch_store --> vocabulary_limits
     storage_watch_store --> vocabulary_taxonomy
     storage_watch_store --> normalized_url
+    storage_watch_store_outbox --> storage_coordination_store
+    storage_watch_store_outbox --> storage_safe_db
+    storage_watch_store_outbox --> vocabulary_limits
     storage_watch_store_reads --> models_content_validators
     storage_watch_store_reads --> models_watch_state
     storage_watch_store_reads --> models_watch_status

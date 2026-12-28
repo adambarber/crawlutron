@@ -41,6 +41,12 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # surface is two public symbols, both entry points.
     "packages/core/src/crawlutron/service/render.py": (3, 3),
     "packages/core/src/crawlutron/service/render_endpoint.py": (2, 2),
+    # #2218: shared shutdown/abort signal handed to the lease keeper and both runners.
+    "packages/core/src/crawlutron/service/lease_signal.py": (1, 1),
+    # #2218: pause/resume/cancel split out of job_runner for the file-size seam.
+    "packages/core/src/crawlutron/service/job_controls.py": (3, 3),
+    # #2218: retention-sweep staged-row crash recovery (promote/discard).
+    "packages/core/src/crawlutron/service/staged_recovery.py": (1, 1),
     # #2305: shared nearest-spelling owner for refused request fields (#2503).
     # Redesigned: one typed table + validation_refusal_for; entry points 3 -> 3, surface stays 5.
     "packages/core/src/crawlutron/service/field_hints.py": (5, 3),
@@ -57,6 +63,8 @@ OWNER_PUBLIC_SURFACE_RATCHET = {
     # #314/F2 connection_data_version is the one PRAGMA read chokepoint outside
     # configure_store_connection; #2379's shared close door moved to _ConnLifecycle (11, 9).
     "packages/core/src/crawlutron/storage/sqlite_store.py": (11, 9),
+    # #2218: the staged-result key grammar (claim-fenced render/parse).
+    "packages/core/src/crawlutron/storage/staging_key.py": (2, 1),
     # #734: the crawl pipeline's robots admission helpers, split off request_pipeline at the ceiling.
     "packages/core/src/crawlutron/orchestration/crawl_robots.py": (2, 2),
     # robots_pattern_to_regex is public (#190); RobotsMatcher stays public as its return type;

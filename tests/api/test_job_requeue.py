@@ -9,6 +9,7 @@ from crawlutron.config.settings import CrawlerSettings
 from crawlutron.models.crawl_policy import CrawlPolicy
 from crawlutron.models.discovered_link import DiscoveredLink
 from crawlutron.service import job_runner
+from crawlutron.service.job_controls import pause_job, resume_job
 from crawlutron.storage.job_store import JobStatus
 from tests._clocks import await_until
 from tests._job_harnesses import (
@@ -84,7 +85,7 @@ async def _start_and_pause_job(job_store, execute_crawl):
 async def _pause_and_track(job_store, job_id):
     from crawlutron.service.job_lifecycle import tracked_task
 
-    await job_runner.pause_job(job_id, job_store)
+    await pause_job(job_id, job_store)
     await _wait_status(job_store, job_id, {"paused"})
     return tracked_task(job_id)
 
@@ -360,9 +361,7 @@ class TestRunnerLifecycle:
         assert wedged is not None, "runner must be wedged on the hang before pausing"
         wedged = await _pause_and_track(job_store, job.job_id)
 
-        await job_runner.resume_job(
-            job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
-        )
+        await resume_job(job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05)
         assert (await job_store.aload(job.job_id)).status is JobStatus.RUNNING
         live = tracked_task(job.job_id)
         assert live is not None, "resume left a RUNNING row with no runner task"
@@ -380,9 +379,7 @@ class TestRunnerLifecycle:
         job, settings, wedged = await _start_and_pause_job(job_store, execute_crawl)
 
         # Resume with short grace; predecessor blocked on hang, ignores cancellation
-        outcome = await job_runner.resume_job(
-            job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05
-        )
+        outcome = await resume_job(job.job_id, job_store, settings, asyncio.Event(), wedge_grace_seconds=0.05)
         wedged = tracked_task(job.job_id)
         assert outcome == "busy", f"expected 'busy', got {outcome!r}"
         # No duplicate runner should be spawned

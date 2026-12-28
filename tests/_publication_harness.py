@@ -85,3 +85,19 @@ def single_shot_store(tmp_path, request_id: str):
     with safe_db.allow_on_loop():
         store.create_single_shot(request_id, ROOT, {}, owner="caller")
     return store
+
+
+class _StagedStore:
+    """Base for test doubles that record staged puts; shares the staging triple
+    so jscpd sees it declared once instead of per test module."""
+
+    async def aput_staged(
+        self, request_id: str, _payload: dict[str, object], *, owner: str = "", claim_token: str = ""
+    ) -> None:
+        return None
+
+    async def apromote_staged(self, request_id: str, *, owner: str = "", claim_token: str = "") -> bool:
+        return True
+
+    async def adiscard_staged(self, request_id: str, *, claim_token: str = "") -> bool:
+        return True
