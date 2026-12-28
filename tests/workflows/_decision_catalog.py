@@ -163,9 +163,7 @@ def test_the_mutation_probe_is_bounded_and_floor_gated() -> None:
         ".venv/bin/python -m scripts.mutation_probe --shard-index ${{ matrix.shard }} "
         "--shard-count 4 --stats-output mutmut-cicd-stats.json"
     )
-    assert job.timeout_minutes == 30, (
-        "each shard fits the 30-minute ceiling with headroom"
-    )
+    assert job.timeout_minutes == 30, "each shard fits the 30-minute ceiling with headroom"
     assert all(step.continue_on_error is None for step in job.steps), "a masked probe is not a probe"
     assert all("mutmut run" not in (item.run or "") for item in job.steps), (
         "a bare mutmut run has no [tool.mutmut] section and cannot name this tree's mutants"

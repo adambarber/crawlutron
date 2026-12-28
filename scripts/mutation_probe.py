@@ -91,9 +91,7 @@ def _validate_shard(shard_index: object, shard_count: object) -> None:
         raise ValueError(f"shard index {shard_index} is outside 1..{shard_count}")
 
 
-def partition_paths(
-    paths: Sequence[Path], shard_index: int, shard_count: int
-) -> tuple[Path, ...]:
+def partition_paths(paths: Sequence[Path], shard_index: int, shard_count: int) -> tuple[Path, ...]:
     """The contiguous slice of ``paths`` owned by one shard, 1-based.
 
     Every input appears in exactly one shard and the union is the input set.
@@ -117,9 +115,7 @@ def shard_index_for_path(path: Path, paths: Sequence[Path], shard_count: int) ->
     return (position // chunk_size) + 1
 
 
-def _only_mutate_patterns(
-    scope: tuple[str, str, str], files: Sequence[Path], root: Path
-) -> tuple[str, ...]:
+def _only_mutate_patterns(scope: tuple[str, str, str], files: Sequence[Path], root: Path) -> tuple[str, ...]:
     """mutmut ``only_mutate`` globs for one shard's files, relative to staging."""
     _member, source, _tests = scope
     source_root = root / source
@@ -332,9 +328,7 @@ def merge_shard_stats(
         if not isinstance(expected_count, int) or isinstance(expected_count, bool) or expected_count <= 0:
             raise ValueError(f"shard count must be a positive integer, got {expected_count!r}")
         if len(loaded) != expected_count:
-            raise ValueError(
-                f"missing shard stats: expected {expected_count}, found {len(loaded)}"
-            )
+            raise ValueError(f"missing shard stats: expected {expected_count}, found {len(loaded)}")
 
     # Duplicate detection by canonical content.
     seen: set[str] = set()
@@ -353,9 +347,7 @@ def merge_shard_stats(
     return merged
 
 
-def merge_stats(*args: object, **kwargs: object) -> dict[str, int]:
-    """Alias for :func:`merge_shard_stats`."""
-    return merge_shard_stats(*args, **kwargs)  # type: ignore[arg-type]
+merge_stats = merge_shard_stats
 
 
 def _merge_main(argv: Sequence[str] | None) -> int:
@@ -430,10 +422,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--shard-index", type=int, default=None, help="1-based shard index")
     parser.add_argument("--shard-count", type=int, default=None, help="total shard count")
     parser.add_argument("--stats-output", "--stats-out", dest="stats_output", type=Path, default=None)
-    parser.add_argument("--merge", dest="merge", nargs="?", const=True, default=None,
-                        help="merge shard stats from a path")
-    parser.add_argument("--merge-stats", dest="merge_stats", type=Path, default=None,
-                        help="directory of shard stats")
+    parser.add_argument(
+        "--merge", dest="merge", nargs="?", const=True, default=None, help="merge shard stats from a path"
+    )
+    parser.add_argument(
+        "--merge-stats", dest="merge_stats", type=Path, default=None, help="directory of shard stats"
+    )
     return parser
 
 

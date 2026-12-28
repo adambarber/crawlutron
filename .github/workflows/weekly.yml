@@ -167,7 +167,6 @@ jobs:
         with:
           pattern: mutation-probe-stats-*
           path: mutation-probe-stats
-          if-no-files-found: error
 
       - name: Merge shard stats and enforce the floor
         run: .venv/bin/python -m scripts.mutation_probe --merge mutation-probe-stats --shard-count 4
