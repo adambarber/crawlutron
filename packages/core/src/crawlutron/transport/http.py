@@ -119,7 +119,7 @@ def _evaluate_http_contracts(
     """Evaluate declared extraction contracts; override classification on miss."""
     contracts_blocks: dict[str, object] | None = None
     contracts = getattr(ctx.policy, "extraction_contracts", None)
-    if contracts and extracted.html is not None:
+    if contracts:
         from crawlutron.extraction.contracts import evaluate_contracts_blocks
 
         contracts_blocks, unsatisfied = evaluate_contracts_blocks(extracted.html, list(contracts))

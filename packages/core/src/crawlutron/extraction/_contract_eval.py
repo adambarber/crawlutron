@@ -67,10 +67,12 @@ def _build_schema_from_selectors(selectors: dict[str, object]) -> Schema:
     fields: list[FieldSpec] = []
     for field_name, selector in selectors.items():
         css, attribute, many, required = _selector_parts(selector)
+        if css is None:
+            raise ValueError("field must declare 'css'")
         fields.append(
             FieldSpec(
                 name=field_name,
-                selector=css if css is not None else (attribute or ""),
+                selector=css,
                 kind=FieldKind.ATTR if attribute is not None else FieldKind.TEXT,
                 attribute=attribute,
                 required=required,
@@ -260,12 +262,12 @@ def evaluate_contracts(html: str, contracts: list[object]) -> dict[str, Contract
         citations: dict[str, list[dict[str, str]]] = {}
         for field_name, selector in selectors.items():
             css, attribute, _many, _required = _selector_parts(selector)
-            sel_text = css if css is not None else attribute
+            if css is None:
+                raise ValueError("field must declare 'css'")
             kind = "attribute" if attribute is not None else "css"
             entries: list[dict[str, str]] = []
-            selector_text = sel_text if isinstance(sel_text, str) else ""
-            for text in _match_texts(html, dom, selector_text, attribute):
-                entries.append({"selector": selector_text, "kind": kind, "text": text})
+            for text in _match_texts(html, dom, css, attribute):
+                entries.append({"selector": css, "kind": kind, "text": text})
             citations[str(field_name)] = entries[:_MAX_VIOLATIONS]
         violations: list[ContractViolation] = []
         _validate_value(data, compiled, "#", violations, 0)
@@ -289,16 +291,31 @@ def _empty_dom() -> DOMNode:
     return node
 
 
-def evaluate_contracts_blocks(html: str, contracts: list[object]) -> tuple[dict[str, object] | None, bool]:
+def evaluate_contracts_blocks(
+    html: str | None, contracts: list[object]
+) -> tuple[dict[str, object] | None, bool]:
     """Evaluate contracts into a wire block dict plus an unsatisfied flag.
 
     Shared by the HTTP and browser result builders so the evaluation shape
     lives in one owner instead of two copies.
     """
-    if not contracts or html is None:
+    if not contracts:
         return None, False
+    if html is None:
+        blocks: dict[str, object] = {}
+        for contract in list(contracts):
+            name = str(getattr(contract, "name", ""))
+            blocks[name] = {
+                "data": {},
+                "citations": {},
+                "validation": {
+                    "schema_valid": False,
+                    "violations": [{"path": "#", "message": "html is required for contract evaluation"}],
+                },
+            }
+        return blocks, True
     raw_blocks = evaluate_contracts(html, list(contracts))
-    blocks: dict[str, object] = {
+    blocks = {
         name: {
             "data": block.data,
             "citations": block.citations,

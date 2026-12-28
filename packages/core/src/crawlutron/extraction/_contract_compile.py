@@ -272,6 +272,8 @@ def _compile_node(raw: object, path: str, *, ctx: _CompileCtx) -> _CompiledSchem
     _refuse_unknown_keywords(raw, path)
 
     compiled_type, compiled_format, compiled_enum = _compile_type_format_enum(raw, path)
+    if ("properties" in raw or "required" in raw) and compiled_type != "object":
+        _refuse(f"{path}: schemas declaring 'properties' or 'required' must also declare type: 'object'")
     minimum, maximum, min_length, max_length, min_items, max_items = _compile_bounds(raw, path)
     pattern = _compile_pattern(raw.get("pattern"), f"{path}/pattern") if "pattern" in raw else None
     compiled_ref = _compile_ref(raw.get("$ref"), path, ctx.resolving, ctx.defs)
@@ -342,10 +344,10 @@ def _compile_defs(
     defs: dict[str, _CompiledSchema] = {}
     for name, sub in raw.items():
         if depth > _MAX_DEFS_DEPTH:
-            _refuse(f"{path}/$defs: $defs depth exceeds {_MAX_DEFS_DEPTH}")
+            _refuse(f"{path}/{name}: $defs depth exceeds {_MAX_DEFS_DEPTH}")
         defs[name] = _compile_node(
             sub,
-            f"{path}/$defs/{name}",
+            f"{path}/{name}",
             ctx=_CompileCtx(
                 depth=depth + 1,
                 defs=defs,

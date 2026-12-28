@@ -18,7 +18,7 @@ _FALLBACK_NONE = "none"
 
 
 class _FieldSelector(BaseModel):
-    """One extraction selector for a contract field: CSS or attribute, exactly one."""
+    """One extraction selector for a contract field: ``css`` required, ``attribute`` optional."""
 
     model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
@@ -26,8 +26,8 @@ class _FieldSelector(BaseModel):
     attribute: Annotated[
         str | None,
         Field(
-            description="HTML attribute name read from each matched node; set with ``css`` "
-            "to read an attribute instead of text."
+            description="Optional HTML attribute name read from each CSS-matched node; "
+            "only valid together with ``css``."
         ),
     ] = None
     many: Annotated[
@@ -73,10 +73,14 @@ class _FieldSelector(BaseModel):
         return value.strip()
 
     @model_validator(mode="after")
-    def _exactly_one_selector_form(self) -> Self:
-        """Refuse a field that declares neither or both selector forms."""
-        if (self.css is None) == (self.attribute is None):
-            raise ValueError("each field must declare exactly one of 'css' or 'attribute'")
+    def _require_css_selector(self) -> Self:
+        """Refuse a field without ``css``; ``attribute`` is only valid with ``css``."""
+        if self.css is None:
+            if self.attribute is not None:
+                raise ValueError(
+                    "field must declare 'css'; 'attribute' is optional and only valid with 'css'"
+                )
+            raise ValueError("field must declare 'css'")
         return self
 
 

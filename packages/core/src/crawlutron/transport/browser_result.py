@@ -220,10 +220,10 @@ async def browser_strategy_result(
     )
     diagnostics = _browser_diagnostics(result, extracted, request.policy, request.host_policy, post_fetch)
     # Schema-first extraction contracts (F3): evaluate once, before HTML stripping.
-    contracts_blocks: dict[str, object] | None = None
     contracts = getattr(request.policy, "extraction_contracts", None)
+    contracts_blocks: dict[str, object] | None = None
     unsatisfied = False
-    if contracts and result.html is not None:
+    if contracts:
         from crawlutron.extraction.contracts import evaluate_contracts_blocks
 
         contracts_blocks, unsatisfied = evaluate_contracts_blocks(result.html, list(contracts))
