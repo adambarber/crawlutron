@@ -1,4 +1,4 @@
-"""The battery admits at most four holders machine-wide: the slots, the budget, the hold.
+"""The battery admits at most one holder machine-wide: the slots, the budget, the hold.
 
 Every worktree resolves the same slot inodes through the git common dir, and the hold
 is inherited by the battery child, living exactly its lifetime.
@@ -151,7 +151,7 @@ def test_the_battery_admits_the_cap_and_refuses_the_next(tmp_path) -> None:
         for slot in battery_lock.slot_paths(path, battery_lock.BATTERY_SLOTS):
             assert read_file_text(slot) == str(os.getpid())
             assert stat.S_IMODE(slot.stat().st_mode) == 0o600
-        assert battery_lock.acquire_battery_lock(path, 0) is None, "a fifth fd got a held slot"
+        assert battery_lock.acquire_battery_lock(path, 0) is None, "a second fd got the held slot"
     finally:
         for fd in held:
             os.close(fd)
@@ -191,13 +191,13 @@ def test_a_stale_holder_record_without_a_hold_is_reaped(tmp_path) -> None:
 def test_a_dead_pid_is_not_a_holder_and_a_live_one_is(tmp_path) -> None:
     """Kills the trust-the-pidfile mutant: a record left by a killed process names nobody."""
     path = tmp_path / battery_lock.LOCK_NAME
-    slots = battery_lock.slot_paths(path, battery_lock.BATTERY_SLOTS)
+    slots = battery_lock.slot_paths(path, 2)
     #: Above every platform's pid ceiling (Linux 2^22, macOS 99998): certainly no process.
     dead = 4_194_305
     slots[0].write_text(str(dead), encoding="utf-8")
     slots[1].write_text(str(os.getpid()), encoding="utf-8")
-    assert battery_lock.read_holders(path) == [os.getpid()]
-    assert battery_lock.holder_pid(path) == os.getpid()
+    assert battery_lock.read_holders(path, 2) == [os.getpid()]
+    assert battery_lock.holder_pid(path) is None
 
 
 def test_holder_pid_reads_an_exclusive_admission_too(tmp_path) -> None:

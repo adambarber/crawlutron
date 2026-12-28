@@ -22,11 +22,10 @@ PYTHONPATH = "packages/core/src:packages/crawlutron-admit/src:packages/extract/s
 # the hardstand call does NOT reach the action - measured: the declared
 # default wins over the invoking shell.)
 HOME = "/Users/adambarber"
-# Local lanes run the battery at THREE xdist workers (benchmarked 2026-12-18:
-# 34.7% lower median wall than two workers across six paired runs; four
-# concurrent batteries peaked at ~7.1 GiB summed RSS with <=0.5 GiB swap delta
-# under a 24 GB host, no OOM). CI never reads this file and keeps pytest.ini's
-# own fan-out. Named outside CRAWLUTRON_: it is the harness's cap, not a service setting.
+# The test harness caps xdist workers at THREE by default (at most half the
+# cores) even when this env is absent; the cap only ever lowers the plan.
+# A one-slot machine lock admits ONE battery at a time so a run cannot stack.
+# Named outside CRAWLUTRON_: it is the harness's cap, not a service setting.
 PYTEST_WORKER_CAP = "3"
 # A two-worker battery measured 576s (full suite with coverage, 2026-12-15),
 # past gate_fanout's 420s default wall; the three-worker battery is faster still.
@@ -151,8 +150,8 @@ name = "pytest"
 kind = "exec"
 env = ["PATH", "PYTHONPATH", "PYTEST_WORKER_CAP"]
 timeout = "1800s"
-# The battery is three xdist workers and up to FOUR run at once, so the door
-# takes scripts.battery_lock's four slots and waits its budget
+# The battery is at most three xdist workers and ONE runs at a time, so the door
+# takes scripts.battery_lock's one slot and waits its budget
 # (BATTERY_DOOR_WAIT_SECONDS). The budget is above one battery (measured 576s at
 # two workers; the three-worker benchmark was ~35% faster) plus queued holds, and
 # the slot count - not this number - bounds concurrency. The timeout clears the

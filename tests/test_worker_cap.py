@@ -16,7 +16,7 @@ import pytest
 
 from scripts import battery_door
 from tests._walk_primitives import discovered_files, read_file_text
-from tests._worker_cap import WORKERS_ENV, apply_worker_cap
+from tests._worker_cap import WORKERS_ENV, apply_worker_cap, safe_worker_cap
 from utils.paths import REPO_ROOT
 
 
@@ -41,7 +41,7 @@ def _config(numprocesses: int, *, worker: bool = False) -> pytest.Config:
 
 @pytest.mark.parametrize(
     ("declared", "resolved", "expected"),
-    [("2", 8, 2), ("2", 2, 2), ("2", 1, 1), ("3", 8, 3), ("3", 2, 2), ("5", 8, 5), ("0", 8, 0)],
+    [("2", 8, 2), ("2", 2, 2), ("2", 1, 1), ("3", 8, 3), ("3", 2, 2), ("5", 8, 3), ("0", 8, 0)],
 )
 def test_the_cap_lowers_the_resolved_plan_and_never_raises_it(
     monkeypatch, declared, resolved, expected
@@ -50,19 +50,39 @@ def test_the_cap_lowers_the_resolved_plan_and_never_raises_it(
     monkeypatch.setenv(WORKERS_ENV, declared)
     config = _config(resolved)
     apply_worker_cap(config)
-    assert config.option.numprocesses == expected
-    assert config.option.tx == ["popen"] * expected
-    assert config.option.dist == ("no" if expected == 0 else "worksteal")
+    assert config.option.numprocesses == min(expected, safe_worker_cap())
+    assert config.option.tx == ["popen"] * config.option.numprocesses
+    assert config.option.dist == ("no" if config.option.numprocesses == 0 else "worksteal")
 
 
-def test_unset_leaves_the_ini_worker_count(monkeypatch) -> None:
-    """Kills the default-cap mutant: no env means exactly what pytest.ini declared."""
+def test_unset_uses_the_safe_host_cap_not_the_ini_fanout(monkeypatch) -> None:
+    """Kills the unbounded-default mutant: no env still never exceeds the safe host cap."""
     monkeypatch.delenv(WORKERS_ENV, raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    ini = _ini_workers()
+    config = _config(ini)
+    apply_worker_cap(config)
+    assert config.option.numprocesses == min(ini, safe_worker_cap())
+
+
+def test_ci_unset_keeps_the_ini_fanout(monkeypatch) -> None:
+    """CI's runner is governed separately: no local cap env leaves its fan-out alone."""
+    monkeypatch.delenv(WORKERS_ENV, raising=False)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     ini = _ini_workers()
     config = _config(ini)
     apply_worker_cap(config)
     assert config.option.numprocesses == ini
-    assert config.option.tx == ["popen"] * ini
+
+
+def test_the_safe_cap_leaves_half_the_machine_free(monkeypatch) -> None:
+    """Kills the whole-machine mutant: the default never takes more than half the cores."""
+    monkeypatch.setattr("os.cpu_count", lambda: 14)
+    assert safe_worker_cap() == 3
+    monkeypatch.setattr("os.cpu_count", lambda: 4)
+    assert safe_worker_cap() == 2
+    monkeypatch.setattr("os.cpu_count", lambda: 2)
+    assert safe_worker_cap() == 1
 
 
 @pytest.mark.parametrize("declared", ["2", "3"])
@@ -118,13 +138,14 @@ def test_declared_local_cap_lowers_the_ini_fanout_exactly(monkeypatch) -> None:
     monkeypatch.setenv(WORKERS_ENV, declared)
     config = _config(_ini_workers())
     apply_worker_cap(config)
-    assert config.option.numprocesses == 3
-    assert config.option.tx == ["popen"] * 3
+    expected = min(3, safe_worker_cap())
+    assert config.option.numprocesses == expected
+    assert config.option.tx == ["popen"] * expected
     assert config.option.dist == "worksteal"
 
 
 def test_ci_keeps_its_own_worker_count() -> None:
-    """The ruling is local: no workflow sets the cap, so CI's fan-out is unchanged."""
+    """No workflow bypasses the default cap by naming the knob; the safe cap still applies."""
     declaring = [
         path.name
         for path in discovered_files(REPO_ROOT / ".github", "*.yml")
