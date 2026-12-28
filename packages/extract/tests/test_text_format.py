@@ -355,12 +355,11 @@ def test_xml_doctype_scan_routes_through_bounded_deadline_owner(monkeypatch):
 
     calls: list[tuple[object, ...]] = []
     real = text_format.match_bounded
-
-    def spy(*args, **kwargs):
-        calls.append(args)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(text_format, "match_bounded", spy)
+    monkeypatch.setattr(
+        text_format,
+        "match_bounded",
+        lambda *args, **kwargs: (calls.append(args), real(*args, **kwargs))[1],
+    )
     result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
     assert calls, "DOCTYPE scan must route through match_bounded (bounded deadline owner)"
     assert calls[0][0] is text_format.DOCTYPE_RE
