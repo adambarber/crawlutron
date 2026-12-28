@@ -32,12 +32,7 @@ def test_content_metrics_never_reaches_the_bounded_regex_door(monkeypatch):
 
 
 def test_content_metrics_parity_corpus():
-    """Parity corpus for the retired tag regex.
-
-    Named mutants: dropping casefold miscounts mixed-case; dropping boundary check
-    admits <article>/<framesetter>; dropping iframe/frame distinction miscounts
-    frame_count; missing frameset flag breaks has_frameset.
-    """
+    """Parity corpus for the retired tag regex (casefold, boundary, frame split, frameset)."""
     cases: list[tuple[str, str | None, dict[str, object]]] = [
         (
             "basic",

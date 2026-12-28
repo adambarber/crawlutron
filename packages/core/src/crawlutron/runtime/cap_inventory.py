@@ -24,5 +24,5 @@ CAPS: Final[tuple[CapRow, ...]] = (
 )
 
 #: Measured literal-cap count; deriving a cap lowers it. #782 added nine
-#: extraction-contract safety caps.
-LITERAL_CAP_RATCHET: Final[int] = 105
+#: extraction-contract safety caps; #2408 added one feed fan-out safety cap.
+LITERAL_CAP_RATCHET: Final[int] = 106

@@ -1308,7 +1308,6 @@ graph LR
     storage_watch_webhook_vault --> storage_safe_db
     transport_body_decode --> charset_normalizer
     transport_body_decode --> models_content_metrics
-    transport_body_decode --> safety_safe_regex
     transport_browser --> config_settings
     transport_browser --> config_settings_cache
     transport_browser --> extraction_classify
@@ -1531,7 +1530,6 @@ graph LR
     transport_fetch_policy --> models_http_fetch_result
     transport_fetch_policy --> models_http_fetcher
     transport_fetch_policy --> models_robots_diagnostics
-    transport_fetch_policy --> safety_safe_regex
     transport_fetch_policy --> transport_body_decode
     transport_fetch_policy --> transport_classification
     transport_fetch_policy --> transport_decompression

@@ -17,8 +17,6 @@ from typing import Final, cast
 from crawlutron.admission.policy import DiscoveryFlags, discovery_flags
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_policy import CrawlPolicy
-
-_FEED_LINK_CAP: Final[int] = 20
 from crawlutron.models.discovery_diagnostics import DiscoveryDiagnostics
 from crawlutron.models.fetch_envelope import RetryDiagnostics
 from crawlutron.models.http_fetch_result import HttpFetchResult as _HttpFetchResult
@@ -37,6 +35,10 @@ from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES, DISCO
 from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+
+#: Maximum alternate feed links honoured per HTML page. Beyond it excess links
+#: are dropped so a hostile page cannot spawn a fan-out.
+_FEED_LINK_CAP: Final[int] = 20
 
 #: Maximum ``Sitemap:`` directives honoured per robots.txt. Beyond it excess
 #: lines are silently dropped so a hostile file cannot spawn a fan-out.

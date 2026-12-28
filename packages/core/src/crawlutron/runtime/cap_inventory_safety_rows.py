@@ -183,6 +183,12 @@ SAFETY_CAPS: Final[tuple[CapRow, ...]] = (
     ),
     CapRow(
         "packages/core/src/crawlutron/transport/fetch_policy.py",
+        "_FEED_LINK_CAP",
+        SAFETY,
+        "feed links honored per HTML page, so a hostile page cannot fan out",
+    ),
+    CapRow(
+        "packages/core/src/crawlutron/transport/fetch_policy.py",
         "_ROBOTS_SITEMAP_DIRECTIVE_CAP",
         SAFETY,
         "sitemap directives honored per robots file, so a hostile file cannot fan out",

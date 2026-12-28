@@ -27,12 +27,7 @@ def test_collect_feeds_never_reaches_the_bounded_regex_door(monkeypatch):
 
 
 def test_collect_feeds_parity_corpus():
-    """Parity corpus for the retired regex scanner.
-
-    Named mutants: dropping casefold breaks mixed-case; dropping quote scan breaks
-    quoted href/rel; dropping rel-alternate check admits non-alternate; dropping
-    rss/atom check admits plain alternates; dropping cap admits >20.
-    """
+    """Parity corpus for retired feed scanner (casefold, quotes, rel, type, cap)."""
     base = _base()
     cases: list[tuple[str, str, list[str]]] = [
         (
