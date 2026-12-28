@@ -7,7 +7,7 @@ nesting, JSONL, malformed JSON, XML with DTD (refused, not expanded).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import cast
 
 from crawlutron_extract import ExtractLimits, Quality, extract
 from crawlutron_extract.text_format import extract_text_format
@@ -349,18 +349,14 @@ def test_xml_external_dtd_refused_before_parse():
 
 
 def test_xml_doctype_scan_routes_through_bounded_deadline_owner(monkeypatch):
-    """The DOCTYPE probe uses the bounded deadline owner, not a raw .search().
-
-    Mutant (named): revert line to `DOCTYPE_RE.search(content)` — the bounded
-    owner would never be called and the deadline contract would be lost.
-    Killed by the call assertion (the owner was consulted) and the args check.
-    """
+    """DOCTYPE probe routes through match_bounded, not raw search.
+    Named mutant: revert to DOCTYPE_RE.search(); call and args assertions fail."""
     from crawlutron_extract import text_format
 
     calls: list[tuple[object, ...]] = []
     real = text_format.match_bounded
 
-    def spy(*args: Any, **kwargs: Any) -> Any:
+    def spy(*args, **kwargs):
         calls.append(args)
         return real(*args, **kwargs)
 
@@ -373,12 +369,8 @@ def test_xml_doctype_scan_routes_through_bounded_deadline_owner(monkeypatch):
 
 
 def test_xml_doctype_scan_timeout_is_bounded_refusal_not_raise(monkeypatch):
-    """A DOCTYPE scan that exceeds the deadline owner is refused, never raised.
-
-    Mutant (named): revert to `DOCTYPE_RE.search(content)` — the bounded owner
-    is never called (call assertion fails). Mutant: drop the RegexTimeout
-    handler — the injected timeout propagates. Both killed by this row.
-    """
+    """DOCTYPE scan past the deadline is refused (fail-closed), never raised.
+    Named mutant: revert to raw search or drop RegexTimeout handler; call/propagation fails."""
     from crawlutron_extract import text_format
     from safe_url.safe_regex import RegexTimeout
 
@@ -394,15 +386,8 @@ def test_xml_doctype_scan_timeout_is_bounded_refusal_not_raise(monkeypatch):
 
 
 def test_xml_huge_unclosed_doctype_cannot_block_beyond_deadline_owner(monkeypatch):
-    """A huge unclosed DOCTYPE is bounded by the deadline owner (no hang).
-
-    The input is an unclosed DOCTYPE-like prefix followed by a large tail with
-    no closing '>' — the hostile shape named in #2480. The bounded owner is
-    forced to hit its deadline so the refusal is deterministic and the row
-    proves the deadline contract, not wall-clock luck.
-    Mutant (named): revert to `DOCTYPE_RE.search(content)` — the bounded owner
-    is never called (call assertion fails) and the deadline cannot fire.
-    """
+    """Huge unclosed DOCTYPE is bounded by the deadline owner (no hang).
+    Named mutant: revert to DOCTYPE_RE.search(); bounded-owner call assertion fails."""
     from crawlutron_extract import text_format
     from safe_url.safe_regex import RegexTimeout
 
