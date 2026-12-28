@@ -34,6 +34,69 @@ _CONTRACT_PAYLOAD: dict[str, JsonValue] = {
 }
 
 
+def _missing_html_validation(blocks: dict[str, object] | None, name: str = "c") -> dict[str, object]:
+    assert blocks is not None
+    contract = cast(dict[str, object], blocks[name])
+    validation = cast(dict[str, object], contract["validation"])
+    assert validation["schema_valid"] is False
+    assert validation["violations"] == [{"path": "#", "message": "html is required for contract evaluation"}]
+    return contract
+
+
+async def _browser_contract_result(*, html: str | None, text: str, selectors: dict[str, object]):
+    from crawlutron.models.crawl_policy import CrawlPolicy
+    from crawlutron.models.crawl_result import CrawlResult
+    from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
+    from crawlutron.transport.browser_result import browser_strategy_result
+    from crawlutron.transport.strategy_request import StrategyRequest
+    from crawlutron.vocabulary.strategies import BROWSER_HEADLESS
+    from crawlutron.vocabulary.taxonomy import CrawlClassification
+    from safe_url.host_policy import HostPolicy
+    from safe_url.normalized_url import NormalizedUrl
+
+    async def worker(job):
+        attempt = CrawlStrategyAttempt(
+            strategy=BROWSER_HEADLESS,
+            status="success",
+            classification=CrawlClassification.rendered,
+            http_status=200,
+            content_type="text/html",
+            elapsed_ms=1,
+            error=None,
+        )
+        return CrawlResult(
+            url=job.url,
+            attempt=attempt,
+            final_url=job.url,
+            html=html,
+            text=text,
+            attempts=1,
+            domain=job.domain,
+        )
+
+    policy = CrawlPolicy(
+        extraction_contracts=[
+            {
+                "name": "c",
+                "schema": {
+                    "type": "object",
+                    "properties": {"title": {"type": "string"}},
+                    "required": ["title"],
+                },
+                "selectors": selectors,
+            }
+        ]
+    )
+    req = StrategyRequest(
+        original_url="http://example.test/",
+        normalized_url=NormalizedUrl("http://example.test/", policy=HostPolicy.unrestricted()),
+        strategy=BROWSER_HEADLESS,
+        policy=policy,
+        host_policy=HostPolicy.unrestricted(),
+    )
+    return await browser_strategy_result(request=req, browser_worker=worker)
+
+
 def test_valid_contract_data_and_citations_exact_text():
     c = _contract()
     html = "<html><body><h1>Hello</h1></body></html>"
@@ -238,61 +301,14 @@ def test_capabilities_features_contracts():
 @pytest.mark.asyncio
 async def test_browser_strategy_contract_unsatisfied_mutant_killed():
     """Mutant: browser path skipping contract evaluation must be killed."""
-    from crawlutron.models.crawl_policy import CrawlPolicy
-    from crawlutron.models.crawl_result import CrawlResult
-    from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
-    from crawlutron.transport.browser_result import browser_strategy_result
-    from crawlutron.transport.strategy_request import StrategyRequest
-    from crawlutron.vocabulary.strategies import BROWSER_HEADLESS
-    from crawlutron.vocabulary.taxonomy import CrawlClassification
-    from safe_url.host_policy import HostPolicy
-    from safe_url.normalized_url import NormalizedUrl
-
-    async def worker(job):
-        return CrawlResult(
-            url=job.url,
-            attempt=CrawlStrategyAttempt(
-                strategy=BROWSER_HEADLESS,
-                status="success",
-                classification=CrawlClassification.rendered,
-                http_status=200,
-                content_type="text/html",
-                elapsed_ms=1,
-                error=None,
-            ),
-            final_url=job.url,
-            html="<html><body><h1>Hello</h1></body></html>",
-            text="Hello",
-            attempts=1,
-            domain=job.domain,
-            metadata={},
-        )
-
-    policy = CrawlPolicy(
-        extraction_contracts=[
-            {
-                "name": "c",
-                "schema": {
-                    "type": "object",
-                    "properties": {"title": {"type": "string"}},
-                    "required": ["title"],
-                },
-                "selectors": {"title": {"css": "h2"}},
-            }
-        ]
+    result = await _browser_contract_result(
+        html="<html><body><h1>Hello</h1></body></html>",
+        text="Hello",
+        selectors={"title": {"css": "h2"}},
     )
-    req = StrategyRequest(
-        original_url="http://example.test/",
-        normalized_url=NormalizedUrl("http://example.test/", policy=HostPolicy.unrestricted()),
-        strategy=BROWSER_HEADLESS,
-        policy=policy,
-        host_policy=HostPolicy.unrestricted(),
-    )
-    result = await browser_strategy_result(request=req, browser_worker=worker)
     assert result.classification == CrawlClassification.contract_unsatisfied
     assert result.contracts is not None
-    contract = cast(dict[str, object], result.contracts["c"])
-    validation = cast(dict[str, object], contract["validation"])
+    validation = cast(dict[str, object], cast(dict[str, object], result.contracts["c"])["validation"])
     assert validation["schema_valid"] is False
 
 
@@ -387,9 +403,10 @@ def test_type_object_required_missing_field_reports_violation():
         selectors={"t": {"css": "span.missing"}},
     )
     blocks = evaluate_contracts("<html><body><h1>x</h1></body></html>", [c])
-    violations = cast(list[dict[str, str]], blocks["c"].validation["violations"])
+    validation = cast(dict[str, object], blocks["c"].validation)
+    violations = cast(list[dict[str, str]], validation["violations"])
     assert any(v["path"] == "#/t" for v in violations)
-    assert blocks["c"].validation["schema_valid"] is False
+    assert validation["schema_valid"] is False
 
 
 def test_missing_html_contracts_unsatisfied_explicit_block():
@@ -409,73 +426,25 @@ def test_missing_html_contracts_unsatisfied_explicit_block():
 
 async def test_browser_strategy_missing_html_contract_unsatisfied_public_door():
     """P2: browser public door - missing HTML with contracts is explicit unsatisfied."""
-    from crawlutron.models.crawl_policy import CrawlPolicy
-    from crawlutron.models.crawl_result import CrawlResult
-    from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
-    from crawlutron.transport.browser_result import browser_strategy_result
-    from crawlutron.transport.strategy_request import StrategyRequest
-    from crawlutron.vocabulary.strategies import BROWSER_HEADLESS
-    from crawlutron.vocabulary.taxonomy import CrawlClassification
-    from safe_url.host_policy import HostPolicy
-    from safe_url.normalized_url import NormalizedUrl
-
-    async def worker(job):
-        return CrawlResult(
-            url=job.url,
-            attempt=CrawlStrategyAttempt(
-                strategy=BROWSER_HEADLESS,
-                status="success",
-                classification=CrawlClassification.rendered,
-                http_status=200,
-                content_type="text/html",
-                elapsed_ms=1,
-                error=None,
-            ),
-            final_url=job.url,
-            html=None,
-            text="no html",
-            attempts=1,
-            domain=job.domain,
-            metadata={},
-        )
-
-    policy = CrawlPolicy(
-        extraction_contracts=[
-            {
-                "name": "c",
-                "schema": {"type": "object", "properties": {"title": {"type": "string"}}},
-                "selectors": {"title": {"css": "h1"}},
-            }
-        ]
-    )
-    req = StrategyRequest(
-        original_url="http://example.test/",
-        normalized_url=NormalizedUrl("http://example.test/", policy=HostPolicy.unrestricted()),
-        strategy=BROWSER_HEADLESS,
-        policy=policy,
-        host_policy=HostPolicy.unrestricted(),
-    )
-    result = await browser_strategy_result(request=req, browser_worker=worker)
-    assert result.contracts is not None
-    contract = cast(dict[str, object], result.contracts["c"])
-    validation = cast(dict[str, object], contract["validation"])
-    assert validation["schema_valid"] is False
-    assert validation["violations"] == [{"path": "#", "message": "html is required for contract evaluation"}]
+    result = await _browser_contract_result(html=None, text="no html", selectors={"title": {"css": "h1"}})
+    contract = _missing_html_validation(result.contracts)
+    assert contract["data"] == {}
+    assert contract["citations"] == {}
     assert result.classification == CrawlClassification.contract_unsatisfied
 
 
 async def test_http_strategy_missing_html_contract_unsatisfied_public_door():
     """P2: http public door - missing HTML with contracts is explicit unsatisfied."""
     from crawlutron.admission.policy import read_policy
-    from crawlutron.transport.cache import HttpCache
+    from crawlutron.transport.cache import HttpCache as _HttpCache
     from crawlutron.transport.http import http_strategy_result
     from crawlutron.transport.strategy_request import StrategyRequest
     from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
     from safe_url.host_policy import HostPolicy
     from safe_url.normalized_url import NormalizedUrl
-    from tests._fetch_doubles import FetcherDouble
+    from tests._fetch_doubles import FetcherDouble as _FetcherDouble
 
-    fetcher = FetcherDouble(
+    fetcher = _FetcherDouble(
         lambda _u, *_args: {"status": 200, "ctype": "application/json", "body": b'{"ok": true}'}
     )
     policy = read_policy(
@@ -497,9 +466,5 @@ async def test_http_strategy_missing_html_contract_unsatisfied_public_door():
         policy=policy,
         host_policy=HostPolicy.unrestricted(),
     )
-    result = await http_strategy_result(request=req, http_fetcher=fetcher, cache=HttpCache())
-    assert result.contracts is not None
-    contract = cast(dict[str, object], result.contracts["c"])
-    validation = cast(dict[str, object], contract["validation"])
-    assert validation["schema_valid"] is False
-    assert validation["violations"] == [{"path": "#", "message": "html is required for contract evaluation"}]
+    result = await http_strategy_result(request=req, http_fetcher=fetcher, cache=_HttpCache())
+    _missing_html_validation(result.contracts)
