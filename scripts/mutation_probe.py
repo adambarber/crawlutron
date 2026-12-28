@@ -108,17 +108,11 @@ def _staged_pytest_ini(root: Path, tests: str) -> str:
     index = 0
     while index < len(tokens):
         entry = tokens[index]
-        if entry == "-n" or entry.startswith("-n"):
-            if entry == "-n":
-                index += 2
-            else:
-                index += 1
+        if entry in ("-n", "--dist", "--numprocesses"):
+            index += 2
             continue
-        if entry == "--dist" or entry.startswith("--dist="):
-            if entry == "--dist":
-                index += 2
-            else:
-                index += 1
+        if entry.startswith("-n") or entry.startswith("--dist=") or entry.startswith("--numprocesses="):
+            index += 1
             continue
         filtered.append(entry)
         index += 1

@@ -57,6 +57,7 @@ def test_every_wrapper_around_every_malformed_core_masks_exact_both_doors(row) -
 # Representative delimiter subset: every quote mode plus a spread of stack wrappers.
 # Full 19-wrapper coverage lives in test_every_wrapper_around_every_malformed_core.
 _SPLIT_DELIMITERS = DELIMITERS[:14]
+_SPLIT_TAIL_DELIMITERS = DELIMITERS[14:]
 
 
 def _split_rows() -> list[tuple[str, str]]:
@@ -79,6 +80,22 @@ def _split_rows() -> list[tuple[str, str]]:
                         ('{"' + closer + '":"S3CR3TXYZ"}', "json-closer"),
                     )
                 )
+    # Targeted rows for the 5 wrappers outside the main subset (P2-2 review):
+    # keep class coverage without restoring the full 1463-row matrix.
+    for wrapper in _SPLIT_TAIL_DELIMITERS:
+        name = "token"
+        index = len(name) - 1
+        head, tail = name[:index], name[index:]
+        inserted = f"{head}{wrapper.opener}{tail}"
+        closer = f"{head}{wrapper.closer}{tail}"
+        collected.extend(
+            (
+                (f"{inserted}:S3CR3TXYZ", "opener-colon-tail"),
+                (f"{closer}:S3CR3TXYZ", "closer-colon-tail"),
+                (f"{head}{wrapper.opener}{tail}{wrapper.closer}:S3CR3TXYZ", "matched-tail"),
+                ('{"' + inserted + '":"S3CR3TXYZ"}', "json-opener-tail"),
+            )
+        )
     return collected
 
 

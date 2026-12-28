@@ -111,7 +111,7 @@ def test_staged_pytest_ini_drops_xdist_parallelism_but_keeps_marker_filter(tmp_p
     root = _workspace(tmp_path / "repo")
     (root / "pytest.ini").write_text(
         '[pytest]\naddopts = --strict-markers -m "not (browser or slow or real_pbkdf2)"'
-        " -n 8 --dist worksteal\n"
+        " -n 8 --dist worksteal --numprocesses 4 --numprocesses=2\n"
         "filterwarnings = error\ntimeout = 120\n",
         encoding="utf-8",
     )
@@ -119,8 +119,10 @@ def test_staged_pytest_ini_drops_xdist_parallelism_but_keeps_marker_filter(tmp_p
     staging = probe.stage(root, probe.mutation_scope(root))
     try:
         ini = read_file_text(staging / "pytest.ini")
-        assert "-n" not in ini.split("addopts =", 1)[1].splitlines()[0], ini
-        assert "--dist" not in ini.split("addopts =", 1)[1].splitlines()[0], ini
+        addopts = ini.split("addopts =", 1)[1].splitlines()[0]
+        assert "-n" not in addopts, ini
+        assert "--dist" not in addopts, ini
+        assert "--numprocesses" not in addopts, ini
         assert "not (browser or slow or real_pbkdf2)" in ini, ini
         assert "--strict-markers" in ini, ini
     finally:
