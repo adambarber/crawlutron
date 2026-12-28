@@ -266,6 +266,7 @@ def render_result_to_unified(
         quality_score=1.0 if item.status == "success" else 0.0,
         extraction_method=_json_str(metadata.get("extraction_method")),
         diagnostics=_render_diagnostics(metadata),
+        contracts=getattr(item, "contracts", None),
         # The browser worker surfaces no origin validators: the field is typed
         # ``ContentValidators | None``, so the adapter constructs the model.
         validators=None,

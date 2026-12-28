@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Final, NoReturn
+from typing import Final, NoReturn, TypeGuard, cast
 
-from crawlutron.safety.safe_regex import MAX_PATTERN_LENGTH, compile_untrusted
+from crawlutron.safety.safe_regex import (
+    MAX_PATTERN_LENGTH,
+    BoundedPattern,
+    compile_untrusted,
+)
 
 #: Bounded-subset caps (scope slice 1). Derived, never predicted.
 #: Moved down only, in the same commit as the work that earns the move.
@@ -45,32 +49,20 @@ _TYPE_TABLE: Final[frozenset[str]] = frozenset({"object", "string", "number", "i
 _FORMAT_TABLE: Final[frozenset[str]] = frozenset({"uri", "date"})
 
 
-class _Keyword(str):
-    """Typed keyword marker: comparisons are against this enum table, never bare strings."""
-
-
-class _SchemaType(str):
-    """Typed schema-type marker."""
-
-
-class _Format(str):
-    """Typed format marker."""
-
-
 def _refuse(message: str) -> NoReturn:
     """Raise a typed compile-time refusal naming the contract/schema defect."""
     raise ValueError(message)
 
 
-def _is_mapping(value: object) -> bool:
+def _is_mapping(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict)
 
 
-def _is_list(value: object) -> bool:
+def _is_list(value: object) -> TypeGuard[list[object]]:
     return isinstance(value, list)
 
 
-def _schema_node_budget(node: Any, seen: set[int], budget: list[int]) -> None:
+def _schema_node_budget(node: object, seen: set[int], budget: list[int]) -> None:
     """Bound total schema nodes so a hostile schema cannot blow up the evaluator."""
     oid = id(node)
     if oid in seen:
@@ -90,7 +82,7 @@ def _schema_node_budget(node: Any, seen: set[int], budget: list[int]) -> None:
                     _schema_node_budget(item, seen, budget)
 
 
-def _refuse_unknown_keywords(raw: Any, path: str) -> None:
+def _refuse_unknown_keywords(raw: object, path: str) -> None:
     """Refuse any keyword outside the bounded subset table."""
     if not _is_mapping(raw):
         return
@@ -125,12 +117,12 @@ class _CompiledSchema:
     max_length: int | None
     min_items: int | None
     max_items: int | None
-    pattern: Any  # compiled BoundedPattern
+    pattern: BoundedPattern | None  # compiled BoundedPattern
     ref: str | None  # resolved $defs key, or None
     defs: dict[str, _CompiledSchema]  # root defs for $ref resolution
 
 
-def _compile_pattern(raw: Any, path: str) -> Any:
+def _compile_pattern(raw: object, path: str) -> BoundedPattern | None:
     """Compile a pattern through the bounded regex door: 256-char cap, no ReDoS."""
     if not isinstance(raw, str):
         _refuse(f"{path}: pattern must be a string")
@@ -143,7 +135,7 @@ def _compile_pattern(raw: Any, path: str) -> Any:
 
 
 def _compile_ref(
-    raw_ref: Any, path: str, resolving: frozenset[str], defs: dict[str, _CompiledSchema]
+    raw_ref: object, path: str, resolving: frozenset[str], defs: dict[str, _CompiledSchema]
 ) -> str | None:
     """Compile a $ref pointer, refusing cycles and unknown targets."""
     if raw_ref is None:
@@ -160,7 +152,7 @@ def _compile_ref(
 
 def _compile_properties(
     path: str,
-    raw_properties: Any,
+    raw_properties: object,
     properties: dict[str, _CompiledSchema],
     defs: dict[str, _CompiledSchema],
     resolving: frozenset[str],
@@ -190,24 +182,25 @@ def _compile_properties(
 
 
 def _compile_type_format_enum(
-    raw: Any, path: str
+    raw: object, path: str
 ) -> tuple[str | None, str | None, tuple[object, ...] | None]:
     """Compile type, format and enum fields of one schema node."""
-    raw_type = raw.get("type")
+    node = cast(dict[str, object], raw)
+    raw_type = node.get("type")
     compiled_type: str | None = None
     if raw_type is not None:
         if not isinstance(raw_type, str) or raw_type not in _TYPE_TABLE:
             _refuse(f"{path}: type must be one of {sorted(_TYPE_TABLE)}")
         compiled_type = raw_type
 
-    raw_format = raw.get("format")
+    raw_format = node.get("format")
     compiled_format: str | None = None
     if raw_format is not None:
         if not isinstance(raw_format, str) or raw_format not in _FORMAT_TABLE:
             _refuse(f"{path}: format must be one of {sorted(_FORMAT_TABLE)}")
         compiled_format = raw_format
 
-    enum = raw.get("enum")
+    enum = node.get("enum")
     compiled_enum: tuple[object, ...] | None = None
     if enum is not None:
         if not _is_list(enum) or len(enum) > _MAX_ENUM:
@@ -216,8 +209,71 @@ def _compile_type_format_enum(
     return compiled_type, compiled_format, compiled_enum
 
 
+def _bounded_int(raw: object, path: str, key: str) -> int | None:
+    """Compile one non-negative integer bound (or None when absent)."""
+    node = cast(dict[str, object], raw)
+    value = node.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        _refuse(f"{path}: {key} must be a non-negative integer")
+    return value
+
+
+def _compile_bounds(
+    raw: object, path: str
+) -> tuple[float | None, float | None, int | None, int | None, int | None, int | None]:
+    """Compile minimum/maximum and the min*/max* integer bounds of one node."""
+    node = cast(dict[str, object], raw)
+    minimum = node.get("minimum")
+    if minimum is not None and (isinstance(minimum, bool) or not isinstance(minimum, (int, float))):
+        _refuse(f"{path}: minimum must be a number")
+    maximum = node.get("maximum")
+    if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, (int, float))):
+        _refuse(f"{path}: maximum must be a number")
+    return (
+        minimum if "minimum" in node else None,
+        maximum if "maximum" in node else None,
+        _bounded_int(raw, path, "minLength"),
+        _bounded_int(raw, path, "maxLength"),
+        _bounded_int(raw, path, "minItems"),
+        _bounded_int(raw, path, "maxItems"),
+    )
+
+
+def _compile_required(raw: object, path: str) -> frozenset[str]:
+    """Compile the ``required`` list of one object node (or empty)."""
+    node = cast(dict[str, object], raw)
+    raw_required = node.get("required")
+    if raw_required is None:
+        return frozenset()
+    if not isinstance(raw_required, list) or any(not isinstance(item, str) for item in raw_required):
+        _refuse(f"{path}: required must be a list of strings")
+    return frozenset(raw_required)
+
+
+def _compile_object_properties(
+    raw: dict[str, object],
+    path: str,
+    *,
+    compiled_type: str | None,
+    depth: int,
+    defs: dict[str, _CompiledSchema],
+    resolving: frozenset[str],
+    node_budget: list[int],
+    seen: set[int],
+) -> dict[str, _CompiledSchema]:
+    """Compile object properties only when the node declares an object type."""
+    properties: dict[str, _CompiledSchema] = {}
+    if compiled_type == "object":
+        _compile_properties(
+            path, raw.get("properties"), properties, defs, resolving, depth, node_budget, seen
+        )
+    return properties
+
+
 def _compile_node(
-    raw: Any,
+    raw: object,
     path: str,
     *,
     depth: int,
@@ -235,66 +291,84 @@ def _compile_node(
     _refuse_unknown_keywords(raw, path)
 
     compiled_type, compiled_format, compiled_enum = _compile_type_format_enum(raw, path)
-
-    def _bounded_int(key: str) -> int | None:
-        value = raw.get(key)
-        if value is None:
-            return None
-        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            _refuse(f"{path}: {key} must be a non-negative integer")
-        return value
-
-    minimum = raw.get("minimum")
-    if minimum is not None and (isinstance(minimum, bool) or not isinstance(minimum, (int, float))):
-        _refuse(f"{path}: minimum must be a number")
-    maximum = raw.get("maximum")
-    if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, (int, float))):
-        _refuse(f"{path}: maximum must be a number")
-
+    minimum, maximum, min_length, max_length, min_items, max_items = _compile_bounds(raw, path)
     pattern = _compile_pattern(raw.get("pattern"), f"{path}/pattern") if "pattern" in raw else None
-
     compiled_ref = _compile_ref(raw.get("$ref"), path, resolving, defs)
-
-    properties: dict[str, _CompiledSchema] = {}
-    if compiled_type == "object":
-        _compile_properties(
-            path, raw.get("properties"), properties, defs, resolving, depth, node_budget, seen
-        )
-
-    raw_required = raw.get("required")
-    compiled_required: frozenset[str] = frozenset()
-    if raw_required is not None:
-        if not isinstance(raw_required, list) or any(not isinstance(item, str) for item in raw_required):
-            _refuse(f"{path}: required must be a list of strings")
-        compiled_required = frozenset(raw_required)
-
-    # $defs entries compile once at the root; nested $ref targets resolve here.
+    properties = _compile_object_properties(
+        raw,
+        path,
+        compiled_type=compiled_type,
+        depth=depth,
+        defs=defs,
+        resolving=resolving,
+        node_budget=node_budget,
+        seen=seen,
+    )
     return _CompiledSchema(
         type=compiled_type,
         properties=properties,
-        required=compiled_required,
+        required=_compile_required(raw, path),
         enum=compiled_enum,
         format=compiled_format,
-        minimum=minimum if "minimum" in raw else None,
-        maximum=maximum if "maximum" in raw else None,
-        min_length=_bounded_int("minLength"),
-        max_length=_bounded_int("maxLength"),
-        min_items=_bounded_int("minItems"),
-        max_items=_bounded_int("maxItems"),
+        minimum=minimum,
+        maximum=maximum,
+        min_length=min_length,
+        max_length=max_length,
+        min_items=min_items,
+        max_items=max_items,
         pattern=pattern,
         ref=compiled_ref,
         defs=defs,
     )
 
 
+def _ref_targets(node: object) -> frozenset[str]:
+    """Collect every $ref target name reachable inside one schema node."""
+    found: set[str] = set()
+    if _is_mapping(node):
+        raw_ref = node.get("$ref")
+        if isinstance(raw_ref, str) and raw_ref.startswith("#/$defs/"):
+            found.add(raw_ref[len("#/$defs/") :])
+        for value in node.values():
+            found |= _ref_targets(value)
+    elif _is_list(node):
+        for item in node:
+            found |= _ref_targets(item)
+    return frozenset(found)
+
+
+def _detect_ref_cycles(raw: object, path: str) -> None:
+    """Refuse any cycle among $defs before compilation can mask it as missing."""
+    if not _is_mapping(raw):
+        return
+    defs = {str(name): sub for name, sub in raw.items() if isinstance(name, str)}
+    names = frozenset(defs)
+    graph = {name: _ref_targets(sub) & names for name, sub in defs.items()}
+    colour: dict[str, int] = {}
+
+    def visit(name: str, stack: tuple[str, ...]) -> None:
+        colour[name] = 1
+        for target in sorted(graph[name]):
+            if colour.get(target, 0) == 0:
+                visit(target, stack + (target,))
+            elif colour.get(target, 0) == 1:
+                _refuse(f"{path}/{name}: $ref cycle through #/$defs/{target}")
+        colour[name] = 2
+
+    for name in sorted(defs):
+        if colour.get(name, 0) == 0:
+            visit(name, (name,))
+
+
 def _compile_defs(
-    raw: Any, path: str, depth: int, node_budget: list[int], seen: set[int] | None = None
+    raw: object, path: str, depth: int, node_budget: list[int], seen: set[int] | None = None
 ) -> dict[str, _CompiledSchema]:
     """Compile the ``$defs`` table once; a schema with no ``$defs`` is empty."""
     if seen is None:
         seen = set()
     if not _is_mapping(raw):
         return {}
+    _detect_ref_cycles(raw, path)
     defs: dict[str, _CompiledSchema] = {}
     for name, sub in raw.items():
         if depth > _MAX_DEFS_DEPTH:
@@ -304,14 +378,14 @@ def _compile_defs(
             f"{path}/$defs/{name}",
             depth=depth + 1,
             defs=defs,
-            resolving=frozenset(),
+            resolving=frozenset({name}) if isinstance(name, str) else frozenset(),
             node_budget=node_budget,
             seen=seen,
         )
     return defs
 
 
-def compile_schema(raw: Any) -> _CompiledSchema:
+def compile_schema(raw: object) -> _CompiledSchema:
     """Compile one bounded schema; refuse anything outside the subset or caps.
 
     The single compile site: model validators and the evaluator both route here,

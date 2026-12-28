@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 from crawlutron.extraction._contract_compile import (
     _MAX_CONTRACTS,
     _MAX_DEFS_DEPTH,
@@ -14,6 +12,7 @@ from crawlutron.extraction._contract_compile import (
     compile_schema,
 )
 from crawlutron.extraction._contract_types import ContractBlock, ContractViolation
+from crawlutron.safety.safe_regex import RegexTimeout, match_bounded
 from crawlutron_extract import (
     DEFAULT_LIMITS,
     Extraction,
@@ -23,13 +22,13 @@ from crawlutron_extract import (
     extract_records,
 )
 from crawlutron_extract.css_match import find_all_any
-from crawlutron_extract.css_select import parse_selector_list
+from crawlutron_extract.css_select import SelectorChain, parse_selector_list
 from crawlutron_extract.html_dom import DOMNode, build_dom
 
 # --------------------------------------------------------------------------- evaluation
 
 
-def _field_chains(selector: str, path: str) -> list[Any]:
+def _field_chains(selector: str, path: str) -> list[SelectorChain]:
     """Parse one declared selector into chains; refuse a selector the pool cannot run."""
     try:
         return parse_selector_list(selector)
@@ -52,16 +51,18 @@ def _match_texts(html: str, dom: DOMNode, selector: str, attribute: str | None) 
     return texts
 
 
-def _selector_parts(selector: Any) -> tuple[Any, Any, bool, bool]:
+def _selector_parts(selector: object) -> tuple[str | None, str | None, bool, bool]:
     """Extract (css, attribute, many, required) from one field selector."""
-    css = getattr(selector, "css", None)
-    attribute = getattr(selector, "attribute", None)
-    many = getattr(selector, "many", False)
-    required = getattr(selector, "required", False)
+    css_raw = getattr(selector, "css", None)
+    attribute_raw = getattr(selector, "attribute", None)
+    css = css_raw if isinstance(css_raw, str) else None
+    attribute = attribute_raw if isinstance(attribute_raw, str) else None
+    many = bool(getattr(selector, "many", False))
+    required = bool(getattr(selector, "required", False))
     return css, attribute, many, required
 
 
-def _build_schema_from_selectors(selectors: dict[str, Any]) -> Schema:
+def _build_schema_from_selectors(selectors: dict[str, object]) -> Schema:
     """Map declared contract selectors onto the existing ``Schema``/``FieldSpec``."""
     fields: list[FieldSpec] = []
     for field_name, selector in selectors.items():
@@ -80,7 +81,7 @@ def _build_schema_from_selectors(selectors: dict[str, Any]) -> Schema:
 
 
 def _validate_object(
-    obj: Any,
+    obj: object,
     spec: _CompiledSchema,
     loc: str,
     issues: list[ContractViolation],
@@ -89,6 +90,8 @@ def _validate_object(
     if not _is_mapping(obj):
         issues.append(_v(loc, "must be an object"))
         return
+    if spec.enum is not None and obj not in spec.enum:
+        issues.append(_v(loc, f"is not one of {spec.enum}"))
     for req in spec.required:
         if req not in obj:
             issues.append(_v(f"{loc}/{req}", "required field is missing"))
@@ -98,7 +101,7 @@ def _validate_object(
 
 
 def _validate_string(
-    text: Any,
+    text: object,
     spec: _CompiledSchema,
     loc: str,
     issues: list[ContractViolation],
@@ -111,11 +114,12 @@ def _validate_string(
     if spec.max_length is not None and len(text) > spec.max_length:
         issues.append(_v(loc, f"longer than maxLength {spec.max_length}"))
     if spec.pattern is not None:
+        # JSON Schema "pattern" matches anywhere in the string (search), not fullmatch.
         try:
-            if not spec.pattern.search(text):
+            if not match_bounded(spec.pattern, text, op="search"):
                 issues.append(_v(loc, f"does not match pattern {spec.pattern.pattern}"))
-        except Exception:
-            issues.append(_v(loc, "pattern match errored"))
+        except RegexTimeout:
+            issues.append(_v(loc, "pattern match timed out"))
     if spec.format is not None:
         if spec.format == "uri" and not _looks_like_uri(text):
             issues.append(_v(loc, "is not a uri"))
@@ -126,13 +130,16 @@ def _validate_string(
 
 
 def _validate_number(
-    num: Any,
+    num: object,
     spec: _CompiledSchema,
     loc: str,
     issues: list[ContractViolation],
 ) -> None:
     if isinstance(num, bool) or not isinstance(num, (int, float)):
         issues.append(_v(loc, f"must be a {spec.type}"))
+        return
+    if spec.type == "integer" and isinstance(num, float):
+        issues.append(_v(loc, "must be an integer"))
         return
     if spec.minimum is not None and num < spec.minimum:
         issues.append(_v(loc, f"below minimum {spec.minimum}"))
@@ -143,16 +150,20 @@ def _validate_number(
 
 
 def _validate_boolean(
-    flag: Any,
+    flag: object,
+    spec: _CompiledSchema,
     loc: str,
     issues: list[ContractViolation],
 ) -> None:
     if not isinstance(flag, bool):
         issues.append(_v(loc, "must be a boolean"))
+        return
+    if spec.enum is not None and flag not in spec.enum:
+        issues.append(_v(loc, f"is not one of {spec.enum}"))
 
 
 def _validate_array(
-    items: Any,
+    items: object,
     spec: _CompiledSchema,
     loc: str,
     issues: list[ContractViolation],
@@ -169,7 +180,7 @@ def _validate_array(
 
 
 def _validate_value(
-    value: Any,
+    value: object,
     schema: _CompiledSchema,
     path: str,
     violations: list[ContractViolation],
@@ -181,8 +192,10 @@ def _validate_value(
         return
     if schema.ref is not None:
         target = schema.defs.get(schema.ref)
-        if target is not None:
-            _validate_value(value, target, path, violations, depth + 1)
+        if target is None:
+            violations.append(_v(path, f"unknown $ref target {schema.ref!r}"))
+            return
+        _validate_value(value, target, path, violations, depth + 1)
         return
 
     if schema.type is not None:
@@ -193,7 +206,7 @@ def _validate_value(
         elif schema.type in ("number", "integer"):
             _validate_number(value, schema, path, violations)
         elif schema.type == "boolean":
-            _validate_boolean(value, path, violations)
+            _validate_boolean(value, schema, path, violations)
         elif schema.type == "array":
             _validate_array(value, schema, path, violations)
     elif schema.enum is not None:
@@ -215,12 +228,14 @@ def _looks_like_date(value: str) -> bool:
     return len(value) == 10 and value[4] == "-" and value[7] == "-"
 
 
-def _unsatisfied(validation: dict[str, Any]) -> bool:
+def _unsatisfied(validation: dict[str, object]) -> bool:
     """A contract is unsatisfied when validation reports any violation."""
-    return not bool(validation.get("schema_valid", True)) or len(validation.get("violations") or []) > 0
+    raw_violations = validation.get("violations")
+    violation_count = len(raw_violations) if isinstance(raw_violations, list) else 0
+    return not bool(validation.get("schema_valid", True)) or violation_count > 0
 
 
-def evaluate_contracts(html: str, contracts: list[Any]) -> dict[str, ContractBlock]:
+def evaluate_contracts(html: str, contracts: list[object]) -> dict[str, ContractBlock]:
     """Evaluate every contract against ``html``; the single evaluation entry point.
 
     Returns ``{name: ContractBlock}``. A contract with no matches yields empty
@@ -237,13 +252,13 @@ def evaluate_contracts(html: str, contracts: list[Any]) -> dict[str, ContractBlo
         dom = _empty_dom()
     for contract in contracts:
         name = str(getattr(contract, "name", ""))
-        selectors: dict[str, Any] = getattr(contract, "selectors", {}) or {}
-        schema: Any = getattr(contract, "schema", {}) or {}
+        selectors: dict[str, object] = getattr(contract, "selectors", {}) or {}
+        schema: object = getattr(contract, "schema_", {}) or {}
         compiled = compile_schema(schema)
         schema_model = _build_schema_from_selectors(selectors)
         extraction: Extraction = extract_records(html, schema_model)
         record = extraction.records[0] if extraction.records else {}
-        data: dict[str, Any] = dict(record) if _is_mapping(record) else {}
+        data: dict[str, object] = dict(record) if _is_mapping(record) else {}
         citations: dict[str, list[dict[str, str]]] = {}
         for field_name, selector in selectors.items():
             css, attribute, _many, _required = _selector_parts(selector)
@@ -253,15 +268,16 @@ def evaluate_contracts(html: str, contracts: list[Any]) -> dict[str, ContractBlo
             selector_text = sel_text if isinstance(sel_text, str) else ""
             for text in _match_texts(html, dom, selector_text, attribute):
                 entries.append({"selector": selector_text, "kind": kind, "text": text})
-            citations[str(field_name)] = entries
+            citations[str(field_name)] = entries[:_MAX_VIOLATIONS]
         violations: list[ContractViolation] = []
         _validate_value(data, compiled, "#", violations, 0)
         # Map extractor's required-missing into validation violations too.
         if "schema_required_missing" in extraction.flags:
             violations.append(_v("#", "a required selector field matched nothing"))
+        schema_valid = len(violations) == 0
         truncated = [v for v in violations][:_MAX_VIOLATIONS]
         validation: dict[str, object] = {
-            "schema_valid": len(truncated) == 0,
+            "schema_valid": schema_valid,
             "violations": [{"path": v.path, "message": v.message} for v in truncated],
         }
         blocks[name] = ContractBlock(data=data, citations=citations, validation=validation)
@@ -275,7 +291,7 @@ def _empty_dom() -> DOMNode:
     return node
 
 
-def evaluate_contracts_blocks(html: str, contracts: list[Any]) -> tuple[dict[str, object] | None, bool]:
+def evaluate_contracts_blocks(html: str, contracts: list[object]) -> tuple[dict[str, object] | None, bool]:
     """Evaluate contracts into a wire block dict plus an unsatisfied flag.
 
     Shared by the HTTP and browser result builders so the evaluation shape

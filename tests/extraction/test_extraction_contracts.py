@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
 from crawlutron.admission.policy import validate_wire_policy
 from crawlutron.extraction.contracts import compile_schema, evaluate_contracts
 from crawlutron.models.extraction_contract import ExtractionContract
+from crawlutron.models.json_value import JsonValue
 from crawlutron.vocabulary.taxonomy import (
     CrawlClassification,
     is_transient_classification,
@@ -26,7 +27,7 @@ def _contract(name: str = "c", **overrides):
     return ExtractionContract(**base)
 
 
-_CONTRACT_PAYLOAD = {
+_CONTRACT_PAYLOAD: dict[str, JsonValue] = {
     "name": "c",
     "schema": {"type": "object", "properties": {"t": {"type": "string"}}},
     "selectors": {"t": {"css": "h1"}},
@@ -79,7 +80,7 @@ def test_schema_mismatch_violations_path():
 
 def test_fallback_llm_refused_exact_code():
     with pytest.raises(ValueError) as exc:
-        payload = dict(_CONTRACT_PAYLOAD, fallback="llm")
+        payload: dict[str, JsonValue] = {**_CONTRACT_PAYLOAD, "fallback": "llm"}
         validate_wire_policy({"extraction_contracts": [payload]}, None)
     assert "invalid_policy_extraction_contracts" in str(exc.value)
 
@@ -109,7 +110,7 @@ def test_compile_refusals():
     # empty selectors
     with pytest.raises(ValueError):
         ExtractionContract(
-            name="e", schema={"type": "object", "properties": {"t": {"type": "string"}}}, selectors={}
+            name="e", schema_={"type": "object", "properties": {"t": {"type": "string"}}}, selectors={}
         )
     # required bad type
     with pytest.raises(ValueError):
@@ -118,14 +119,14 @@ def test_compile_refusals():
     with pytest.raises(ValueError):
         ExtractionContract(
             name="e2",
-            schema={"type": "object", "properties": {"t": {"type": "string"}}},
+            schema_={"type": "object", "properties": {"t": {"type": "string"}}},
             selectors={"t": {"css": ":::"}},
         )
     # empty name
     with pytest.raises(ValueError):
         ExtractionContract(
             name="   ",
-            schema={"type": "object", "properties": {"t": {"type": "string"}}},
+            schema_={"type": "object", "properties": {"t": {"type": "string"}}},
             selectors={"t": {"css": "h1"}},
         )
 
@@ -133,7 +134,7 @@ def test_compile_refusals():
 def test_ref_resolves():
     c = ExtractionContract(
         name="r",
-        schema={
+        schema_={
             "type": "object",
             "$defs": {"Status": {"enum": ["ok", "fail"]}},
             "properties": {"status": {"$ref": "#/$defs/Status"}},
@@ -149,11 +150,34 @@ def test_ref_resolves():
     assert blocks2["r"].validation["schema_valid"] is False
 
 
+def test_missing_ref_target_reports_violation():
+    with pytest.raises(ValueError) as exc:
+        compile_schema({"type": "object", "properties": {"x": {"$ref": "#/$defs/Nope"}}})
+    assert "names no $defs entry" in str(exc.value)
+
+
+def test_integer_rejects_float_and_pattern_is_search():
+    c = _contract(
+        schema={
+            "type": "object",
+            "properties": {"n": {"type": "integer"}, "s": {"type": "string", "pattern": "a"}},
+        },
+        selectors={"n": {"css": "span.n"}, "s": {"css": "span.s"}},
+    )
+    html = '<html><body><span class="n">1.5</span><span class="s">zzzaa</span></body></html>'
+    blocks = evaluate_contracts(html, [c])
+    violations = cast(list[dict[str, str]], blocks["c"].validation["violations"])
+    assert any(v["path"] == "#/n" and "integer" in v["message"] for v in violations)
+    assert not any(v["path"] == "#/s" and "pattern" in v["message"] for v in violations)
+
+
 def test_multiple_matches():
     c = _contract(selectors={"title": {"css": "h1", "many": True}})
     html = "<html><body><h1>A</h1><h1>B</h1></body></html>"
     blocks = evaluate_contracts(html, [c])
-    assert list(cast(Any, blocks["c"].data.get("title"))) == ["A", "B"]
+    title_values = blocks["c"].data.get("title")
+    assert isinstance(title_values, (list, tuple))
+    assert list(title_values) == ["A", "B"]
 
 
 def test_quiet_no_contracts():

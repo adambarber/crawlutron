@@ -140,6 +140,7 @@ graph LR
     extraction__contract_compile --> safety_safe_regex
     extraction__contract_eval --> extraction__contract_compile
     extraction__contract_eval --> extraction__contract_types
+    extraction__contract_eval --> safety_safe_regex
     extraction__contract_eval --> css_match
     extraction__contract_eval --> css_select
     extraction__contract_eval --> html_dom
@@ -1360,6 +1361,7 @@ graph LR
     transport_browser_render_phases --> vocabulary_extraction
     transport_browser_render_phases --> normalized_url
     transport_browser_result --> admission_render_options
+    transport_browser_result --> extraction_contracts
     transport_browser_result --> models_crawl_diagnostics
     transport_browser_result --> models_crawl_job
     transport_browser_result --> models_crawl_policy
@@ -1371,6 +1373,7 @@ graph LR
     transport_browser_result --> transport_content_pipeline
     transport_browser_result --> transport_strategy_request
     transport_browser_result --> vocabulary_extraction
+    transport_browser_result --> vocabulary_taxonomy
     transport_browser_targets --> models_intercepted_xhr_record
     transport_browser_targets --> safety_json_safe
     transport_browser_targets --> host_policy

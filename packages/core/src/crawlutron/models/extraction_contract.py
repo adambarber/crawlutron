@@ -2,15 +2,7 @@
 
 from __future__ import annotations
 
-import warnings
-
-warnings.filterwarnings(
-    "ignore",
-    message='Field name "schema" .* shadows an attribute in parent',
-    category=UserWarning,
-)
-
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -51,7 +43,9 @@ class _FieldSelector(BaseModel):
 
     @field_validator("css")
     @classmethod
-    def _validate_css_selector(cls, value: str | None) -> str | None:
+    def _validate_css_selector(
+        _cls: type[ExtractionContract] | type[object], value: str | None
+    ) -> str | None:
         """One owner for CSS syntax: the extract validator, never a second engine."""
         if value is None:
             return None
@@ -67,7 +61,9 @@ class _FieldSelector(BaseModel):
 
     @field_validator("attribute")
     @classmethod
-    def _validate_attribute_name(cls, value: str | None) -> str | None:
+    def _validate_attribute_name(
+        _cls: type[ExtractionContract] | type[object], value: str | None
+    ) -> str | None:
         if value is None:
             return None
         if not value.strip():
@@ -87,7 +83,13 @@ class _FieldSelector(BaseModel):
 class ExtractionContract(BaseModel):
     """One schema-first extraction contract declared in ``policy.extraction_contracts``."""
 
-    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+    model_config = ConfigDict(
+        extra="forbid",
+        protected_namespaces=(),
+        populate_by_name=True,
+        validate_by_alias=True,
+        serialize_by_alias=True,
+    )
 
     name: Annotated[
         str,
@@ -97,11 +99,13 @@ class ExtractionContract(BaseModel):
             description="Stable contract identity; keys the per-result contracts block.",
         ),
     ]
-    schema: Annotated[
-        Any,
+    schema_: Annotated[
+        dict[str, object],
         Field(
+            alias="schema",
+            serialization_alias="schema",
             description="Bounded JSON-Schema subset (type/properties/required/enum/format/ "
-            "min*/max*/pattern/$defs/$ref) the extracted data must satisfy."
+            "min*/max*/pattern/$defs/$ref) the extracted data must satisfy.",
         ),
     ]
     selectors: Annotated[
@@ -120,7 +124,7 @@ class ExtractionContract(BaseModel):
 
     @field_validator("name", mode="after")
     @classmethod
-    def _refuse_blank_name(cls, value: str) -> str:
+    def _refuse_blank_name(_cls: type[ExtractionContract], value: str) -> str:
         """An empty or whitespace-only name is indistinguishable from omission."""
         if not value.strip():
             raise ValueError("contract name must not be empty or whitespace-only")
@@ -128,15 +132,19 @@ class ExtractionContract(BaseModel):
 
     @field_validator("selectors")
     @classmethod
-    def _refuse_empty_selectors(cls, value: dict[str, _FieldSelector]) -> dict[str, _FieldSelector]:
+    def _refuse_empty_selectors(
+        _cls: type[ExtractionContract], value: dict[str, _FieldSelector]
+    ) -> dict[str, _FieldSelector]:
         """A contract without fields extracts nothing and can never be satisfied."""
         if not value:
             raise ValueError("contract must declare at least one selector field")
         return value
 
-    @field_validator("schema")
+    @field_validator("schema_")
     @classmethod
-    def _compile_bounded_schema(cls, value: dict[str, object]) -> dict[str, object]:
+    def _compile_bounded_schema(
+        _cls: type[ExtractionContract], value: dict[str, object]
+    ) -> dict[str, object]:
         """Compile-time schema validation: refuse anything the evaluator cannot honour."""
         from crawlutron.extraction.contracts import compile_schema
 
@@ -145,7 +153,7 @@ class ExtractionContract(BaseModel):
 
     @field_validator("fallback")
     @classmethod
-    def _refuse_non_none_fallback(cls, value: Literal["none"]) -> Literal["none"]:
+    def _refuse_non_none_fallback(_cls: type[ExtractionContract], value: Literal["none"]) -> Literal["none"]:
         """Every fallback but ``none`` reintroduces silent-loss semantics we refuse pre-1.0."""
         if value != _FALLBACK_NONE:
             raise ValueError(
