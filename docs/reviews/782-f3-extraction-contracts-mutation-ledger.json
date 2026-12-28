@@ -3,19 +3,19 @@
   "pr": 2516,
   "scope": "schema-first extraction contracts (slice 1) - mutation replay matrix (post-review fixes)",
   "base": "d082906554c7a476cb4593f4cc2fde051891d54b",
-  "tested_code_head": "492479bf4b5a690b13dfb3cbf51c3d386da1d541",
-  "tested_code_tree": "359d188cbddc10bf0df492b66f0fb1295ecacd49",
+  "tested_code_head": "32711eae582ed451e662a42a8bce2678082e5904",
+  "tested_code_tree": "1b48726911a9205d5dbb3e4f28ff0037f56c7cf5",
   "evidence_commit_note": "This ledger JSON is added by a docs-only evidence commit on top of tested_code_head; the final PR head is that docs-only commit (see PR body for both SHAs).",
   "worktree": "/Users/adambarber/Projects/crawlutron/.hardstand/extractcontract",
   "method": "Each named mutant applied singly to a pristine scratch copy of the tested code head (rsync --exclude .venv/__pycache__/caches, .venv symlinked to worktree venv). Unified diff captured against pristine file; targeted pytest selector run in scratch with worktree PYTHONPATH; file restored after each mutant. Sequential, one process at a time.",
   "restore": {
     "method": "each mutated file restored from pristine scratch copy after run (cp back original bytes); scratch created from tested code head working tree",
-    "tested_code_head": "492479bf4b5a690b13dfb3cbf51c3d386da1d541",
-    "tested_code_tree": "359d188cbddc10bf0df492b66f0fb1295ecacd49"
+    "tested_code_head": "32711eae582ed451e662a42a8bce2678082e5904",
+    "tested_code_tree": "1b48726911a9205d5dbb3e4f28ff0037f56c7cf5"
   },
   "control": {
     "command": "PYTHONPATH=packages/core/src:... (worktree) .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -q -o addopts=",
-    "result": "28 passed in 0.68s",
+    "result": "28 passed in 2.48s",
     "exit_code": 0
   },
   "mutants": [
@@ -28,7 +28,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       AssertionError: assert <CrawlClassif...d: 'rendered'> == <CrawlClassif..._unsatisfied'>",
-      "tail": "E         \nE         - contract_unsatisfied\nE         + rendered\n\ntests/extraction/test_extraction_contracts.py:292: AssertionError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T03:22:57.451282+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-4\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_contract_unsatisfied_mutant_killed\n1 failed, 27 deselected in 0.90s"
+      "tail": "E         \nE         - contract_unsatisfied\nE         + rendered\n\ntests/extraction/test_extraction_contracts.py:309: AssertionError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T03:31:17.235701+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-4\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_contract_unsatisfied_mutant_killed\n1 failed, 27 deselected in 1.48s"
     },
     {
       "name": "empty-selectors-refused",
@@ -39,7 +39,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "_________________________ test_empty_selectors_refused _________________________\n\n    def test_empty_selectors_refused():\n        \"\"\"Mutant: empty selectors guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:92: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_empty_selectors_refused\n1 failed, 27 deselected in 0.92s"
+      "tail": "_________________________ test_empty_selectors_refused _________________________\n\n    def test_empty_selectors_refused():\n        \"\"\"Mutant: empty selectors guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:155: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_empty_selectors_refused\n1 failed, 27 deselected in 1.06s"
     },
     {
       "name": "fallback-none-only-policy-refused",
@@ -50,7 +50,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "_____________________ test_fallback_llm_refused_exact_code _____________________\n\n    def test_fallback_llm_refused_exact_code():\n        \"\"\"Mutant: fallback!='none' guard bypass must be killed (exact refusal code).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:84: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_fallback_llm_refused_exact_code\n1 failed, 27 deselected in 1.15s"
+      "tail": "_____________________ test_fallback_llm_refused_exact_code _____________________\n\n    def test_fallback_llm_refused_exact_code():\n        \"\"\"Mutant: fallback!='none' guard bypass must be killed (exact refusal code).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:147: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_fallback_llm_refused_exact_code\n1 failed, 27 deselected in 1.14s"
     },
     {
       "name": "missing-ref-target-compile-refused",
@@ -61,7 +61,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "__________________ test_missing_ref_target_reports_violation ___________________\n\n    def test_missing_ref_target_reports_violation():\n        \"\"\"Mutant: missing $ref target compile guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:184: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_ref_target_reports_violation\n1 failed, 27 deselected in 0.61s"
+      "tail": "__________________ test_missing_ref_target_reports_violation ___________________\n\n    def test_missing_ref_target_reports_violation():\n        \"\"\"Mutant: missing $ref target compile guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:247: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_ref_target_reports_violation\n1 failed, 27 deselected in 0.98s"
     },
     {
       "name": "pattern-cap-enforced",
@@ -72,7 +72,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       AssertionError: assert 'pattern exceeds 256 characters' in '#/pattern: pattern refused: pattern rejected: length 300 > 256'",
-      "tail": "        # pattern > 256 (mutant: pattern-cap-enforced)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"string\", \"pattern\": \"a\" * 300})\n>       assert \"pattern exceeds 256 characters\" in str(exc.value)\nE       AssertionError: assert 'pattern exceeds 256 characters' in '#/pattern: pattern refused: pattern rejected: length 300 > 256'\nE        +  where '#/pattern: pattern refused: pattern rejected: length 300 > 256' = str(ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256'))\nE        +    where ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') = <ExceptionInfo ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') tblen=5>.value\n\ntests/extraction/test_extraction_contracts.py:109: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 0.65s"
+      "tail": "        # pattern > 256 (mutant: pattern-cap-enforced)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"string\", \"pattern\": \"a\" * 300})\n>       assert \"pattern exceeds 256 characters\" in str(exc.value)\nE       AssertionError: assert 'pattern exceeds 256 characters' in '#/pattern: pattern refused: pattern rejected: length 300 > 256'\nE        +  where '#/pattern: pattern refused: pattern rejected: length 300 > 256' = str(ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256'))\nE        +    where ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') = <ExceptionInfo ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') tblen=5>.value\n\ntests/extraction/test_extraction_contracts.py:172: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 1.04s"
     },
     {
       "name": "pattern-uses-search-not-fullmatch",
@@ -83,7 +83,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       assert not True",
-      "tail": "        html = '<html><body><span class=\"n\">1.5</span><span class=\"s\">zzzaa</span></body></html>'\n        blocks = evaluate_contracts(html, [c])\n        violations = cast(list[dict[str, str]], blocks[\"c\"].validation[\"violations\"])\n        assert any(v[\"path\"] == \"#/n\" and \"integer\" in v[\"message\"] for v in violations)\n>       assert not any(v[\"path\"] == \"#/s\" and \"pattern\" in v[\"message\"] for v in violations)\nE       assert not True\nE        +  where True = any(<generator object test_integer_rejects_float_and_pattern_is_search.<locals>.<genexpr> at 0x10bb41e50>)\n\ntests/extraction/test_extraction_contracts.py:202: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_integer_rejects_float_and_pattern_is_search\n1 failed, 27 deselected in 1.41s"
+      "tail": "        html = '<html><body><span class=\"n\">1.5</span><span class=\"s\">zzzaa</span></body></html>'\n        blocks = evaluate_contracts(html, [c])\n        violations = cast(list[dict[str, str]], blocks[\"c\"].validation[\"violations\"])\n        assert any(v[\"path\"] == \"#/n\" and \"integer\" in v[\"message\"] for v in violations)\n>       assert not any(v[\"path\"] == \"#/s\" and \"pattern\" in v[\"message\"] for v in violations)\nE       assert not True\nE        +  where True = any(<generator object test_integer_rejects_float_and_pattern_is_search.<locals>.<genexpr> at 0x10bd95e50>)\n\ntests/extraction/test_extraction_contracts.py:265: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_integer_rejects_float_and_pattern_is_search\n1 failed, 27 deselected in 0.95s"
     },
     {
       "name": "ref-cycle-direct-detect_ref_cycles-bypassed",
@@ -94,7 +94,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       assert \"#/$defs/a: $...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'",
-      "tail": "            )\n>       assert str(exc.value) == \"#/$defs/a: $ref cycle through #/$defs/a\"\nE       assert \"#/$defs/a: $...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'\nE         \nE         - #/$defs/a: $ref cycle through #/$defs/a\nE         + #/$defs/a: $ref cycle through '#/$defs/a'\nE         ?                               +         +\n\ntests/extraction/test_extraction_contracts.py:171: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_direct_refused_exact_path\n1 failed, 27 deselected in 0.97s"
+      "tail": "            )\n>       assert str(exc.value) == \"#/$defs/a: $ref cycle through #/$defs/a\"\nE       assert \"#/$defs/a: $...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'\nE         \nE         - #/$defs/a: $ref cycle through #/$defs/a\nE         + #/$defs/a: $ref cycle through '#/$defs/a'\nE         ?                               +         +\n\ntests/extraction/test_extraction_contracts.py:234: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_direct_refused_exact_path\n1 failed, 27 deselected in 0.62s"
     },
     {
       "name": "ref-cycle-indirect-visit-branch-bypassed",
@@ -105,7 +105,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       AssertionError: assert '#/$defs/a: $...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'",
-      "tail": "        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"$defs\": defs, \"properties\": {\"x\": {\"$ref\": \"#/$defs/a\"}}})\n>       assert str(exc.value) == \"#/$defs/b: $ref cycle through #/$defs/a\"\nE       AssertionError: assert '#/$defs/a: $...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'\nE         \nE         - #/$defs/b: $ref cycle through #/$defs/a\nE         + #/$defs/a: $ref '#/$defs/b' names no $defs entry\n\ntests/extraction/test_extraction_contracts.py:179: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_indirect_refused_exact_path\n1 failed, 27 deselected in 1.45s"
+      "tail": "        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"$defs\": defs, \"properties\": {\"x\": {\"$ref\": \"#/$defs/a\"}}})\n>       assert str(exc.value) == \"#/$defs/b: $ref cycle through #/$defs/a\"\nE       AssertionError: assert '#/$defs/a: $...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'\nE         \nE         - #/$defs/b: $ref cycle through #/$defs/a\nE         + #/$defs/a: $ref '#/$defs/b' names no $defs entry\n\ntests/extraction/test_extraction_contracts.py:242: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_indirect_refused_exact_path\n1 failed, 27 deselected in 0.53s"
     },
     {
       "name": "required-bad-type-refused-non-string-entry",
@@ -116,7 +116,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "        # required bad type (mutant: required-bad-type-refused)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"properties\": {\"t\": {\"type\": \"string\"}}, \"required\": 5})\n        assert \"required must be a list of strings\" in str(exc.value)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:122: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 4.51s"
+      "tail": "        # required bad type (mutant: required-bad-type-refused)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"properties\": {\"t\": {\"type\": \"string\"}}, \"required\": 5})\n        assert \"required must be a list of strings\" in str(exc.value)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:185: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 0.52s"
     },
     {
       "name": "unknown-keyword-refused",
@@ -127,7 +127,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "        with pytest.raises(ValueError):\n            compile_schema({\"type\": \"string\", \"pattern\": \"(unclosed\"})\n        # $ref cycle (direct): see dedicated test_ref_cycle_refused_direct_and_indirect\n        # unknown keyword (mutant: unknown-keyword-refused)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:115: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 2.65s"
+      "tail": "        with pytest.raises(ValueError):\n            compile_schema({\"type\": \"string\", \"pattern\": \"(unclosed\"})\n        # $ref cycle (direct): see dedicated test_ref_cycle_refused_direct_and_indirect\n        # unknown keyword (mutant: unknown-keyword-refused)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:178: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 0.51s"
     },
     {
       "name": "selector-guard-attribute-only-bypassed",
@@ -138,7 +138,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "\n    def test_selector_form_neither_refused_exact():\n        \"\"\"P1-1: missing css/attribute is refused.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:329: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_attribute_only_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_neither_refused_exact\n2 failed, 26 deselected in 1.13s"
+      "tail": "\n    def test_selector_form_attribute_only_refused_exact():\n        \"\"\"P1-1: attribute-only is refused with clear typed error.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:338: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_neither_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_attribute_only_refused_exact\n2 failed, 26 deselected in 0.54s"
     },
     {
       "name": "selector-attribute-mapping-broken",
@@ -149,7 +149,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       AssertionError: assert 'link' == '/x'",
-      "tail": "        )\n        blocks = evaluate_contracts('<html><body><a href=\"/x\">link</a></body></html>', [c])\n>       assert blocks[\"c\"].data[\"href\"] == \"/x\"\nE       AssertionError: assert 'link' == '/x'\nE         \nE         - /x\nE         + link\n\ntests/extraction/test_extraction_contracts.py:314: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_css_plus_attribute_extraction\n1 failed, 27 deselected in 0.89s"
+      "tail": "        )\n        blocks = evaluate_contracts('<html><body><a href=\"/x\">link</a></body></html>', [c])\n>       assert blocks[\"c\"].data[\"href\"] == \"/x\"\nE       AssertionError: assert 'link' == '/x'\nE         \nE         - /x\nE         + link\n\ntests/extraction/test_extraction_contracts.py:330: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_css_plus_attribute_extraction\n1 failed, 27 deselected in 0.57s"
     },
     {
       "name": "object-type-required-refusal-bypassed",
@@ -160,7 +160,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "    def test_compile_required_without_type_object_refused_exact():\n        \"\"\"P1-2: required without type:object refused at compile time (exact).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:361: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_nested_properties_without_type_object_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_properties_required_without_type_object_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_required_without_type_object_refused_exact\n3 failed, 25 deselected in 0.78s"
+      "tail": "    def test_compile_required_without_type_object_refused_exact():\n        \"\"\"P1-2: required without type:object refused at compile time (exact).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:377: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_nested_properties_without_type_object_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_properties_required_without_type_object_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_required_without_type_object_refused_exact\n3 failed, 25 deselected in 0.54s"
     },
     {
       "name": "missing-html-contract-skip-regressed",
@@ -170,8 +170,8 @@
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
-      "first_failing_assertion": "E       AttributeError: 'NoneType' object has no attribute 'lstrip'",
-      "tail": "E       AttributeError: 'NoneType' object has no attribute 'lstrip'\n\npackages/extract/src/crawlutron_extract/html_dom.py:240: AttributeError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T03:23:35.310025+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-21\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_html_contracts_unsatisfied_explicit_block\nFAILED tests/extraction/test_extraction_contracts.py::test_http_strategy_missing_html_contract_unsatisfied_public_door\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_missing_html_contract_unsatisfied_public_door\n3 failed, 25 deselected in 0.89s"
+      "first_failing_assertion": "E       assert None is not None",
+      "tail": "tests/extraction/test_extraction_contracts.py:38: AssertionError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T03:31:39.289265+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-21\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n{\"timestamp\": \"2026-12-28T03:31:39.291284+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.transport.classification\", \"message\": \"strategy_result_error\", \"taskName\": \"Task-21\", \"strategy\": \"HTTP_DECLARED_CRAWLER\", \"error_code\": \"network_error\", \"error_detail\": \"'NoneType' object has no attribute 'lstrip'\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\nWARNING  crawlutron.transport.classification:classification.py:133 strategy_result_error\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_missing_html_contract_unsatisfied_public_door\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_html_contracts_unsatisfied_explicit_block\nFAILED tests/extraction/test_extraction_contracts.py::test_http_strategy_missing_html_contract_unsatisfied_public_door\n3 failed, 25 deselected in 0.59s"
     }
   ],
   "not_applicable": [
@@ -187,7 +187,7 @@
     "not_applicable": 1
   },
   "notes": [
-    "Re-run on post-review-fix tested code head 492479bf4 (selector css-required+attribute-optional, type:object required/properties refusal, missing-HTML explicit unsatisfied, $defs path fix).",
+    "Re-run on post-review-fix tested code head 32711eae (selector css-required+attribute-optional, type:object required/properties refusal, missing-HTML explicit unsatisfied, $defs path fix, test dedup).",
     "Original 10 mutants replayed on tested code head plus 4 new review-fix mutants (selector guard bypass, attribute mapping broken, object-type-required refusal bypass, missing-html skip regressed) = 14 killed.",
     "Ref-cycle mutants produce a different refusal path/message than the exact expected string (cycle detection bypassed => later compile/ref resolution error) but the exact-path contract tests still fail (killed).",
     "Ledger is committed as docs-only evidence commit on top of tested_code_head; PR body names both tested code head/tree and final evidence commit head."
