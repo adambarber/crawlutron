@@ -65,11 +65,9 @@ def _pinned_delivery_callers(trees: Iterable[tuple[Path, ast.Module]]) -> set[st
 
 
 def test_deliver_pinned_webhook_is_called_only_from_delivery_owners():
-    """One POST funnel per owner: ``post_webhook`` (direct) and the durable outbox
-    drain may invoke the pinned delivery -- the shape the deleted island violated by
-    composing its own crawl; any other caller means the size-cap/validation story
-    can drift from the funnel.
-    """
+    """One POST funnel per owner: post_webhook and the durable outbox drain may
+    invoke the pinned delivery; any other caller drifts from the size-cap/validation
+    funnel (the shape the deleted island violated)."""
     core = REPO_ROOT / "packages" / "core" / "src" / "crawlutron"
     assert _pinned_delivery_callers(trees_under(core)) == {
         "watch_deliveries.py::_post_delivery",

@@ -1287,6 +1287,7 @@ graph LR
     storage_watch_store --> storage_ids
     storage_watch_store --> storage_job_store_lease
     storage_watch_store --> storage_safe_db
+    storage_watch_store --> storage_watch_store_outbox
     storage_watch_store --> storage_watch_store_reads
     storage_watch_store --> storage_watch_webhook_vault
     storage_watch_store --> vocabulary_limits

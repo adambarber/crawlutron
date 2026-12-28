@@ -6,8 +6,6 @@ read-only, so a died sweep leaves the watch due and checks run at-least-once.
 from __future__ import annotations
 
 import sqlite3
-import threading
-from dataclasses import dataclass
 from pathlib import Path
 
 from crawlutron.models.content_validators import ContentValidators
@@ -19,6 +17,7 @@ from crawlutron.storage.ids import new_handle_hex, new_watch_id
 from crawlutron.storage.job_store_lease import stamp_or_warn
 from crawlutron.storage.migrations import StoreSchema
 from crawlutron.storage.safe_db import in_txn, txn_write
+from crawlutron.storage.watch_store_outbox import WatchDeliveryRow, _WatchDeliveryOutbox
 from crawlutron.storage.watch_store_reads import WatchReads
 from crawlutron.storage.watch_webhook_vault import WebhookTargetVault
 from crawlutron.vocabulary.limits import WATCH_SWEEP_BATCH_SIZE
@@ -32,9 +31,6 @@ __all__ = ["WatchDeliveryRow", "WatchStore"]
 
 # The one increment of the refusal counter (#744); a second speller is a second site.
 _BUMP_REFUSALS_SQL = "UPDATE watches SET webhook_refusals = webhook_refusals + 1 WHERE watch_id = ?"
-
-# One sweep tick of due deliveries may be claimed at most; the remainder waits.
-_DELIVERY_CLAIM_BATCH = WATCH_SWEEP_BATCH_SIZE
 
 # Insert one ready outbox row in record_check's transaction (all-or-none with
 # the rescheduled watch row) for a delivered (changed) verdict.
@@ -61,106 +57,6 @@ UPDATE watches SET
     updated_at = ?
 WHERE watch_id = ? AND claimed_by = ?
 """
-
-
-@dataclass(frozen=True)
-class WatchDeliveryRow:
-    """One durable outbox row, exactly as the watch_deliveries table stores it."""
-
-    delivery_id: str
-    watch_id: str | None
-    kind: str
-    outcome: str
-    state: str
-    checked_at: float
-    attempts: int
-    backoff: float
-    claim_token: str | None
-    claim_at: float | None
-    next_attempt: float | None
-    last_error: str
-    created_at: float
-    updated_at: float
-
-
-class _WatchDeliveryOutbox:
-    """Delivery outbox methods: claim, delete, and backoff durable webhook rows."""
-
-    _conn: sqlite3.Connection
-    _lock: threading.RLock
-
-    def claim_due_deliveries(self, now: float, token: str, *, claim_seconds: float) -> list[WatchDeliveryRow]:
-        """Claim at most one sweep tick of due ready deliveries for this drainer."""
-        stale_before = now - claim_seconds
-        with self._lock, txn_write(self._conn, owner="watch_store.claim_due_deliveries"):
-            self._conn.execute(
-                """
-                UPDATE watch_deliveries SET claim_token = ?, claim_at = ?
-                WHERE rowid IN (
-                    SELECT rowid FROM watch_deliveries
-                    WHERE state = ? AND next_attempt <= ? AND (claim_at IS NULL OR claim_at < ?)
-                    ORDER BY next_attempt LIMIT ?
-                )
-                """,
-                (token, now, "ready", now, stale_before, _DELIVERY_CLAIM_BATCH),
-            )
-            rows = self._conn.execute(
-                """
-                SELECT delivery_id, watch_id, kind, outcome, state, checked_at, attempts, backoff,
-                       claim_token, claim_at, next_attempt, last_error, created_at, updated_at
-                FROM watch_deliveries WHERE state = ? AND claim_token = ? ORDER BY next_attempt
-                """,
-                ("ready", token),
-            ).fetchall()
-        return [WatchDeliveryRow(*row) for row in rows]
-
-    def delete_delivery(self, delivery_id: str, claim_token: str) -> bool:
-        """Delete one terminal delivery row iff this drainer still claims it."""
-        with self._lock, txn_write(self._conn, owner="watch_store.delete_delivery"):
-            return (
-                self._conn.execute(
-                    "DELETE FROM watch_deliveries WHERE delivery_id = ? AND claim_token = ?",
-                    (delivery_id, claim_token),
-                ).rowcount
-                == 1
-            )
-
-    def update_delivery_backoff(
-        self,
-        delivery_id: str,
-        claim_token: str,
-        *,
-        attempts: int,
-        backoff: float,
-        next_attempt: float,
-        last_error: str,
-    ) -> bool:
-        """Re-schedule one retryable delivery and return it to ready (unclaimed)."""
-        with self._lock, txn_write(self._conn, owner="watch_store.update_delivery_backoff"):
-            return (
-                self._conn.execute(
-                    """
-                    UPDATE watch_deliveries SET
-                        attempts = ?, backoff = ?, next_attempt = ?, last_error = ?,
-                        state = ?, claim_token = NULL, claim_at = NULL
-                    WHERE delivery_id = ? AND claim_token = ?
-                    """,
-                    (
-                        attempts,
-                        backoff,
-                        next_attempt,
-                        last_error,
-                        "ready",
-                        delivery_id,
-                        claim_token,
-                    ),
-                ).rowcount
-                == 1
-            )
-
-    aclaim_due_deliveries = atwin(claim_due_deliveries)
-    adelete_delivery = atwin(delete_delivery)
-    aupdate_delivery_backoff = atwin(update_delivery_backoff)
 
 
 class WatchStore(_WatchDeliveryOutbox, WatchReads, CoordinationStore):

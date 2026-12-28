@@ -169,6 +169,35 @@ async def _probe_watch_cores(monkeypatch, tmp_path):
     )
 
 
+async def _probe_sweep_watches_forever(monkeypatch, tmp_path):
+    """One sweep pass under a denied policy must not reach the wire or persist."""
+    from typing import cast
+
+    from crawlutron.service import watch_sweep
+    from crawlutron.storage.spill_store import CrawlSpillStore
+
+    effects = _effects()
+    monkeypatch_wire_guard(monkeypatch, effects)
+    shutdown = asyncio.Event()
+
+    async def _claim_due(*_a, **_kw):
+        shutdown.set()
+        return []
+
+    store = type("Store", (), {"aclaim_due": staticmethod(_claim_due)})()
+    monkeypatch.setattr(watch_sweep, "kick_watch_delivery_drain", lambda *_a, **_kw: None)
+    await watch_sweep.sweep_watches_forever(
+        store,
+        host_policy=_denied_policy(),
+        settings=_denied_settings(),
+        shutdown_event=shutdown,
+        interval_seconds=60,
+        clock=lambda: 0.0,
+        spill_store=cast(CrawlSpillStore, object()),
+    )
+    assert all(not values for values in effects.values())
+
+
 async def _probe_site_map(monkeypatch, tmp_path):
     """A denied host must not reach the output where policy is the only filter: this
     entry point filters instead of raising, so the claim is the output, and the shape
@@ -340,6 +369,7 @@ _PROBES = {
     "packages/core/src/crawlutron/service/response_shaping.py:frontier_link_url": _probe_response_shaping,
     "packages/rest/src/crawlutron_rest/api/watch_router.py:create_watch": _probe_watch_router,
     "packages/core/src/crawlutron/service/watch_cores.py:register_watch_core": _probe_watch_cores,
+    "packages/core/src/crawlutron/service/watch_sweep.py:sweep_watches_forever": _probe_sweep_watches_forever,
     "packages/core/src/crawlutron/service/policy_suggestions.py:policy_suggestions": _probe_suggestions,
     "packages/core/src/crawlutron/service/policy_suggestions.py:build_policy_suggestions": _probe_suggestions,
     "packages/core/src/crawlutron/service/webhooks.py:admit_webhook_target": _probe_admit_webhook_target,
