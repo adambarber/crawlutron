@@ -11,6 +11,8 @@ import os
 import pytest
 
 WORKERS_ENV = "PYTEST_WORKER_CAP"
+#: GitHub's runner is governed separately; leave pytest.ini's fan-out when unset there.
+CI_ENV = "GITHUB_ACTIONS"
 #: The ceiling on xdist workers for one run, whatever the env or ini asks for.
 SAFE_WORKER_LIMIT = 3
 #: A run may use at most this fraction of the machine's cores.
@@ -40,6 +42,9 @@ def declared_workers() -> int:
 def apply_worker_cap(config: pytest.Config) -> None:
     """Lower xdist's resolved worker plan to the safe cap; the controller only, never a worker."""
     if getattr(config, "workerinput", None) is not None:
+        return
+    text = os.environ.get(WORKERS_ENV, "")
+    if not text and os.environ.get(CI_ENV, "").lower() == "true":
         return
     workers = min(declared_workers(), safe_worker_cap())
     resolved = getattr(config.option, "numprocesses", None)

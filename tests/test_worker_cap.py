@@ -58,10 +58,21 @@ def test_the_cap_lowers_the_resolved_plan_and_never_raises_it(
 def test_unset_uses_the_safe_host_cap_not_the_ini_fanout(monkeypatch) -> None:
     """Kills the unbounded-default mutant: no env still never exceeds the safe host cap."""
     monkeypatch.delenv(WORKERS_ENV, raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     ini = _ini_workers()
     config = _config(ini)
     apply_worker_cap(config)
     assert config.option.numprocesses == min(ini, safe_worker_cap())
+
+
+def test_ci_unset_keeps_the_ini_fanout(monkeypatch) -> None:
+    """CI's runner is governed separately: no local cap env leaves its fan-out alone."""
+    monkeypatch.delenv(WORKERS_ENV, raising=False)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    ini = _ini_workers()
+    config = _config(ini)
+    apply_worker_cap(config)
+    assert config.option.numprocesses == ini
 
 
 def test_the_safe_cap_leaves_half_the_machine_free(monkeypatch) -> None:

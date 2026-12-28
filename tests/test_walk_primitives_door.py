@@ -330,7 +330,7 @@ def test_discovery_owner_reset_spares_scoped_and_clears_full(tmp_path: pathlib.P
         door.discovered_files(content_root, "*.md", include_content=True)
         process_state.reset_all_process_state(per_test_only=True)
         assert len(door._DISCOVERY_CACHE) == 1
-        assert shim._has_prunable_walk_state() is False
+        assert shim._has_walk_cache_state() is False
         assert shim._has_suite_result_cache_state() is True
         assert process_state.owner_has_state(_RESULT_CACHE_OWNER) is True
         process_state.reset_all_process_state()

@@ -229,10 +229,9 @@ def test_scoped_reset_keeps_lifecycle_result_cache_and_full_reset_clears_it() ->
     assert _lifecycle_census._scan_offenders() is rows
     assert _lifecycle_door._cached_door_facts() is facts
     assert process_state.owner_has_state(owner) is True
-    assert not process_state.owner_has_state("tests._walk_primitives")
-    assert all(str(REPO_ROOT) in key[0] for key in script_walk._PARSE_CACHE)
-    assert script_walk._PARSE_CACHE, "scoped reset dropped the committed parse entry"
+    assert not script_walk._PARSE_CACHE, "scoped reset left AST cache entries"
     assert not (walk._NODES_BY_ROOT or walk._PARENTS_BY_ROOT or walk._NODES_BY_KIND)
+    assert not process_state.owner_has_state("tests._walk_primitives")
     process_state.reset_all_process_state()
     assert _result_cache_currsizes() == (0, 0)
     assert _lifecycle_door._cached_door_facts() is None
