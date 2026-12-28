@@ -2,6 +2,10 @@
 
 The served platform set is read from the registry's own manifest document and
 every gap is named, so a build that silently lost an architecture is caught.
+
+The per-platform publish identity is the manifest config+layer digest chain: the
+served registry manifest for a pushed platform ref must name the same config and
+layers as the local image that was built and pushed.
 """
 
 from __future__ import annotations
@@ -60,3 +64,39 @@ def _arch_reference(reference: str, platform: str) -> str:
 def _manifest_sources(reference: str, platforms: Sequence[str]) -> tuple[str, ...]:
     """The staging refs an index for `reference` assembles, all in its own registry."""
     return tuple(_arch_reference(reference, platform) for platform in platforms)
+
+
+def _manifest_digest_chain(document: Document) -> tuple[str, tuple[str, ...]]:
+    """The (config digest, layer digests) chain a single-platform manifest names.
+
+    Refuses an index/list or a malformed manifest so a non-comparable document
+    never passes as identity. A registry ref that serves an index is not a
+    per-platform image ref.
+    """
+    if "manifests" in document:
+        raise ValueError("manifest is an index or manifest list, not a single-platform image manifest")
+    config = document.get("config")
+    if not isinstance(config, Mapping):
+        raise ValueError("manifest config is missing or not an object")
+    config_digest = config.get("digest")
+    if not isinstance(config_digest, str) or not config_digest:
+        raise ValueError("manifest config digest is missing or not a string")
+    layers = document.get("layers")
+    if not isinstance(layers, list):
+        raise ValueError("manifest layers are missing or not a list")
+    layer_digests: list[str] = []
+    for index, layer in enumerate(layers):
+        if not isinstance(layer, Mapping):
+            raise ValueError(f"manifest layer {index} is not an object")
+        digest = layer.get("digest")
+        if not isinstance(digest, str) or not digest:
+            raise ValueError(f"manifest layer {index} digest is missing or not a string")
+        layer_digests.append(digest)
+    return config_digest, tuple(layer_digests)
+
+
+def _format_digest_chain(chain: tuple[str, tuple[str, ...]]) -> str:
+    """A stable, human-readable rendering of one config+layer digest chain."""
+    config_digest, layer_digests = chain
+    layers = ", ".join(layer_digests) if layer_digests else "<none>"
+    return f"config={config_digest} layers=[{layers}]"

@@ -50,14 +50,43 @@ class _Docker(RecordedRunner):
         return subprocess.CompletedProcess(command, 0, "", "")
 
     def _index(self, command: list[str]) -> subprocess.CompletedProcess[str]:
-        """Answer the raw manifest read, and the digest read with a fake sha256."""
+        """Answer raw manifest reads and digest reads.
+
+        Index refs return the platform list. Per-platform refs (local or pushed
+        source) return a single-platform manifest whose config+layer digest chain
+        is deterministic per architecture, so local-vs-served identity passes
+        unless a test overrides this double.
+        """
         if "--raw" not in command:
             return subprocess.CompletedProcess(command, 0, "sha256:" + "a" * 64, "")
+        ref = command[-1]
+        if ref.rsplit("-", 1)[-1] in ("amd64", "arm64"):
+            return self._platform_manifest(command, ref)
         manifests = [
             {"platform": {"os": arch.split("/")[0], "architecture": arch.split("/")[1]}}
             for arch in self.served
         ]
         return subprocess.CompletedProcess(command, 0, json.dumps({"manifests": manifests}), "")
+
+    def _platform_manifest(self, command: list[str], ref: str) -> subprocess.CompletedProcess[str]:
+        arch = ref.rsplit("-", 1)[-1]
+        manifest = {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+            "config": {
+                "mediaType": "application/vnd.docker.container.image.v1+json",
+                "digest": f"sha256:config-{arch}",
+                "size": 100,
+            },
+            "layers": [
+                {
+                    "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+                    "digest": f"sha256:layer-{arch}-0",
+                    "size": 200,
+                }
+            ],
+        }
+        return subprocess.CompletedProcess(command, 0, json.dumps(manifest), "")
 
     def matching(self, *needles: str) -> list[list[str]]:
         """Every recorded command whose joined text carries all the given tokens."""
