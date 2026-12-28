@@ -122,6 +122,17 @@ class _CompiledSchema:
     defs: dict[str, _CompiledSchema]  # root defs for $ref resolution
 
 
+@dataclass(frozen=True)
+class _CompileCtx:
+    """Shared compile state threaded through recursive schema compilation."""
+
+    depth: int
+    defs: dict[str, _CompiledSchema]
+    resolving: frozenset[str]
+    node_budget: list[int]
+    seen: set[int]
+
+
 def _compile_pattern(raw: object, path: str) -> BoundedPattern | None:
     """Compile a pattern through the bounded regex door: 256-char cap, no ReDoS."""
     if not isinstance(raw, str):
@@ -154,15 +165,10 @@ def _compile_properties(
     path: str,
     raw_properties: object,
     properties: dict[str, _CompiledSchema],
-    defs: dict[str, _CompiledSchema],
-    resolving: frozenset[str],
-    depth: int,
-    node_budget: list[int],
-    seen: set[int] | None = None,
+    *,
+    ctx: _CompileCtx,
 ) -> None:
     """Compile an object's properties, refusing oversize or non-string keys."""
-    if seen is None:
-        seen = set()
     if raw_properties is None:
         return
     if not _is_mapping(raw_properties) or len(raw_properties) > _MAX_FIELDS:
@@ -170,15 +176,7 @@ def _compile_properties(
     for prop_name, sub in raw_properties.items():
         if not isinstance(prop_name, str):
             _refuse(f"{path}: property names must be strings")
-        properties[prop_name] = _compile_node(
-            sub,
-            f"{path}/properties/{prop_name}",
-            depth=depth,
-            defs=defs,
-            resolving=resolving,
-            node_budget=node_budget,
-            seen=seen,
-        )
+        properties[prop_name] = _compile_node(sub, f"{path}/properties/{prop_name}", ctx=ctx)
 
 
 def _compile_type_format_enum(
@@ -257,35 +255,18 @@ def _compile_object_properties(
     path: str,
     *,
     compiled_type: str | None,
-    depth: int,
-    defs: dict[str, _CompiledSchema],
-    resolving: frozenset[str],
-    node_budget: list[int],
-    seen: set[int],
+    ctx: _CompileCtx,
 ) -> dict[str, _CompiledSchema]:
     """Compile object properties only when the node declares an object type."""
     properties: dict[str, _CompiledSchema] = {}
     if compiled_type == "object":
-        _compile_properties(
-            path, raw.get("properties"), properties, defs, resolving, depth, node_budget, seen
-        )
+        _compile_properties(path, raw.get("properties"), properties, ctx=ctx)
     return properties
 
 
-def _compile_node(
-    raw: object,
-    path: str,
-    *,
-    depth: int,
-    defs: dict[str, _CompiledSchema],
-    resolving: frozenset[str],
-    node_budget: list[int],
-    seen: set[int] | None = None,
-) -> _CompiledSchema:
+def _compile_node(raw: object, path: str, *, ctx: _CompileCtx) -> _CompiledSchema:
     """Compile one schema node into a typed, bounded structure."""
-    if seen is None:
-        seen = set()
-    _schema_node_budget(raw, seen, node_budget)
+    _schema_node_budget(raw, ctx.seen, ctx.node_budget)
     if not _is_mapping(raw):
         _refuse(f"{path}: schema node must be an object")
     _refuse_unknown_keywords(raw, path)
@@ -293,17 +274,8 @@ def _compile_node(
     compiled_type, compiled_format, compiled_enum = _compile_type_format_enum(raw, path)
     minimum, maximum, min_length, max_length, min_items, max_items = _compile_bounds(raw, path)
     pattern = _compile_pattern(raw.get("pattern"), f"{path}/pattern") if "pattern" in raw else None
-    compiled_ref = _compile_ref(raw.get("$ref"), path, resolving, defs)
-    properties = _compile_object_properties(
-        raw,
-        path,
-        compiled_type=compiled_type,
-        depth=depth,
-        defs=defs,
-        resolving=resolving,
-        node_budget=node_budget,
-        seen=seen,
-    )
+    compiled_ref = _compile_ref(raw.get("$ref"), path, ctx.resolving, ctx.defs)
+    properties = _compile_object_properties(raw, path, compiled_type=compiled_type, ctx=ctx)
     return _CompiledSchema(
         type=compiled_type,
         properties=properties,
@@ -318,7 +290,7 @@ def _compile_node(
         max_items=max_items,
         pattern=pattern,
         ref=compiled_ref,
-        defs=defs,
+        defs=ctx.defs,
     )
 
 
@@ -361,11 +333,9 @@ def _detect_ref_cycles(raw: object, path: str) -> None:
 
 
 def _compile_defs(
-    raw: object, path: str, depth: int, node_budget: list[int], seen: set[int] | None = None
+    raw: object, path: str, *, depth: int, node_budget: list[int], seen: set[int]
 ) -> dict[str, _CompiledSchema]:
     """Compile the ``$defs`` table once; a schema with no ``$defs`` is empty."""
-    if seen is None:
-        seen = set()
     if not _is_mapping(raw):
         return {}
     _detect_ref_cycles(raw, path)
@@ -376,11 +346,13 @@ def _compile_defs(
         defs[name] = _compile_node(
             sub,
             f"{path}/$defs/{name}",
-            depth=depth + 1,
-            defs=defs,
-            resolving=frozenset({name}) if isinstance(name, str) else frozenset(),
-            node_budget=node_budget,
-            seen=seen,
+            ctx=_CompileCtx(
+                depth=depth + 1,
+                defs=defs,
+                resolving=frozenset({name}) if isinstance(name, str) else frozenset(),
+                node_budget=node_budget,
+                seen=seen,
+            ),
         )
     return defs
 
@@ -399,9 +371,5 @@ def compile_schema(raw: object) -> _CompiledSchema:
     return _compile_node(
         raw,
         "#",
-        depth=0,
-        defs=defs,
-        resolving=frozenset(),
-        node_budget=node_budget,
-        seen=seen,
+        ctx=_CompileCtx(depth=0, defs=defs, resolving=frozenset(), node_budget=node_budget, seen=seen),
     )
