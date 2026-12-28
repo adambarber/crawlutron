@@ -192,10 +192,8 @@ def _validate_value(
         return
     if schema.ref is not None:
         target = schema.defs.get(schema.ref)
-        if target is None:
-            violations.append(_v(path, f"unknown $ref target {schema.ref!r}"))
-            return
-        _validate_value(value, target, path, violations, depth + 1)
+        if target is not None:
+            _validate_value(value, target, path, violations, depth + 1)
         return
 
     if schema.type is not None:

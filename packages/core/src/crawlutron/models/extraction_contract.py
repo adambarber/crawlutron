@@ -115,7 +115,7 @@ class ExtractionContract(BaseModel):
         ),
     ]
     fallback: Annotated[
-        Literal["none"],
+        str,
         Field(
             description="Failure fallback. Pre-1.0 only ``none`` is accepted: a schema miss "
             "is the loud ``contract_unsatisfied`` classification.",
@@ -153,7 +153,7 @@ class ExtractionContract(BaseModel):
 
     @field_validator("fallback")
     @classmethod
-    def _refuse_non_none_fallback(_cls: type[ExtractionContract], value: Literal["none"]) -> Literal["none"]:
+    def _refuse_non_none_fallback(_cls: type[ExtractionContract], value: str) -> str:
         """Every fallback but ``none`` reintroduces silent-loss semantics we refuse pre-1.0."""
         if value != _FALLBACK_NONE:
             raise ValueError(

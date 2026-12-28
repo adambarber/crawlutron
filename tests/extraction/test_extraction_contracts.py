@@ -48,6 +48,7 @@ def test_valid_contract_data_and_citations_exact_text():
 
 
 def test_missing_required_is_contract_unsatisfied():
+    """Mutant: contract unsatisfied classification/status mapping must hold."""
     c = _contract(
         schema={"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
         selectors={"title": {"css": "h2"}},
@@ -79,42 +80,48 @@ def test_schema_mismatch_violations_path():
 
 
 def test_fallback_llm_refused_exact_code():
+    """Mutant: fallback!='none' guard bypass must be killed (exact refusal code)."""
     with pytest.raises(ValueError) as exc:
         payload: dict[str, JsonValue] = {**_CONTRACT_PAYLOAD, "fallback": "llm"}
         validate_wire_policy({"extraction_contracts": [payload]}, None)
     assert "invalid_policy_extraction_contracts" in str(exc.value)
 
 
+def test_empty_selectors_refused():
+    """Mutant: empty selectors guard bypass must be killed."""
+    with pytest.raises(ValueError) as exc:
+        ExtractionContract(
+            name="e",
+            schema_={"type": "object", "properties": {"t": {"type": "string"}}},
+            selectors={},
+        )
+    assert "contract must declare at least one selector field" in str(exc.value)
+
+
 def test_compile_refusals():
+    """Named mutants: pattern-cap/unknown-keyword/required-bad-type/empty-selectors refusals."""
     # over-cap contracts
     with pytest.raises(ValueError):
-        validate_wire_policy({"extraction_contracts": [_contract().model_dump() for _ in range(17)]}, None)
-    # pattern > 256
-    with pytest.raises(ValueError):
+        validate_wire_policy({"extraction_contracts": [_CONTRACT_PAYLOAD for _ in range(17)]}, None)
+    # pattern > 256 (mutant: pattern-cap-enforced)
+    with pytest.raises(ValueError) as exc:
         compile_schema({"type": "string", "pattern": "a" * 300})
+    assert "pattern exceeds 256 characters" in str(exc.value)
     # unclosed group
     with pytest.raises(ValueError):
         compile_schema({"type": "string", "pattern": "(unclosed"})
-    # $ref cycle
-    with pytest.raises(ValueError):
-        compile_schema(
-            {
-                "type": "object",
-                "$defs": {"a": {"$ref": "#/$defs/a"}},
-                "properties": {"x": {"$ref": "#/$defs/a"}},
-            }
-        )
-    # unknown keyword
-    with pytest.raises(ValueError):
+    # $ref cycle (direct): see dedicated test_ref_cycle_refused_direct_and_indirect
+    # unknown keyword (mutant: unknown-keyword-refused)
+    with pytest.raises(ValueError) as exc:
         compile_schema({"type": "object", "foo": "bar"})
-    # empty selectors
-    with pytest.raises(ValueError):
-        ExtractionContract(
-            name="e", schema_={"type": "object", "properties": {"t": {"type": "string"}}}, selectors={}
-        )
-    # required bad type
-    with pytest.raises(ValueError):
+    assert "unknown schema keyword 'foo'" in str(exc.value)
+    # required bad type (mutant: required-bad-type-refused)
+    with pytest.raises(ValueError) as exc:
         compile_schema({"type": "object", "properties": {"t": {"type": "string"}}, "required": 5})
+    assert "required must be a list of strings" in str(exc.value)
+    with pytest.raises(ValueError) as exc:
+        compile_schema({"type": "object", "properties": {"t": {"type": "string"}}, "required": ["t", 1]})
+    assert "required must be a list of strings" in str(exc.value)
     # invalid css selector
     with pytest.raises(ValueError):
         ExtractionContract(
@@ -132,6 +139,7 @@ def test_compile_refusals():
 
 
 def test_ref_resolves():
+    """Mutant: $ref resolution/validation path must be exercised (runtime $ref)."""
     c = ExtractionContract(
         name="r",
         schema_={
@@ -150,13 +158,36 @@ def test_ref_resolves():
     assert blocks2["r"].validation["schema_valid"] is False
 
 
+def test_ref_cycle_direct_refused_exact_path():
+    """Mutant: detect_ref_cycles no-op must be killed (direct cycle path)."""
+    with pytest.raises(ValueError) as exc:
+        compile_schema(
+            {
+                "type": "object",
+                "$defs": {"a": {"$ref": "#/$defs/a"}},
+                "properties": {"x": {"$ref": "#/$defs/a"}},
+            }
+        )
+    assert str(exc.value) == "#/$defs/a: $ref cycle through #/$defs/a"
+
+
+def test_ref_cycle_indirect_refused_exact_path():
+    """Mutant: detect_ref_cycles no-op must be killed (indirect cycle path)."""
+    defs = {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}
+    with pytest.raises(ValueError) as exc:
+        compile_schema({"type": "object", "$defs": defs, "properties": {"x": {"$ref": "#/$defs/a"}}})
+    assert str(exc.value) == "#/$defs/b: $ref cycle through #/$defs/a"
+
+
 def test_missing_ref_target_reports_violation():
+    """Mutant: missing $ref target compile guard bypass must be killed."""
     with pytest.raises(ValueError) as exc:
         compile_schema({"type": "object", "properties": {"x": {"$ref": "#/$defs/Nope"}}})
     assert "names no $defs entry" in str(exc.value)
 
 
 def test_integer_rejects_float_and_pattern_is_search():
+    """Mutant: integer bool/float acceptance and pattern fullmatch must be killed."""
     c = _contract(
         schema={
             "type": "object",
@@ -172,6 +203,7 @@ def test_integer_rejects_float_and_pattern_is_search():
 
 
 def test_multiple_matches():
+    """Selector many=True returns list/tuple values."""
     c = _contract(selectors={"title": {"css": "h1", "many": True}})
     html = "<html><body><h1>A</h1><h1>B</h1></body></html>"
     blocks = evaluate_contracts(html, [c])
@@ -201,3 +233,64 @@ def test_capabilities_features_contracts():
     payload = capabilities_payload(CrawlerSettings.from_mapping())
     assert payload["features"]["contracts"] is True
     assert "contracts" in OUTPUT_FIELDS
+
+
+@pytest.mark.asyncio
+async def test_browser_strategy_contract_unsatisfied_mutant_killed():
+    """Mutant: browser path skipping contract evaluation must be killed."""
+    from crawlutron.models.crawl_policy import CrawlPolicy
+    from crawlutron.models.crawl_result import CrawlResult
+    from crawlutron.models.crawl_strategy_attempt import CrawlStrategyAttempt
+    from crawlutron.transport.browser_result import browser_strategy_result
+    from crawlutron.transport.strategy_request import StrategyRequest
+    from crawlutron.vocabulary.strategies import BROWSER_HEADLESS
+    from crawlutron.vocabulary.taxonomy import CrawlClassification
+    from safe_url.host_policy import HostPolicy
+    from safe_url.normalized_url import NormalizedUrl
+
+    async def worker(job):
+        return CrawlResult(
+            url=job.url,
+            attempt=CrawlStrategyAttempt(
+                strategy=BROWSER_HEADLESS,
+                status="success",
+                classification=CrawlClassification.rendered,
+                http_status=200,
+                content_type="text/html",
+                elapsed_ms=1,
+                error=None,
+            ),
+            final_url=job.url,
+            html="<html><body><h1>Hello</h1></body></html>",
+            text="Hello",
+            attempts=1,
+            domain=job.domain,
+            metadata={},
+        )
+
+    policy = CrawlPolicy(
+        extraction_contracts=[
+            {
+                "name": "c",
+                "schema": {
+                    "type": "object",
+                    "properties": {"title": {"type": "string"}},
+                    "required": ["title"],
+                },
+                "selectors": {"title": {"css": "h2"}},
+            }
+        ]
+    )
+    req = StrategyRequest(
+        original_url="http://example.test/",
+        normalized_url=NormalizedUrl("http://example.test/", policy=HostPolicy.unrestricted()),
+        strategy=BROWSER_HEADLESS,
+        policy=policy,
+        host_policy=HostPolicy.unrestricted(),
+    )
+    result = await browser_strategy_result(request=req, browser_worker=worker)
+    assert result.classification == CrawlClassification.contract_unsatisfied
+    assert result.contracts is not None
+    contract = cast(dict[str, object], result.contracts["c"])
+    validation = cast(dict[str, object], contract["validation"])
+    assert validation["schema_valid"] is False
