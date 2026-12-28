@@ -1551,6 +1551,7 @@ graph LR
     transport_http --> vocabulary_extraction
     transport_http --> vocabulary_taxonomy
     transport_http_cache --> admission_render_options
+    transport_http_cache --> extraction_contracts
     transport_http_cache --> models_crawl_diagnostics
     transport_http_cache --> models_crawl_result
     transport_http_cache --> models_crawl_strategy_attempt
