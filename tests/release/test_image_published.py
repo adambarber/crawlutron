@@ -1,9 +1,7 @@
 """Post-publish identity: served per-platform manifest must match the local built image.
 
-The local smoke proves the loaded image runs. The publish identity proves the
-registry serves that same image by comparing the manifest config+layer digest
-chain (not tags, not config-only image ID). No registry pull, no post-push
-container run.
+The local smoke proves the loaded image runs; publish identity compares the manifest config+layer
+digest chain (not tags, not config-only image ID). No registry pull, no post-push container run.
 """
 
 from __future__ import annotations

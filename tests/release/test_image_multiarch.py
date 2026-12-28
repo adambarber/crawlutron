@@ -46,10 +46,8 @@ class _Docker(RecordedRunner):
     def _index(self, command: list[str]) -> subprocess.CompletedProcess[str]:
         """Answer raw manifest reads and digest reads.
 
-        Index refs return the platform list. Per-platform refs (local or pushed
-        source) return a single-platform manifest whose config+layer digest chain
-        is deterministic per architecture, so local-vs-served identity passes
-        unless a test overrides this double.
+        Index refs return the platform list; per-platform refs return a single-platform manifest whose
+        config+layer digest chain is deterministic per architecture.
         """
         if "--raw" not in command:
             return subprocess.CompletedProcess(command, 0, "sha256:" + "a" * 64, "")

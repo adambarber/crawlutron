@@ -20,9 +20,10 @@ EXIT_CODE_ROWS = (
     (
         "Name: scripts/release/image.py",
         ("scripts/release/image.py", "scripts/release/image_smoke.py", "scripts/release/_common.py"),
-        "Exit codes: 0 success (smoke passed, pushed) or a no-op when `NATIVE_VERSION` is empty; "
-        "2 env/version or output error; 3 build, smoke, SBOM or stage failure; "
-        "4 checkout-tag mismatch, push, manifest or digest-read failure.",
+        "Exit codes: 0 success (smoke passed, pushed, published-manifest identity proved) or a no-op "
+        "when `NATIVE_VERSION` is empty; 2 env/version or output error; 3 build, smoke, SBOM or stage "
+        "failure; 4 checkout-tag mismatch, push, manifest/digest-read failure, or published-manifest "
+        "digest-chain mismatch.",
     ),
     (
         "Name: scripts/release/sbom.py",

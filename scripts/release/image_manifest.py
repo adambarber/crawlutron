@@ -1,11 +1,7 @@
 """Manifest-list helpers: which architectures a published index must serve.
 
-The served platform set is read from the registry's own manifest document and
-every gap is named, so a build that silently lost an architecture is caught.
-
-The per-platform publish identity is the manifest config+layer digest chain: the
-served registry manifest for a pushed platform ref must name the same config and
-layers as the local image that was built and pushed.
+The served platform set is read from the registry's own manifest document and every gap is named, so a
+silently lost architecture is caught; publish identity is the config+layer digest chain.
 """
 
 from __future__ import annotations
@@ -69,9 +65,8 @@ def _manifest_sources(reference: str, platforms: Sequence[str]) -> tuple[str, ..
 def _manifest_digest_chain(document: Document) -> tuple[str, tuple[str, ...]]:
     """The (config digest, layer digests) chain a single-platform manifest names.
 
-    Refuses an index/list or a malformed manifest so a non-comparable document
-    never passes as identity. A registry ref that serves an index is not a
-    per-platform image ref.
+    Refuses an index/list or a malformed manifest so a non-comparable document never passes as identity;
+    a registry ref that serves an index is not a per-platform image ref.
     """
     if "manifests" in document:
         raise ValueError("manifest is an index or manifest list, not a single-platform image manifest")

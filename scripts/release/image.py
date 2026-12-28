@@ -264,9 +264,8 @@ def _index_digest(reference: str) -> str:
 def _assert_source_manifest_identity(local: str, source: str) -> None:
     """Refuse when the served per-platform manifest differs from the local built image.
 
-    Compares the manifest config+layer digest chain (not tags, not config-only
-    image ID). A mismatch means the registry is not serving the image that was
-    built and pushed.
+    Compares the manifest config+layer digest chain (not tags, not config-only image ID), so a mismatch
+    means the registry is not serving the image that was built and pushed.
     """
     local_document = _manifest_document(local, subject="Local image manifest")
     served_document = _manifest_document(source)
