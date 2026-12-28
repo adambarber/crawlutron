@@ -7,6 +7,7 @@ Each case names the mutant it kills.
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from crawlutron.service.webhooks import DeliveryFailed
 from crawlutron.storage.watch_deliveries import drain_watch_deliveries
@@ -59,78 +60,57 @@ def _rows(store):
         ).fetchall()
 
 
-async def test_transient_5xx_backs_off_and_increments_attempts(watch_store, monkeypatch):
-    """Mutant: treat a retryable 5xx as delivered or drop it => row would be
-    missing or attempts would not advance; mutant: ignore retryable => stuck."""
-    from crawlutron.storage import watch_deliveries
-
-    _seed_delivery(watch_store)
-
-    async def _fail(*args, **kwargs):
-        raise DeliveryFailed("transient webhook status 500", retryable=True)
-
-    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _fail)
-
-    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
-    assert resolved == 1
-
-    rows = _rows(watch_store)
-    assert len(rows) == 1
-    (_id, _watch, state, attempts, claim_token, claim_at, next_attempt, last_error) = rows[0]
-    assert state == "ready"
-    assert attempts == 1
-    assert claim_token is None
-    assert claim_at is None
-    assert next_attempt > NOW
-    assert "500" in last_error
-
-
-async def test_transient_429_backs_off_and_increments_attempts(watch_store, monkeypatch):
-    """Mutant: classify 429 as permanent => row deleted instead of backed off."""
-    from crawlutron.storage import watch_deliveries
-
-    _seed_delivery(watch_store)
-
-    async def _fail(*args, **kwargs):
-        raise DeliveryFailed("transient webhook status 429", retryable=True)
-
-    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _fail)
-
-    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
-    assert resolved == 1
-
-    rows = _rows(watch_store)
-    assert len(rows) == 1
-    (_id, _watch, state, attempts, claim_token, claim_at, next_attempt, last_error) = rows[0]
-    assert state == "ready"
-    assert attempts == 1
-    assert claim_token is None
-    assert next_attempt > NOW
-    assert "429" in last_error
-
-
-async def test_transport_httpx_error_backs_off_and_increments_attempts(watch_store, monkeypatch):
-    """Mutant: remove transport catch => httpx.ConnectError propagates, leaving
-    the row claimed with attempts=0 and next_attempt unchanged (stuck forever)."""
+async def _drain_one_failure(watch_store, monkeypatch, exc, *, now=NOW):
+    """Seed one delivery, make the webhook seam raise exc, drain once, return rows."""
     from crawlutron.storage import watch_deliveries
 
     _seed_delivery(watch_store)
 
     async def _boom(*args, **kwargs):
-        raise httpx.ConnectError("resolver timeout")
+        raise exc
 
     monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _boom)
-
-    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
+    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: now)
     assert resolved == 1
+    return _rows(watch_store)
 
-    rows = _rows(watch_store)
+
+def _assert_backed_off_once(rows, *, now: float = NOW):
+    """Common shape: one ready row, one attempt, claim cleared, next_attempt in future."""
     assert len(rows) == 1
     (_id, _watch, state, attempts, claim_token, claim_at, next_attempt, last_error) = rows[0]
     assert state == "ready"
     assert attempts == 1
     assert claim_token is None
     assert claim_at is None
+    assert next_attempt > now
+    return next_attempt, last_error
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [(500, "transient webhook status 500"), (429, "transient webhook status 429")],
+    ids=["5xx", "429"],
+)
+async def test_transient_retryable_status_backs_off_and_increments_attempts(
+    watch_store, monkeypatch, status: int, message: str
+):
+    """Mutants: treat a retryable 5xx/429 as delivered, drop it, ignore it, or
+    classify 429 as permanent => missing row, no attempt advance, or deleted."""
+    rows = await _drain_one_failure(
+        watch_store,
+        monkeypatch,
+        DeliveryFailed(message, retryable=True),
+    )
+    _next_attempt, last_error = _assert_backed_off_once(rows)
+    assert str(status) in last_error
+
+
+async def test_transport_httpx_error_backs_off_and_increments_attempts(watch_store, monkeypatch):
+    """Mutant: remove transport catch => httpx.ConnectError propagates, leaving
+    the row claimed with attempts=0 and next_attempt unchanged (stuck forever)."""
+    rows = await _drain_one_failure(watch_store, monkeypatch, httpx.ConnectError("resolver timeout"))
+    next_attempt, last_error = _assert_backed_off_once(rows)
     assert next_attempt == NOW + 0.2  # WEBHOOK_BACKOFF_BASE_MS=200 => 0.2s
     assert "resolver timeout" in last_error
 
@@ -142,22 +122,20 @@ async def test_max_attempts_exhausted_deletes_row(watch_store, monkeypatch):
 
     _seed_delivery(watch_store)
 
-    # Walk the row to the final attempt by backing off WEBHOOK_MAX_ATTEMPTS-1 times.
     async def _fail(*args, **kwargs):
         raise DeliveryFailed("transient webhook status 503", retryable=True)
 
     monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _fail)
 
     for i in range(WEBHOOK_MAX_ATTEMPTS - 1):
-        resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + i * 100)
+        resolved = await drain_watch_deliveries(
+            watch_store, UNRESTRICTED_HOST_POLICY, lambda i=i: NOW + i * 100
+        )
         assert resolved == 1
         rows = _rows(watch_store)
         assert len(rows) == 1
         assert rows[0][3] == i + 1  # attempts
         assert rows[0][2] == "ready"
-        # Advance clock past next_attempt so it's due again.
-        next_attempt = rows[0][6]
-        # next drain uses clock() for claiming; set clock to next_attempt
 
     # Final attempt: now at WEBHOOK_MAX_ATTEMPTS-1 attempts, one more failure exhausts.
     rows = _rows(watch_store)
@@ -170,18 +148,12 @@ async def test_max_attempts_exhausted_deletes_row(watch_store, monkeypatch):
 
 async def test_permanent_4xx_deletes_row(watch_store, monkeypatch):
     """Mutant: treat permanent 4xx as retryable => row backed off instead of deleted."""
-    from crawlutron.storage import watch_deliveries
-
-    _seed_delivery(watch_store)
-
-    async def _fail(*args, **kwargs):
-        raise DeliveryFailed("webhook receiver refused (404)", retryable=False)
-
-    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _fail)
-
-    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
-    assert resolved == 1
-    assert _rows(watch_store) == []
+    rows = await _drain_one_failure(
+        watch_store,
+        monkeypatch,
+        DeliveryFailed("webhook receiver refused (404)", retryable=False),
+    )
+    assert rows == []
 
 
 async def test_stale_claim_recovery_drains_stuck_row(watch_store, monkeypatch):
@@ -208,17 +180,13 @@ async def test_stale_claim_recovery_drains_stuck_row(watch_store, monkeypatch):
     monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _ok)
 
     # Before claim window expires: not reclaimable.
-    resolved_early = await drain_watch_deliveries(
-        watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + 100
-    )
+    resolved_early = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + 100)
     assert resolved_early == 0
     assert len(_rows(watch_store)) == 1
     assert _rows(watch_store)[0][4] == "stuck-token"  # still claimed
 
     # After claim window expires: reclaimed and delivered.
-    resolved = await drain_watch_deliveries(
-        watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + 301
-    )
+    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + 301)
     assert resolved == 1
     assert delivered == [WEBHOOK]
     assert _rows(watch_store) == []
@@ -230,18 +198,7 @@ async def test_stale_claim_recovery_drains_stuck_row(watch_store, monkeypatch):
 async def test_unexpected_exception_does_not_leave_a_forever_claimed_row(watch_store, monkeypatch):
     """Mutant: catch only DeliveryFailed/HTTPError => unexpected exception
     propagates and leaves the row claimed with attempts=0 (stuck forever)."""
-    from crawlutron.storage import watch_deliveries
+    rows = await _drain_one_failure(watch_store, monkeypatch, RuntimeError("bug"))
 
-    _seed_delivery(watch_store)
-
-    async def _boom(*args, **kwargs):
-        raise RuntimeError("bug")
-
-    monkeypatch.setattr(watch_deliveries, "deliver_pinned_webhook", _boom)
-
-    resolved = await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW)
-    assert resolved == 1
-
-    rows = _rows(watch_store)
     # Not stuck claimed: row is resolved (deleted as terminal failure).
     assert rows == []
