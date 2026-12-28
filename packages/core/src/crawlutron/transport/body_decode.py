@@ -12,7 +12,6 @@ from collections.abc import Callable
 from charset_normalizer.models import CharsetMatches
 
 from crawlutron.models.content_metrics import ContentMetrics
-from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 
 # Declared before the import so the ImportError fallback below is the same type
 # as the symbol it stands in for; an unannotated None assignment is a type error.
@@ -128,16 +127,36 @@ def quality_score(
     return min(score, 1.0)
 
 
-# One compiled pattern so content_metrics counts every tag of interest in a
-# single linear scan instead of four separate passes.
-_CONTENT_TAG_RE = compile_bounded(r"(?i)<(a|iframe|frame|frameset|form)\b")
+_CONTENT_TAG_NAMES = ("iframe", "frameset", "frame", "form", "a")
+
+
+def _is_tag_name_boundary(ch: str) -> bool:
+    # Matches regex \b after a tag name: next char is not [A-Za-z0-9_].
+    return not (ch.isalnum() or ch == "_")
 
 
 def content_metrics(text: str | None, html: str | None) -> ContentMetrics:
     text_length, html_length, _ = _measured_lengths(text, html)
     counts = {"a": 0, "iframe": 0, "frame": 0, "frameset": 0, "form": 0}
-    for match in match_bounded(_CONTENT_TAG_RE, html or "", op="finditer"):
-        counts[match.group(1).lower()] += 1
+    source = html or ""
+    lower = source.lower()
+    pos = 0
+    while pos < len(lower):
+        idx = lower.find("<", pos)
+        if idx == -1:
+            break
+        start = idx + 1
+        matched: str | None = None
+        for name in _CONTENT_TAG_NAMES:
+            end = start + len(name)
+            if lower.startswith(name, start) and (end >= len(lower) or _is_tag_name_boundary(lower[end])):
+                matched = name
+                break
+        if matched is None:
+            pos = idx + 1
+            continue
+        counts[matched] += 1
+        pos = start + len(matched)
     return {
         "visible_text_length": text_length,
         "html_length": html_length,

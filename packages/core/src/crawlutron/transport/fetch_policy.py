@@ -17,10 +17,6 @@ from typing import Final, cast
 from crawlutron.admission.policy import DiscoveryFlags, discovery_flags
 from crawlutron.models.crawl_diagnostics import CrawlDiagnostics
 from crawlutron.models.crawl_policy import CrawlPolicy
-from crawlutron.safety.safe_regex import compile_bounded, match_bounded
-
-_FEED_LINK_RE = compile_bounded(r"(?i)<link\b[^>]*rel=['\"][^'\"]*alternate[^'\"]*['\"][^>]*>")
-_FEED_HREF_RE = compile_bounded(r"(?i)href=['\"]([^'\"]+)['\"]")
 from crawlutron.models.discovery_diagnostics import DiscoveryDiagnostics
 from crawlutron.models.fetch_envelope import RetryDiagnostics
 from crawlutron.models.http_fetch_result import HttpFetchResult as _HttpFetchResult
@@ -39,6 +35,10 @@ from crawlutron.vocabulary.limits import DEFAULT_MAX_CONTENT_LENGTH_BYTES, DISCO
 from crawlutron.vocabulary.taxonomy import is_transient_classification
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
+
+#: Maximum alternate feed links honoured per HTML page. Beyond it excess links
+#: are dropped so a hostile page cannot spawn a fan-out.
+_FEED_LINK_CAP: Final[int] = 20
 
 #: Maximum ``Sitemap:`` directives honoured per robots.txt. Beyond it excess
 #: lines are silently dropped so a hostile file cannot spawn a fan-out.
@@ -321,18 +321,80 @@ async def _collect_sitemaps(
     return locs, lastmod, fetch_count
 
 
+def _is_link_name_boundary(ch: str) -> bool:
+    # Matches regex \b after "link" in "<link\b".
+    return not (ch.isalnum() or ch == "_")
+
+
+def _quoted_attr_values(tag: str, name: str):
+    """Quoted values for ``name=`` in ``tag``, preserving retired regex quirks."""
+    lower = tag.lower()
+    needle = name.lower() + "="
+    nlen = len(needle)
+    pos = 0
+    while pos <= len(lower) - nlen:
+        idx = lower.find(needle, pos)
+        if idx == -1:
+            return
+        quote_idx = idx + nlen
+        if quote_idx >= len(tag) or tag[quote_idx] not in ('"', "'"):
+            pos = idx + 1
+            continue
+        value_start = quote_idx + 1
+        end = value_start
+        while end < len(tag) and tag[end] not in ('"', "'"):
+            end += 1
+        if end >= len(tag):
+            pos = idx + 1
+            continue
+        yield tag[value_start:end]
+        pos = idx + 1
+
+
+def _first_quoted_attr_value(tag: str, name: str) -> str | None:
+    for value in _quoted_attr_values(tag, name):
+        if value:
+            return value
+    return None
+
+
+def _has_quoted_attr_containing(tag: str, name: str, needle: str) -> bool:
+    needle_lower = needle.lower()
+    return any(needle_lower in value.lower() for value in _quoted_attr_values(tag, name))
+
+
 def _collect_feeds(html: str | None, normalized_url: NormalizedUrl) -> list[str]:
     """The alternate rel=feed URLs named in ``html`` that resolve in scope."""
+    text = html or ""
+    lower = text.lower()
     feeds: list[str] = []
-    for match in match_bounded(_FEED_LINK_RE, html or "", op="finditer"):
-        tag = match.group(0)
-        if "rss" not in tag.lower() and "atom" not in tag.lower():
+    pos = 0
+    while pos < len(text):
+        idx = lower.find("<link", pos)
+        if idx == -1:
+            break
+        name_end = idx + 5
+        if name_end < len(text) and not _is_link_name_boundary(text[name_end]):
+            pos = name_end
             continue
-        href_match = match_bounded(_FEED_HREF_RE, tag)
-        if href_match:
-            feed = normalized_url.resolve(href_match.group(1))
-            if feed is not None:
-                feeds.append(feed.raw)
+        tag_end = lower.find(">", name_end)
+        if tag_end == -1:
+            break
+        tag = text[idx : tag_end + 1]
+        pos = tag_end + 1
+        if not _has_quoted_attr_containing(tag, "rel", "alternate"):
+            continue
+        tag_lower = tag.lower()
+        if "rss" not in tag_lower and "atom" not in tag_lower:
+            continue
+        href = _first_quoted_attr_value(tag, "href")
+        if href is None:
+            continue
+        feed = normalized_url.resolve(href)
+        if feed is not None:
+            feeds.append(feed.raw)
+            if len(feeds) >= _FEED_LINK_CAP:
+                break
     return feeds
 
 
