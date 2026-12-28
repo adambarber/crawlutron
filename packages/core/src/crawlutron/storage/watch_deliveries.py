@@ -6,6 +6,7 @@ permanent failure, backs off on retryable. At-least-once by stable delivery id.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -21,9 +22,12 @@ from crawlutron.storage.ids import new_handle_hex
 from crawlutron.storage.watch_store import WatchDeliveryRow, WatchStore
 from crawlutron.vocabulary.limits import WEBHOOK_BACKOFF_BASE_MS, WEBHOOK_MAX_ATTEMPTS
 from crawlutron_admit import Count, Duration, Grace, NamedRegistry, ScopeRefused, TaskScope
+from safe_url.normalized_url import refusal_literals
 
 if TYPE_CHECKING:
     from safe_url.host_policy import HostPolicy
+
+logger = logging.getLogger(__name__)
 
 
 class WatchDeliveryKind(StrEnum):
@@ -69,6 +73,15 @@ def _backoff_seconds(attempt: int) -> float:
     return min(WEBHOOK_BACKOFF_BASE_MS / 1000.0 * (2**attempt), 60.0)
 
 
+def _refusal_reason(error: ValueError) -> str:
+    """The class a re-admission refusal renders: the URL boundary's own literal, or
+    the credential class when the message is the secret law's prose (which names the
+    offending parameter, so that text must never reach a sink).
+    """
+    text = str(error)
+    return text if text in refusal_literals() else "credential_shaped_param"
+
+
 async def _deliver_one(
     store: WatchStore,
     host_policy: HostPolicy,
@@ -89,8 +102,17 @@ async def _deliver_one(
     webhook_url = watch.webhook_url
     try:
         target = WebhookTarget.admit(webhook_url, host_policy=host_policy)
-    except ValueError:
-        # The destination no longer admits: permanent failure, delete the row.
+    except ValueError as error:
+        reason = _refusal_reason(error)
+        await store.arecord_webhook_refusal(watch.watch_id)
+        logger.warning(
+            "watch_webhook_admission_failed",
+            extra={
+                "watch_id": watch.watch_id,
+                "url": webhook_url,
+                "reason": reason,
+            },
+        )
         await store.adelete_delivery(row.delivery_id, token)
         return "deleted_permanent"
     payload = _announcement_payload(

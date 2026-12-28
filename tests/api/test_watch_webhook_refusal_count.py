@@ -1,16 +1,16 @@
 """A refused webhook is one named class, counted on the row and logged as a literal.
 
-Only the live-policy arms and the secret-parameter door reach the sweep: a stored
+Only the live-policy arms and the secret-parameter door reach the drain: a stored
 target passed the constructor's own admission once, before the policy changed.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 import pytest
 
+from crawlutron.storage.watch_deliveries import drain_watch_deliveries
 from safe_url.host_policy import HostPolicy
 from safe_url.normalized_url import NormalizedUrl
 from tests._log_payloads import emitted
@@ -23,7 +23,6 @@ from tests._watch_harnesses import (
     default_sweeper,
     loopback_url,
     register_watch,
-    sweeper_under,
 )
 from tests.helpers.server import EtagHandler
 
@@ -60,6 +59,12 @@ def _refused_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord
     return [record for record in caplog.records if record.getMessage() == REFUSED_SINK]
 
 
+def _sole_refusal(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    refused = _refused_records(caplog)
+    assert len(refused) == 1, caplog.records
+    return refused[0]
+
+
 def _plant(watch_store, origin, webhook: str, *, plant_policy: HostPolicy):
     """One watch over a live origin whose webhook text was admitted under ``plant_policy``."""
     target = WebhookTarget(target=NormalizedUrl(webhook, policy=plant_policy))
@@ -75,12 +80,12 @@ async def test_a_live_policy_refusal_renders_its_own_literal(
     """Each arm of the re-admission door names itself: a collapsed catch-all reds here."""
     planted = _plant(watch_store, etag_server, webhook, plant_policy=plant_policy)
     with caplog.at_level(logging.WARNING, logger="crawlutron.service.watch_sweep"):
-        outcomes = await sweeper_under(watch_store, sweep_policy).sweep_once(now=NOW + WATCH_INTERVAL)
+        outcomes = await default_sweeper(watch_store).sweep_once(now=NOW + WATCH_INTERVAL)
+        await drain_watch_deliveries(watch_store, sweep_policy, lambda: NOW + WATCH_INTERVAL)
 
     assert outcomes == [CrawlClassification.rendered]
-    refused = _refused_records(caplog)
-    assert len(refused) == 1, caplog.records
-    assert refused[0].__dict__["reason"] == expected
+    refused = _sole_refusal(caplog)
+    assert refused.__dict__["reason"] == expected
     assert (await watch_store.aget(planted.watch_id)).webhook_refusals == 1
 
 
@@ -100,12 +105,12 @@ async def test_a_credential_shaped_parameter_is_its_own_class_and_never_echoes_i
     )
     with caplog.at_level(logging.WARNING, logger="crawlutron.service.watch_sweep"):
         await default_sweeper(watch_store).sweep_once(now=NOW + WATCH_INTERVAL)
+        await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + WATCH_INTERVAL)
 
-    refused = _refused_records(caplog)
-    assert len(refused) == 1, caplog.records
-    reason = refused[0].__dict__["reason"]
+    refused = _sole_refusal(caplog)
+    reason = refused.__dict__["reason"]
     assert reason == "credential_shaped_param"
-    assert "token" not in reason and "SECRETVALUE" not in emitted(refused[0]), emitted(refused[0])
+    assert "token" not in reason and "SECRETVALUE" not in emitted(refused), emitted(refused)
     assert (await watch_store.aget(planted.watch_id)).webhook_refusals == 1
 
 
@@ -123,11 +128,14 @@ async def test_each_refused_pass_counts_one_more_and_leaves_the_failure_streak_a
         "https://watcher.example.com/hook",
         plant_policy=UNRESTRICTED_HOST_POLICY,
     )
-    sweeper = sweeper_under(watch_store, HostPolicy.from_strings("", "watcher.example.com"))
+    sweep_policy = HostPolicy.from_strings("", "watcher.example.com")
+    sweeper = default_sweeper(watch_store)
     with caplog.at_level(logging.WARNING, logger="crawlutron.service.watch_sweep"):
         await sweeper.sweep_once(now=NOW + WATCH_INTERVAL)
+        await drain_watch_deliveries(watch_store, sweep_policy, lambda: NOW + WATCH_INTERVAL)
         monkeypatch.setattr(EtagHandler, "etag", "v2")
         await sweeper.sweep_once(now=NOW + 2 * WATCH_INTERVAL)
+        await drain_watch_deliveries(watch_store, sweep_policy, lambda: NOW + 2 * WATCH_INTERVAL)
 
     row = await watch_store.aget(planted.watch_id)
     assert (row.webhook_refusals, row.consecutive_failures) == (2, 0)
@@ -140,7 +148,7 @@ async def test_an_admitted_target_counts_nothing_and_still_announces(watch_store
     planted = register_watch(watch_store, canonical(loopback_url(etag_server)), at=NOW, owner="key_a")
 
     outcomes = await default_sweeper(watch_store).sweep_once(now=NOW + WATCH_INTERVAL)
-    await asyncio.sleep(0)
+    await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + WATCH_INTERVAL)
 
     assert outcomes == [CrawlClassification.rendered]
     assert len(calls) == 1, calls

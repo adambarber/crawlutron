@@ -1063,7 +1063,6 @@ graph LR
     service_watch_sweep --> vocabulary_strategies
     service_watch_sweep --> vocabulary_taxonomy
     service_watch_sweep --> host_policy
-    service_watch_sweep --> normalized_url
     service_webhooks --> config_settings_cache
     service_webhooks --> models_webhook_target
     service_webhooks --> runtime_process_state
@@ -1274,8 +1273,10 @@ graph LR
     storage_url_admission_memo --> normalized_url
     storage_watch_deliveries --> models_webhook_target
     storage_watch_deliveries --> service_webhooks
+    storage_watch_deliveries --> storage_ids
     storage_watch_deliveries --> storage_watch_store
     storage_watch_deliveries --> vocabulary_limits
+    storage_watch_deliveries --> normalized_url
     storage_watch_store --> models_content_validators
     storage_watch_store --> models_watch_state
     storage_watch_store --> models_watch_status

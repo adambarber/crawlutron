@@ -25,13 +25,12 @@ from crawlutron.service.caller_auth import Tracking, admit, anonymous_caller, id
 from crawlutron.service.crawl_executor import CrawlRefusalError, execute_crawl
 from crawlutron.service.errors import is_quota_refusal
 from crawlutron.storage.spill_store import CrawlSpillStore
-from crawlutron.storage.watch_deliveries import kick_watch_delivery_drain
+from crawlutron.storage.watch_deliveries import _refusal_reason, kick_watch_delivery_drain
 from crawlutron.storage.watch_store import WatchStore
 from crawlutron.transport.freshness import default_clock
 from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
 from crawlutron.vocabulary.taxonomy import CrawlClassification, status_for_classification
 from safe_url.host_policy import HostPolicy
-from safe_url.normalized_url import refusal_literals
 
 if TYPE_CHECKING:
     from crawlutron.models.webhook_target import WebhookTarget
@@ -66,15 +65,6 @@ def _check_policy(owner: str = "") -> CrawlPolicy:
         limits=CrawlPolicyLimits(),
         request_profile={"cookie_namespace": owner} if owner else {},
     )
-
-
-def _refusal_reason(error: ValueError) -> str:
-    """The class a re-admission refusal renders: the URL boundary's own literal, or
-    the credential class when the message is the secret law's prose (which names the
-    offending parameter, so that text must never reach a sink).
-    """
-    text = str(error)
-    return text if text in refusal_literals() else "credential_shaped_param"
 
 
 class WatchSweeper:

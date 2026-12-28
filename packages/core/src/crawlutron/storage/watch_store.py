@@ -203,10 +203,13 @@ class WatchStore(WatchReads, CoordinationStore):
     def delete_delivery(self, delivery_id: str, claim_token: str) -> bool:
         """Delete one terminal delivery row iff this drainer still claims it."""
         with self._lock, txn_write(self._conn, owner="watch_store.delete_delivery"):
-            return self._conn.execute(
-                "DELETE FROM watch_deliveries WHERE delivery_id = ? AND claim_token = ?",
-                (delivery_id, claim_token),
-            ).rowcount == 1
+            return (
+                self._conn.execute(
+                    "DELETE FROM watch_deliveries WHERE delivery_id = ? AND claim_token = ?",
+                    (delivery_id, claim_token),
+                ).rowcount
+                == 1
+            )
 
     def update_delivery_backoff(
         self,
@@ -220,14 +223,25 @@ class WatchStore(WatchReads, CoordinationStore):
     ) -> bool:
         """Re-schedule one retryable delivery and return it to ready (unclaimed)."""
         with self._lock, txn_write(self._conn, owner="watch_store.update_delivery_backoff"):
-            return _update_delivery_backoff(
-                self._conn,
-                delivery_id,
-                claim_token,
-                attempts=attempts,
-                backoff=backoff,
-                next_attempt=next_attempt,
-                last_error=last_error,
+            return (
+                self._conn.execute(
+                    """
+                    UPDATE watch_deliveries SET
+                        attempts = ?, backoff = ?, next_attempt = ?, last_error = ?,
+                        state = ?, claim_token = NULL, claim_at = NULL
+                    WHERE delivery_id = ? AND claim_token = ?
+                    """,
+                    (
+                        attempts,
+                        backoff,
+                        next_attempt,
+                        last_error,
+                        "ready",
+                        delivery_id,
+                        claim_token,
+                    ),
+                ).rowcount
+                == 1
             )
 
     def claim_due(self, now: float, token: str, *, claim_seconds: float) -> list[WatchState]:
@@ -310,8 +324,9 @@ class WatchStore(WatchReads, CoordinationStore):
             last_modified=(last_modified if modified else None),
         ).model_dump_json(exclude_none=True)
         with self._lock, txn_write(self._conn, owner="watch_store.record_check"):
-            landed = self._conn.execute(
-                """
+            landed = (
+                self._conn.execute(
+                    """
                 UPDATE watches SET
                     last_checked_at = ?,
                     last_outcome = ?,
@@ -323,20 +338,22 @@ class WatchStore(WatchReads, CoordinationStore):
                     updated_at = ?
                 WHERE watch_id = ? AND claimed_by = ?
                 """,
-                (
-                    now,
-                    outcome,
-                    modified,
-                    now,
-                    error,
-                    modified,
-                    validators,
-                    next_check_at,
-                    now,
-                    watch_id,
-                    claimed_by,
-                ),
-            ).rowcount == 1
+                    (
+                        now,
+                        outcome,
+                        modified,
+                        now,
+                        error,
+                        modified,
+                        validators,
+                        next_check_at,
+                        now,
+                        watch_id,
+                        claimed_by,
+                    ),
+                ).rowcount
+                == 1
+            )
             if landed and modified and webhook_target is not None:
                 _insert_delivery(self._conn, watch_id, now)
         return landed
@@ -416,7 +433,7 @@ def _claim_due_deliveries(
         WHERE rowid IN (
             SELECT rowid FROM watch_deliveries
             WHERE state = ? AND next_attempt <= ? AND (claim_at IS NULL OR claim_at < ?)
-            ORDER BY next_check_at LIMIT ?
+            ORDER BY next_attempt LIMIT ?
         )
         """,
         (token, now, "ready", now, stale_before, _DELIVERY_CLAIM_BATCH),
@@ -425,32 +442,11 @@ def _claim_due_deliveries(
         """
         SELECT delivery_id, watch_id, kind, state, checked_at, attempts, backoff,
                claim_token, claim_at, next_attempt, last_error, created_at, updated_at
-        FROM watch_deliveries WHERE state = ? AND claim_token = ? ORDER BY next_check_at
+        FROM watch_deliveries WHERE state = ? AND claim_token = ? ORDER BY next_attempt
         """,
         ("ready", token),
     ).fetchall()
     return [WatchDeliveryRow(*row) for row in rows]
-
-
-def _update_delivery_backoff(
-    conn: sqlite3.Connection,
-    delivery_id: str,
-    claim_token: str,
-    *,
-    attempts: int,
-    backoff: float,
-    next_attempt: float,
-    last_error: str,
-) -> bool:
-    return conn.execute(
-        """
-        UPDATE watch_deliveries SET
-            attempts = ?, backoff = ?, next_attempt = ?, last_error = ?,
-            state = ?, claim_token = NULL, claim_at = NULL
-        WHERE delivery_id = ? AND claim_token = ?
-        """,
-        (attempts, backoff, next_attempt, last_error, "ready", delivery_id, claim_token),
-    ).rowcount == 1
 
 
 def _drop_undatable_claims(conn: sqlite3.Connection, now: float, stale_before: float) -> None:

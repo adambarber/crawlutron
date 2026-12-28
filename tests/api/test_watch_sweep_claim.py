@@ -155,6 +155,14 @@ async def _drain_ready(watch_store) -> None:
     await drain_watch_deliveries(watch_store, UNRESTRICTED_HOST_POLICY, lambda: NOW + 10000.0)
 
 
+async def _sweep_once_at(watch_store, *, now: float):
+    """Run one sweep tick and return its outcomes."""
+    return await asyncio.wait_for(
+        asyncio.create_task(default_sweeper(watch_store).sweep_once(now=now)),
+        timeout=10,
+    )
+
+
 async def test_two_concurrent_sweeps_deliver_one_webhook_not_two(watch_store, etag_server, monkeypatch):
     """Two sweeper processes over one due watch must fire the webhook once: the
     second sweeper's claim CAS loses and the row is skipped, not re-delivered."""
@@ -295,9 +303,7 @@ async def test_a_row_in_webhook_delivery_is_unclaimable_until_its_reschedule_mat
 
     # Past the claim window (300s) but inside the reschedule (3600s): nothing is
     # due with the reschedule intact; with it dropped this sweep re-fires mid-delivery.
-    outcomes_two = await asyncio.wait_for(
-        asyncio.create_task(default_sweeper(watch_store).sweep_once(now=NOW + 400.0)), timeout=10
-    )
+    outcomes_two = await _sweep_once_at(watch_store, now=NOW + 400.0)
     await _drain_ready(watch_store)
 
     assert outcomes_two == [], f"the second sweep re-claimed a row mid-delivery: {outcomes_two}"
@@ -352,9 +358,7 @@ async def test_a_slow_pass_keeps_its_claim_so_a_late_second_sweeper_skips_the_li
     releases[slow.url].set()
     await asyncio.wait_for(inside[watched.url].wait(), timeout=10)
 
-    outcomes_two = await asyncio.wait_for(
-        asyncio.create_task(default_sweeper(watch_store).sweep_once(now=NOW + 400.0)), timeout=10
-    )
+    outcomes_two = await _sweep_once_at(watch_store, now=NOW + 400.0)
     releases[watched.url].set()
     outcomes_one = await asyncio.wait_for(pass_one, timeout=10)
     await asyncio.sleep(0)

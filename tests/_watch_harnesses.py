@@ -21,30 +21,6 @@ from safe_url.normalized_url import NormalizedUrl
 from tests._app_harnesses import harness_app
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY
 
-
-# The sandbox has no reliable external DNS, so admit the sample webhook target through a stub.
-# SSRF/host policy admission is exercised by the webhook-door tests, not sweep mechanics.
-class _StubTarget:
-    def __init__(self, raw: str, host_policy):
-        self._raw = raw
-        self.target = _StubPolicy(host_policy)
-
-    def delivery_url(self) -> str:
-        return self._raw
-
-    def redacted(self) -> str:
-        return self._raw
-
-
-class _StubPolicy:
-    def __init__(self, host_policy):
-        self.policy = host_policy
-
-
-WebhookTarget.admit = classmethod(  # type: ignore[assignment]
-    lambda cls, raw, *, host_policy: _StubTarget(raw, host_policy)
-)
-
 WATCH_INTERVAL = 3600
 WATCH_WEBHOOK = "https://watcher.example.com/hook"
 # The default registration target; passing target=None means a poll-only watch.
