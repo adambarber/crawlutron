@@ -14,27 +14,27 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from scripts.mutation_probe_logic import MUTATION_STAT_KEYS as MUTATION_STAT_KEYS
 from scripts.mutation_probe_logic import (
     MUTMUT_RUN_ARGS,
     MUTMUT_STATS_ARGS,
-    MUTATION_STAT_KEYS,
-    REQUIRED_STAT_KEYS,
     SCORE_FLOOR,
     STAGING_SOURCE_DIR,
-    STATS_RELATIVE,
-    _count,
     _only_mutate_patterns,
-    _shard_identity,
     _validate_shard,
     considered_mutants,
     merge_shard_stats,
-    merge_stats,
     mutation_source_files,
     partition_paths,
     score,
-    shard_index_for_path,
-    validate_stats,
 )
+from scripts.mutation_probe_logic import REQUIRED_STAT_KEYS as REQUIRED_STAT_KEYS
+from scripts.mutation_probe_logic import STATS_RELATIVE as STATS_RELATIVE
+from scripts.mutation_probe_logic import _count as _count
+from scripts.mutation_probe_logic import _shard_identity as _shard_identity
+from scripts.mutation_probe_logic import merge_stats as merge_stats
+from scripts.mutation_probe_logic import shard_index_for_path as shard_index_for_path
+from scripts.mutation_probe_logic import validate_stats as validate_stats
 from scripts.walk_primitives import discovered_files, files_on_disk, read_file_text
 from utils.paths import REPO_ROOT, uv_workspace_members, workspace_package_dirs
 
@@ -164,8 +164,12 @@ def stage(
 
 def mutmut_cli(staging: Path, argv: Sequence[str]) -> None:
     """Run the staged mutmut CLI in place so its relative paths and stats land in ``staging``."""
-    from mutmut.__main__ import climain
+    from collections.abc import Callable
+    from typing import cast
 
+    import mutmut.__main__
+
+    climain = cast(Callable[[Sequence[str]], None], mutmut.__main__.__dict__["climain"])
     previous = Path.cwd()
     os.chdir(staging)
     try:
@@ -331,7 +335,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"mutation shard: {args.shard_index}/{args.shard_count}")
     staging = stage(root, scope, shard_index=args.shard_index, shard_count=args.shard_count)
     try:
-        return _measured(staging, args.stats_output, shard_index=args.shard_index, shard_count=args.shard_count)
+        return _measured(
+            staging, args.stats_output, shard_index=args.shard_index, shard_count=args.shard_count
+        )
     finally:
         if not args.keep:
             shutil.rmtree(staging, ignore_errors=True)
