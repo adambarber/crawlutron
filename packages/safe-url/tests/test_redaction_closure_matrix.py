@@ -58,44 +58,50 @@ def test_every_wrapper_around_every_malformed_core_masks_exact_both_doors(row) -
 # Full 19-wrapper coverage lives in test_every_wrapper_around_every_malformed_core.
 _SPLIT_DELIMITERS = DELIMITERS[:14]
 _SPLIT_TAIL_DELIMITERS = DELIMITERS[14:]
+_MAIN_SPLIT_SHAPES = (
+    "opener-equals",
+    "opener-colon",
+    "matched",
+    "closer-colon",
+    "closer-equals",
+    "json-opener",
+    "json-closer",
+)
+_TAIL_SPLIT_SHAPES = ("opener-colon-tail", "closer-colon-tail", "matched-tail", "json-opener-tail")
+
+
+def _split_shape_value(shape: str, inserted: str, closer: str, matched: str) -> str:
+    values = {
+        "opener-equals": f"{inserted}=S3CR3TXYZ",
+        "opener-colon": f"{inserted}:S3CR3TXYZ",
+        "matched": f"{matched}:S3CR3TXYZ",
+        "closer-colon": f"{closer}:S3CR3TXYZ",
+        "closer-equals": f"{closer}=S3CR3TXYZ",
+        "json-opener": '{"' + inserted + '":"S3CR3TXYZ"}',
+        "json-closer": '{"' + closer + '":"S3CR3TXYZ"}',
+        "opener-colon-tail": f"{inserted}:S3CR3TXYZ",
+        "closer-colon-tail": f"{closer}:S3CR3TXYZ",
+        "matched-tail": f"{matched}:S3CR3TXYZ",
+        "json-opener-tail": '{"' + inserted + '":"S3CR3TXYZ"}',
+    }
+    return values[shape]
 
 
 def _split_rows() -> list[tuple[str, str]]:
     collected: list[tuple[str, str]] = []
-    for wrapper in _SPLIT_DELIMITERS:
-        for name in ("token", "password"):
-            # Representative boundary indices: first and last split position only.
-            for index in sorted({1, len(name) - 1}):
-                head, tail = name[:index], name[index:]
-                inserted = f"{head}{wrapper.opener}{tail}"
-                closer = f"{head}{wrapper.closer}{tail}"
-                collected.extend(
-                    (
-                        (f"{inserted}=S3CR3TXYZ", "opener-equals"),
-                        (f"{inserted}:S3CR3TXYZ", "opener-colon"),
-                        (f"{head}{wrapper.opener}{tail}{wrapper.closer}:S3CR3TXYZ", "matched"),
-                        (f"{closer}:S3CR3TXYZ", "closer-colon"),
-                        (f"{closer}=S3CR3TXYZ", "closer-equals"),
-                        ('{"' + inserted + '":"S3CR3TXYZ"}', "json-opener"),
-                        ('{"' + closer + '":"S3CR3TXYZ"}', "json-closer"),
-                    )
-                )
-    # Targeted rows for the 5 wrappers outside the main subset (P2-2 review):
-    # keep class coverage without restoring the full 1463-row matrix.
-    for wrapper in _SPLIT_TAIL_DELIMITERS:
-        name = "token"
-        index = len(name) - 1
-        head, tail = name[:index], name[index:]
-        inserted = f"{head}{wrapper.opener}{tail}"
-        closer = f"{head}{wrapper.closer}{tail}"
-        collected.extend(
-            (
-                (f"{inserted}:S3CR3TXYZ", "opener-colon-tail"),
-                (f"{closer}:S3CR3TXYZ", "closer-colon-tail"),
-                (f"{head}{wrapper.opener}{tail}{wrapper.closer}:S3CR3TXYZ", "matched-tail"),
-                ('{"' + inserted + '":"S3CR3TXYZ"}', "json-opener-tail"),
-            )
-        )
+    specs = ((_SPLIT_DELIMITERS, ("token", "password"), False), (_SPLIT_TAIL_DELIMITERS, ("token",), True))
+    for wrappers, names, tail in specs:
+        shapes = _TAIL_SPLIT_SHAPES if tail else _MAIN_SPLIT_SHAPES
+        for wrapper in wrappers:
+            for name in names:
+                indices = [len(name) - 1] if tail else sorted({1, len(name) - 1})
+                for index in indices:
+                    head, tail_name = name[:index], name[index:]
+                    inserted = f"{head}{wrapper.opener}{tail_name}"
+                    closer = f"{head}{wrapper.closer}{tail_name}"
+                    matched = f"{head}{wrapper.opener}{tail_name}{wrapper.closer}"
+                    for shape in shapes:
+                        collected.append((_split_shape_value(shape, inserted, closer, matched), shape))
     return collected
 
 
