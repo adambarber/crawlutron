@@ -436,51 +436,22 @@ async def test_browser_strategy_missing_html_contract_unsatisfied_public_door():
 
 async def test_http_strategy_missing_html_contract_unsatisfied_public_door():
     """P2: http public door - missing HTML with contracts is explicit unsatisfied."""
-    from crawlutron.admission.policy import read_policy
-    from crawlutron.transport.cache import HttpCache as _HttpCache
-    from crawlutron.transport.http import http_strategy_result
-    from crawlutron.transport.strategy_request import StrategyRequest
-    from crawlutron.vocabulary.strategies import HTTP_DECLARED_CRAWLER
-    from safe_url.host_policy import HostPolicy as _HostPolicy
-    from safe_url.normalized_url import NormalizedUrl as _NormalizedUrl
-    from tests._fetch_doubles import FetcherDouble as _FetcherDouble
+    from tests._fetch_doubles import FetcherDouble
 
-    fetcher = _FetcherDouble(
+    fetcher = FetcherDouble(
         lambda _u, *_args: {"status": 200, "ctype": "application/json", "body": b'{"ok": true}'}
     )
-    policy = read_policy(
-        {
-            "strategies": [HTTP_DECLARED_CRAWLER],
-            "extraction_contracts": [
-                {
-                    "name": "c",
-                    "schema": {"type": "object", "properties": {"title": {"type": "string"}}},
-                    "selectors": {"title": {"css": "h1"}},
-                }
-            ],
-        }
-    )
-    req = StrategyRequest(
-        original_url="http://example.test/",
-        normalized_url=_NormalizedUrl("http://example.test/", policy=_HostPolicy.unrestricted()),
-        strategy=HTTP_DECLARED_CRAWLER,
-        policy=policy,
-        host_policy=_HostPolicy.unrestricted(),
-    )
-    result = await http_strategy_result(request=req, http_fetcher=fetcher, cache=_HttpCache())
+    result = await _http_contract_missing_html_result(fetcher=fetcher)
     _missing_html_validation(result.contracts)
     # P2-2: non-HTML/missing-html contract path pins explicit unsatisfied classification.
     assert result.classification == "contract_unsatisfied"
     assert result.status == "failed"
 
 
-async def test_http_304_not_modified_with_contracts_unsatisfied_public_door():
-    """P1-1: 304 not_modified early return must not skip declared contracts."""
-    from tests._fetch_doubles import FetcherDouble
+async def _http_contract_missing_html_result(*, fetcher, caller_validators=None):
     from tests._fetcher_factories import run_http_strategy
 
-    fetcher = FetcherDouble(lambda url, *_: {"status": 304, "headers": {}, "body": b""})
-    result = await run_http_strategy(
+    return await run_http_strategy(
         url="http://example.test/",
         policy={
             "strategies": ["HTTP_DECLARED_CRAWLER"],
@@ -493,7 +464,17 @@ async def test_http_304_not_modified_with_contracts_unsatisfied_public_door():
             ],
         },
         http_fetcher=fetcher,
-        caller_validators={"if_none_match": '"v1"'},
+        caller_validators=caller_validators,
+    )
+
+
+async def test_http_304_not_modified_with_contracts_unsatisfied_public_door():
+    """P1-1: 304 not_modified early return must not skip declared contracts."""
+    from tests._fetch_doubles import FetcherDouble
+
+    fetcher = FetcherDouble(lambda url, *_: {"status": 304, "headers": {}, "body": b""})
+    result = await _http_contract_missing_html_result(
+        fetcher=fetcher, caller_validators={"if_none_match": '"v1"'}
     )
     _missing_html_validation(result.contracts)
     assert result.classification == "contract_unsatisfied"
@@ -502,7 +483,6 @@ async def test_http_304_not_modified_with_contracts_unsatisfied_public_door():
 async def test_http_binary_no_text_with_contracts_unsatisfied_public_door():
     """P1-1: binary_no_text early return must not skip declared contracts."""
     from tests._fetch_doubles import FetcherDouble
-    from tests._fetcher_factories import run_http_strategy
 
     fetcher = FetcherDouble(
         lambda url, *_: {
@@ -511,19 +491,6 @@ async def test_http_binary_no_text_with_contracts_unsatisfied_public_door():
             "body": b"\x00\x01\x02\x03",
         }
     )
-    result = await run_http_strategy(
-        url="http://example.test/",
-        policy={
-            "strategies": ["HTTP_DECLARED_CRAWLER"],
-            "extraction_contracts": [
-                {
-                    "name": "c",
-                    "schema": {"type": "object", "properties": {"title": {"type": "string"}}},
-                    "selectors": {"title": {"css": "h1"}},
-                }
-            ],
-        },
-        http_fetcher=fetcher,
-    )
+    result = await _http_contract_missing_html_result(fetcher=fetcher)
     _missing_html_validation(result.contracts)
     assert result.classification == "contract_unsatisfied"
