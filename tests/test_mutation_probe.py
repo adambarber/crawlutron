@@ -107,6 +107,26 @@ def test_staging_overlays_the_scope_as_src_and_names_it_in_the_config(tmp_path: 
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def test_staged_pytest_ini_drops_xdist_parallelism_but_keeps_marker_filter(tmp_path: Path) -> None:
+    root = _workspace(tmp_path / "repo")
+    (root / "pytest.ini").write_text(
+        '[pytest]\naddopts = --strict-markers -m "not (browser or slow or real_pbkdf2)"'
+        " -n 8 --dist worksteal\n"
+        "filterwarnings = error\ntimeout = 120\n",
+        encoding="utf-8",
+    )
+    _member(root, "beta", lines=4)
+    staging = probe.stage(root, probe.mutation_scope(root))
+    try:
+        ini = read_file_text(staging / "pytest.ini")
+        assert "-n" not in ini.split("addopts =", 1)[1].splitlines()[0], ini
+        assert "--dist" not in ini.split("addopts =", 1)[1].splitlines()[0], ini
+        assert "not (browser or slow or real_pbkdf2)" in ini, ini
+        assert "--strict-markers" in ini, ini
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def test_a_manifest_that_already_declares_mutmut_is_refused(tmp_path: Path) -> None:
     root = _workspace(tmp_path / "repo")
     _member(root, "beta", lines=4)

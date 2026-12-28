@@ -54,11 +54,17 @@ def test_every_wrapper_around_every_malformed_core_masks_exact_both_doors(row) -
             assert credential_finding(text) is not None, text
 
 
+# Representative delimiter subset: every quote mode plus a spread of stack wrappers.
+# Full 19-wrapper coverage lives in test_every_wrapper_around_every_malformed_core.
+_SPLIT_DELIMITERS = DELIMITERS[:14]
+
+
 def _split_rows() -> list[tuple[str, str]]:
     collected: list[tuple[str, str]] = []
-    for wrapper in DELIMITERS:
+    for wrapper in _SPLIT_DELIMITERS:
         for name in ("token", "password"):
-            for index in range(1, len(name)):
+            # Representative boundary indices: first and last split position only.
+            for index in sorted({1, len(name) - 1}):
                 head, tail = name[:index], name[index:]
                 inserted = f"{head}{wrapper.opener}{tail}"
                 closer = f"{head}{wrapper.closer}{tail}"

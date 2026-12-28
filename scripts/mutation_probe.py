@@ -11,6 +11,7 @@ import configparser
 import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -20,8 +21,8 @@ from pathlib import Path
 from scripts.walk_primitives import discovered_files, files_on_disk, read_file_text
 from utils.paths import REPO_ROOT, uv_workspace_members, workspace_package_dirs
 
-# Measured 2026-12-15 over packages/safe-url: 751 killed of 1333 considered in
-# 107s wall at 4 children, so the floor sits below a measured score, not above it.
+# Historical measurement: 751/1333 killed in 107s. #2514 did not re-run the probe.
+# Floor stays a conservative lower bound, never above a measured score.
 SCORE_FLOOR = 50.0
 MUTMUT_RUN_ARGS = ("run", "--max-children", "4")
 MUTMUT_STATS_ARGS = ("export-cicd-stats",)
@@ -95,12 +96,33 @@ def _mutmut_config(staging: Path, tests: str) -> str:
 def _staged_pytest_ini(root: Path, tests: str) -> str:
     """The root pytest.ini's own settings with ``testpaths`` narrowed to the staged tests.
 
-    ``filterwarnings`` is relaxed to ``default`` only in this scratch copy.
-    Production keeps ``filterwarnings=error`` untouched."""
+    ``filterwarnings`` relaxes to ``default``; xdist ``-n``/``--dist`` is dropped so
+    mutmut's ``--max-children`` is the only parallelism. Marker filter survives."""
     parser = configparser.ConfigParser(interpolation=None)
     parser.read_string(read_file_text(root / "pytest.ini"))
     parser["pytest"]["testpaths"] = tests
     parser["pytest"]["filterwarnings"] = "default"
+    addopts = parser["pytest"].get("addopts", "")
+    tokens = shlex.split(addopts)
+    filtered: list[str] = []
+    index = 0
+    while index < len(tokens):
+        entry = tokens[index]
+        if entry == "-n" or entry.startswith("-n"):
+            if entry == "-n":
+                index += 2
+            else:
+                index += 1
+            continue
+        if entry == "--dist" or entry.startswith("--dist="):
+            if entry == "--dist":
+                index += 2
+            else:
+                index += 1
+            continue
+        filtered.append(entry)
+        index += 1
+    parser["pytest"]["addopts"] = shlex.join(filtered)
     output = io.StringIO()
     parser.write(output)
     return output.getvalue()
