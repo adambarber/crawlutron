@@ -1,50 +1,56 @@
 {
   "issue": 782,
   "pr": 2516,
-  "scope": "schema-first extraction contracts (slice 1) - mutation replay matrix",
+  "scope": "schema-first extraction contracts (slice 1) - mutation replay matrix (post-review fixes)",
   "base": "d082906554c7a476cb4593f4cc2fde051891d54b",
-  "head": "4cc7f50c6438f43a4280dfb843042bbc7b6e8b48",
-  "tree": "817492eeb68d74f169572b72153be71d4f8b747f",
+  "tested_code_head": "492479bf4b5a690b13dfb3cbf51c3d386da1d541",
+  "tested_code_tree": "359d188cbddc10bf0df492b66f0fb1295ecacd49",
+  "evidence_commit_note": "This ledger JSON is added by a docs-only evidence commit on top of tested_code_head; the final PR head is that docs-only commit (see PR body for both SHAs).",
   "worktree": "/Users/adambarber/Projects/crawlutron/.hardstand/extractcontract",
-  "method": "Each named mutant applied singly to a pristine scratch copy of final head (rsync --exclude .venv/__pycache__/caches, .venv symlinked to worktree venv). Diff captured as unified diff against pristine file; targeted pytest selector run in scratch with worktree PYTHONPATH; file restored after each mutant. Sequential, one process at a time.",
+  "method": "Each named mutant applied singly to a pristine scratch copy of the tested code head (rsync --exclude .venv/__pycache__/caches, .venv symlinked to worktree venv). Unified diff captured against pristine file; targeted pytest selector run in scratch with worktree PYTHONPATH; file restored after each mutant. Sequential, one process at a time.",
+  "restore": {
+    "method": "each mutated file restored from pristine scratch copy after run (cp back original bytes); scratch created from tested code head working tree",
+    "tested_code_head": "492479bf4b5a690b13dfb3cbf51c3d386da1d541",
+    "tested_code_tree": "359d188cbddc10bf0df492b66f0fb1295ecacd49"
+  },
   "control": {
     "command": "PYTHONPATH=packages/core/src:... (worktree) .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -q -o addopts=",
-    "result": "16 passed in 2.07s",
+    "result": "28 passed in 0.68s",
     "exit_code": 0
   },
   "mutants": [
     {
       "name": "browser-contract-evaluation-skipped",
       "file": "packages/core/src/crawlutron/transport/browser_result.py",
-      "diff": "--- a/packages/core/src/crawlutron/transport/browser_result.py\n+++ b/packages/core/src/crawlutron/transport/browser_result.py\n@@ -223,7 +223,7 @@\n     contracts_blocks: dict[str, object] | None = None\n     contracts = getattr(request.policy, \"extraction_contracts\", None)\n     unsatisfied = False\n-    if contracts and result.html is not None:\n+    if False and contracts and result.html is not None:\n         from crawlutron.extraction.contracts import evaluate_contracts_blocks\n \n         contracts_blocks, unsatisfied = evaluate_contracts_blocks(result.html, list(contracts))\n",
+      "diff": "--- a/packages/core/src/crawlutron/transport/browser_result.py\n+++ b/packages/core/src/crawlutron/transport/browser_result.py\n@@ -223,7 +223,7 @@\n     contracts = getattr(request.policy, \"extraction_contracts\", None)\n     contracts_blocks: dict[str, object] | None = None\n     unsatisfied = False\n-    if contracts:\n+    if False:\n         from crawlutron.extraction.contracts import evaluate_contracts_blocks\n \n         contracts_blocks, unsatisfied = evaluate_contracts_blocks(result.html, list(contracts))\n",
       "killing_test_selector": "browser_strategy_contract_unsatisfied_mutant_killed",
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       AssertionError: assert <CrawlClassif...d: 'rendered'> == <CrawlClassif..._unsatisfied'>",
-      "tail": "E         \nE         - contract_unsatisfied\nE         + rendered\n\ntests/extraction/test_extraction_contracts.py:292: AssertionError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T02:55:54.882735+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-4\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_contract_unsatisfied_mutant_killed\n1 failed, 15 deselected in 1.31s"
+      "tail": "E         \nE         - contract_unsatisfied\nE         + rendered\n\ntests/extraction/test_extraction_contracts.py:292: AssertionError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T03:22:57.451282+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-4\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_contract_unsatisfied_mutant_killed\n1 failed, 27 deselected in 0.90s"
     },
     {
       "name": "empty-selectors-refused",
       "file": "packages/core/src/crawlutron/models/extraction_contract.py",
-      "diff": "--- a/packages/core/src/crawlutron/models/extraction_contract.py\n+++ b/packages/core/src/crawlutron/models/extraction_contract.py\n@@ -136,7 +136,7 @@\n         _cls: type[ExtractionContract], value: dict[str, _FieldSelector]\n     ) -> dict[str, _FieldSelector]:\n         \"\"\"A contract without fields extracts nothing and can never be satisfied.\"\"\"\n-        if not value:\n+        if False:\n             raise ValueError(\"contract must declare at least one selector field\")\n         return value\n \n",
+      "diff": "--- a/packages/core/src/crawlutron/models/extraction_contract.py\n+++ b/packages/core/src/crawlutron/models/extraction_contract.py\n@@ -140,7 +140,7 @@\n         _cls: type[ExtractionContract], value: dict[str, _FieldSelector]\n     ) -> dict[str, _FieldSelector]:\n         \"\"\"A contract without fields extracts nothing and can never be satisfied.\"\"\"\n-        if not value:\n+        if False:\n             raise ValueError(\"contract must declare at least one selector field\")\n         return value\n \n",
       "killing_test_selector": "test_empty_selectors_refused",
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "_________________________ test_empty_selectors_refused _________________________\n\n    def test_empty_selectors_refused():\n        \"\"\"Mutant: empty selectors guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:92: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_empty_selectors_refused\n1 failed, 15 deselected in 0.71s"
+      "tail": "_________________________ test_empty_selectors_refused _________________________\n\n    def test_empty_selectors_refused():\n        \"\"\"Mutant: empty selectors guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:92: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_empty_selectors_refused\n1 failed, 27 deselected in 0.92s"
     },
     {
       "name": "fallback-none-only-policy-refused",
       "file": "packages/core/src/crawlutron/models/extraction_contract.py",
-      "diff": "--- a/packages/core/src/crawlutron/models/extraction_contract.py\n+++ b/packages/core/src/crawlutron/models/extraction_contract.py\n@@ -155,7 +155,7 @@\n     @classmethod\n     def _refuse_non_none_fallback(_cls: type[ExtractionContract], value: str) -> str:\n         \"\"\"Every fallback but ``none`` reintroduces silent-loss semantics we refuse pre-1.0.\"\"\"\n-        if value != _FALLBACK_NONE:\n+        if False:\n             raise ValueError(\n                 \"contract fallback must be 'none'; non-'none' fallbacks are refused \"\n                 \"with invalid_policy_extraction_contracts pre-1.0\"\n",
+      "diff": "--- a/packages/core/src/crawlutron/models/extraction_contract.py\n+++ b/packages/core/src/crawlutron/models/extraction_contract.py\n@@ -159,7 +159,7 @@\n     @classmethod\n     def _refuse_non_none_fallback(_cls: type[ExtractionContract], value: str) -> str:\n         \"\"\"Every fallback but ``none`` reintroduces silent-loss semantics we refuse pre-1.0.\"\"\"\n-        if value != _FALLBACK_NONE:\n+        if False:\n             raise ValueError(\n                 \"contract fallback must be 'none'; non-'none' fallbacks are refused \"\n                 \"with invalid_policy_extraction_contracts pre-1.0\"\n",
       "killing_test_selector": "test_fallback_llm_refused_exact_code",
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "_____________________ test_fallback_llm_refused_exact_code _____________________\n\n    def test_fallback_llm_refused_exact_code():\n        \"\"\"Mutant: fallback!='none' guard bypass must be killed (exact refusal code).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:84: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_fallback_llm_refused_exact_code\n1 failed, 15 deselected in 0.70s"
+      "tail": "_____________________ test_fallback_llm_refused_exact_code _____________________\n\n    def test_fallback_llm_refused_exact_code():\n        \"\"\"Mutant: fallback!='none' guard bypass must be killed (exact refusal code).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:84: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_fallback_llm_refused_exact_code\n1 failed, 27 deselected in 1.15s"
     },
     {
       "name": "missing-ref-target-compile-refused",
@@ -55,7 +61,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "__________________ test_missing_ref_target_reports_violation ___________________\n\n    def test_missing_ref_target_reports_violation():\n        \"\"\"Mutant: missing $ref target compile guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:184: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_ref_target_reports_violation\n1 failed, 15 deselected in 0.69s"
+      "tail": "__________________ test_missing_ref_target_reports_violation ___________________\n\n    def test_missing_ref_target_reports_violation():\n        \"\"\"Mutant: missing $ref target compile guard bypass must be killed.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:184: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_ref_target_reports_violation\n1 failed, 27 deselected in 0.61s"
     },
     {
       "name": "pattern-cap-enforced",
@@ -66,40 +72,40 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       AssertionError: assert 'pattern exceeds 256 characters' in '#/pattern: pattern refused: pattern rejected: length 300 > 256'",
-      "tail": "        # pattern > 256 (mutant: pattern-cap-enforced)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"string\", \"pattern\": \"a\" * 300})\n>       assert \"pattern exceeds 256 characters\" in str(exc.value)\nE       AssertionError: assert 'pattern exceeds 256 characters' in '#/pattern: pattern refused: pattern rejected: length 300 > 256'\nE        +  where '#/pattern: pattern refused: pattern rejected: length 300 > 256' = str(ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256'))\nE        +    where ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') = <ExceptionInfo ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') tblen=5>.value\n\ntests/extraction/test_extraction_contracts.py:109: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 15 deselected in 0.71s"
+      "tail": "        # pattern > 256 (mutant: pattern-cap-enforced)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"string\", \"pattern\": \"a\" * 300})\n>       assert \"pattern exceeds 256 characters\" in str(exc.value)\nE       AssertionError: assert 'pattern exceeds 256 characters' in '#/pattern: pattern refused: pattern rejected: length 300 > 256'\nE        +  where '#/pattern: pattern refused: pattern rejected: length 300 > 256' = str(ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256'))\nE        +    where ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') = <ExceptionInfo ValueError('#/pattern: pattern refused: pattern rejected: length 300 > 256') tblen=5>.value\n\ntests/extraction/test_extraction_contracts.py:109: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 0.65s"
     },
     {
       "name": "pattern-uses-search-not-fullmatch",
       "file": "packages/core/src/crawlutron/extraction/_contract_eval.py",
-      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_eval.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_eval.py\n@@ -116,7 +116,7 @@\n     if spec.pattern is not None:\n         # JSON Schema \"pattern\" matches anywhere in the string (search), not fullmatch.\n         try:\n-            if not match_bounded(spec.pattern, text, op=\"search\"):\n+            if not match_bounded(spec.pattern, text, op=\"fullmatch\"):\n                 issues.append(_v(loc, f\"does not match pattern {spec.pattern.pattern}\"))\n         except RegexTimeout:\n             issues.append(_v(loc, \"pattern match timed out\"))\n",
+      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_eval.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_eval.py\n@@ -118,7 +118,7 @@\n     if spec.pattern is not None:\n         # JSON Schema \"pattern\" matches anywhere in the string (search), not fullmatch.\n         try:\n-            if not match_bounded(spec.pattern, text, op=\"search\"):\n+            if not match_bounded(spec.pattern, text, op=\"fullmatch\"):\n                 issues.append(_v(loc, f\"does not match pattern {spec.pattern.pattern}\"))\n         except RegexTimeout:\n             issues.append(_v(loc, \"pattern match timed out\"))\n",
       "killing_test_selector": "pattern_is_search",
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       assert not True",
-      "tail": "        html = '<html><body><span class=\"n\">1.5</span><span class=\"s\">zzzaa</span></body></html>'\n        blocks = evaluate_contracts(html, [c])\n        violations = cast(list[dict[str, str]], blocks[\"c\"].validation[\"violations\"])\n        assert any(v[\"path\"] == \"#/n\" and \"integer\" in v[\"message\"] for v in violations)\n>       assert not any(v[\"path\"] == \"#/s\" and \"pattern\" in v[\"message\"] for v in violations)\nE       assert not True\nE        +  where True = any(<generator object test_integer_rejects_float_and_pattern_is_search.<locals>.<genexpr> at 0x10bc45e50>)\n\ntests/extraction/test_extraction_contracts.py:202: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_integer_rejects_float_and_pattern_is_search\n1 failed, 15 deselected in 0.66s"
+      "tail": "        html = '<html><body><span class=\"n\">1.5</span><span class=\"s\">zzzaa</span></body></html>'\n        blocks = evaluate_contracts(html, [c])\n        violations = cast(list[dict[str, str]], blocks[\"c\"].validation[\"violations\"])\n        assert any(v[\"path\"] == \"#/n\" and \"integer\" in v[\"message\"] for v in violations)\n>       assert not any(v[\"path\"] == \"#/s\" and \"pattern\" in v[\"message\"] for v in violations)\nE       assert not True\nE        +  where True = any(<generator object test_integer_rejects_float_and_pattern_is_search.<locals>.<genexpr> at 0x10bb41e50>)\n\ntests/extraction/test_extraction_contracts.py:202: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_integer_rejects_float_and_pattern_is_search\n1 failed, 27 deselected in 1.41s"
     },
     {
       "name": "ref-cycle-direct-detect_ref_cycles-bypassed",
       "file": "packages/core/src/crawlutron/extraction/_contract_compile.py",
-      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_compile.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_compile.py\n@@ -311,6 +311,7 @@\n \n def _detect_ref_cycles(raw: object, path: str) -> None:\n     \"\"\"Refuse any cycle among $defs before compilation can mask it as missing.\"\"\"\n+    return\n     if not _is_mapping(raw):\n         return\n     defs = {str(name): sub for name, sub in raw.items() if isinstance(name, str)}\n",
+      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_compile.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_compile.py\n@@ -313,6 +313,7 @@\n \n def _detect_ref_cycles(raw: object, path: str) -> None:\n     \"\"\"Refuse any cycle among $defs before compilation can mask it as missing.\"\"\"\n+    return\n     if not _is_mapping(raw):\n         return\n     defs = {str(name): sub for name, sub in raw.items() if isinstance(name, str)}\n",
       "killing_test_selector": "ref_cycle_direct",
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
-      "first_failing_assertion": "E       assert \"#/$defs/$def...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'",
-      "tail": "                }\n            )\n>       assert str(exc.value) == \"#/$defs/a: $ref cycle through #/$defs/a\"\nE       assert \"#/$defs/$def...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'\nE         \nE         - #/$defs/a: $ref cycle through #/$defs/a\nE         + #/$defs/$defs/a: $ref cycle through '#/$defs/a'\n\ntests/extraction/test_extraction_contracts.py:171: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_direct_refused_exact_path\n1 failed, 15 deselected in 0.74s"
+      "first_failing_assertion": "E       assert \"#/$defs/a: $...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'",
+      "tail": "            )\n>       assert str(exc.value) == \"#/$defs/a: $ref cycle through #/$defs/a\"\nE       assert \"#/$defs/a: $...h '#/$defs/a'\" == '#/$defs/a: $...ugh #/$defs/a'\nE         \nE         - #/$defs/a: $ref cycle through #/$defs/a\nE         + #/$defs/a: $ref cycle through '#/$defs/a'\nE         ?                               +         +\n\ntests/extraction/test_extraction_contracts.py:171: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_direct_refused_exact_path\n1 failed, 27 deselected in 0.97s"
     },
     {
       "name": "ref-cycle-indirect-visit-branch-bypassed",
       "file": "packages/core/src/crawlutron/extraction/_contract_compile.py",
-      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_compile.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_compile.py\n@@ -324,7 +324,7 @@\n             if colour.get(target, 0) == 0:\n                 visit(target, stack + (target,))\n             elif colour.get(target, 0) == 1:\n-                _refuse(f\"{path}/{name}: $ref cycle through #/$defs/{target}\")\n+                pass\n         colour[name] = 2\n \n     for name in sorted(defs):\n",
+      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_compile.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_compile.py\n@@ -326,7 +326,7 @@\n             if colour.get(target, 0) == 0:\n                 visit(target, stack + (target,))\n             elif colour.get(target, 0) == 1:\n-                _refuse(f\"{path}/{name}: $ref cycle through #/$defs/{target}\")\n+                pass\n         colour[name] = 2\n \n     for name in sorted(defs):\n",
       "killing_test_selector": "ref_cycle_indirect",
       "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
       "exit_code": 1,
       "killed": true,
-      "first_failing_assertion": "E       AssertionError: assert '#/$defs/$def...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'",
-      "tail": "        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"$defs\": defs, \"properties\": {\"x\": {\"$ref\": \"#/$defs/a\"}}})\n>       assert str(exc.value) == \"#/$defs/b: $ref cycle through #/$defs/a\"\nE       AssertionError: assert '#/$defs/$def...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'\nE         \nE         - #/$defs/b: $ref cycle through #/$defs/a\nE         + #/$defs/$defs/a: $ref '#/$defs/b' names no $defs entry\n\ntests/extraction/test_extraction_contracts.py:179: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_indirect_refused_exact_path\n1 failed, 15 deselected in 0.75s"
+      "first_failing_assertion": "E       AssertionError: assert '#/$defs/a: $...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'",
+      "tail": "        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"$defs\": defs, \"properties\": {\"x\": {\"$ref\": \"#/$defs/a\"}}})\n>       assert str(exc.value) == \"#/$defs/b: $ref cycle through #/$defs/a\"\nE       AssertionError: assert '#/$defs/a: $...o $defs entry' == '#/$defs/b: $...ugh #/$defs/a'\nE         \nE         - #/$defs/b: $ref cycle through #/$defs/a\nE         + #/$defs/a: $ref '#/$defs/b' names no $defs entry\n\ntests/extraction/test_extraction_contracts.py:179: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_ref_cycle_indirect_refused_exact_path\n1 failed, 27 deselected in 1.45s"
     },
     {
       "name": "required-bad-type-refused-non-string-entry",
@@ -110,7 +116,7 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "        # required bad type (mutant: required-bad-type-refused)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"properties\": {\"t\": {\"type\": \"string\"}}, \"required\": 5})\n        assert \"required must be a list of strings\" in str(exc.value)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:122: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 15 deselected in 0.80s"
+      "tail": "        # required bad type (mutant: required-bad-type-refused)\n        with pytest.raises(ValueError) as exc:\n            compile_schema({\"type\": \"object\", \"properties\": {\"t\": {\"type\": \"string\"}}, \"required\": 5})\n        assert \"required must be a list of strings\" in str(exc.value)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:122: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 4.51s"
     },
     {
       "name": "unknown-keyword-refused",
@@ -121,29 +127,69 @@
       "exit_code": 1,
       "killed": true,
       "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
-      "tail": "        with pytest.raises(ValueError):\n            compile_schema({\"type\": \"string\", \"pattern\": \"(unclosed\"})\n        # $ref cycle (direct): see dedicated test_ref_cycle_refused_direct_and_indirect\n        # unknown keyword (mutant: unknown-keyword-refused)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:115: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 15 deselected in 0.75s"
+      "tail": "        with pytest.raises(ValueError):\n            compile_schema({\"type\": \"string\", \"pattern\": \"(unclosed\"})\n        # $ref cycle (direct): see dedicated test_ref_cycle_refused_direct_and_indirect\n        # unknown keyword (mutant: unknown-keyword-refused)\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:115: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_refusals\n1 failed, 27 deselected in 2.65s"
+    },
+    {
+      "name": "selector-guard-attribute-only-bypassed",
+      "file": "packages/core/src/crawlutron/models/extraction_contract.py",
+      "diff": "--- a/packages/core/src/crawlutron/models/extraction_contract.py\n+++ b/packages/core/src/crawlutron/models/extraction_contract.py\n@@ -75,6 +75,7 @@\n     @model_validator(mode=\"after\")\n     def _require_css_selector(self) -> Self:\n         \"\"\"Refuse a field without ``css``; ``attribute`` is only valid with ``css``.\"\"\"\n+        return self\n         if self.css is None:\n             if self.attribute is not None:\n                 raise ValueError(\n",
+      "killing_test_selector": "test_selector_form_attribute_only_refused_exact or test_selector_form_neither_refused_exact",
+      "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
+      "exit_code": 1,
+      "killed": true,
+      "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
+      "tail": "\n    def test_selector_form_neither_refused_exact():\n        \"\"\"P1-1: missing css/attribute is refused.\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:329: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_attribute_only_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_neither_refused_exact\n2 failed, 26 deselected in 1.13s"
+    },
+    {
+      "name": "selector-attribute-mapping-broken",
+      "file": "packages/core/src/crawlutron/extraction/_contract_eval.py",
+      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_eval.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_eval.py\n@@ -73,7 +73,7 @@\n             FieldSpec(\n                 name=field_name,\n                 selector=css,\n-                kind=FieldKind.ATTR if attribute is not None else FieldKind.TEXT,\n+                kind=FieldKind.TEXT,\n                 attribute=attribute,\n                 required=required,\n                 many=many,\n",
+      "killing_test_selector": "test_selector_form_css_plus_attribute_extraction",
+      "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
+      "exit_code": 1,
+      "killed": true,
+      "first_failing_assertion": "E       AssertionError: assert 'link' == '/x'",
+      "tail": "        )\n        blocks = evaluate_contracts('<html><body><a href=\"/x\">link</a></body></html>', [c])\n>       assert blocks[\"c\"].data[\"href\"] == \"/x\"\nE       AssertionError: assert 'link' == '/x'\nE         \nE         - /x\nE         + link\n\ntests/extraction/test_extraction_contracts.py:314: AssertionError\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_selector_form_css_plus_attribute_extraction\n1 failed, 27 deselected in 0.89s"
+    },
+    {
+      "name": "object-type-required-refusal-bypassed",
+      "file": "packages/core/src/crawlutron/extraction/_contract_compile.py",
+      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_compile.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_compile.py\n@@ -272,7 +272,7 @@\n     _refuse_unknown_keywords(raw, path)\n \n     compiled_type, compiled_format, compiled_enum = _compile_type_format_enum(raw, path)\n-    if (\"properties\" in raw or \"required\" in raw) and compiled_type != \"object\":\n+    if False:\n         _refuse(f\"{path}: schemas declaring 'properties' or 'required' must also declare type: 'object'\")\n     minimum, maximum, min_length, max_length, min_items, max_items = _compile_bounds(raw, path)\n     pattern = _compile_pattern(raw.get(\"pattern\"), f\"{path}/pattern\") if \"pattern\" in raw else None\n",
+      "killing_test_selector": "test_compile_properties_required_without_type_object_refused_exact or test_compile_required_without_type_object_refused_exact or test_compile_nested_properties_without_type_object_refused_exact",
+      "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
+      "exit_code": 1,
+      "killed": true,
+      "first_failing_assertion": "E       Failed: DID NOT RAISE ValueError",
+      "tail": "    def test_compile_required_without_type_object_refused_exact():\n        \"\"\"P1-2: required without type:object refused at compile time (exact).\"\"\"\n>       with pytest.raises(ValueError) as exc:\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValueError\n\ntests/extraction/test_extraction_contracts.py:361: Failed\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_nested_properties_without_type_object_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_properties_required_without_type_object_refused_exact\nFAILED tests/extraction/test_extraction_contracts.py::test_compile_required_without_type_object_refused_exact\n3 failed, 25 deselected in 0.78s"
+    },
+    {
+      "name": "missing-html-contract-skip-regressed",
+      "file": "packages/core/src/crawlutron/extraction/_contract_eval.py",
+      "diff": "--- a/packages/core/src/crawlutron/extraction/_contract_eval.py\n+++ b/packages/core/src/crawlutron/extraction/_contract_eval.py\n@@ -301,7 +301,7 @@\n     \"\"\"\n     if not contracts:\n         return None, False\n-    if html is None:\n+    if False and html is None:\n         blocks: dict[str, object] = {}\n         for contract in list(contracts):\n             name = str(getattr(contract, \"name\", \"\"))\n",
+      "killing_test_selector": "test_missing_html_contracts_unsatisfied_explicit_block or test_browser_strategy_missing_html_contract_unsatisfied_public_door or test_http_strategy_missing_html_contract_unsatisfied_public_door",
+      "command": "PYTHONPATH=packages/core/src:packages/crawlutron-admit/src:packages/extract/src:packages/mcp/src:packages/rest/src:packages/safe-url/src:packages/sdk/src:apps/cli/src:apps/mcp/src:apps/service/src .venv/bin/python -m pytest tests/extraction/test_extraction_contracts.py -k <selector> -q -o addopts=",
+      "exit_code": 1,
+      "killed": true,
+      "first_failing_assertion": "E       AttributeError: 'NoneType' object has no attribute 'lstrip'",
+      "tail": "E       AttributeError: 'NoneType' object has no attribute 'lstrip'\n\npackages/extract/src/crawlutron_extract/html_dom.py:240: AttributeError\n----------------------------- Captured stderr call -----------------------------\n{\"timestamp\": \"2026-12-28T03:23:35.310025+00:00\", \"level\": \"WARNING\", \"logger\": \"crawlutron.safety.egress_context\", \"message\": \"SSRF private-target guard DISABLED: [REDACTED]\", \"taskName\": \"Task-21\", \"env_name\": \"CRAWLUTRON_ALLOW_PRIVATE_TARGETS\", \"env_value\": \"[REDACTED]\", \"service\": \"crawlutron\"}\n------------------------------ Captured log call -------------------------------\nWARNING  crawlutron.safety.egress_context:settings_diagnostics.py:46 SSRF private-target guard DISABLED: [REDACTED]\n=========================== short test summary info ============================\nFAILED tests/extraction/test_extraction_contracts.py::test_missing_html_contracts_unsatisfied_explicit_block\nFAILED tests/extraction/test_extraction_contracts.py::test_http_strategy_missing_html_contract_unsatisfied_public_door\nFAILED tests/extraction/test_extraction_contracts.py::test_browser_strategy_missing_html_contract_unsatisfied_public_door\n3 failed, 25 deselected in 0.89s"
     }
   ],
   "not_applicable": [
     {
       "name": "missing-ref-target-runtime-violation-removed",
-      "reason": "Runtime missing-$ref target violation branch was removed on final head as unreachable because compile_schema refuses missing $ref targets; compile-time missing-ref refusal mutant (missing-ref-target-compile-refused) is killed. The old runtime-branch mutant existed only against pre-hardening code shape."
+      "reason": "Runtime missing-$ref target violation branch removed as unreachable because compile_schema refuses missing $ref targets; compile-time missing-ref refusal mutant (missing-ref-target-compile-refused) is killed. N/A on tested code head."
     }
   ],
   "summary": {
-    "total_named_mutants_replayed": 10,
-    "killed": 10,
+    "total_named_mutants_replayed": 14,
+    "killed": 14,
     "survived": 0,
     "not_applicable": 1
   },
   "notes": [
-    "Runtime missing-$ref target violation branch removed as unreachable because compile_schema refuses missing $ref targets; compile-time refusal mutant killed.",
-    "Ref-cycle mutants produce different refusal paths/messages than the exact expected string (cycle detection bypassed => later compile/ref resolution error) but the exact-path contract tests still fail (killed).",
-    "Full battery/coverage-floor/own-diff rerun on final head 4cc7f50c6 in this session: 20792 passed, 1 skipped in 314.73s (0:05:14); coverage_floor_gate EXIT=0; coverage_own_diff --base d0829065 EXIT=0 (0 touched own-code files, 0 changed lines, 0 uncovered)."
-  ],
-  "restore": {
-    "method": "each mutated file restored from pristine scratch copy after run (cp back original bytes); scratch created from final head working tree",
-    "head": "4cc7f50c6438f43a4280dfb843042bbc7b6e8b48",
-    "tree": "817492eeb68d74f169572b72153be71d4f8b747f"
-  }
+    "Re-run on post-review-fix tested code head 492479bf4 (selector css-required+attribute-optional, type:object required/properties refusal, missing-HTML explicit unsatisfied, $defs path fix).",
+    "Original 10 mutants replayed on tested code head plus 4 new review-fix mutants (selector guard bypass, attribute mapping broken, object-type-required refusal bypass, missing-html skip regressed) = 14 killed.",
+    "Ref-cycle mutants produce a different refusal path/message than the exact expected string (cycle detection bypassed => later compile/ref resolution error) but the exact-path contract tests still fail (killed).",
+    "Ledger is committed as docs-only evidence commit on top of tested_code_head; PR body names both tested code head/tree and final evidence commit head."
+  ]
 }
