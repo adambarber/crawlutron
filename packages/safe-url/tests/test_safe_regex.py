@@ -86,12 +86,14 @@ def test_compile_bounded_rejects_invalid_shapes():
         compile_bounded("(")
 
 
+@pytest.mark.slow
 def test_match_bounded_timeout_is_raised_not_returned():
     """match_bounded raises RegexTimeout on timeout; it never returns None
     for a timed-out match (fail-closed)."""
     _assert_hostile_pattern_times_out()
 
 
+@pytest.mark.slow
 def test_finditer_timeout_during_iteration_is_a_regex_timeout():
     """finditer yields lazily, so its timeout fires in the consumer's loop."""
     compiled = compile_bounded(r"(a+)+$")

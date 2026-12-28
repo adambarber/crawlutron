@@ -116,6 +116,7 @@ def test_crafted_corpus_is_non_vacuous():
     assert any(contains_dtd_or_entity_declaration(text) for text in CRAFTED)
 
 
+@pytest.mark.slow
 def test_deterministic_fuzz_matches_the_retired_regex_semantics():
     """Seeded fuzz over tag-shaped fragments plus tricky Unicode keeps exact parity."""
     rng = random.Random(1871)
@@ -258,6 +259,7 @@ def _pinned_word_class_divergence() -> frozenset[int]:
     return frozenset(cp for start, end in _WORD_CLASS_DIVERGENCE_RANGES for cp in range(start, end + 1))
 
 
+@pytest.mark.slow
 def test_word_class_divergence_is_pinned_to_python_15_cn_codepoints():
     """Python 15.0 Cn codepoints (22,614, e.g. U+0558) differ from regex \\w; pinned exactly.
 
@@ -278,6 +280,7 @@ def test_word_class_divergence_is_pinned_to_python_15_cn_codepoints():
     assert list(iter_sitemap_open_starts("<sitemap\u0558>")) == [0]
 
 
+@pytest.mark.slow
 def test_whitespace_class_is_exactly_the_25_regex_space_codepoints():
     """The explicit whitespace set is regex's 25 code points; C0 separators 0x1c-0x1f stay out."""
     regex_space = {m.group(0) for m in regex.compile(r"\s").finditer(_ALL_CODEPOINTS)}
@@ -286,6 +289,7 @@ def test_whitespace_class_is_exactly_the_25_regex_space_codepoints():
     assert all(chr(cp) not in regex_space for cp in range(0x1C, 0x20))
 
 
+@pytest.mark.slow
 def test_casefold_equivalence_matches_regex_for_every_tag_letter():
     """Casefold matching agrees with regex (?i) for every tag letter across all codepoints."""
     pattern_chars = "sloctamdurpiexnI"
