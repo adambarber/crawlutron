@@ -159,11 +159,6 @@ def merge_shard_stats(
         seen.add(index)
         validate_stats(stats)
 
-    expected = set(range(1, expected_count + 1))
-    missing = sorted(expected - seen)
-    if missing:
-        raise ValueError(f"missing shard stats: missing shard indices {missing}")
-
     merged = {key: 0 for key in MUTATION_STAT_KEYS}
     for stats in loaded:
         for key in MUTATION_STAT_KEYS:

@@ -103,7 +103,7 @@ This page is a directory of what the harness already owns, not a tutorial — se
 | `_metrics_budget_ledger` | Hermetic budget ledger for the metrics gates (#253). |
 | `_metrics_rebind_harness` | Shared doubles and thread helpers for the metrics rebind and counter teardown suites. |
 | `_model_validation_support` | Shared assertions for the typed-model validation suites. |
-| `_mutation_probe_helpers` | Shared helpers for mutation probe tests. |
+| `_mutation_probe_support` | Shared helpers for mutation probe tests. |
 | `_numeric_surface` | Shared mechanics for the numeric request-surface gates (core service and SDK). |
 | `_office_container_harnesses` | In-memory Office container builders shared by the extraction behavior tests. |
 | `_office_cost` | Counted-work instrument for the office scan bounds. |
