@@ -1838,7 +1838,9 @@ graph LR
     links --> url_carrier
     office --> limits
     office --> office_frame
+    office --> office_markup
     office --> office_notes
+    office --> office_sanitize
     office --> safe_regex
     office_frame --> deadline
     office_frame --> limits
@@ -1853,6 +1855,7 @@ graph LR
     pdf_pass --> limits
     pdf_pass --> pdf_inflate
     pdf_pass --> pdf_interpreter
+    pdf_pass --> pdf_scan
     pdf_pass --> pdf_tables
     pdf_pass --> pdfminer
     schema --> css_match
