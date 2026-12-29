@@ -1,9 +1,4 @@
-"""S4b-part2 (#2408): WT/drawing/pstyle/sldNum scans are linear, no regex.
-
-The four static-literal scans (w:t text, w:pStyle val, a:t text, sldNum
-placeholder) must not go through safe_url.safe_regex match_bounded/compile_bounded.
-A mutant that reintroduces the bounded-regex scan calls those doors.
-"""
+"""#2408 S4b-part2: w:t/pStyle/a:t/sldNum scans are linear, no regex."""
 
 from __future__ import annotations
 

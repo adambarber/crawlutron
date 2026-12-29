@@ -78,30 +78,40 @@ def _charset_token(lower: str, start: int, end: int, *, stop: str) -> str | None
     return None
 
 
-def _meta_charset_in_tag(lower: str) -> str | None:
+def _charset_attr_token(lower: str, pos: int, tag: int, tag_end: int) -> str | None:
+    if pos <= tag + 5:
+        return None
+    name_end = _skip_spaces(lower, pos + len("charset"))
+    if name_end >= tag_end or lower[name_end] != "=":
+        return None
+    value = _skip_spaces(lower, name_end + 1)
+    if value < tag_end and lower[value] in ('"', "'"):
+        value += 1
+    return _charset_token(lower, value, tag_end, stop="\"'")
+
+
+def _iter_meta_tags(lower: str):
     index = 0
     while index < len(lower):
         tag = lower.find("<meta", index)
         if tag == -1:
-            return None
+            return
         end = lower.find(">", tag)
-        tag_end = len(lower) if end == -1 else end
+        yield tag, len(lower) if end == -1 else end
+        index = tag + 5
+
+
+def _meta_charset_in_tag(lower: str) -> str | None:
+    for tag, tag_end in _iter_meta_tags(lower):
         cursor = tag + 5
         while cursor < tag_end:
             pos = lower.find("charset", cursor)
             if pos == -1 or pos >= tag_end:
                 break
-            if pos > tag + 5:
-                name_end = _skip_spaces(lower, pos + len("charset"))
-                if name_end < tag_end and lower[name_end] == "=":
-                    value = _skip_spaces(lower, name_end + 1)
-                    if value < tag_end and lower[value] in ('"', "'"):
-                        value += 1
-                    token = _charset_token(lower, value, tag_end, stop="\"'")
-                    if token:
-                        return token
+            token = _charset_attr_token(lower, pos, tag, tag_end)
+            if token:
+                return token
             cursor = pos + 1
-        index = tag + 5
     return None
 
 
@@ -123,50 +133,45 @@ def _charset_in_content_value(lower: str, start: int, tag_end: int) -> str | Non
     return _charset_token(lower, cursor, tag_end, stop="\"'")
 
 
+def _http_equiv_content_charset(lower: str, tag: int, tag_end: int, pos: int) -> str | None:
+    if pos <= tag + 5:
+        return None
+    name_end = _skip_spaces(lower, pos + len("http-equiv"))
+    if name_end >= tag_end or lower[name_end] != "=":
+        return None
+    value = _skip_spaces(lower, name_end + 1)
+    quote = ""
+    if value < tag_end and lower[value] in ('"', "'"):
+        quote = lower[value]
+        value += 1
+    if not lower.startswith("content-type", value):
+        return None
+    value += len("content-type")
+    if quote and value < tag_end and lower[value] == quote:
+        value += 1
+    content = lower.find("content", value)
+    if content == -1 or content >= tag_end:
+        return None
+    cend = _skip_spaces(lower, content + len("content"))
+    if cend >= tag_end or lower[cend] != "=":
+        return None
+    cval = _skip_spaces(lower, cend + 1)
+    if cval < tag_end and lower[cval] in ('"', "'"):
+        cval += 1
+    return _charset_in_content_value(lower, cval, tag_end)
+
+
 def _meta_http_equiv_charset_in_tag(lower: str) -> str | None:
-    index = 0
-    while index < len(lower):
-        tag = lower.find("<meta", index)
-        if tag == -1:
-            return None
-        end = lower.find(">", tag)
-        tag_end = len(lower) if end == -1 else end
+    for tag, tag_end in _iter_meta_tags(lower):
         cursor = tag + 5
         while cursor < tag_end:
             pos = lower.find("http-equiv", cursor)
             if pos == -1 or pos >= tag_end:
                 break
-            if pos > tag + 5:
-                name_end = _skip_spaces(lower, pos + len("http-equiv"))
-                if name_end < tag_end and lower[name_end] == "=":
-                    value = _skip_spaces(lower, name_end + 1)
-                    quote = ""
-                    if value < tag_end and lower[value] in ('"', "'"):
-                        quote = lower[value]
-                        value += 1
-                    if lower.startswith("content-type", value):
-                        value += len("content-type")
-                        if quote and value < tag_end and lower[value] == quote:
-                            value += 1
-                        elif not quote and value < tag_end and lower[value] in ('"', "'"):
-                            value += 1
-                        search = value
-                        while search < tag_end:
-                            cpos = lower.find("content", search)
-                            if cpos == -1 or cpos >= tag_end:
-                                break
-                            if cpos > value:
-                                cend = _skip_spaces(lower, cpos + len("content"))
-                                if cend < tag_end and lower[cend] == "=":
-                                    cval = _skip_spaces(lower, cend + 1)
-                                    if cval < tag_end and lower[cval] in ('"', "'"):
-                                        cval += 1
-                                    found = _charset_in_content_value(lower, cval, tag_end)
-                                    if found is not None:
-                                        return found
-                            search = cpos + 1
+            token = _http_equiv_content_charset(lower, tag, tag_end, pos)
+            if token:
+                return token
             cursor = pos + 1
-        index = tag + 5
     return None
 
 

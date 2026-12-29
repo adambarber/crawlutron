@@ -258,22 +258,11 @@ def _parse_int_token(text: str) -> int | None:
 
 def _parse_a_part(text: str) -> int | None:
     """Parse the A coefficient from an An+B token (before 'n')."""
-    if text == "" or text == "+":
+    if text in ("", "+"):
         return 1
     if text == "-":
         return -1
-    index = 0
-    sign = 1
-    if text[index] in "+-":
-        if text[index] == "-":
-            sign = -1
-        index += 1
-    if index == len(text):
-        return None
-    digits = text[index:]
-    if not all(ch.isdecimal() for ch in digits):
-        return None
-    return sign * int(digits)
+    return _parse_int_token(text)
 
 
 def _parse_b_part(text: str) -> int | None:

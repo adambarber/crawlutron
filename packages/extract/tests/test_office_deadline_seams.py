@@ -40,13 +40,11 @@ def test_xlsx_shared_strings_stops_before_hostile_match(monkeypatch):
     Kills removing the post-DTD check (M17): the bounded match would raise instead."""
     shared = b"".join(b"<si><t>shared</t></si>" for _ in range(2000))
     sheet = b'<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>'
-    real = office.match_bounded
     seen: list[int] = []
 
-    def hostile(*args, **kwargs):
+    def hostile(*args: object, **kwargs: object) -> object:
         seen.append(1)
         raise RegexTimeout("hostile shared strings match")
-        return real(*args, **kwargs)
 
     monkeypatch.setattr(office, "match_bounded", hostile)
     monkeypatch.setattr(office, "_now", stepped_clock([1000.0] * 15 + [2000.0] * 200))

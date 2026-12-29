@@ -36,10 +36,8 @@ def _skip_ws_bytes(data: bytes, i: int) -> int:
 def _iter_stream_bodies(content: bytes):
     """Yield raw stream bodies from `stream<eol>...endstream` pairs.
 
-    Parity with old lazy-regex finditer: take the next endstream after a real
-    stream marker. No nested-marker heuristic (it dropped literal ``stream\\n``
-    bytes inside bodies).
-    """
+    Parity with old lazy finditer: next endstream after a real marker; no nested heuristic."""
+
     start = 0
     needle = b"stream"
     end_needle = b"endstream"
@@ -65,23 +63,7 @@ def _iter_stream_bodies(content: bytes):
         start = end + len(end_needle)
 
 
-def _scan_bracket_operand(data: bytes, i: int) -> int | None:
-    n = len(data)
-    j = i + 1
-    while j < n:
-        c = data[j]
-        if c == 0x5C and j + 1 < n:  # backslash escape
-            j += 2
-            continue
-        if c == 0x5B or c == 0x5D:  # [ or ]
-            break
-        j += 1
-    if j < n and data[j] == 0x5D:
-        return j + 1
-    return None
-
-
-def _scan_paren_operand(data: bytes, i: int) -> int | None:
+def _scan_delimited_operand(data: bytes, i: int, close: int, *stops: int) -> int | None:
     n = len(data)
     j = i + 1
     while j < n:
@@ -89,12 +71,20 @@ def _scan_paren_operand(data: bytes, i: int) -> int | None:
         if c == 0x5C and j + 1 < n:
             j += 2
             continue
-        if c == 0x28 or c == 0x29:  # ( or )
+        if c in stops:
             break
         j += 1
-    if j < n and data[j] == 0x29:
+    if j < n and data[j] == close:
         return j + 1
     return None
+
+
+def _scan_bracket_operand(data: bytes, i: int) -> int | None:
+    return _scan_delimited_operand(data, i, 0x5D, 0x5B, 0x5D)
+
+
+def _scan_paren_operand(data: bytes, i: int) -> int | None:
+    return _scan_delimited_operand(data, i, 0x29, 0x28, 0x29)
 
 
 def _scan_hex_operand(data: bytes, i: int, *, max_hex: int | None = 2000) -> int | None:

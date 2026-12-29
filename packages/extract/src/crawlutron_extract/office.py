@@ -24,7 +24,6 @@ type _Bud = dict[str, int]
 type _Stop = Callable[[], bool]
 type _Spine = tuple[list[str], dict[str, str], set[str], str]
 
-
 #: DOCTYPE/ENTITY markers must be refused: never expand external entities (XML bomb).
 _DTD_MARKERS = ("<!doctype", "<!entity")
 
@@ -103,9 +102,7 @@ def _has_sld_num_ph(text: str) -> bool:
         pos = after
 
 
-#: SpreadsheetML inline strings and shared strings. Linear scan (no regex): the
-#: former bounded ``<t[^<>]*>([^<]*)</t>`` pattern is static-literal and stays
-#: linear only by construction, so we scan deterministically (#2408).
+#: SpreadsheetML inline/shared strings: linear <t ...>...</t> scan (no regex, #2408).
 def _t_tag_texts(text: str) -> list[str]:
     """Text content of each ``<t ...>...</t>`` span (linear, no regex)."""
     out: list[str] = []
@@ -341,8 +338,7 @@ def _v_tag_texts(text: str) -> list[str]:
     return out
 
 
-#: XML declaration / PI / comment / tag stripping: linear scanner, no regex/timeout.
-#: A body may hold a ``<`` but not one opening nested markup -- which keeps scans linear.
+#: XML declaration/PI/comment/tag stripping: linear scanner, no regex/timeout.
 
 #: Monotonic clock seam: tests pin it, production reads the real clock.
 _now = time.monotonic

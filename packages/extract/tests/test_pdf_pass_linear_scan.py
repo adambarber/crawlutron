@@ -1,50 +1,30 @@
-"""#2408: pdf_pass static-literal scans must be linear (no safe_regex compile/match_bounded).
-
-Guard: the pdf_pass extraction path must not call safe_url.safe_regex.match_bounded or
-compile_bounded. Mutant: reintroduce a bounded-regex scan => the door is called.
-
-Parity: stream extraction, Tj/TJ/'/" operators, TJ arrays with paren/hex/number tokens
-and kerning spacing, escaped strings, and a large-input row that completes.
-"""
+"""#2408: pdf_pass static-literal scans must be linear (no bounded regex)."""
 
 from __future__ import annotations
 
-import zlib
+from typing import Any
 
 import crawlutron_extract.pdf_pass as pdf_pass
 import safe_url.safe_regex as safe_regex
 from crawlutron_extract import ExtractLimits, Quality, extract
+from test_pdf_pass import _make_pdf, _stream
 
 
-def _stream(body: str) -> bytes:
-    return b"stream\r\n" + zlib.compress(body.encode("utf-8")) + b"\rendstream"
-
-
-def _make_pdf(*streams: str) -> bytes:
-    parts = [b"%PDF-1.4\n"]
-    for index, body in enumerate(streams, start=1):
-        data = _stream(body)
-        parts.append(b"%d 0 obj\n<< /Length %d >>\n" % (index, len(data)) + data + b"endobj\n")
-    parts.append(b"%%EOF\n")
-    return b"".join(parts)
-
-
-def _bounded_door_calls(monkeypatch):
+def _bounded_door_calls(monkeypatch: Any) -> list[tuple[object, ...]]:
     calls: list[tuple[object, ...]] = []
     real_match = safe_regex.match_bounded
     real_compile = safe_regex.compile_bounded
 
-    def record_match(compiled, *args, **kwargs):
+    def record_match(compiled: Any, *args: Any, **kwargs: Any) -> Any:
         calls.append(("match_bounded", kwargs.get("op", "search")))
         return real_match(compiled, *args, **kwargs)
 
-    def record_compile(pattern, *, flags=0):
+    def record_compile(pattern: Any, *args: Any, **kwargs: Any) -> Any:
         calls.append(("compile_bounded",))
-        return real_compile(pattern, flags=flags)
+        return real_compile(pattern, *args, **kwargs)
 
     monkeypatch.setattr(safe_regex, "match_bounded", record_match)
     monkeypatch.setattr(safe_regex, "compile_bounded", record_compile)
-    # also patch names bound in pdf_pass if a mutant reintroduces them
     if hasattr(pdf_pass, "match_bounded"):
         monkeypatch.setattr(pdf_pass, "match_bounded", record_match)
     if hasattr(pdf_pass, "compile_bounded"):

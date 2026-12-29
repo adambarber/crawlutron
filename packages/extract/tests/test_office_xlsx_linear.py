@@ -1,9 +1,4 @@
-"""XLSX cell/shared-string scans are linear (no bounded regex) — #2408 S4b slice.
-
-Guards that the four XLSX static-literal regex scans (SST t, cell type attr,
-inline/cell t, cell <v>) stay on deterministic linear scanners, not
-safe_url.safe_regex match_bounded/compile_bounded.
-"""
+"""#2408 S4b: XLSX cell/shared-string scans are linear (no bounded regex)."""
 
 from __future__ import annotations
 

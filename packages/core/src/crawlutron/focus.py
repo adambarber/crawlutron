@@ -84,12 +84,9 @@ class LexicalPriority:
 
 
 def _is_token_char(ch: str) -> bool:
-    """Token char parity with old regex ``[^\\W_]+`` (regex package, Unicode).
+    """Token char parity with old ``[^\\W_]+``: Unicode word chars minus underscore.
 
-    Underscore is excluded. Keeps letters, numbers, combining marks, connector
-    punctuation, and ZWJ/ZWNJ (U+200C/U+200D) which the regex package treats as
-    word chars; other format controls do not join tokens.
-    """
+    Keeps letters/numbers/marks/connectors and ZWJ/ZWNJ; other format controls split."""
     if ch == "_":
         return False
     if ch in ("\u200c", "\u200d"):
