@@ -211,3 +211,84 @@ def test_app_and_sidecar_policy_never_drift(compose_path: Path) -> None:
             continue
         where = ", ".join(f"{path}:{number}" for number in raw.get(key, ()))
         pytest.fail(f"{path.name}: {key} app={app_value!r} sidecar={sidecar_value!r} diverges at {where}")
+
+
+def test_ingress_upstream_host_validation_does_not_use_bounded_regex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2408: static literal host scan stays linear; mutant=reintroduce regex scan calls match_bounded."""
+    import crawlutron.safety.safe_regex as safe_regex
+    from crawlutron.config import sidecar
+
+    calls: list[object] = []
+
+    def boom(*args: object, **kwargs: object) -> object:
+        calls.append((args, kwargs))
+        raise AssertionError("bounded regex scan used")
+
+    monkeypatch.setattr(safe_regex, "match_bounded", boom)
+    monkeypatch.setattr(safe_regex, "compile_bounded", boom)
+    if hasattr(sidecar, "match_bounded"):
+        monkeypatch.setattr(sidecar, "match_bounded", boom)
+    if hasattr(sidecar, "compile_bounded"):
+        monkeypatch.setattr(sidecar, "compile_bounded", boom)
+
+    config = sidecar.SidecarConfig.for_ingress({"API_INGRESS_UPSTREAM_HOST": "crawlutron"})
+    assert config.upstream_host == "crawlutron"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "a",
+        "ab",
+        "crawlutron",
+        "host-1.local",
+        "a_b",
+        "A1-z",
+        "0host",
+        "host0",
+        "a..b",
+        "a--a",
+        "a.-a",
+        "a" * 253,
+    ],
+)
+def test_ingress_upstream_host_admits_valid_dns_labels(host: str) -> None:
+    """#2408 parity: valid upstream hosts remain admitted."""
+    from crawlutron.config.sidecar import SidecarConfig
+
+    config = SidecarConfig.for_ingress({"API_INGRESS_UPSTREAM_HOST": host})
+    assert config.upstream_host == host
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "",
+        "-a",
+        "a-",
+        ".a",
+        "a.",
+        "_a",
+        "a_",
+        "a b",
+        "a/b",
+        "a:b",
+        "a@b",
+        "é",
+        "aé",
+        "a\n",
+        "a\nb",
+        " host",
+        "host ",
+        "a" * 254,
+    ],
+)
+def test_ingress_upstream_host_refuses_invalid_labels(host: str) -> None:
+    """#2408 parity: malformed upstream hosts are refused with the named field."""
+    from crawlutron.config.sidecar import SidecarConfig
+
+    with pytest.raises(ValueError, match="API_INGRESS_UPSTREAM_HOST"):
+        SidecarConfig.for_ingress({"API_INGRESS_UPSTREAM_HOST": host})
