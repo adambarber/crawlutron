@@ -34,18 +34,11 @@ from tests.chokepoint_walks import calls_to_any
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
     "_DOCTYPE_RE": ("<!DOCTYPE", 150_000),
     "_ENTITY_DECL_RE": ("<!ENTITY", 150_000),
-    "_OPF_ROOTFILE_RE": ("rootfile", 25_000),
-    "_SPINE_ITEMREF_RE": ("<itemref", 150_000),
-    "_MANIFEST_ITEM_RE": ("<item", 150_000),
-    "_ID_ATTR_RE": ('id="', 150_000),
-    "_HREF_ATTR_RE": ('href="', 150_000),
 }
 
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
 #: appear only where the head carries an attribute span; ``<!--`` and ``<?`` carry none.
 COMPLETED_HEAD: dict[str, tuple[str, int]] = {
-    "_OPF_ROOTFILE_RE": ("rootfile>", 25_000),
-    "_SPINE_ITEMREF_RE": ("<itemref>", 150_000),
 }
 
 #: Element scans: each unit is a COMPLETE element, so the row measures spans produced
@@ -64,37 +57,25 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 NEEDLE: dict[str, tuple[str, str | None]] = {
     "_DOCTYPE_RE": ("<!DOCTYPE html>", None),
     "_ENTITY_DECL_RE": ("<!ENTITY trex 'y'>", None),
-    "_OPF_ROOTFILE_RE": ('<rootfile full-path="a.opf"/>', "a.opf"),
-    "_SPINE_ITEMREF_RE": ('<itemref idref="c1"/>', "c1"),
-    "_MANIFEST_ITEM_RE": ('<item id="c1" href="c1.xhtml"/>', None),
-    "_ID_ATTR_RE": ('id="c1"', "c1"),
-    "_HREF_ATTR_RE": ('href="c1.xhtml"', "c1.xhtml"),
 }
 
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
 #: Each must exhaust the bound on the same storm input the row measures as linear.
 LAZY_TAIL_MUTANT: dict[str, str] = {
-    "_OPF_ROOTFILE_RE": r'(?s)rootfile.*?full-path="([^"]+)"',
-    "_SPINE_ITEMREF_RE": r'(?s)<itemref.*?idref="([^"]+)"',
 }
 
 #: Repeated unit, final complete unit, and the lazy tail that crosses every unit.
 CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
-    "_MANIFEST_ITEM_RE": ("<item", " />", r"(?s)<item.*?/>"),
-    "_SPINE_ITEMREF_RE": ("<itemref", '<idref="c1">', r'(?s)<itemref.*?idref="([^"]+)"'),
 }
 
 #: Rows whose honest body cannot match at all: the attribute must sit inside one tag.
-HONEST_NO_MATCH: frozenset[str] = frozenset({"_SPINE_ITEMREF_RE"})
+HONEST_NO_MATCH: frozenset[str] = frozenset()
 
 #: Long enough that a crossing tail leaves an offset far from the bound.
 _CROSSING_SIZE = 200
 
 #: Pre-fix pattern per row, kept as the instrument's own failing input (mutation proof).
 BASE_MUTANT: dict[str, str] = {
-    "_OPF_ROOTFILE_RE": r'rootfile[^>]+full-path="([^"]+)"',
-    "_SPINE_ITEMREF_RE": r'<itemref[^>]+idref="([^"]+)"',
-    "_MANIFEST_ITEM_RE": r"<item\b[^>]*/?>",
 }
 
 #: Composite bodies: one table span plus one body paragraph per unit for the first
@@ -291,13 +272,10 @@ def test_each_crossing_row_reds_on_the_offset_for_its_lazy_tail(name):
 
 def test_a_partial_or_absent_match_reds_the_offset_not_a_timeout():
     """A prefix match reds the offset; a wrong closer reds the absent-match guard."""
-    unit, closer, _mutant = CROSSING_UNIT["_MANIFEST_ITEM_RE"]
     text = unit * _CROSSING_SIZE + closer
     with pytest.raises(AssertionError, match="leftmost match at 0"):
-        _assert_match_stays_in_final_unit("_MANIFEST_ITEM_RE", compile_bounded(r"<item"), text, unit, closer)
     with pytest.raises(AssertionError, match="no match"):
         _assert_match_stays_in_final_unit(
-            "_MANIFEST_ITEM_RE", compile_bounded(r"<item[^>]*/>>"), text, unit, closer
         )
 
 

@@ -150,14 +150,162 @@ def _cell_type_attr(head: str) -> str | None:
     return None
 
 #: EPUB container OPF rootfile path: an optional namespace prefix, then a bounded span.
-_OPF_ROOTFILE_RE = compile_bounded(r'(?:<\w+:)?rootfile[^<>]{0,512}full-path="([^"]+)"')
-#: EPUB spine itemref idrefs.
-_SPINE_ITEMREF_RE = compile_bounded(r'<itemref[^<>]+idref="([^"]+)"')
-#: EPUB manifest item tags.
-_MANIFEST_ITEM_RE = compile_bounded(r"<item\b[^<>]*/?>")
-#: Manifest id and href attributes.
-_ID_ATTR_RE = compile_bounded(r'id="([^"]+)"')
-_HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
+def _epub_attr_value(tag: str, name: str) -> str | None:
+    """Return the value of a quoted ``name="..."`` attribute in ``tag``.
+
+    Linear scan; preserves the retired regex semantics (first quoted, non-empty match).
+    """
+    needle = name + '="'
+    pos = 0
+    while pos <= len(tag) - len(needle):
+        idx = tag.find(needle, pos)
+        if idx == -1:
+            return None
+        end = tag.find('"', idx + len(needle))
+        if end == -1:
+            return None
+        value = tag[idx + len(needle) : end]
+        if value:
+            return value
+        pos = idx + 1
+    return None
+
+
+def _find_attr_match(tag: str, name: str) -> _MiniMatch | None:
+    value = _epub_attr_value(tag, name)
+    if value is None:
+        return None
+    return _MiniMatch(f'{name}="{value}"', value)
+
+
+class _MiniMatch:
+    __slots__ = ("_groups",)
+
+    def __init__(self, *groups: str) -> None:
+        self._groups = groups
+
+    def group(self, n: int = 0) -> str:
+        return self._groups[n]
+
+
+def _find_opf_rootfile_path(text: str) -> _MiniMatch | None:
+    """Find EPUB container rootfile full-path (linear, no regex)."""
+    needle = "rootfile"
+    pos = 0
+    while pos <= len(text) - len(needle):
+        idx = text.find(needle, pos)
+        if idx == -1:
+            return None
+        # accept optional "<ns:" prefix immediately before rootfile
+        start = idx
+        if idx > 0 and text[idx - 1] == ":":
+            # walk back over namespace chars
+            j = idx - 2
+            while j >= 0 and (text[j].isalnum() or text[j] == "_"):
+                j -= 1
+            if j >= 0 and text[j] == "<":
+                start = j
+        # scan forward up to 512 chars, no < or >
+        limit = min(len(text), idx + len(needle) + 512)
+        i = idx + len(needle)
+        while i < limit:
+            ch = text[i]
+            if ch in {"<", ">"}:
+                break
+            if text.startswith('full-path="', i):
+                value_start = i + len('full-path="')
+                end = text.find('"', value_start)
+                if end == -1:
+                    break
+                if end > value_start:
+                    return _MiniMatch(text[start : end + 1], text[value_start:end])
+            i += 1
+        pos = idx + 1
+    return None
+
+
+def _findall_itemref_idrefs(text: str) -> list[str]:
+    """Find EPUB spine itemref idref values (linear, no regex)."""
+    needle = "<itemref"
+    out: list[str] = []
+    pos = 0
+    while pos < len(text):
+        idx = text.find(needle, pos)
+        if idx == -1:
+            break
+        # boundary: next char after "itemref" must not be name char (though <itemref... always has space/>)
+        after = idx + len(needle)
+        # find tag end but do not cross < >
+        tag_end = idx
+        j = after
+        found_idref: str | None = None
+        # require at least one char before idref? original regex: [^<>]+ before idref
+        # scan within tag
+        while j < len(text):
+            ch = text[j]
+            if ch == "<":
+                # malformed / nested; stop this tag scan
+                tag_end = -1
+                break
+            if ch == ">":
+                tag_end = j
+                break
+            j += 1
+        if tag_end == -1:
+            pos = idx + 1
+            continue
+        if tag_end == idx:
+            # no closing >
+            break
+        tag = text[idx : tag_end + 1]
+        # original required [^<>]+ between <itemref and idref (at least 1 char)
+        # and idref="..." inside tag
+        # original: <itemref[^<>]+idref="([^"]+)" means >=1 char between <itemref and idref="
+        needle_attr = 'idref="'
+        search = len("<itemref") + 1
+        while search <= len(tag) - len(needle_attr):
+            attr_idx = tag.find(needle_attr, search)
+            if attr_idx == -1:
+                break
+            end = tag.find('"', attr_idx + len(needle_attr))
+            if end == -1:
+                break
+            value = tag[attr_idx + len(needle_attr) : end]
+            if value:
+                out.append(value)
+                break
+            search = attr_idx + 1
+        pos = tag_end + 1
+    return out
+
+
+def _iter_manifest_item_tags(text: str):
+    """Yield manifest <item ...> tags as _MiniMatch(group0) (linear, no regex)."""
+    needle = "<item"
+    pos = 0
+    while pos < len(text):
+        idx = text.find(needle, pos)
+        if idx == -1:
+            return
+        after = idx + len(needle)
+        # \b boundary: next char must not be alnum or underscore
+        if after < len(text) and (text[after].isalnum() or text[after] == "_"):
+            pos = after
+            continue
+        j = after
+        while j < len(text):
+            ch = text[j]
+            if ch == ">":
+                yield _MiniMatch(text[idx : j + 1])
+                pos = j + 1
+                break
+            if ch == "<":
+                # malformed
+                pos = idx + 1
+                break
+            j += 1
+        else:
+            return
 
 
 def _v_tag_texts(text: str) -> list[str]:
@@ -577,7 +725,7 @@ def _epub_read(
         return None
     if stop():
         return ""
-    opf_match = match_bounded(_OPF_ROOTFILE_RE, container_xml.decode("utf-8", errors="replace"))
+    opf_match = _find_opf_rootfile_path(container_xml.decode("utf-8", errors="replace"))
     if not opf_match:
         return ""
     if stop():
@@ -594,19 +742,19 @@ def _epub_read(
     opf_text = opf_content.decode("utf-8", errors="replace")
 
     # Parse spine order
-    spine_items = match_bounded(_SPINE_ITEMREF_RE, opf_text, op="findall")
+    spine_items = _findall_itemref_idrefs(opf_text)
     if stop():
         return ""
 
     # Parse manifest to get href for each id, flagging nav documents to skip.
     manifest: dict[str, str] = {}
     nav_ids: set[str] = set()
-    for manifest_match in match_bounded(_MANIFEST_ITEM_RE, opf_text, op="finditer"):
+    for manifest_match in _iter_manifest_item_tags(opf_text):
         if stop():
             return ""
         tag = manifest_match.group(0)
-        id_match = match_bounded(_ID_ATTR_RE, tag)
-        href_match = match_bounded(_HREF_ATTR_RE, tag)
+        id_match = _find_attr_match(tag, "id")
+        href_match = _find_attr_match(tag, "href")
         if not id_match or not href_match:
             continue
         manifest[id_match.group(1)] = href_match.group(1)
