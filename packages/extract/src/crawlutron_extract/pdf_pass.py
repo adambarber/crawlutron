@@ -19,20 +19,181 @@ from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
 from crawlutron_extract.pdf_interpreter import DeadlineInterpreter, DeadlineStop
 from crawlutron_extract.pdf_tables import reconstruct_tables, tables_to_markdown
-from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
 
-#: Text-showing operators and their preceding operand (array, paren string or hex).
-_TEXT_OP_RE = compile_bounded(
-    rb"(\[(?:[^\[\]]|\\.)*\]|\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]{0,2000}>)\s*(Tj|TJ|'|\")"
-)
+#: ASCII whitespace bytes for PDF operator scanning (matches bytes-regex \s).
+_WS_BYTES = frozenset(b" \t\n\r\f\v")
 
-#: stream/endstream pair; capture the (possibly compressed) stream body.
-_STREAM_RE = compile_bounded(rb"(?s)stream\r?\n(.*?)endstream")
 
-#: TJ array string/hex/number tokens.
-_ARRAY_STRING_RE = compile_bounded(rb"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]*>|[-+]?[0-9]*\.?[0-9]+")
+def _skip_ws_bytes(data: bytes, i: int) -> int:
+    n = len(data)
+    while i < n and data[i] in _WS_BYTES:
+        i += 1
+    return i
+
+
+def _iter_stream_bodies(content: bytes):
+    """Yield raw stream bodies from `stream<eol>...endstream` pairs."""
+    start = 0
+    needle = b"stream"
+    end_needle = b"endstream"
+    n = len(content)
+    while start < n:
+        j = content.find(needle, start)
+        if j < 0:
+            return
+        k = j + len(needle)
+        if content.startswith(b"\r\n", k):
+            body_start = k + 2
+        elif content.startswith(b"\n", k):
+            body_start = k + 1
+        else:
+            start = j + 1
+            continue
+        end = content.find(end_needle, body_start)
+        if end < 0:
+            return
+        yield content[body_start:end]
+        start = end + len(end_needle)
+
+
+def _scan_bracket_operand(data: bytes, i: int) -> int | None:
+    n = len(data)
+    j = i + 1
+    while j < n:
+        c = data[j]
+        if c == 0x5C and j + 1 < n:  # backslash escape
+            j += 2
+            continue
+        if c == 0x5B or c == 0x5D:  # [ or ]
+            break
+        j += 1
+    if j < n and data[j] == 0x5D:
+        return j + 1
+    return None
+
+
+def _scan_paren_operand(data: bytes, i: int) -> int | None:
+    n = len(data)
+    j = i + 1
+    while j < n:
+        c = data[j]
+        if c == 0x5C and j + 1 < n:
+            j += 2
+            continue
+        if c == 0x28 or c == 0x29:  # ( or )
+            break
+        j += 1
+    if j < n and data[j] == 0x29:
+        return j + 1
+    return None
+
+
+def _scan_hex_operand(data: bytes, i: int, *, max_hex: int | None = 2000) -> int | None:
+    n = len(data)
+    j = i + 1
+    count = 0
+    while j < n:
+        if max_hex is not None and count >= max_hex:
+            break
+        c = data[j]
+        if (0x30 <= c <= 0x39) or (0x41 <= c <= 0x46) or (0x61 <= c <= 0x66):
+            j += 1
+            count += 1
+            continue
+        break
+    if j < n and data[j] == 0x3E:
+        return j + 1
+    return None
+
+
+def _match_text_op(data: bytes, i: int) -> bytes | None:
+    if data.startswith(b"Tj", i):
+        return b"Tj"
+    if data.startswith(b"TJ", i):
+        return b"TJ"
+    if i < len(data) and data[i] in (0x27, 0x22):  # ' or "
+        return data[i : i + 1]
+    return None
+
+
+def _iter_text_ops(data: bytes):
+    """Yield (operand, op) for PDF text-showing operators (Tj/TJ/'/\")."""
+    n = len(data)
+    i = 0
+    while i < n:
+        c = data[i]
+        if c == 0x5B:
+            end = _scan_bracket_operand(data, i)
+        elif c == 0x28:
+            end = _scan_paren_operand(data, i)
+        elif c == 0x3C:
+            end = _scan_hex_operand(data, i)
+        else:
+            i += 1
+            continue
+        if end is None:
+            i += 1
+            continue
+        j = _skip_ws_bytes(data, end)
+        op = _match_text_op(data, j)
+        if op is None:
+            i += 1
+            continue
+        yield data[i:end], op
+        i = j + len(op)
+
+
+def _scan_number_token(data: bytes, i: int) -> int | None:
+    n = len(data)
+    j = i
+    if j < n and data[j] in (0x2B, 0x2D):  # + -
+        j += 1
+    digits_start = j
+    while j < n and 0x30 <= data[j] <= 0x39:
+        j += 1
+    if j < n and data[j] == 0x2E:  # .
+        k = j + 1
+        digits_after = 0
+        while k < n and 0x30 <= data[k] <= 0x39:
+            k += 1
+            digits_after += 1
+        if digits_after > 0:
+            return k
+        # trailing dot: fall back to integer form (regex backtracks)
+    if j > digits_start:
+        return j
+    return None
+
+
+def _iter_array_tokens(body: bytes) -> list[bytes]:
+    """Tokens in a TJ array: paren strings, hex strings, and numbers."""
+    out: list[bytes] = []
+    n = len(body)
+    i = 0
+    while i < n:
+        c = body[i]
+        if c == 0x28:  # (
+            end = _scan_paren_operand(body, i)
+            if end is not None:
+                out.append(body[i:end])
+                i = end
+                continue
+        elif c == 0x3C:  # <
+            end = _scan_hex_operand(body, i, max_hex=None)
+            if end is not None:
+                out.append(body[i:end])
+                i = end
+                continue
+        num_end = _scan_number_token(body, i)
+        if num_end is not None:
+            out.append(body[i:num_end])
+            i = num_end
+            continue
+        i += 1
+    return out
+
 
 #: Minimum chars on a page for its text to count as good.
 _MIN_CHARS_PER_PAGE = 3
@@ -81,15 +242,15 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
     # Read one past the cap: it distinguishes "exactly at the ceiling" from "over it".
-    streams = list(islice(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages + 1))
+    streams = list(islice(_iter_stream_bodies(content), limits.max_pdf_pages + 1))
     truncated = len(streams) > limits.max_pdf_pages
     if truncated:
         flags.append(_PAGE_CAP_FLAG)
-    for m in streams[: limits.max_pdf_pages]:
+    for body in streams[: limits.max_pdf_pages]:
         if _deadline_spent(limits):
             _note_deadline(flags)
             return pages, True
-        decompressed = inflate_bounded(m.group(1), limits, budget)
+        decompressed = inflate_bounded(body, limits, budget)
         if decompressed is None:
             continue
         text, spent = _text_from_stream(decompressed, limits)
@@ -228,7 +389,7 @@ def _array_strings(body: bytes) -> list[str]:
     """Strings from a TJ array; numeric elements and adjacent strings add kerning spacing."""
     out: list[str] = []
     prev_was_string = False
-    for token in match_bounded(_ARRAY_STRING_RE, body, op="findall"):
+    for token in _iter_array_tokens(body):
         if token.startswith(b"(") or token.startswith(b"<"):
             if prev_was_string:
                 out.append(" ")
@@ -294,10 +455,9 @@ def _text_from_stream(decompressed: str, limits) -> tuple[str, bool]:
     the sweep stops, so one stream cannot spend the whole document budget.
     """
     parts: list[str] = []
-    for m in match_bounded(_TEXT_OP_RE, decompressed.encode("utf-8", errors="replace"), op="finditer"):
+    for operand, op in _iter_text_ops(decompressed.encode("utf-8", errors="replace")):
         if _deadline_spent(limits):
             return "".join(parts), True
-        operand, op = m.group(1), m.group(2)
         strings = _extract_strings(operand)
         if op in (b"'", b'"'):
             parts.append("\n")
