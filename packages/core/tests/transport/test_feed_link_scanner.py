@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import crawlutron.transport.fetch_policy as fp
 import safe_url.safe_regex as sr
 from safe_url.normalized_url import NormalizedUrl
 from tests._policy_factories import UNRESTRICTED_HOST_POLICY, admitted
 
+if TYPE_CHECKING:
+    import pytest
+
 
 def _base() -> NormalizedUrl:
     return admitted("https://example.test/blog/page.html", policy=UNRESTRICTED_HOST_POLICY)
 
 
-def test_collect_feeds_does_not_use_bounded_regex(monkeypatch: Any) -> None:
+def test_collect_feeds_does_not_use_bounded_regex(monkeypatch: pytest.MonkeyPatch) -> None:
     """The feed scan is linear; reintroducing bounded regex must be visible."""
     import crawlutron.safety.safe_regex as core_sr
 
@@ -22,11 +25,11 @@ def test_collect_feeds_does_not_use_bounded_regex(monkeypatch: Any) -> None:
     real_match = sr.match_bounded
     real_compile = sr.compile_bounded
 
-    def tracked_match(*args: Any, **kwargs: Any) -> Any:
+    def tracked_match(*args, **kwargs):
         calls.append(("match", args[:1]))
         return real_match(*args, **kwargs)
 
-    def tracked_compile(*args: Any, **kwargs: Any) -> Any:
+    def tracked_compile(*args, **kwargs):
         calls.append(("compile", args[:1]))
         return real_compile(*args, **kwargs)
 

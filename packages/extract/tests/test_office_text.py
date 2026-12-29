@@ -12,7 +12,14 @@ import pytest
 
 import crawlutron_extract.office as office
 from crawlutron_extract import Quality, extract
-from tests._office_container_harnesses import EPUB_TYPE, PPTX_TYPE, _content_types_xml, _make_zip
+from tests._office_container_harnesses import (
+    EPUB_TYPE,
+    PPTX_TYPE,
+    _content_types_xml,
+    _make_zip,
+    _notes_xml,
+    _pptx_one_slide_with_notes,
+)
 from tests._office_cost import assert_completes
 
 #: Stripped text is exact. Five settled shapes plus the ``<``-in-comment rows the
@@ -155,34 +162,7 @@ def test_the_old_wrong_notes_path_is_ignored():
     assert result.text == "[Slide 1]\nBody"
 
 
-def _notes_xml(body: str) -> bytes:
-    """A PowerPoint-shaped notes slide with a body placeholder and a sldNum field."""
-    return (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
-        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>'
-        '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr>'
-        '<a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/>'
-        "</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>"
-        f"<a:t>{body}</a:t></a:r></a:p></p:txBody></p:sp>"
-        '<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide Number Placeholder 3"/>'
-        '<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
-        '<p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr><p:spPr/>'
-        '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{GUID}" type="slidenum">'
-        "<a:t>1</a:t></a:fld></a:p></p:txBody></p:sp>"
-        "</p:spTree></p:cSld></p:notes>"
-    ).encode()
-
-
-def _pptx_one_slide_with_notes(notes_xml: bytes) -> bytes:
-    slide = b"<p:sld><p:cSld><p:sp><a:t>Body</a:t></p:sp></p:cSld></p:sld>"
-    return _make_zip(
-        _content_types_xml([(b"/ppt/slides/slide1.xml", b"slide+xml")]),
-        b"",
-        slide,
-        extra=[("ppt/notesSlides/notesSlide1.xml", notes_xml)],
-        main_path="ppt/slides/slide1.xml",
-    )
+# _notes_xml and _pptx_one_slide_with_notes are shared via tests._office_container_harnesses.
 
 
 def test_a_notes_slide_with_only_the_slide_number_placeholder_emits_no_notes():

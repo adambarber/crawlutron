@@ -98,16 +98,17 @@ def test_content_metrics_case_and_boundary_parity(html, expected):
     ["<article>x</article>", "<formerly>x</formerly>", "<framing>", "<iframe2>", "<a1>", "<framesetter>"],
 )
 def test_content_metrics_word_boundary_rejects_longer_names(html):
-    m = content_metrics(None, html)
-    assert (m["link_count"], m["frame_count"], m["form_count"], m["has_frameset"]) == (0, 0, 0, False)
+    metrics = content_metrics(None, html)
+    observed = (metrics["link_count"], metrics["frame_count"], metrics["form_count"], metrics["has_frameset"])
+    assert observed == (0, 0, 0, False)
 
 
 def test_content_metrics_counts_tags_at_end_of_string():
     # Regex \b matches at end-of-string; linear scan must preserve this.
-    assert content_metrics(None, "<a")["link_count"] == 1
-    assert content_metrics(None, "<frame")["frame_count"] == 1
+    cases = [("<a", "link_count", 1), ("<frame", "frame_count", 1), ("<iframe", "frame_count", 1)]
+    for html, key, value in cases:
+        assert content_metrics(None, html)[key] == value
     assert content_metrics(None, "<frameset")["has_frameset"] is True
-    assert content_metrics(None, "<iframe")["frame_count"] == 1
     assert content_metrics(None, "<form")["form_count"] == 1
 
 

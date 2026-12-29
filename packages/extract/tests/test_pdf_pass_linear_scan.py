@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import zlib
-from typing import Any
+from typing import TYPE_CHECKING
 
 import crawlutron_extract.pdf_pass as pdf_pass
 import safe_url.safe_regex as safe_regex
 from crawlutron_extract import ExtractLimits, Quality, extract
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def _make_pdf(*streams: str) -> bytes:
@@ -19,16 +22,16 @@ def _make_pdf(*streams: str) -> bytes:
     return b"".join(chunks)
 
 
-def _bounded_door_calls(monkeypatch: Any) -> list[tuple[object, ...]]:
+def _bounded_door_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
     calls: list[tuple[object, ...]] = []
     real_match = safe_regex.match_bounded
     real_compile = safe_regex.compile_bounded
 
-    def record_match(compiled: Any, *args: Any, **kwargs: Any) -> Any:
+    def record_match(compiled, *args, **kwargs):
         calls.append(("match_bounded", kwargs.get("op", "search")))
         return real_match(compiled, *args, **kwargs)
 
-    def record_compile(pattern: Any, *args: Any, **kwargs: Any) -> Any:
+    def record_compile(pattern, *args, **kwargs):
         calls.append(("compile_bounded",))
         return real_compile(pattern, *args, **kwargs)
 

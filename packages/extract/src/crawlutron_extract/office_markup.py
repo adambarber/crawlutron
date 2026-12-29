@@ -7,20 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
-__all__ = [
-    "_cell_type_attr",
-    "_complete_spans",
-    "_extract_idref_from_region",
-    "_find_attr_match",
-    "_find_opf_rootfile_path",
-    "_find_pstyle",
-    "_find_tag_texts",
-    "_findall_itemref_idrefs",
-    "_has_sld_num_ph",
-    "_iter_manifest_item_tags",
-    "_t_tag_texts",
-    "_v_tag_texts",
-]
+# Internal split module: no public surface (underscore-only helpers).
 
 
 def _find_tag_texts(xml: str, tag: str) -> list[str]:
@@ -98,29 +85,7 @@ def _has_sld_num_ph(text: str) -> bool:
 #: SpreadsheetML inline/shared strings: linear <t ...>...</t> scan (no regex, #2408).
 def _t_tag_texts(text: str) -> list[str]:
     """Text content of each ``<t ...>...</t>`` span (linear, no regex)."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        start = text.find("<t", i)
-        if start == -1:
-            break
-        j = start + 2
-        while j < n and text[j] != "<" and text[j] != ">":
-            j += 1
-        if j >= n or text[j] == "<":
-            i = start + 2
-            continue
-        content_start = j + 1
-        k = content_start
-        while k < n and text[k] != "<":
-            k += 1
-        if text.startswith("</t>", k):
-            out.append(text[content_start:k])
-            i = k + 4
-        else:
-            i = start + 2
-    return out
+    return _find_tag_texts(text, "t")
 
 
 def _cell_type_attr(head: str) -> str | None:
@@ -312,23 +277,7 @@ def _iter_manifest_item_tags(text: str):
 
 def _v_tag_texts(text: str) -> list[str]:
     """Text content of each ``<v>...</v>`` span (linear, no regex)."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        start = text.find("<v>", i)
-        if start == -1:
-            break
-        content_start = start + 3
-        k = content_start
-        while k < n and text[k] != "<":
-            k += 1
-        if text.startswith("</v>", k):
-            out.append(text[content_start:k])
-            i = k + 4
-        else:
-            i = start + 3
-    return out
+    return _find_tag_texts(text, "v")
 
 
 def _complete_spans(

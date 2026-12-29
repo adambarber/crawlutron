@@ -5,20 +5,7 @@ Linear scans over PDF content/operator bytes.
 
 from __future__ import annotations
 
-__all__ = [
-    "_array_strings",
-    "_extract_strings",
-    "_hex_to_text",
-    "_iter_array_tokens",
-    "_iter_stream_bodies",
-    "_iter_text_ops",
-    "_scan_bracket_operand",
-    "_scan_hex_operand",
-    "_scan_number_token",
-    "_scan_paren_operand",
-    "_skip_ws_bytes",
-    "_unescape_pdf_string",
-]
+# Internal split module: no public surface (underscore-only helpers).
 
 #: ASCII whitespace bytes for PDF operator scanning (matches bytes-regex \s).
 _WS_BYTES = frozenset(b" \t\n\r\f\v")

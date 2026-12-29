@@ -364,29 +364,27 @@ def test_xml_decl_malformed_not_stripped_but_parse_behaves():
     assert isinstance(result.get("text"), str)
 
 
-def test_xml_doctype_large_input_no_timeout():
-    """Large input with no DOCTYPE is scanned linearly (no timeout path) (#2408)."""
-    body = "<root>" + ("a" * 200_000) + "</root>"
+def _assert_large_xml_ok(body: str, needle: str, *, expect_no_dtd: bool) -> None:
     result = extract_text_format(
         body,
         "application/xml",
         ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000),
     )
     assert result.get("_quality") == "medium"
-    assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"])
-    assert "a" in cast(str, result["text"])
+    if expect_no_dtd:
+        assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"])
+    assert needle in cast(str, result["text"])
+
+
+def test_xml_doctype_large_input_no_timeout():
+    """Large input with no DOCTYPE is scanned linearly (no timeout path) (#2408)."""
+    _assert_large_xml_ok("<root>" + ("a" * 200_000) + "</root>", "a", expect_no_dtd=True)
 
 
 def test_xml_decl_large_input_no_timeout():
     """Large input with leading XML decl is stripped linearly (#2408)."""
     body = '<?xml version="1.0"?>' + "<root>" + ("b" * 200_000) + "</root>"
-    result = extract_text_format(
-        body,
-        "application/xml",
-        ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000),
-    )
-    assert result.get("_quality") == "medium"
-    assert "b" in cast(str, result["text"])
+    _assert_large_xml_ok(body, "b", expect_no_dtd=False)
 
 
 def test_pdf_binary_container_quality_low():

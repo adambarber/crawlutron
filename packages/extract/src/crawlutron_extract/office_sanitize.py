@@ -7,11 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-__all__ = [
-    "_check_no_dtd_or_entities",
-    "_has_dtd_or_entities",
-    "_strip_tags",
-]
+# Internal split module: no public surface (underscore-only helpers).
 
 #: DOCTYPE/ENTITY markers must be refused: never expand external entities (XML bomb).
 _DTD_MARKERS = ("<!doctype", "<!entity")
@@ -43,20 +39,25 @@ def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
     return True
 
 
-def _scan_xml_decl(text: str, i: int) -> int:
-    """End index after a strict '<?xml...?>' declaration, or -1."""
-    if not text.startswith("<?xml", i):
-        return -1
-    j = i + 5
+def _scan_to_close(text: str, j: int, *, require_question: bool) -> int:
     n = len(text)
     while j < n:
         ch = text[j]
         if ch == "<":
             return -1
         if ch == ">":
-            return j + 1 if text[j - 1] == "?" else -1
+            if require_question:
+                return j + 1 if text[j - 1] == "?" else -1
+            return j + 1
         j += 1
     return -1
+
+
+def _scan_xml_decl(text: str, i: int) -> int:
+    """End index after a strict '<?xml...?>' declaration, or -1."""
+    if not text.startswith("<?xml", i):
+        return -1
+    return _scan_to_close(text, i + 5, require_question=True)
 
 
 def _scan_pi(text: str, i: int) -> int:
@@ -103,16 +104,7 @@ def _scan_tag(text: str, i: int) -> int:
     """End index after a simple tag '<...>' with no nested angle brackets, or -1."""
     if not (i < len(text) and text[i] == "<"):
         return -1
-    j = i + 1
-    n = len(text)
-    while j < n:
-        ch = text[j]
-        if ch == "<":
-            return -1
-        if ch == ">":
-            return j + 1
-        j += 1
-    return -1
+    return _scan_to_close(text, i + 1, require_question=False)
 
 
 def _strip_construct(text: str, scan: Callable[[str, int], int]) -> str:

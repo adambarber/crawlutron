@@ -8,6 +8,25 @@ import zipfile
 from crawlutron_extract import Quality, extract
 from tests._office_container_harnesses import EPUB_TYPE, _make_epub
 
+
+def _container_xml(full_path: bytes = b"OEBPS/content.opf") -> bytes:
+    return (
+        b'<?xml version="1.0"?><container version="1.0" '
+        b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        b'<rootfiles><rootfile full-path="' + full_path + b'" '
+        b'media-type="application/oebps-package+xml"/></rootfiles></container>'
+    )
+
+
+def _epub_bytes(*entries: tuple[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("mimetype", b"application/epub+zip")
+        for name, data in entries:
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
 _TARGET_PATTERNS = {
     r'(?:<\w+:)?rootfile[^<>]{0,512}full-path="([^"]+)"',
     r'<itemref[^<>]+idref="([^"]+)"',
@@ -71,23 +90,20 @@ def test_epub_manifest_spine_rootfile_parity(monkeypatch):
         b"</spine>"
         b"</opf:package>"
     )
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("mimetype", b"application/epub+zip")
-        zf.writestr(
-            "META-INF/container.xml",
-            b'<?xml version="1.0"?><container version="1.0" '
-            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-            b"<rootfiles>"
-            b'<opf:rootfile full-path="OEBPS/content.opf" '
-            b'media-type="application/oebps-package+xml"/>'
-            b"</rootfiles></container>",
-        )
-        zf.writestr("OEBPS/content.opf", opf)
-        zf.writestr("OEBPS/chapter1.xhtml", c1)
-        zf.writestr("OEBPS/chapter2.xhtml", c2)
-        zf.writestr("OEBPS/nav.xhtml", nav_xml)
-    result = extract(buf.getvalue(), EPUB_TYPE)
+    container = (
+        b'<?xml version="1.0"?><container version="1.0" '
+        b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        b'<rootfiles><opf:rootfile full-path="OEBPS/content.opf" '
+        b'media-type="application/oebps-package+xml"/></rootfiles></container>'
+    )
+    epub = _epub_bytes(
+        ("META-INF/container.xml", container),
+        ("OEBPS/content.opf", opf),
+        ("OEBPS/chapter1.xhtml", c1),
+        ("OEBPS/chapter2.xhtml", c2),
+        ("OEBPS/nav.xhtml", nav_xml),
+    )
+    result = extract(epub, EPUB_TYPE)
     assert result.quality == Quality.MEDIUM
     assert result.text.index("First chapter") < result.text.index("Second chapter")
     assert "NAV" not in result.text
@@ -97,16 +113,12 @@ def test_epub_manifest_spine_rootfile_parity(monkeypatch):
 def test_epub_manifest_spine_rootfile_no_false_positives():
     """Malformed/missing attrs do not produce spurious matches."""
     # rootfile without full-path => no opf read
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("mimetype", b"application/epub+zip")
-        zf.writestr(
-            "META-INF/container.xml",
-            b'<?xml version="1.0"?><container version="1.0" '
-            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-            b'<rootfiles><rootfile media-type="application/oebps-package+xml"/></rootfiles></container>',
-        )
-    result = extract(buf.getvalue(), EPUB_TYPE)
+    container = (
+        b'<?xml version="1.0"?><container version="1.0" '
+        b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+        b'<rootfiles><rootfile media-type="application/oebps-package+xml"/></rootfiles></container>'
+    )
+    result = extract(_epub_bytes(("META-INF/container.xml", container)), EPUB_TYPE)
     assert result.quality == Quality.LOW
     assert result.text == ""
 
@@ -122,19 +134,14 @@ def test_epub_manifest_spine_rootfile_no_false_positives():
         b"</package>"
     )
     c1 = b'<?xml version="1.0"?><html><body><p>Only chapter</p></body></html>'
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("mimetype", b"application/epub+zip")
-        zf.writestr(
-            "META-INF/container.xml",
-            b'<?xml version="1.0"?><container version="1.0" '
-            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-            b'<rootfiles><rootfile full-path="content.opf" '
-            b'media-type="application/oebps-package+xml"/></rootfiles></container>',
-        )
-        zf.writestr("content.opf", opf)
-        zf.writestr("chapter1.xhtml", c1)
-    result = extract(buf.getvalue(), EPUB_TYPE)
+    result = extract(
+        _epub_bytes(
+            ("META-INF/container.xml", _container_xml(b"content.opf")),
+            ("content.opf", opf),
+            ("chapter1.xhtml", c1),
+        ),
+        EPUB_TYPE,
+    )
     assert result.quality == Quality.MEDIUM
     assert result.text == "Only chapter"
 
@@ -155,20 +162,12 @@ def test_epub_manifest_spine_rootfile_large_input_no_timeout(monkeypatch):
         f"<manifest>{items}</manifest><spine>{refs}</spine></package>"
     ).encode()
     chapter = b'<?xml version="1.0"?><html><body><p>ok</p></body></html>'
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("mimetype", b"application/epub+zip")
-        zf.writestr(
-            "META-INF/container.xml",
-            b'<?xml version="1.0"?><container version="1.0" '
-            b'xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-            b'<rootfiles><rootfile full-path="content.opf" '
-            b'media-type="application/oebps-package+xml"/></rootfiles></container>',
-        )
-        zf.writestr("content.opf", opf)
-        for i in range(2000):
-            zf.writestr(f"chapter{i}.xhtml", chapter)
-    result = extract(buf.getvalue(), EPUB_TYPE)
+    entries: list[tuple[str, bytes]] = [
+        ("META-INF/container.xml", _container_xml(b"content.opf")),
+        ("content.opf", opf),
+    ]
+    entries.extend((f"chapter{i}.xhtml", chapter) for i in range(2000))
+    result = extract(_epub_bytes(*entries), EPUB_TYPE)
     assert result.quality == Quality.MEDIUM
     assert "ok" in result.text
     assert calls == [], f"bounded regex door used for epub manifest/spine scans: {calls}"

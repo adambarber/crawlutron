@@ -15,11 +15,11 @@ def test_validation_paths_do_not_call_bounded_regex(monkeypatch):
     """Validation paths must not call bounded regex scanners."""
     import crawlutron.safety.safe_regex as safe_regex
 
-    def boom(*_a, **_k):
+    def _boom(*_a: object, **_k: object) -> None:
         raise AssertionError("bounded regex scanner called")
 
-    monkeypatch.setattr(safe_regex, "match_bounded", boom)
-    monkeypatch.setattr(safe_regex, "compile_bounded", boom)
+    for attr in ("match_bounded", "compile_bounded"):
+        monkeypatch.setattr(safe_regex, attr, _boom)
     for image, tag in (
         ("img", "1.2.3"),
         ("ghcr.io/adambarber/crawlutron", "1.2.3"),

@@ -29,6 +29,9 @@ from crawlutron_extract.office_sanitize import (
     _check_no_dtd_or_entities,
     _strip_tags,
 )
+from crawlutron_extract.office_sanitize import (
+    _has_dtd_or_entities as _has_dtd_or_entities,
+)
 from safe_url.safe_regex import compile_bounded as compile_bounded
 from safe_url.safe_regex import match_bounded as match_bounded
 

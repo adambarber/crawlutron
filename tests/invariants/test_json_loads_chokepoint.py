@@ -128,12 +128,12 @@ def test_extract_json_door_exempted_by_exact_path():
 
 
 def test_json_scan_streams_unique_paths_without_retaining_ast_caches() -> None:
-    """Unique source paths (#784 added seven receipt modules, #2218 added five lease/outbox modules)
-    and empty caches after scan."""
+    """Unique source paths (#784 added seven receipt modules, #2218 added five lease/outbox modules,
+    #2408 split added three extract modules) and empty caches after scan."""
     from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 
     paths = _module_paths()
-    assert len(paths) == 586 and len(set(paths)) == 586, "duplicate extract walk survived"
+    assert len(paths) == 589 and len(set(paths)) == 589, "duplicate extract walk survived"
     assert REPO_ROOT / "packages/extract/src/crawlutron_extract/json_door.py" in paths
     counts = assert_scan_leaves_no_walk_caches(_measured)
     assert counts == {"json_loads.load_bearing": 4}

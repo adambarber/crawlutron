@@ -10,16 +10,13 @@ def test_strip_tags_does_not_use_bounded_regex_timeout_contract(monkeypatch):
     assert not hasattr(office, "DEFAULT_MATCH_TIMEOUT_SECONDS")
     for name in ("_XML_DECL_RE", "_PI_RE", "_COMMENT_RE", "_TAG_RE"):
         assert not hasattr(office, name)
-    calls: list[object] = []
 
-    def boom(*args, **kwargs):
-        calls.append((args, kwargs))
+    def _boom(*_a: object, **_k: object) -> object:
         raise AssertionError("bounded regex called")
 
-    monkeypatch.setattr(office, "match_bounded", boom)
-    monkeypatch.setattr(office, "compile_bounded", boom)
+    monkeypatch.setattr(office, "match_bounded", _boom)
+    monkeypatch.setattr(office, "compile_bounded", _boom)
     assert office._strip_tags(b"<p>ok</p>") == "ok"
-    assert calls == []
 
 
 def test_strip_tags_parity_xml_decl_pi_comment_tag_and_entities():
