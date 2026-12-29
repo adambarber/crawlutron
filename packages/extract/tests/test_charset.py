@@ -295,3 +295,71 @@ def test_detect_charset_priority_bom_over_content_type():
     content = b"\xef\xbb\xbf" + "ol\u00e1".encode("utf-8")
     charset = _detect_charset(content, "text/plain; charset=iso-8859-1")
     assert charset == "utf-8"
+
+
+def test_charset_scans_do_not_use_bounded_regex(monkeypatch):
+    """Mutation: reintroducing a bounded-regex scan calls match_bounded/compile_bounded."""
+    import crawlutron_extract.charset as charset_mod
+
+    calls: list[str] = []
+
+    def boom(*_args, **_kwargs):
+        calls.append("called")
+        raise AssertionError("bounded regex used")
+
+    monkeypatch.setattr(charset_mod, "match_bounded", boom, raising=False)
+    monkeypatch.setattr(charset_mod, "compile_bounded", boom, raising=False)
+
+    assert charset_mod._parse_content_type_charset("text/html; charset=UTF-8") == "utf-8"
+    assert charset_mod._parse_content_type_charset("text/plain;charset = \"iso-8859-1\"") == "iso-8859-1"
+    assert charset_mod._parse_content_type_charset("text/plain; CHARSET=\"Windows-1252\"") == "windows-1252"
+    assert charset_mod._parse_content_type_charset("text/plain") is None
+
+    meta = b'<html><head><meta charset="iso-8859-1"></head></html>'
+    assert charset_mod._scan_meta_charset(meta) == "iso-8859-1"
+    meta2 = b"<meta http-equiv='Content-Type' content='text/html; charset=windows-1252'>"
+    assert charset_mod._scan_meta_charset(meta2) == "windows-1252"
+    meta3 = b"<META CHARSET = \"UTF-8\" >"
+    assert charset_mod._scan_meta_charset(meta3) == "utf-8"
+    meta4 = b"<meta http-equiv=Content-Type content=text/html; charset=Shift_JIS>"
+    assert charset_mod._scan_meta_charset(meta4) == "shift_jis"
+    assert charset_mod._scan_meta_charset(b"<html><head><title>x</title></head></html>") is None
+
+    text, charset, flags = charset_mod.decode_content(b'<meta charset="utf-8">ok', "text/html")
+    assert (text, charset, flags) == ('<meta charset="utf-8">ok', "utf-8", [])
+    assert calls == []
+
+
+def test_meta_charset_parity_forms():
+    assert _detect_charset(b'<meta charset="UTF-8">', "text/html") == "utf-8"
+    assert _detect_charset(b"<meta charset='latin-1'>", "text/html") == "latin-1"
+    assert _detect_charset(b"<meta charset = ISO-8859-1>", "text/html") == "iso-8859-1"
+    assert _detect_charset(b"<META CHARSET=UTF-16LE>", "text/html") == "utf-16le"
+
+
+def test_http_equiv_content_type_meta_parity_forms():
+    html = b'<meta http-equiv="Content-Type" content="text/html; charset=KOI8-R">'
+    assert _detect_charset(html, "text/html") == "koi8-r"
+    html2 = b"<meta http-equiv=content-type content='text/html; charset = \"windows-1251\"'>"
+    assert _detect_charset(html2, "text/html") == "windows-1251"
+    # charset token appears inside content attr value; old meta-charset scan matches this too
+    html3 = b"<meta content=\"text/html; charset=gbk\" http-equiv=\"Content-Type\">"
+    assert _detect_charset(html3, "text/html") == "gbk"
+
+
+def test_charset_scan_false_positives_and_large_input():
+    # not a meta tag / missing charset value
+    assert _detect_charset(b"<div charset=utf-8>", "text/html") == "utf-8"
+    assert _detect_charset(b"<meta content='text/html'>", "text/html") == "utf-8"
+    # charset appears after scan window: only first 8KiB scanned
+    prefix = b"<html><head>" + (b" " * 9000)
+    assert _detect_charset(prefix + b'<meta charset="iso-8859-1">', "text/html") == "utf-8"
+
+    large = b"A" * 20000 + b"; charset=utf-8"
+    from crawlutron_extract.charset import _parse_content_type_charset
+    assert _parse_content_type_charset(large.decode("ascii")) == "utf-8"
+    # large html head without charset should not raise/hang and should default
+    big_html = b"<html><head>" + (b"x" * 20000) + b"</head></html>"
+    text, charset, flags = decode_content(big_html, "text/html")
+    assert charset == "utf-8"
+    assert flags == []
