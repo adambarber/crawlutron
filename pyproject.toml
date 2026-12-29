@@ -94,7 +94,7 @@ dev = [
     # actionlint lints GitHub workflow files; shellcheck-py validates shell in
     # workflow `run:` blocks. Both are pinned gate tools for the actionlint hook.
     "actionlint-py==1.7.12.25",
-    "shellcheck-py==0.11.0.1",
+    "shellcheck-py==0.12.0.1",
     # Coverage measurement. The enforced floors live in the CI coverage job
     # and coverage-floors.json (#1358), not here.
     "pytest-cov==7.1.0",
@@ -104,13 +104,13 @@ dev = [
     # PEP 440 requirement and version parsing for the packaging-metadata test,
     # which reads internal pins instead of hand-splitting them on a separator.
     "packaging==26.4",
-    "ruff==0.17.7",
-    "jscpd==5.4.3",
+    "ruff==0.17.8",
+    "jscpd==5.4.4",
     "pre-commit==4.7.0",
     # Direct consumer: scripts/jscpd_gate.py and scripts/gate_fanout.py parse
     # pre-commit config/JSONC as YAML, and tests/_ci_contract.py parses the CI
     # workflow. It was previously only a transitive dependency of pre-commit.
-    "pyyaml==6.0.4",
+    "pyyaml==6.0.5",
     # The documentation site's renderer (markdown-it-py) is deliberately absent: the
     # registry and generators here emit and validate markdown, and nothing parses it
     # into HTML yet. Re-add the exact pin in the cohort that lands the renderer, so
@@ -125,9 +125,9 @@ dev = [
     # real gate, not an advisory one -- the old comment claiming otherwise was
     # stale and would have told the next reader to ignore type errors.
     "brotli-stubs==1.2.1",
-    "types-regex==2026.12.8.20261209",
+    "types-regex==2026.12.10.20261216",
     "types-lxml==2026.2.16",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     # The third type checker, and the only one that sees annotation lies mypy
     # structurally cannot here. basedpyright (a maintained pyright fork) is the
     # gate: unlike pyright it fails close on a dead include -- a config whose

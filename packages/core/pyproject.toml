@@ -40,7 +40,7 @@ dependencies = [
     # dependencies, so admission and site grouping never silently degrade.
     "crawlutron-safe-url>=0.6.2",
     "camoucat==0.5.13b5",
-    "curl_cffi==0.17.0",
+    "curl_cffi==0.17.1",
     "charset-normalizer==3.5.3",
     "h2==4.4.1",
     "httpx==0.29.0",
