@@ -27,15 +27,79 @@ type _Spine = tuple[list[str], dict[str, str], set[str], str]
 #: DOCTYPE/ENTITY markers must be refused: never expand external entities (XML bomb).
 _DTD_MARKERS = ("<!doctype", "<!entity")
 
-#: WordprocessingML text elements.
-_WT_TEXT_RE = compile_bounded(r"<w:t[^<>]*>([^<]*)</w:t>")
-_WT_PSTYLE_RE = compile_bounded(r'<w:pStyle w:val="([^"]+)"')
 _HEADING_PREFIXES = {"Heading1": "# ", "Heading2": "## ", "Heading3": "### "}
 
-#: DrawingML text elements.
-_DRAWING_TEXT_RE = compile_bounded(r"<a:t[^<>]*>([^<]*)</a:t>")
-#: Speaker-notes slide-number placeholder shape, whose field text is not notes.
-_SLD_NUM_PH_RE = compile_bounded(r'<p:ph\b[^<>"]*type="sldNum"')
+
+def _find_tag_texts(xml: str, tag: str) -> list[str]:
+    """Return inner text of each complete <tag ...>...</tag> with no nested markup."""
+    open_marker = f"<{tag}"
+    close_marker = f"</{tag}>"
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = xml.find(open_marker, pos)
+        if start < 0:
+            return out
+        after = start + len(open_marker)
+        i = after
+        while i < len(xml):
+            ch = xml[i]
+            if ch == ">":
+                break
+            if ch == "<":
+                i = -1
+                break
+            i += 1
+        if i < 0:
+            pos = after
+            continue
+        content_start = i + 1
+        lt = xml.find("<", content_start)
+        if lt < 0:
+            return out
+        if not xml.startswith(close_marker, lt):
+            pos = after
+            continue
+        out.append(xml[content_start:lt])
+        pos = lt + len(close_marker)
+
+
+def _find_pstyle(text: str) -> str | None:
+    """Return the w:pStyle val, or None when absent."""
+    marker = '<w:pStyle w:val="'
+    start = text.find(marker)
+    if start < 0:
+        return None
+    value_start = start + len(marker)
+    end = text.find('"', value_start)
+    if end <= value_start:
+        return None
+    return text[value_start:end]
+
+
+def _has_sld_num_ph(text: str) -> bool:
+    """True when text contains a p:ph slide-number placeholder marker."""
+    marker = "<p:ph"
+    pos = 0
+    while True:
+        start = text.find(marker, pos)
+        if start < 0:
+            return False
+        after = start + len(marker)
+        if after < len(text):
+            nxt = text[after]
+            if nxt.isalnum() or nxt == "_":
+                pos = after
+                continue
+        i = after
+        while i < len(text):
+            ch = text[i]
+            if ch in '<>"':
+                break
+            if text.startswith('type="sldNum"', i):
+                return True
+            i += 1
+        pos = after
 
 #: SpreadsheetML inline strings and shared strings.
 _SST_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
@@ -255,12 +319,11 @@ def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs,
             table_cursor += 1
         if table_cursor < len(table_spans) and table_spans[table_cursor][0] <= para_start:
             continue
-        texts = match_bounded(_WT_TEXT_RE, para_xml, op="findall")
+        texts = _find_tag_texts(para_xml, "w:t")
         if not texts:
             continue
         para_text = " ".join(texts)
-        pstyle_match = match_bounded(_WT_PSTYLE_RE, para_xml)
-        style = pstyle_match.group(1) if pstyle_match else ""
+        style = _find_pstyle(para_xml) or ""
         parts.append(_HEADING_PREFIXES.get(style, "") + para_text)
     if stop():
         return "\n".join(parts)
@@ -280,7 +343,7 @@ def _docx_tables(xml: str, stop: _Stop, parts: _Strs) -> _Strs:
             for _tc_start, _tc_end, tc_xml in _complete_spans(tr_xml, "w:tc", deadline_hit=stop):
                 if stop():
                     return parts
-                tc_texts = match_bounded(_WT_TEXT_RE, tc_xml, op="findall")
+                tc_texts = _find_tag_texts(tc_xml, "w:t")
                 cell_texts.append(" ".join(tc_texts))
             if cell_texts:
                 table_rows.append(" | ".join(cell_texts))
@@ -295,7 +358,7 @@ def _notes_text(notes_xml: bytes, stop: _Stop) -> str:
     kept: list[str] = []
     cursor = 0
     for start, end, span in _complete_spans(text, "p:sp", deadline_hit=stop):
-        if match_bounded(_SLD_NUM_PH_RE, span.split("<p:txBody", 1)[0]):
+        if _has_sld_num_ph(span.split("<p:txBody", 1)[0]):
             kept.append(text[cursor:start])
             cursor = end
     if stop():
@@ -338,7 +401,7 @@ def _pptx_slide(arc: _Zip, part: str, flags: _Strs, limits: _Lim, budget: _Bud, 
     if stop():
         return None
     slide_text = slide_xml.decode("utf-8", errors="replace")
-    slide_text_content = " ".join(match_bounded(_DRAWING_TEXT_RE, slide_text, op="findall"))
+    slide_text_content = " ".join(_find_tag_texts(slide_text, "a:t"))
     if stop():
         return None
     notes_name = notes_member_name(

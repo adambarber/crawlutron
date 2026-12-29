@@ -32,10 +32,8 @@ from tests.chokepoint_walks import calls_to_any
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
-    "_WT_TEXT_RE": ("<w:t", 150_000),
-    "_WT_PSTYLE_RE": ("<w:pStyle ", 150_000),
-    "_DRAWING_TEXT_RE": ("<a:t", 150_000),
-    "_SLD_NUM_PH_RE": ("<p:ph ", 150_000),
+    "_DOCTYPE_RE": ("<!DOCTYPE", 150_000),
+    "_ENTITY_DECL_RE": ("<!ENTITY", 150_000),
     "_SST_TEXT_RE": ("<t", 150_000),
     "_CELL_TYPE_RE": ("a t=", 150_000),
     "_CELL_TEXT_RE": ("<t", 150_000),
@@ -50,8 +48,6 @@ HOSTILE_HEAD: dict[str, tuple[str, int]] = {
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
 #: appear only where the head carries an attribute span; ``<!--`` and ``<?`` carry none.
 COMPLETED_HEAD: dict[str, tuple[str, int]] = {
-    "_WT_TEXT_RE": ("<w:t>x", 150_000),
-    "_DRAWING_TEXT_RE": ("<a:t>x", 150_000),
     "_SST_TEXT_RE": ("<t>x", 150_000),
     "_CELL_TEXT_RE": ("<t>x", 150_000),
     "_OPF_ROOTFILE_RE": ("rootfile>", 25_000),
@@ -72,10 +68,8 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 #: A realistic sample and the text a working pattern must find in it. A row whose
 #: pattern cannot match anything measures nothing, however flat its ratio is.
 NEEDLE: dict[str, tuple[str, str | None]] = {
-    "_WT_TEXT_RE": ("<w:t>hello</w:t>", "hello"),
-    "_WT_PSTYLE_RE": ('<w:pStyle w:val="Heading1"/>', "Heading1"),
-    "_DRAWING_TEXT_RE": ("<a:t>hello</a:t>", "hello"),
-    "_SLD_NUM_PH_RE": ('<p:ph type="sldNum" sz="quarter"/>', None),
+    "_DOCTYPE_RE": ("<!DOCTYPE html>", None),
+    "_ENTITY_DECL_RE": ("<!ENTITY trex 'y'>", None),
     "_SST_TEXT_RE": ("<t>hello</t>", "hello"),
     "_CELL_TYPE_RE": ('<c t="s">', "s"),
     "_CELL_TEXT_RE": ("<t>hello</t>", "hello"),
@@ -90,8 +84,6 @@ NEEDLE: dict[str, tuple[str, str | None]] = {
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
 #: Each must exhaust the bound on the same storm input the row measures as linear.
 LAZY_TAIL_MUTANT: dict[str, str] = {
-    "_WT_TEXT_RE": r"(?s)<w:t.*?</w:t>",
-    "_DRAWING_TEXT_RE": r"(?s)<a:t.*?</a:t>",
     "_SST_TEXT_RE": r"(?s)<t.*?</t>",
     "_CELL_TEXT_RE": r"(?s)<t.*?</t>",
     "_OPF_ROOTFILE_RE": r'(?s)rootfile.*?full-path="([^"]+)"',
@@ -102,7 +94,6 @@ LAZY_TAIL_MUTANT: dict[str, str] = {
 CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
     "_MANIFEST_ITEM_RE": ("<item", " />", r"(?s)<item.*?/>"),
     "_SST_TEXT_RE": ("<t", "<t>x</t>", r"(?s)<t.*?</t>"),
-    "_WT_TEXT_RE": ("<w:t", "<w:t>x</w:t>", r"(?s)<w:t.*?</w:t>"),
     "_SPINE_ITEMREF_RE": ("<itemref", '<idref="c1">', r'(?s)<itemref.*?idref="([^"]+)"'),
 }
 
@@ -114,8 +105,6 @@ _CROSSING_SIZE = 200
 
 #: Pre-fix pattern per row, kept as the instrument's own failing input (mutation proof).
 BASE_MUTANT: dict[str, str] = {
-    "_WT_TEXT_RE": r"<w:t[^>]*>([^<]*)</w:t>",
-    "_DRAWING_TEXT_RE": r"<a:t[^>]*>([^<]*)</a:t>",
     "_SST_TEXT_RE": r"<t[^>]*>([^<]*)</t>",
     "_CELL_TEXT_RE": r"<t[^>]*>([^<]*)</t>",
     "_OPF_ROOTFILE_RE": r'rootfile[^>]+full-path="([^"]+)"',
@@ -317,13 +306,13 @@ def test_each_crossing_row_reds_on_the_offset_for_its_lazy_tail(name):
 
 def test_a_partial_or_absent_match_reds_the_offset_not_a_timeout():
     """A prefix match reds the offset; a wrong closer reds the absent-match guard."""
-    unit, closer, _mutant = CROSSING_UNIT["_WT_TEXT_RE"]
+    unit, closer, _mutant = CROSSING_UNIT["_SST_TEXT_RE"]
     text = unit * _CROSSING_SIZE + closer
     with pytest.raises(AssertionError, match="leftmost match at 0"):
-        _assert_match_stays_in_final_unit("_WT_TEXT_RE", compile_bounded(r"<w:t"), text, unit, closer)
+        _assert_match_stays_in_final_unit("_SST_TEXT_RE", compile_bounded(r"<t"), text, unit, closer)
     with pytest.raises(AssertionError, match="no match"):
         _assert_match_stays_in_final_unit(
-            "_WT_TEXT_RE", compile_bounded(r"<w:t[^<>]*>([^<]*)</wt>"), text, unit, closer
+            "_SST_TEXT_RE", compile_bounded(r"<t[^<>]*>([^<]*)</tt>"), text, unit, closer
         )
 
 
@@ -388,13 +377,17 @@ def test_a_document_with_paragraphs_and_tables_stays_linear(shape, monkeypatch):
 @pytest.fixture
 def catastrophic_text_pattern(monkeypatch):
     """Restore a pre-fix office pattern, whose class crosses the head character."""
-    monkeypatch.setattr(office, "_WT_TEXT_RE", compile_bounded(BASE_MUTANT["_WT_TEXT_RE"]))
+    monkeypatch.setattr(office, "_SST_TEXT_RE", compile_bounded(BASE_MUTANT["_SST_TEXT_RE"]))
 
 
 @pytest.mark.usefixtures("catastrophic_text_pattern")
 def test_a_hit_regex_bound_is_a_flagged_result_not_a_raised_exception():
     """Kills a second flag appended beside regex_capped: the list must be exactly the cap."""
-    result = extract(_make_docx(b"<w:p>" + b"<w:t" * 40_000 + b"</w:p>"), DOCX_TYPE)
+    from tests._office_container_harnesses import XLSX_TYPE, _make_xlsx
+
+    sst = b"<sst>" + b"<t" * 40_000 + b"</sst>"
+    sheet = b"<worksheet><sheetData></sheetData></worksheet>"
+    result = extract(_make_xlsx(sst, sheet), XLSX_TYPE)
     assert result.quality == Quality.FAILED
     assert result.flags == ["regex_capped"]
 
