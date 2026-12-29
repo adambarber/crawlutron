@@ -101,25 +101,20 @@ def _refused_by_map(pair: tuple[str, str]) -> bool:
 
 def test_a_non_valueerror_escaping_the_door_is_reported(monkeypatch) -> None:
     """The escape arm bites: a door raising TypeError is a violation, not a refusal."""
-    monkeypatch.setattr(header_values, "match_bounded", _raise_type_error)
+    monkeypatch.setattr(header_values, "_has_injectable_control", _raise_type_error)
     assert _check_header(("X-Test", "ok")) is not None
 
 
 def test_an_admitted_control_byte_is_reported(monkeypatch) -> None:
     """The under-refusal arm bites: a value law that never matches admits CRLF."""
-    monkeypatch.setattr(header_values, "match_bounded", _value_law_off)
+    monkeypatch.setattr(header_values, "_has_injectable_control", lambda _value: False)
     assert _check_header(("X-Test", "a\r\nX-Injected: 1")) is not None
 
 
 def test_a_legal_header_the_door_refused_is_reported(monkeypatch) -> None:
     """The over-refusal arm bites: a name law that never matches refuses X-Test."""
-    monkeypatch.setattr(header_values, "match_bounded", lambda *args, **kwargs: None)
+    monkeypatch.setattr(header_values, "_is_token_name", lambda _name: False)
     assert _check_header(("X-Test", "ok")) is not None
-
-
-def _value_law_off(*args: object, **kwargs: object) -> str | None:
-    """A legal name still matches; an injectable value never does."""
-    return "match" if kwargs.get("op") == "fullmatch" else None
 
 
 def test_legal_headers_stay_quiet() -> None:

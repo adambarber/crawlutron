@@ -7,26 +7,28 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from crawlutron.safety.safe_regex import compile_bounded, match_bounded
-
 __all__ = [
     "reject_injectable_header_name",
     "reject_injectable_header_value",
     "reject_injectable_header_values",
 ]
 
-#: The RFC 7230 CTL set: every C0 control plus DEL. Any can corrupt HTTP
-#: framing in some lenient parser; multibyte text stays a legal header value.
-_INJECTABLE = compile_bounded(r"[\x00-\x1f\x7f]")
+_TOKEN_CHARS = frozenset("!#$%&'*+-.^_`|~0123456789" "abcdefghijklmnopqrstuvwxyz" "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
-#: The RFC 7230 tchar set: the only characters a header NAME may carry. A name
-#: outside it (space, separator, quote, non-ASCII) is a framing hazard, not a name.
-_HEADER_NAME_TOKEN = compile_bounded(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+
+def _is_token_name(name: str) -> bool:
+    """RFC 7230 tchar+: every character is a legal header-name token char."""
+    return name != "" and all(ch in _TOKEN_CHARS for ch in name)
+
+
+def _has_injectable_control(value: str) -> bool:
+    """RFC 7230 CTL: C0 controls and DEL can smuggle wire framing."""
+    return any(ord(ch) <= 0x1F or ord(ch) == 0x7F for ch in value)
 
 
 def reject_injectable_header_name(name: str) -> None:
     """Raise ValueError when the header NAME could smuggle bytes onto the wire."""
-    if not match_bounded(_HEADER_NAME_TOKEN, name, op="fullmatch"):
+    if not _is_token_name(name):
         raise ValueError(
             f"header name '{name}' is not permitted: only RFC 7230 token characters are legal in a "
             "name, so separators, whitespace and control bytes cannot smuggle extra headers onto the wire"
@@ -38,7 +40,7 @@ def reject_injectable_header_value(name: str, value: str) -> None:
     header ``name`` rides the refusal so a caller with many headers can
     bisect the offender.
     """
-    if match_bounded(_INJECTABLE, value):
+    if _has_injectable_control(value):
         raise ValueError(
             f"header '{name}' value is not permitted: control bytes can smuggle extra headers onto the wire"
         )
