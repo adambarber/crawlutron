@@ -170,3 +170,56 @@ def test_selection_does_not_mutate_the_input() -> None:
     entries = ["a", "b", "c"]
     select_priority_batch(entries, 1, priority=len)
     assert entries == ["a", "b", "c"]
+
+
+def test_focus_tokenization_does_not_use_bounded_regex_scanners(monkeypatch) -> None:
+    # #2408: static-literal scan must not route through bounded regex.
+    import crawlutron.focus as focus_mod
+    import safe_url.safe_regex as safe_regex
+
+    assert not hasattr(focus_mod, "compile_bounded")
+    assert not hasattr(focus_mod, "match_bounded")
+    assert not hasattr(focus_mod, "_WORD")
+
+    def boom(*_a, **_k):
+        raise AssertionError("bounded regex scanner called")
+
+    monkeypatch.setattr(safe_regex, "match_bounded", boom)
+    monkeypatch.setattr(safe_regex, "compile_bounded", boom)
+    # exercise the tokenization path
+    assert focus_mod.FocusQuery.from_description("Python, python! asyncio_3").terms == (
+        "python",
+        "asyncio",
+        "3",
+    )
+    assert focus_mod._tokens("CAFÉ über_cool a1b2") == ["café", "über", "cool", "a1b2"]
+
+
+_TOKEN_CASES = (
+    ("hello world", ["hello", "world"]),
+    ("café", ["café"]),
+    ("CAFÉ", ["café"]),
+    ("python!", ["python"]),
+    ("python_asyncio", ["python", "asyncio"]),
+    ("a1b2", ["a1b2"]),
+    ("über_cool", ["über", "cool"]),
+    ("hello--world", ["hello", "world"]),
+    ("  spaced  ", ["spaced"]),
+    ("", []),
+    ("!!!", []),
+    (" -- ", []),
+    ("βeta", ["βeta"]),
+    ("日本語", ["日本語"]),
+    ("a_b_c", ["a", "b", "c"]),
+    ("e\u0301", ["e\u0301"]),
+    ("٠١", ["٠١"]),
+    ("A\u00AA", ["aª"]),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), _TOKEN_CASES)
+def test_tokenization_parity_cases(text: str, expected: list[str]) -> None:
+    # #2408 parity: linear scanner preserves the former regex tokenization.
+    from crawlutron.focus import _tokens
+
+    assert _tokens(text) == expected
