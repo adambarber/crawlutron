@@ -101,12 +101,53 @@ def _has_sld_num_ph(text: str) -> bool:
             i += 1
         pos = after
 
-#: SpreadsheetML inline strings and shared strings.
-_SST_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
+#: SpreadsheetML inline strings and shared strings. Linear scan (no regex): the
+#: former bounded ``<t[^<>]*>([^<]*)</t>`` pattern is static-literal and stays
+#: linear only by construction, so we scan deterministically (#2408).
+def _t_tag_texts(text: str) -> list[str]:
+    """Text content of each ``<t ...>...</t>`` span (linear, no regex)."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        start = text.find("<t", i)
+        if start == -1:
+            break
+        j = start + 2
+        while j < n and text[j] != "<" and text[j] != ">":
+            j += 1
+        if j >= n or text[j] == "<":
+            i = start + 2
+            continue
+        content_start = j + 1
+        k = content_start
+        while k < n and text[k] != "<":
+            k += 1
+        if text.startswith("</t>", k):
+            out.append(text[content_start:k])
+            i = k + 4
+        else:
+            i = start + 2
+    return out
 
-#: SpreadsheetML cells: the t attribute decides what <v> means.
-_CELL_TYPE_RE = compile_bounded(r'\bt="([^"]*)"')
-_CELL_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
+
+def _cell_type_attr(head: str) -> str | None:
+    """Value of the ``t="..."`` cell attribute, or None (linear, no regex)."""
+    i = 0
+    n = len(head)
+    while i < n:
+        j = head.find('t="', i)
+        if j == -1:
+            return None
+        if j == 0 or not (head[j - 1] == "_" or head[j - 1].isalnum()):
+            k = j + 3
+            while k < n and head[k] != '"':
+                k += 1
+            if k < n:
+                return head[j + 3 : k]
+            return None
+        i = j + 1
+    return None
 
 #: EPUB container OPF rootfile path: an optional namespace prefix, then a bounded span.
 _OPF_ROOTFILE_RE = compile_bounded(r'(?:<\w+:)?rootfile[^<>]{0,512}full-path="([^"]+)"')
@@ -117,8 +158,27 @@ _MANIFEST_ITEM_RE = compile_bounded(r"<item\b[^<>]*/?>")
 #: Manifest id and href attributes.
 _ID_ATTR_RE = compile_bounded(r'id="([^"]+)"')
 _HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
-#: XLSX cell <v> values.
-_XLSX_V_RE = compile_bounded(r"<v>([^<]*)</v>")
+
+
+def _v_tag_texts(text: str) -> list[str]:
+    """Text content of each ``<v>...</v>`` span (linear, no regex)."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        start = text.find("<v>", i)
+        if start == -1:
+            break
+        content_start = start + 3
+        k = content_start
+        while k < n and text[k] != "<":
+            k += 1
+        if text.startswith("</v>", k):
+            out.append(text[content_start:k])
+            i = k + 4
+        else:
+            i = start + 3
+    return out
 
 #: XML declaration / PI / comment / tag stripping: linear scanner, no regex/timeout.
 #: A body may hold a ``<`` but not one opening nested markup -- which keeps scans linear.
@@ -436,11 +496,11 @@ def _cell_values(
     """One cell's text; only t="s" resolves <v> against the shared table."""
     if stop():
         return []
-    raw_values = match_bounded(_XLSX_V_RE, body, op="findall")
+    raw_values = _v_tag_texts(body)
     if stop():
         return []
     if cell_type != "s":
-        inline = match_bounded(_CELL_TEXT_RE, body, op="findall")
+        inline = _t_tag_texts(body)
         if stop():
             return []
         return inline if inline else raw_values
@@ -470,7 +530,7 @@ def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int]
         if stop():
             return ""
         sst_text = sst_xml.decode("utf-8", errors="replace")
-        shared_strings = match_bounded(_SST_TEXT_RE, sst_text, op="findall")
+        shared_strings = _t_tag_texts(sst_text)
 
     for name in names:
         if stop():
@@ -491,8 +551,7 @@ def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int]
                 if stop():
                     break
                 head_end = cell_span.index(">")
-                match = match_bounded(_CELL_TYPE_RE, cell_span[:head_end])
-                cell_type = match.group(1) if match else ""
+                cell_type = _cell_type_attr(cell_span[:head_end]) or ""
                 body = cell_span[head_end + 1 : len(cell_span) - len("</c>")]
                 cell_values.extend(_cell_values(body, cell_type, shared_strings, stop))
                 if stop():

@@ -34,22 +34,16 @@ from tests.chokepoint_walks import calls_to_any
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
     "_DOCTYPE_RE": ("<!DOCTYPE", 150_000),
     "_ENTITY_DECL_RE": ("<!ENTITY", 150_000),
-    "_SST_TEXT_RE": ("<t", 150_000),
-    "_CELL_TYPE_RE": ("a t=", 150_000),
-    "_CELL_TEXT_RE": ("<t", 150_000),
     "_OPF_ROOTFILE_RE": ("rootfile", 25_000),
     "_SPINE_ITEMREF_RE": ("<itemref", 150_000),
     "_MANIFEST_ITEM_RE": ("<item", 150_000),
     "_ID_ATTR_RE": ('id="', 150_000),
     "_HREF_ATTR_RE": ('href="', 150_000),
-    "_XLSX_V_RE": ("<v", 150_000),
 }
 
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
 #: appear only where the head carries an attribute span; ``<!--`` and ``<?`` carry none.
 COMPLETED_HEAD: dict[str, tuple[str, int]] = {
-    "_SST_TEXT_RE": ("<t>x", 150_000),
-    "_CELL_TEXT_RE": ("<t>x", 150_000),
     "_OPF_ROOTFILE_RE": ("rootfile>", 25_000),
     "_SPINE_ITEMREF_RE": ("<itemref>", 150_000),
 }
@@ -70,22 +64,16 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 NEEDLE: dict[str, tuple[str, str | None]] = {
     "_DOCTYPE_RE": ("<!DOCTYPE html>", None),
     "_ENTITY_DECL_RE": ("<!ENTITY trex 'y'>", None),
-    "_SST_TEXT_RE": ("<t>hello</t>", "hello"),
-    "_CELL_TYPE_RE": ('<c t="s">', "s"),
-    "_CELL_TEXT_RE": ("<t>hello</t>", "hello"),
     "_OPF_ROOTFILE_RE": ('<rootfile full-path="a.opf"/>', "a.opf"),
     "_SPINE_ITEMREF_RE": ('<itemref idref="c1"/>', "c1"),
     "_MANIFEST_ITEM_RE": ('<item id="c1" href="c1.xhtml"/>', None),
     "_ID_ATTR_RE": ('id="c1"', "c1"),
     "_HREF_ATTR_RE": ('href="c1.xhtml"', "c1.xhtml"),
-    "_XLSX_V_RE": ("<v>42</v>", "42"),
 }
 
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
 #: Each must exhaust the bound on the same storm input the row measures as linear.
 LAZY_TAIL_MUTANT: dict[str, str] = {
-    "_SST_TEXT_RE": r"(?s)<t.*?</t>",
-    "_CELL_TEXT_RE": r"(?s)<t.*?</t>",
     "_OPF_ROOTFILE_RE": r'(?s)rootfile.*?full-path="([^"]+)"',
     "_SPINE_ITEMREF_RE": r'(?s)<itemref.*?idref="([^"]+)"',
 }
@@ -93,7 +81,6 @@ LAZY_TAIL_MUTANT: dict[str, str] = {
 #: Repeated unit, final complete unit, and the lazy tail that crosses every unit.
 CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
     "_MANIFEST_ITEM_RE": ("<item", " />", r"(?s)<item.*?/>"),
-    "_SST_TEXT_RE": ("<t", "<t>x</t>", r"(?s)<t.*?</t>"),
     "_SPINE_ITEMREF_RE": ("<itemref", '<idref="c1">', r'(?s)<itemref.*?idref="([^"]+)"'),
 }
 
@@ -105,8 +92,6 @@ _CROSSING_SIZE = 200
 
 #: Pre-fix pattern per row, kept as the instrument's own failing input (mutation proof).
 BASE_MUTANT: dict[str, str] = {
-    "_SST_TEXT_RE": r"<t[^>]*>([^<]*)</t>",
-    "_CELL_TEXT_RE": r"<t[^>]*>([^<]*)</t>",
     "_OPF_ROOTFILE_RE": r'rootfile[^>]+full-path="([^"]+)"',
     "_SPINE_ITEMREF_RE": r'<itemref[^>]+idref="([^"]+)"',
     "_MANIFEST_ITEM_RE": r"<item\b[^>]*/?>",
@@ -306,13 +291,13 @@ def test_each_crossing_row_reds_on_the_offset_for_its_lazy_tail(name):
 
 def test_a_partial_or_absent_match_reds_the_offset_not_a_timeout():
     """A prefix match reds the offset; a wrong closer reds the absent-match guard."""
-    unit, closer, _mutant = CROSSING_UNIT["_SST_TEXT_RE"]
+    unit, closer, _mutant = CROSSING_UNIT["_MANIFEST_ITEM_RE"]
     text = unit * _CROSSING_SIZE + closer
     with pytest.raises(AssertionError, match="leftmost match at 0"):
-        _assert_match_stays_in_final_unit("_SST_TEXT_RE", compile_bounded(r"<t"), text, unit, closer)
+        _assert_match_stays_in_final_unit("_MANIFEST_ITEM_RE", compile_bounded(r"<item"), text, unit, closer)
     with pytest.raises(AssertionError, match="no match"):
         _assert_match_stays_in_final_unit(
-            "_SST_TEXT_RE", compile_bounded(r"<t[^<>]*>([^<]*)</tt>"), text, unit, closer
+            "_MANIFEST_ITEM_RE", compile_bounded(r"<item[^>]*/>>"), text, unit, closer
         )
 
 
@@ -373,23 +358,6 @@ def test_a_document_with_paragraphs_and_tables_stays_linear(shape, monkeypatch):
     double_work = _composite_scan_work(unit, _COMPOSITE_SIZE * 2, monkeypatch)
     assert_work_doubles_once(n_work, double_work, f"composite {shape}")
 
-
-@pytest.fixture
-def catastrophic_text_pattern(monkeypatch):
-    """Restore a pre-fix office pattern, whose class crosses the head character."""
-    monkeypatch.setattr(office, "_SST_TEXT_RE", compile_bounded(BASE_MUTANT["_SST_TEXT_RE"]))
-
-
-@pytest.mark.usefixtures("catastrophic_text_pattern")
-def test_a_hit_regex_bound_is_a_flagged_result_not_a_raised_exception():
-    """Kills a second flag appended beside regex_capped: the list must be exactly the cap."""
-    from tests._office_container_harnesses import XLSX_TYPE, _make_xlsx
-
-    sst = b"<sst>" + b"<t" * 40_000 + b"</sst>"
-    sheet = b"<worksheet><sheetData></sheetData></worksheet>"
-    result = extract(_make_xlsx(sst, sheet), XLSX_TYPE)
-    assert result.quality == Quality.FAILED
-    assert result.flags == ["regex_capped"]
 
 
 def test_the_extraction_boundary_contains_a_bound_raised_by_any_extractor(monkeypatch):
