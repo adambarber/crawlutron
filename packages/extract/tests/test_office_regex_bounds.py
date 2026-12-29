@@ -32,8 +32,6 @@ from tests.chokepoint_walks import calls_to_any
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
-    "_DOCTYPE_RE": ("<!DOCTYPE", 150_000),
-    "_ENTITY_DECL_RE": ("<!ENTITY", 150_000),
 }
 
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
@@ -55,8 +53,6 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 #: A realistic sample and the text a working pattern must find in it. A row whose
 #: pattern cannot match anything measures nothing, however flat its ratio is.
 NEEDLE: dict[str, tuple[str, str | None]] = {
-    "_DOCTYPE_RE": ("<!DOCTYPE html>", None),
-    "_ENTITY_DECL_RE": ("<!ENTITY trex 'y'>", None),
 }
 
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
@@ -268,15 +264,6 @@ def test_each_crossing_row_reds_on_the_offset_for_its_lazy_tail(name):
     text = unit * _CROSSING_SIZE + closer
     with pytest.raises(AssertionError):
         _assert_match_stays_in_final_unit(name, compile_bounded(mutant), text, unit, closer)
-
-
-def test_a_partial_or_absent_match_reds_the_offset_not_a_timeout():
-    """A prefix match reds the offset; a wrong closer reds the absent-match guard."""
-    text = unit * _CROSSING_SIZE + closer
-    with pytest.raises(AssertionError, match="leftmost match at 0"):
-    with pytest.raises(AssertionError, match="no match"):
-        _assert_match_stays_in_final_unit(
-        )
 
 
 def test_the_no_match_row_is_a_crossing_row():

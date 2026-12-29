@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import crawlutron_extract.office as office
 from crawlutron_extract import extract
+from safe_url.safe_regex import DEFAULT_MATCH_TIMEOUT_SECONDS
 from tests._office_container_harnesses import XLSX_TYPE, _make_xlsx
 
 
@@ -32,7 +33,7 @@ def test_xlsx_extraction_does_not_use_bounded_regex_for_cell_or_shared_string_sc
     calls: list[tuple[str, str]] = []
     real = office.match_bounded
 
-    def spy(pattern, text, *, op="search", timeout=office.DEFAULT_MATCH_TIMEOUT_SECONDS):
+    def spy(pattern, text, *, op="search", timeout=DEFAULT_MATCH_TIMEOUT_SECONDS):
         calls.append((getattr(pattern, "pattern", str(pattern)), op))
         return real(pattern, text, op=op, timeout=timeout)
 
