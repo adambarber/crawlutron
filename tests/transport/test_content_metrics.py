@@ -104,10 +104,10 @@ def test_content_metrics_word_boundary_rejects_longer_names(html):
 
 
 def test_content_metrics_counts_tags_at_end_of_string():
-    # Regex \b matches at end-of-string; linear scan must preserve this.
-    cases = [("<a", "link_count", 1), ("<frame", "frame_count", 1), ("<iframe", "frame_count", 1)]
-    for html, key, value in cases:
-        assert content_metrics(None, html)[key] == value
+    # \b matches at end-of-string; linear scan must preserve this.
+    assert content_metrics(None, "<a")["link_count"] == 1
+    assert content_metrics(None, "<frame")["frame_count"] == 1
+    assert content_metrics(None, "<iframe")["frame_count"] == 1
     assert content_metrics(None, "<frameset")["has_frameset"] is True
     assert content_metrics(None, "<form")["form_count"] == 1
 

@@ -89,7 +89,7 @@ def _attr_value_start(lower: str, name_end: int, tag_end: int) -> int | None:
 
 
 def _charset_attr_token(lower: str, pos: int, tag: int, tag_end: int) -> str | None:
-    if pos <= tag + 5:
+    if pos < tag + 6:
         return None
     value = _attr_value_start(lower, _skip_spaces(lower, pos + len("charset")), tag_end)
     return None if value is None else _charset_token(lower, value, tag_end, stop="\"'")
@@ -137,10 +137,10 @@ def _charset_in_content_value(lower: str, start: int, tag_end: int) -> str | Non
     cursor = _skip_spaces(lower, cursor + 1)
     if not lower.startswith("charset", cursor):
         return None
-    cursor = _attr_value_start(lower, _skip_spaces(lower, cursor + len("charset")), tag_end)
-    if cursor is None:
+    value_start = _attr_value_start(lower, _skip_spaces(lower, cursor + len("charset")), tag_end)
+    if value_start is None:
         return None
-    return _charset_token(lower, cursor, tag_end, stop="\"'")
+    return _charset_token(lower, value_start, tag_end, stop="\"'")
 
 
 def _http_equiv_content_charset(lower: str, pos: int, tag: int, tag_end: int) -> str | None:
