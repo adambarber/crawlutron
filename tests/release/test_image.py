@@ -441,18 +441,19 @@ class TestPushImage:
 def test_manifest_failure_exits_four_naming_failure(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # fmt: off
-    for invoke, stderr, msg, cmd_slice, cmd in [
-        (lambda m: m._publish_manifest("ghcr.io/owner/crawlutron:0.5.2", ["ghcr.io/owner/crawlutron:0.5.2-amd64"]), "manifest unknown", "Manifest create failed for ghcr.io/owner/crawlutron:0.5.2", slice(0, 3), ["docker", "manifest", "create"]),  # noqa: E501
-        (lambda m: m._manifest_document("ghcr.io/owner/crawlutron:0.5.2-amd64", subject="Local image manifest"), "no such manifest", "Local image manifest inspection failed", slice(1, 3), ["buildx", "imagetools"]),  # noqa: E501
-    ]:
-        image = load_script("image")
-        monkeypatch.setattr(image, "_run", (run := FakeRun(returncode=1, stderr=stderr)))
-        with pytest.raises(SystemExit) as refusal:
-            invoke(image)
-        err = capsys.readouterr().err
-        assert refusal.value.code == 4 and msg in err and stderr in err and run.commands[0][cmd_slice] == cmd
-    # fmt: on
+    image = load_script("image")
+    monkeypatch.setattr(image, "_run", (run := FakeRun(returncode=1, stderr="manifest unknown")))
+    with pytest.raises(SystemExit) as refusal:
+        image._publish_manifest("ghcr.io/owner/crawlutron:0.5.2", ["ghcr.io/owner/crawlutron:0.5.2-amd64"])
+    err = capsys.readouterr().err
+    assert refusal.value.code == 4 and "Manifest create failed for ghcr.io/owner/crawlutron:0.5.2" in err
+    assert "manifest unknown" in err and run.commands[0][:3] == ["docker", "manifest", "create"]
+    monkeypatch.setattr(image, "_run", (run := FakeRun(returncode=1, stderr="no such manifest")))
+    with pytest.raises(SystemExit) as refusal:
+        image._manifest_document("ghcr.io/owner/crawlutron:0.5.2-amd64", subject="Local image manifest")
+    err = capsys.readouterr().err
+    assert refusal.value.code == 4 and "Local image manifest inspection failed" in err
+    assert "no such manifest" in err and run.commands[0][1:3] == ["buildx", "imagetools"]
 
 
 class _Done:
