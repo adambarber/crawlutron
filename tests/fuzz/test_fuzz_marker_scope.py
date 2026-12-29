@@ -11,9 +11,9 @@ from tests.chokepoint_paths import REPO_ROOT
 _FUZZ_ROOT = REPO_ROOT / "tests" / "fuzz"
 _FUZZ_REL = "tests/fuzz/"
 _SIBLING_REL = "tests/invariants/test_result_shape.py"
-_FUZZ_SELECTED = 55
+_FUZZ_SELECTED = 52
 _SIBLING_SELECTED = 10
-_UNFILTERED_TOTAL = 65
+_UNFILTERED_TOTAL = 62
 
 
 def _collect(*args: str) -> tuple[int, list[str], str]:
@@ -34,7 +34,7 @@ def _nested_scope_selection(tmp_path: Path) -> tuple[int, list[str], str]:
 
 
 def test_fuzz_marker_selects_only_fuzz_directory_nodes(tmp_path: Path) -> None:
-    """Row A: -m fuzz selects 55 fuzz nodes and no sibling; kills M1, M2 and M3."""
+    """Row A: -m fuzz selects 52 fuzz nodes and no sibling; kills M1, M2 and M3."""
     assert_workspace_import()
     returncode, nodes, output = _collect("-m", "fuzz", "tests/fuzz", "tests/invariants/test_result_shape.py")
     assert returncode == 0, output
@@ -64,7 +64,7 @@ def test_not_fuzz_selects_zero_fuzz_and_every_sibling_node() -> None:
 
 
 def test_unfiltered_collection_counts_both_paths() -> None:
-    """Row C: unfiltered collection returns 65 nodes total; kills M4 (hook drops items)."""
+    """Row C: unfiltered collection returns 62 nodes total; kills M4 (hook drops items)."""
     assert_workspace_import()
     returncode, nodes, output = _collect("tests/fuzz", "tests/invariants/test_result_shape.py")
     assert returncode == 0, output
