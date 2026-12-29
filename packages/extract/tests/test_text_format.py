@@ -449,3 +449,12 @@ def test_xml_valid_document_still_extracts():
 def test_xml_external_dtd_refused_before_parse():
     content = b'<!DOCTYPE root SYSTEM "http://example.invalid/evil.dtd"><root>ok</root>'
     _assert_extract_refused(content, "application/xml", "xml_dtd_refused")
+
+
+def test_xml_declaration_strips_leading_whitespace():
+    """Regression #2408 P4: leading whitespace before <?xml ...?> must be removed (old regex did)."""
+    from crawlutron_extract.text_format import _strip_xml_declaration
+
+    assert _strip_xml_declaration("   <?xml version='1.0'?><root/>") == "<root/>"
+    assert _strip_xml_declaration("\t<?xml version='1.0'?><root/>") == "<root/>"
+    assert _strip_xml_declaration("\n <?xml version='1.0'?><root/>") == "<root/>"

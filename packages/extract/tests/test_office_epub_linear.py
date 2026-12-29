@@ -173,3 +173,19 @@ def test_epub_manifest_spine_rootfile_large_input_no_timeout(monkeypatch):
     assert result.quality == Quality.MEDIUM
     assert "ok" in result.text
     assert calls == [], f"bounded regex door used for epub manifest/spine scans: {calls}"
+
+
+def test_epub_itemref_unclosed_tag_recovers_idref():
+    """Regression #2408 P1: truncated/unclosed itemref must still yield idref."""
+    from crawlutron_extract.office import _findall_itemref_idrefs
+
+    # Scenario A: no closing '>' (EOF/truncated)
+    assert _findall_itemref_idrefs('<spine><itemref idref="ch1" linear="no"') == ["ch1"]
+
+
+def test_epub_itemref_malformed_before_next_tag_recovers_idrefs():
+    """Regression #2408 P1: '<' before '>' must not drop prior valid idref."""
+    from crawlutron_extract.office import _findall_itemref_idrefs
+
+    # Scenario B: malformed first tag, second valid
+    assert _findall_itemref_idrefs('<itemref idref="ch1" <itemref idref="ch2">') == ["ch1", "ch2"]

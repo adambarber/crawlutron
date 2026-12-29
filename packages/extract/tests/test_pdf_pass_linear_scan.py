@@ -112,3 +112,18 @@ def test_large_input_linear_scan_completes():
     result = extract(pdf, "application/pdf", limits=ExtractLimits(max_text_chars=5000))
     assert isinstance(result.text, str)
     assert len(result.text) <= 5000
+
+
+def test_unclosed_stream_does_not_abort_scan_for_later_valid_stream():
+    """Regression #2408 P2: missing endstream must not abort scan."""
+    # First stream is unclosed/malformed before second valid stream.
+    data = b"stream\n(garbled" + b"stream\n(BT (ok) Tj ET)\nendstream"
+    bodies = list(pdf_pass._iter_stream_bodies(data))
+    assert b"(BT (ok) Tj ET)\n" in bodies
+
+
+def test_missing_endstream_at_eof_does_not_abort_prior_valid_streams():
+    """Regression #2408 P2: missing endstream returns no body but does not crash."""
+    data = b"stream\n(BT (ok) Tj ET)\nendstreamstream\n(truncated"
+    bodies = list(pdf_pass._iter_stream_bodies(data))
+    assert bodies == [b"(BT (ok) Tj ET)\n"]

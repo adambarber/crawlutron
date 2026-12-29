@@ -236,49 +236,59 @@ def _findall_itemref_idrefs(text: str) -> list[str]:
         idx = text.find(needle, pos)
         if idx == -1:
             break
-        # boundary: next char after "itemref" must not be name char (though <itemref... always has space/>)
         after = idx + len(needle)
-        # find tag end but do not cross < >
-        tag_end = idx
+        # scan within tag but do not cross < >
         j = after
-        # require at least one char before idref? original regex: [^<>]+ before idref
-        # scan within tag
+        tag_end = -1
         while j < len(text):
             ch = text[j]
             if ch == "<":
-                # malformed / nested; stop this tag scan
-                tag_end = -1
+                # malformed / nested: recover idref from scanned region, then continue at '<'
+                tag_end = -2  # sentinel: unclosed due to '<'
                 break
             if ch == ">":
                 tag_end = j
                 break
             j += 1
         if tag_end == -1:
-            pos = idx + 1
-            continue
-        if tag_end == idx:
-            # no closing >
-            break
-        tag = text[idx : tag_end + 1]
-        # original required [^<>]+ between <itemref and idref (at least 1 char)
-        # and idref="..." inside tag
-        # original: <itemref[^<>]+idref="([^"]+)" means >=1 char between <itemref and idref="
-        needle_attr = 'idref="'
-        search = len("<itemref") + 1
-        while search <= len(tag) - len(needle_attr):
-            attr_idx = tag.find(needle_attr, search)
-            if attr_idx == -1:
-                break
-            end = tag.find('"', attr_idx + len(needle_attr))
-            if end == -1:
-                break
-            value = tag[attr_idx + len(needle_attr) : end]
+            # EOF without closing '>': recover from scanned region
+            region = text[idx:j]
+            value = _extract_idref_from_region(region)
             if value:
                 out.append(value)
-                break
-            search = attr_idx + 1
+            break
+        if tag_end == -2:
+            region = text[idx:j]
+            value = _extract_idref_from_region(region)
+            if value:
+                out.append(value)
+            pos = j  # continue at '<' so next <itemref can be found
+            continue
+        region = text[idx : tag_end + 1]
+        value = _extract_idref_from_region(region)
+        if value:
+            out.append(value)
         pos = tag_end + 1
     return out
+
+
+def _extract_idref_from_region(region: str) -> str | None:
+    """Extract first non-empty idref="..." value from an itemref tag region."""
+    # original: <itemref[^<>]+idref="([^"]+)" means >=1 char between <itemref and idref="
+    needle_attr = 'idref="'
+    search = len("<itemref") + 1
+    while search <= len(region) - len(needle_attr):
+        attr_idx = region.find(needle_attr, search)
+        if attr_idx == -1:
+            break
+        end = region.find('"', attr_idx + len(needle_attr))
+        if end == -1:
+            break
+        value = region[attr_idx + len(needle_attr) : end]
+        if value:
+            return value
+        search = attr_idx + 1
+    return None
 
 
 def _iter_manifest_item_tags(text: str):

@@ -84,14 +84,11 @@ class LexicalPriority:
 
 
 def _is_token_char(ch: str) -> bool:
-    """Token char: regex-word char except underscore (matches [^\\W_])."""
+    """Token char: Unicode word char except underscore (matches [^\\W_])."""
     if ch == "_":
         return False
     cat = unicodedata.category(ch)
-    if cat.startswith("L") or cat in ("Nl", "Nd", "Mn", "Mc", "Me", "Pc"):
-        return True
-    return ch == "\u200c" or ch == "\u200d"
-
+    return cat.startswith("L") or cat in ("Nl", "Nd", "Mn", "Mc", "Me", "Pc")
 
 def _tokens(text: str) -> list[str]:
     """Casefolded word tokens: casefold is the only normalisation declared."""

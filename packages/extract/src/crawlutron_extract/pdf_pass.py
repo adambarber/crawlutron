@@ -53,7 +53,25 @@ def _iter_stream_bodies(content: bytes):
             continue
         end = content.find(end_needle, body_start)
         if end < 0:
-            return
+            # Unclosed stream: advance past this marker so later valid streams can be found.
+            start = j + 1
+            continue
+        # If another stream start appears before endstream, this stream is unclosed/malformed;
+        # skip this marker so the later valid stream can be recovered.
+        probe = body_start
+        swallowed = False
+        while probe < end:
+            nested = content.find(needle, probe, end)
+            if nested == -1:
+                break
+            nk = nested + len(needle)
+            if content.startswith(b"\r\n", nk) or content.startswith(b"\n", nk):
+                swallowed = True
+                break
+            probe = nested + 1
+        if swallowed:
+            start = j + 1
+            continue
         yield content[body_start:end]
         start = end + len(end_needle)
 
