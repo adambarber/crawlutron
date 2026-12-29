@@ -438,6 +438,48 @@ class TestPushImage:
         assert calls[0][1:3] == ["buildx", "imagetools"]
 
 
+class TestPublishManifest:
+    """_publish_manifest: create/push failures exit 4, naming the ref and docker stderr."""
+
+    def test_manifest_create_failure_exits_four_naming_failure(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        image = load_script("image")
+        run = FakeRun(returncode=1, stderr="manifest unknown")
+        monkeypatch.setattr(image, "_run", run)
+
+        with pytest.raises(SystemExit) as refusal:
+            image._publish_manifest(
+                "ghcr.io/owner/crawlutron:0.5.2", ["ghcr.io/owner/crawlutron:0.5.2-amd64"]
+            )
+
+        assert refusal.value.code == 4
+        err = capsys.readouterr().err
+        assert "Manifest create failed for ghcr.io/owner/crawlutron:0.5.2" in err
+        assert "manifest unknown" in err
+        assert run.commands[0][:3] == ["docker", "manifest", "create"]
+
+
+class TestManifestDocument:
+    """_manifest_document: inspection failure exits 4, naming the subject and stderr."""
+
+    def test_inspection_failure_exits_four_naming_subject(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        image = load_script("image")
+        run = FakeRun(returncode=1, stderr="no such manifest")
+        monkeypatch.setattr(image, "_run", run)
+
+        with pytest.raises(SystemExit) as refusal:
+            image._manifest_document("ghcr.io/owner/crawlutron:0.5.2-amd64", subject="Local image manifest")
+
+        assert refusal.value.code == 4
+        err = capsys.readouterr().err
+        assert "Local image manifest inspection failed" in err
+        assert "no such manifest" in err
+        assert run.commands[0][1:3] == ["buildx", "imagetools"]
+
+
 class _Done:
     returncode = 0
 

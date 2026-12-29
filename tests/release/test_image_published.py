@@ -134,6 +134,38 @@ def test_manifest_digest_chain_rejects_missing_layer_digest() -> None:
         image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}, "layers": [{"size": 1}]})
 
 
+def test_manifest_digest_chain_rejects_missing_config_object() -> None:
+    image_manifest = load_script("image_manifest")
+    with pytest.raises(ValueError, match="config is missing or not an object"):
+        image_manifest._manifest_digest_chain({"layers": []})
+
+
+def test_manifest_digest_chain_rejects_non_object_config() -> None:
+    image_manifest = load_script("image_manifest")
+    with pytest.raises(ValueError, match="config is missing or not an object"):
+        image_manifest._manifest_digest_chain({"config": "sha256:cfg", "layers": []})
+
+
+def test_manifest_digest_chain_rejects_missing_layers_list() -> None:
+    image_manifest = load_script("image_manifest")
+    with pytest.raises(ValueError, match="layers are missing or not a list"):
+        image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}})
+
+
+def test_manifest_digest_chain_rejects_non_list_layers() -> None:
+    image_manifest = load_script("image_manifest")
+    with pytest.raises(ValueError, match="layers are missing or not a list"):
+        image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}, "layers": {}})
+
+
+def test_manifest_digest_chain_rejects_non_object_layer() -> None:
+    image_manifest = load_script("image_manifest")
+    with pytest.raises(ValueError, match="layer 0 is not an object"):
+        image_manifest._manifest_digest_chain(
+            {"config": {"digest": "sha256:cfg"}, "layers": ["sha256:not-a-mapping"]}
+        )
+
+
 # --- integration ---
 
 
@@ -171,6 +203,25 @@ def test_publish_refuses_when_served_manifest_is_index_not_platform(
     err = _refused_publish_err(monkeypatch, capsys, docker)
 
     assert served_ref in err
+    assert "single-platform" in err.lower() or "index" in err.lower()
+
+
+def test_publish_refuses_when_local_manifest_is_index_not_platform(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A local ref whose manifest is an index is not a comparable single-platform manifest."""
+    image = load_script("image")
+    local_ref = image._local_image(VERSION, PLATFORMS[0])
+    docker = _Docker(local={local_ref: _index_manifest()})
+    image = _arrange(monkeypatch, docker)
+    with pytest.raises(SystemExit) as refusal:
+        image.main()
+    assert refusal.value.code == 4
+    err = capsys.readouterr().err
+
+    source_ref = "ghcr.io/owner/crawlutron:0.5.2-amd64"
+    assert source_ref in err
+    assert "Local image manifest for" in err
     assert "single-platform" in err.lower() or "index" in err.lower()
 
 
