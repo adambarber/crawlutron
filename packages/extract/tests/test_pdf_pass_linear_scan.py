@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import zlib
 from typing import Any
-
-from test_pdf_pass import _make_pdf
 
 import crawlutron_extract.pdf_pass as pdf_pass
 import safe_url.safe_regex as safe_regex
 from crawlutron_extract import ExtractLimits, Quality, extract
+
+
+def _make_pdf(*streams: str) -> bytes:
+    chunks = [b"%PDF-1.4\n"]
+    for n, body in enumerate(streams, start=1):
+        compressed = b"stream\r\n" + zlib.compress(body.encode()) + b"endstream"
+        chunks.append((f"{n} 0 obj\n<< /Length {len(compressed)} >>\n").encode() + compressed + b"endobj\n")
+    chunks.append(b"%%EOF\n")
+    return b"".join(chunks)
 
 
 def _bounded_door_calls(monkeypatch: Any) -> list[tuple[object, ...]]:
