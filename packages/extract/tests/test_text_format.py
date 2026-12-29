@@ -285,6 +285,107 @@ def test_json_empty():
     result = extract(b"", "application/json")
     assert result.quality == Quality.FAILED
 
+def test_xml_doctype_uses_no_bounded_regex(monkeypatch):
+    """Static-literal scan: reintroducing bounded regex is the mutant (#2408)."""
+    import safe_url.safe_regex as safe_regex
+    import crawlutron_extract.text_format as text_format
+
+    def boom(*args, **kwargs):
+        raise AssertionError("bounded regex used")
+
+    monkeypatch.setattr(safe_regex, "match_bounded", boom)
+    monkeypatch.setattr(safe_regex, "compile_bounded", boom)
+    if hasattr(text_format, "match_bounded"):
+        monkeypatch.setattr(text_format, "match_bounded", boom)
+    if hasattr(text_format, "compile_bounded"):
+        monkeypatch.setattr(text_format, "compile_bounded", boom)
+
+    result = extract_text_format("<!DOCTYPE html><root/>", "application/xml", ExtractLimits())
+    assert result.get("_quality", "failed") == "failed"
+    assert "xml_dtd_refused" in cast(list[str], result["quality_flags"])
+
+    # no-decl path must also avoid bounded regex
+    result = extract_text_format('<?xml version="1.0"?><root>ok</root>', "application/xml", ExtractLimits())
+    assert result.get("_quality") == "medium"
+    assert "ok" in cast(str, result["text"])
+
+
+def test_text_format_has_no_bounded_regex_imports():
+    """The static-literal scanners own this module; no bounded-regex names remain."""
+    import crawlutron_extract.text_format as text_format
+
+    for name in ("match_bounded", "compile_bounded", "DEFAULT_MATCH_TIMEOUT_SECONDS"):
+        assert not hasattr(text_format, name), name
+
+
+def test_xml_doctype_refusal_case_and_whitespace_variants():
+    """DOCTYPE scan is case-insensitive and requires trailing whitespace (#2408)."""
+    for payload in (
+        "<!DOCTYPE html><root/>",
+        "<!doctype html><root/>",
+        "<!DoCtYpE\thtml><root/>",
+        "<!doctype\nhtml><root/>",
+        "  <!DOCTYPE html><root/>",
+        '<?xml version="1.0"?><!DOCTYPE foo><root/>',
+    ):
+        result = extract_text_format(payload, "application/xml", ExtractLimits())
+        assert result.get("_quality", "failed") == "failed", payload
+        assert "xml_dtd_refused" in cast(list[str], result["quality_flags"]), payload
+
+
+def test_xml_doctype_false_positives_not_refused():
+    """No trailing whitespace / different token is not a DOCTYPE declaration."""
+    for payload in (
+        "<!DOCTYPES html><root>ok</root>",
+        "<!DOCTYPE><root>ok</root>",
+        "<root>ok</root>",
+    ):
+        result = extract_text_format(payload, "application/xml", ExtractLimits())
+        assert result.get("_quality") != "failed", payload
+        assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"]), payload
+
+
+def test_xml_decl_stripping_variants():
+    """Leading XML declaration is stripped linearly; semantics preserved (#2408)."""
+    cases = [
+        ('<?xml version="1.0"?><root>ok</root>', "ok"),
+        ("<?XML version='1.0'?><root>ok</root>", "ok"),
+        ('  \n\t<?xml version="1.0" encoding="UTF-8"?>\n<root>ok</root>', "ok"),
+        ('<?xml?><root>ok</root>', "ok"),
+        ('<root>ok</root>', "ok"),
+    ]
+    for payload, expected in cases:
+        result = extract_text_format(payload, "application/xml", ExtractLimits())
+        assert result.get("_quality") == "medium", payload
+        assert expected in cast(str, result["text"]), payload
+        assert "xml_parse_error" not in cast(list[str], result["quality_flags"]), payload
+
+
+def test_xml_decl_malformed_not_stripped_but_parse_behaves():
+    """Malformed decl (no closing ?>) is not stripped; parse outcome preserved."""
+    payload = '<?xml version="1.0"><root>ok</root>'
+    result = extract_text_format(payload, "application/xml", ExtractLimits())
+    # missing closing ?> means scanner won't strip; lxml parse outcome is preserved.
+    assert result.get("_quality", "failed") in {"medium", "failed"}
+    assert isinstance(result.get("text"), str)
+
+
+def test_xml_doctype_large_input_no_timeout():
+    """Large input with no DOCTYPE is scanned linearly (no timeout path) (#2408)."""
+    body = "<root>" + ("a" * 200_000) + "</root>"
+    result = extract_text_format(body, "application/xml", ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000))
+    assert result.get("_quality") == "medium"
+    assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"])
+    assert "a" in cast(str, result["text"])
+
+
+def test_xml_decl_large_input_no_timeout():
+    """Large input with leading XML decl is stripped linearly (#2408)."""
+    body = '<?xml version="1.0"?>' + "<root>" + ("b" * 200_000) + "</root>"
+    result = extract_text_format(body, "application/xml", ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000))
+    assert result.get("_quality") == "medium"
+    assert "b" in cast(str, result["text"])
+
 
 def test_pdf_binary_container_quality_low():
     """Binary container (PDF) below the quality floor: empty text, partial

@@ -20,19 +20,77 @@ from crawlutron_extract.json_door import (
     parse_json,
 )
 from crawlutron_extract.limits import apply_caps, empty_result
-from safe_url.safe_regex import (
-    DEFAULT_MATCH_TIMEOUT_SECONDS,
-    RegexTimeout,
-    compile_bounded,
-    match_bounded,
-)
 
 __all__ = ["DOCTYPE_RE", "extract_text_format"]
 
-#: DOCTYPE must be refused: never expand external entities (XML bomb).
-DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
+_DOCTYPE_NEEDLE = "doctype"
 _JSON_DEPTH_REFUSED_FLAG = "json_depth_refused"
 _JSON_PARSE_ERROR_FLAG = "json_parse_error"
+
+
+class _DoctypePattern:
+    """Linear DOCTYPE detector; compat shim exposing ``.search(content)``."""
+
+    __slots__ = ()
+
+    def search(self, content: str) -> bool:
+        return _has_doctype(content)
+
+
+#: DOCTYPE must be refused: never expand external entities (XML bomb).
+DOCTYPE_RE = _DoctypePattern()
+
+
+def _has_doctype(content: str) -> bool:
+    """Return True when content contains ``<!DOCTYPE`` followed by whitespace.
+
+    Linear scan, case-insensitive, no regex (``#2408``).
+    """
+    end = len(content) - 10
+    i = 0
+    while i <= end:
+        if content[i] == "<" and content[i + 1] == "!":
+            if (
+                content[i + 2].lower() == "d"
+                and content[i + 3].lower() == "o"
+                and content[i + 4].lower() == "c"
+                and content[i + 5].lower() == "t"
+                and content[i + 6].lower() == "y"
+                and content[i + 7].lower() == "p"
+                and content[i + 8].lower() == "e"
+                and content[i + 9].isspace()
+            ):
+                return True
+        i += 1
+    return False
+
+
+def _strip_xml_declaration(content: str) -> str:
+    r"""Strip a leading XML declaration (``<?xml ...?>``) if present.
+
+    Matches the former ``^\s*<\?xml[^>]*\?>`` (case-insensitive) with count=1.
+    Linear scan, no regex (``#2408``).
+    """
+    n = len(content)
+    i = 0
+    while i < n and content[i].isspace():
+        i += 1
+    if i + 5 > n:
+        return content
+    if content[i] != "<" or content[i + 1] != "?":
+        return content
+    if (
+        content[i + 2].lower() != "x"
+        or content[i + 3].lower() != "m"
+        or content[i + 4].lower() != "l"
+    ):
+        return content
+    j = i + 5
+    while j < n and content[j] != ">":
+        j += 1
+    if j >= n or content[j - 1] != "?":
+        return content
+    return content[j + 1 :]
 
 
 def extract_text_format(
@@ -214,12 +272,7 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     flags: list[str] = []
 
     truncated = False
-    try:
-        doctype_hit = match_bounded(DOCTYPE_RE, content, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
-    except RegexTimeout:
-        flags.append("xml_dtd_refused")
-        return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
-    if doctype_hit:
+    if _has_doctype(content):
         flags.append("xml_dtd_refused")
         return empty_result("xml_dtd_refused", ["xml_dtd_refused"])
 
@@ -235,14 +288,7 @@ def _extract_xml(content: str, limits) -> dict[str, object]:
     )
     # The caller already decoded bytes; drop a stale encoding declaration so
     # lxml cannot mis-decode the re-encoded text.
-    body = match_bounded(
-        compile_bounded(r"(?i)^\s*<\?xml[^>]*\?>"),
-        "",
-        content,
-        op="sub",
-        count=1,
-        timeout=DEFAULT_MATCH_TIMEOUT_SECONDS,
-    )
+    body = _strip_xml_declaration(content)
     try:
         root = etree.fromstring(body.encode("utf-8"), parser)
     except (etree.XMLSyntaxError, ValueError):
