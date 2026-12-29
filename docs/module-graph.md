@@ -1852,7 +1852,6 @@ graph LR
     office_frame --> office_zip
     office_frame --> pdf_inflate
     office_notes --> deadline
-    office_notes --> safe_regex
     pagination --> _html_common
     pagination --> url_carrier
     pdf_inflate --> limits
