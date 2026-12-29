@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from test_pdf_pass import _make_pdf
+
 import crawlutron_extract.pdf_pass as pdf_pass
 import safe_url.safe_regex as safe_regex
 from crawlutron_extract import ExtractLimits, Quality, extract
-from test_pdf_pass import _make_pdf, _stream
 
 
 def _bounded_door_calls(monkeypatch: Any) -> list[tuple[object, ...]]:
