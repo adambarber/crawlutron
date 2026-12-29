@@ -363,8 +363,8 @@ class TestImageTags:
     def test_image_tag_delegates_to_first_returned_tag(self) -> None:
         """_image_tag stays the public door, yielding the first tag of _image_tags."""
         image = load_script("image")
-        assert image._image_tag("0.5.2", "owner") == image._image_tags("0.5.2", "owner")[0]
-        assert image._image_tag("0.5.2-rc1", "owner") == image._image_tags("0.5.2-rc1", "owner")[0]
+        for version in ("0.5.2", "0.5.2-rc1"):
+            assert image._image_tag(version, "owner") == image._image_tags(version, "owner")[0]
 
     def test_every_registry_in_the_registry_list_is_tagged(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """One derivation: whatever _registries lists is exactly what _image_tags tags."""
@@ -436,6 +436,24 @@ class TestPushImage:
         assert "Attestation digest lookup failed" in err
         assert "manifest unknown" in err
         assert calls[0][1:3] == ["buildx", "imagetools"]
+
+
+def test_manifest_failure_exits_four_naming_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    image = load_script("image")
+    monkeypatch.setattr(image, "_run", (run := FakeRun(returncode=1, stderr="manifest unknown")))
+    with pytest.raises(SystemExit) as refusal:
+        image._publish_manifest("ghcr.io/owner/crawlutron:0.5.2", ["ghcr.io/owner/crawlutron:0.5.2-amd64"])
+    err = capsys.readouterr().err
+    assert refusal.value.code == 4 and "Manifest create failed for ghcr.io/owner/crawlutron:0.5.2" in err
+    assert "manifest unknown" in err and run.commands[0][:3] == ["docker", "manifest", "create"]
+    monkeypatch.setattr(image, "_run", (run := FakeRun(returncode=1, stderr="no such manifest")))
+    with pytest.raises(SystemExit) as refusal:
+        image._manifest_document("ghcr.io/owner/crawlutron:0.5.2-amd64", subject="Local image manifest")
+    err = capsys.readouterr().err
+    assert refusal.value.code == 4 and "Local image manifest inspection failed" in err
+    assert "no such manifest" in err and run.commands[0][1:3] == ["buildx", "imagetools"]
 
 
 class _Done:

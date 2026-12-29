@@ -39,6 +39,8 @@ from scripts.release._common import (
 )
 from scripts.release.image_manifest import (
     Document,
+    _format_digest_chain,
+    _manifest_digest_chain,
     _manifest_platforms,
     _manifest_sources,
     _platform_gap,
@@ -213,17 +215,22 @@ def _publish_manifest(reference: str, sources: Sequence[str]) -> None:
         sys.exit(4)
 
 
-def _served_platforms(reference: str) -> frozenset[str]:
-    """The platforms the registry actually serves for a reference, read back raw."""
+def _manifest_document(reference: str, *, subject: str = "Published manifest") -> Document:
+    """The raw manifest document a reference serves, read back via imagetools inspect."""
     result = _run(
         ["docker", "buildx", "imagetools", "inspect", "--raw", reference],
         capture=True,
     )
     if result.returncode != 0:
-        print(f"Published manifest inspection failed: {result.stderr}", file=sys.stderr)
+        print(f"{subject} inspection failed: {result.stderr}", file=sys.stderr)
         sys.exit(4)
     document: Document = json.loads(result.stdout)
-    return _manifest_platforms(document)
+    return document
+
+
+def _served_platforms(reference: str) -> frozenset[str]:
+    """The platforms the registry actually serves for a reference, read back raw."""
+    return _manifest_platforms(_manifest_document(reference))
 
 
 def _assert_index_platforms(reference: str) -> None:
@@ -254,6 +261,46 @@ def _index_digest(reference: str) -> str:
     return digest_result.stdout.strip()
 
 
+def _assert_source_manifest_identity(local: str, source: str) -> None:
+    """Refuse when the served per-platform manifest differs from the local built image.
+
+    Compares the manifest config+layer digest chain (not tags, not config-only image ID), so a mismatch
+    means the registry is not serving the image that was built and pushed.
+    """
+    local_document = _manifest_document(local, subject="Local image manifest")
+    served_document = _manifest_document(source)
+    try:
+        local_chain = _manifest_digest_chain(local_document)
+    except ValueError as exc:
+        print(
+            f"Local image manifest for {source} is not a comparable single-platform manifest: {exc}",
+            file=sys.stderr,
+        )
+        sys.exit(4)
+    try:
+        served_chain = _manifest_digest_chain(served_document)
+    except ValueError as exc:
+        print(
+            f"Published manifest for {source} is not a comparable single-platform manifest: {exc}",
+            file=sys.stderr,
+        )
+        sys.exit(4)
+    if local_chain != served_chain:
+        print(
+            "Published image manifest digest chain mismatch for "
+            f"{source}: expected {_format_digest_chain(local_chain)}; "
+            f"served {_format_digest_chain(served_chain)}",
+            file=sys.stderr,
+        )
+        sys.exit(4)
+
+
+def _assert_published_source_identities(local: Mapping[str, str], sources: Sequence[str]) -> None:
+    """Every per-platform source ref must serve the same manifest chain as its local image."""
+    for platform, source in zip(local, sources, strict=True):
+        _assert_source_manifest_identity(local[platform], source)
+
+
 def _publish(images: tuple[str, ...], local: dict[str, str]) -> dict[str, str]:
     """Push every platform for every target, then read each published index digest."""
     sources = {image: _manifest_sources(image, tuple(local)) for image in images}
@@ -264,6 +311,7 @@ def _publish(images: tuple[str, ...], local: dict[str, str]) -> dict[str, str]:
     for image in images:
         _publish_manifest(image, sources[image])
         _assert_index_platforms(image)
+        _assert_published_source_identities(local, sources[image])
     return {image: _index_digest(image) for image in images}
 
 
