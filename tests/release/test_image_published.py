@@ -134,28 +134,30 @@ def test_manifest_digest_chain_rejects_missing_layer_digest() -> None:
         image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}, "layers": [{"size": 1}]})
 
 
-def test_manifest_digest_chain_rejects_missing_config_object() -> None:
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param({"layers": []}, id="missing-config"),
+        pytest.param({"config": "sha256:cfg", "layers": []}, id="non-object-config"),
+    ],
+)
+def test_manifest_digest_chain_rejects_bad_config(document: dict[str, object]) -> None:
     image_manifest = load_script("image_manifest")
     with pytest.raises(ValueError, match="config is missing or not an object"):
-        image_manifest._manifest_digest_chain({"layers": []})
+        image_manifest._manifest_digest_chain(document)
 
 
-def test_manifest_digest_chain_rejects_non_object_config() -> None:
-    image_manifest = load_script("image_manifest")
-    with pytest.raises(ValueError, match="config is missing or not an object"):
-        image_manifest._manifest_digest_chain({"config": "sha256:cfg", "layers": []})
-
-
-def test_manifest_digest_chain_rejects_missing_layers_list() -> None:
-    image_manifest = load_script("image_manifest")
-    with pytest.raises(ValueError, match="layers are missing or not a list"):
-        image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}})
-
-
-def test_manifest_digest_chain_rejects_non_list_layers() -> None:
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param({"config": {"digest": "sha256:cfg"}}, id="missing-layers"),
+        pytest.param({"config": {"digest": "sha256:cfg"}, "layers": {}}, id="non-list-layers"),
+    ],
+)
+def test_manifest_digest_chain_rejects_bad_layers(document: dict[str, object]) -> None:
     image_manifest = load_script("image_manifest")
     with pytest.raises(ValueError, match="layers are missing or not a list"):
-        image_manifest._manifest_digest_chain({"config": {"digest": "sha256:cfg"}, "layers": {}})
+        image_manifest._manifest_digest_chain(document)
 
 
 def test_manifest_digest_chain_rejects_non_object_layer() -> None:
@@ -212,12 +214,7 @@ def test_publish_refuses_when_local_manifest_is_index_not_platform(
     """A local ref whose manifest is an index is not a comparable single-platform manifest."""
     image = load_script("image")
     local_ref = image._local_image(VERSION, PLATFORMS[0])
-    docker = _Docker(local={local_ref: _index_manifest()})
-    image = _arrange(monkeypatch, docker)
-    with pytest.raises(SystemExit) as refusal:
-        image.main()
-    assert refusal.value.code == 4
-    err = capsys.readouterr().err
+    err = _refused_publish_err(monkeypatch, capsys, _Docker(local={local_ref: _index_manifest()}))
 
     source_ref = "ghcr.io/owner/crawlutron:0.5.2-amd64"
     assert source_ref in err

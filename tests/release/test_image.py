@@ -363,8 +363,8 @@ class TestImageTags:
     def test_image_tag_delegates_to_first_returned_tag(self) -> None:
         """_image_tag stays the public door, yielding the first tag of _image_tags."""
         image = load_script("image")
-        assert image._image_tag("0.5.2", "owner") == image._image_tags("0.5.2", "owner")[0]
-        assert image._image_tag("0.5.2-rc1", "owner") == image._image_tags("0.5.2-rc1", "owner")[0]
+        for version in ("0.5.2", "0.5.2-rc1"):
+            assert image._image_tag(version, "owner") == image._image_tags(version, "owner")[0]
 
     def test_every_registry_in_the_registry_list_is_tagged(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """One derivation: whatever _registries lists is exactly what _image_tags tags."""
@@ -438,46 +438,21 @@ class TestPushImage:
         assert calls[0][1:3] == ["buildx", "imagetools"]
 
 
-class TestPublishManifest:
-    """_publish_manifest: create/push failures exit 4, naming the ref and docker stderr."""
-
-    def test_manifest_create_failure_exits_four_naming_failure(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
+def test_manifest_failure_exits_four_naming_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # fmt: off
+    for invoke, stderr, msg, cmd_slice, cmd in [
+        (lambda m: m._publish_manifest("ghcr.io/owner/crawlutron:0.5.2", ["ghcr.io/owner/crawlutron:0.5.2-amd64"]), "manifest unknown", "Manifest create failed for ghcr.io/owner/crawlutron:0.5.2", slice(0, 3), ["docker", "manifest", "create"]),  # noqa: E501
+        (lambda m: m._manifest_document("ghcr.io/owner/crawlutron:0.5.2-amd64", subject="Local image manifest"), "no such manifest", "Local image manifest inspection failed", slice(1, 3), ["buildx", "imagetools"]),  # noqa: E501
+    ]:
         image = load_script("image")
-        run = FakeRun(returncode=1, stderr="manifest unknown")
-        monkeypatch.setattr(image, "_run", run)
-
+        monkeypatch.setattr(image, "_run", (run := FakeRun(returncode=1, stderr=stderr)))
         with pytest.raises(SystemExit) as refusal:
-            image._publish_manifest(
-                "ghcr.io/owner/crawlutron:0.5.2", ["ghcr.io/owner/crawlutron:0.5.2-amd64"]
-            )
-
-        assert refusal.value.code == 4
+            invoke(image)
         err = capsys.readouterr().err
-        assert "Manifest create failed for ghcr.io/owner/crawlutron:0.5.2" in err
-        assert "manifest unknown" in err
-        assert run.commands[0][:3] == ["docker", "manifest", "create"]
-
-
-class TestManifestDocument:
-    """_manifest_document: inspection failure exits 4, naming the subject and stderr."""
-
-    def test_inspection_failure_exits_four_naming_subject(
-        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        image = load_script("image")
-        run = FakeRun(returncode=1, stderr="no such manifest")
-        monkeypatch.setattr(image, "_run", run)
-
-        with pytest.raises(SystemExit) as refusal:
-            image._manifest_document("ghcr.io/owner/crawlutron:0.5.2-amd64", subject="Local image manifest")
-
-        assert refusal.value.code == 4
-        err = capsys.readouterr().err
-        assert "Local image manifest inspection failed" in err
-        assert "no such manifest" in err
-        assert run.commands[0][1:3] == ["buildx", "imagetools"]
+        assert refusal.value.code == 4 and msg in err and stderr in err and run.commands[0][cmd_slice] == cmd
+    # fmt: on
 
 
 class _Done:
