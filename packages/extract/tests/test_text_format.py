@@ -6,7 +6,6 @@ nesting, JSONL, malformed JSON, XML with DTD (refused, not expanded).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import cast
 
 from crawlutron_extract import ExtractLimits, Quality, extract
@@ -77,12 +76,6 @@ def _assert_extract_refused(content: bytes, content_type: str, flag: str) -> Non
     assert result.quality == Quality.FAILED
     assert flag in result.flags
     assert result.text == ""
-
-
-def _assert_bounded_doctype_refused(result: dict[str, object], calls: Sequence[object]) -> None:
-    assert calls, "bounded deadline owner must be consulted for the DOCTYPE scan"
-    assert result.get("_quality", "failed") == "failed"
-    assert result["quality_flags"] == ["xml_dtd_refused"]
 
 
 def test_json_2000_deep_refused_never_raises():
@@ -286,6 +279,114 @@ def test_json_empty():
     assert result.quality == Quality.FAILED
 
 
+def test_xml_doctype_uses_no_bounded_regex(monkeypatch):
+    """Static-literal scan: reintroducing bounded regex is the mutant (#2408)."""
+    import crawlutron_extract.text_format as text_format
+    import safe_url.safe_regex as safe_regex
+
+    def boom(*args, **kwargs):
+        raise AssertionError("bounded regex used")
+
+    monkeypatch.setattr(safe_regex, "match_bounded", boom)
+    monkeypatch.setattr(safe_regex, "compile_bounded", boom)
+    if hasattr(text_format, "match_bounded"):
+        monkeypatch.setattr(text_format, "match_bounded", boom)
+    if hasattr(text_format, "compile_bounded"):
+        monkeypatch.setattr(text_format, "compile_bounded", boom)
+
+    result = extract_text_format("<!DOCTYPE html><root/>", "application/xml", ExtractLimits())
+    assert result.get("_quality", "failed") == "failed"
+    assert "xml_dtd_refused" in cast(list[str], result["quality_flags"])
+
+    # no-decl path must also avoid bounded regex
+    result = extract_text_format('<?xml version="1.0"?><root>ok</root>', "application/xml", ExtractLimits())
+    assert result.get("_quality") == "medium"
+    assert "ok" in cast(str, result["text"])
+
+
+def test_text_format_has_no_bounded_regex_imports():
+    """The static-literal scanners own this module; no bounded-regex names remain."""
+    import crawlutron_extract.text_format as text_format
+
+    for name in ("match_bounded", "compile_bounded", "DEFAULT_MATCH_TIMEOUT_SECONDS"):
+        assert not hasattr(text_format, name), name
+
+
+def test_xml_doctype_refusal_case_and_whitespace_variants():
+    """DOCTYPE scan is case-insensitive and requires trailing whitespace (#2408)."""
+    for payload in (
+        "<!DOCTYPE html><root/>",
+        "<!doctype html><root/>",
+        "<!DoCtYpE\thtml><root/>",
+        "<!doctype\nhtml><root/>",
+        "  <!DOCTYPE html><root/>",
+        '<?xml version="1.0"?><!DOCTYPE foo><root/>',
+    ):
+        result = extract_text_format(payload, "application/xml", ExtractLimits())
+        assert result.get("_quality", "failed") == "failed", payload
+        assert "xml_dtd_refused" in cast(list[str], result["quality_flags"]), payload
+
+
+def test_xml_doctype_false_positives_not_refused():
+    """No trailing whitespace / different token is not a DOCTYPE declaration."""
+    for payload in (
+        "<!DOCTYPES html><root>ok</root>",
+        "<!DOCTYPE><root>ok</root>",
+        "<root>ok</root>",
+    ):
+        result = extract_text_format(payload, "application/xml", ExtractLimits())
+        assert result.get("_quality") != "failed", payload
+        assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"]), payload
+
+
+def test_xml_decl_stripping_variants():
+    """Leading XML declaration is stripped linearly; semantics preserved (#2408)."""
+    cases = [
+        ('<?xml version="1.0"?><root>ok</root>', "ok"),
+        ("<?XML version='1.0'?><root>ok</root>", "ok"),
+        ('  \n\t<?xml version="1.0" encoding="UTF-8"?>\n<root>ok</root>', "ok"),
+        ("<?xml?><root>ok</root>", "ok"),
+        ("<root>ok</root>", "ok"),
+    ]
+    for payload, expected in cases:
+        result = extract_text_format(payload, "application/xml", ExtractLimits())
+        assert result.get("_quality") == "medium", payload
+        assert expected in cast(str, result["text"]), payload
+        assert "xml_parse_error" not in cast(list[str], result["quality_flags"]), payload
+
+
+def test_xml_decl_malformed_not_stripped_but_parse_behaves():
+    """Malformed decl (no closing ?>) is not stripped; parse outcome preserved."""
+    payload = '<?xml version="1.0"><root>ok</root>'
+    result = extract_text_format(payload, "application/xml", ExtractLimits())
+    # missing closing ?> means scanner won't strip; lxml parse outcome is preserved.
+    assert result.get("_quality", "failed") in {"medium", "failed"}
+    assert isinstance(result.get("text"), str)
+
+
+def _assert_large_xml_ok(body: str, needle: str, *, expect_no_dtd: bool) -> None:
+    result = extract_text_format(
+        body,
+        "application/xml",
+        ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000),
+    )
+    assert result.get("_quality") == "medium"
+    if expect_no_dtd:
+        assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"])
+    assert needle in cast(str, result["text"])
+
+
+def test_xml_doctype_large_input_no_timeout():
+    """Large input with no DOCTYPE is scanned linearly (no timeout path) (#2408)."""
+    _assert_large_xml_ok("<root>" + ("a" * 200_000) + "</root>", "a", expect_no_dtd=True)
+
+
+def test_xml_decl_large_input_no_timeout():
+    """Large input with leading XML decl is stripped linearly (#2408)."""
+    body = '<?xml version="1.0"?>' + "<root>" + ("b" * 200_000) + "</root>"
+    _assert_large_xml_ok(body, "b", expect_no_dtd=False)
+
+
 def test_pdf_binary_container_quality_low():
     """Binary container (PDF) below the quality floor: empty text, partial
     encoding flag, quality=low."""
@@ -348,57 +449,10 @@ def test_xml_external_dtd_refused_before_parse():
     _assert_extract_refused(content, "application/xml", "xml_dtd_refused")
 
 
-def test_xml_doctype_scan_routes_through_bounded_deadline_owner(monkeypatch):
-    """DOCTYPE probe routes through match_bounded, not raw search.
-    Named mutant: revert to DOCTYPE_RE.search(); call and args assertions fail."""
-    from crawlutron_extract import text_format
+def test_xml_declaration_strips_leading_whitespace():
+    """Regression #2408 P4: leading whitespace before <?xml ...?> must be removed (old regex did)."""
+    from crawlutron_extract.text_format import _strip_xml_declaration
 
-    calls: list[tuple[object, ...]] = []
-    real = text_format.match_bounded
-
-    def _spy(*args, **kwargs):
-        calls.append(args)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(text_format, "match_bounded", _spy)
-    result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
-    assert calls, "DOCTYPE scan must route through match_bounded (bounded deadline owner)"
-    assert calls[0][0] is text_format.DOCTYPE_RE
-    assert calls[0][1] == "<!DOCTYPE root><root>ok</root>"
-    assert result["quality_flags"] == ["xml_dtd_refused"]
-
-
-def test_xml_doctype_scan_timeout_is_bounded_refusal_not_raise(monkeypatch):
-    """DOCTYPE scan past the deadline is refused (fail-closed), never raised.
-    Named mutant: revert to raw search or drop RegexTimeout handler; call/propagation fails."""
-    from crawlutron_extract import text_format
-    from safe_url.safe_regex import RegexTimeout
-
-    calls: list[object] = []
-
-    def boom(*args, **kwargs):
-        calls.append(args)
-        raise RegexTimeout("doctype deadline exceeded")
-
-    monkeypatch.setattr(text_format, "match_bounded", boom)
-    result = extract_text_format("<!DOCTYPE root><root>ok</root>", "application/xml", ExtractLimits())
-    _assert_bounded_doctype_refused(result, calls)
-
-
-def test_xml_huge_unclosed_doctype_cannot_block_beyond_deadline_owner(monkeypatch):
-    """Huge unclosed DOCTYPE is bounded by the deadline owner (no hang).
-    Named mutant: revert to DOCTYPE_RE.search(); bounded-owner call assertion fails."""
-    from crawlutron_extract import text_format
-    from safe_url.safe_regex import RegexTimeout
-
-    huge_unclosed = "<!DOCTYPE " + "x" * 200_000  # no closing '>'
-
-    calls: list[object] = []
-
-    def deadline_hit(*args, **kwargs):
-        calls.append(args)
-        raise RegexTimeout("deadline")
-
-    monkeypatch.setattr(text_format, "match_bounded", deadline_hit)
-    result = extract_text_format(huge_unclosed, "application/xml", ExtractLimits())
-    _assert_bounded_doctype_refused(result, calls)
+    assert _strip_xml_declaration("   <?xml version='1.0'?><root/>") == "<root/>"
+    assert _strip_xml_declaration("\t<?xml version='1.0'?><root/>") == "<root/>"
+    assert _strip_xml_declaration("\n <?xml version='1.0'?><root/>") == "<root/>"

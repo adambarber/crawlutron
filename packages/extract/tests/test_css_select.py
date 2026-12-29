@@ -157,6 +157,58 @@ def test_nth_child_refused(selector: str) -> None:
         validate_css(selector)
 
 
+def test_an_plus_b_parsing_does_not_call_bounded_regex(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2408: An+B parsing is a linear scan; bounded regex must not be used.
+
+    Mutant: reintroduce compile_bounded/match_bounded scan -> this test fails.
+    """
+    import crawlutron_extract.css_select as mod
+    import safe_url.safe_regex as sr
+
+    def boom(*args: object, **kwargs: object) -> object:
+        raise AssertionError("bounded regex scan used in nth-child parsing")
+
+    monkeypatch.setattr(sr, "match_bounded", boom)
+    monkeypatch.setattr(sr, "compile_bounded", boom)
+    if hasattr(mod, "match_bounded"):
+        monkeypatch.setattr(mod, "match_bounded", boom)
+    if hasattr(mod, "compile_bounded"):
+        monkeypatch.setattr(mod, "compile_bounded", boom)
+
+    # integer path
+    assert _nth_matched_indices(_five_ps(), "3") == [3]
+    # an+b path
+    assert _nth_matched_indices(_five_ps(), "2n+1") == [1, 3, 5]
+    # negative / whitespace-tolerant forms
+    assert _nth_matched_indices(_five_ps(), "-n+3") == [1, 2, 3]
+    assert _nth_matched_indices(_five_ps(), " n + 2 ") == [2, 3, 4, 5]
+
+
+@pytest.mark.parametrize(
+    "an_b,expected",
+    [
+        ("+n", [1, 2, 3, 4, 5]),
+        ("+2n+1", [1, 3, 5]),
+        ("-n", []),
+        ("0n+0", []),
+        ("0n+2", [2]),
+        (" 2n + 1 ", [1, 3, 5]),
+        ("n+0", [1, 2, 3, 4, 5]),
+        ("-0n+1", [1]),
+    ],
+)
+def test_nth_child_an_plus_b_parity_forms(an_b: str, expected: list[int]) -> None:
+    """#2408 parity: linear scanner preserves accepted An+B forms."""
+    assert _nth_matched_indices(_five_ps(), an_b) == expected
+
+
+@pytest.mark.parametrize("an_b", ["2N+1", "N", "2n+1.0", "1e2", "++1", "--n", "n+-1", "2 n + 1"])
+def test_nth_child_rejects_invalid_forms(an_b: str) -> None:
+    """#2408 parity: invalid forms remain refused (no regex)."""
+    with pytest.raises(SelectorError):
+        parse_selector_list(f"p:nth-child({an_b})")
+
+
 class _CountingChildren(list[DOMNode]):
     """A children list that counts the element reads it serves.
 

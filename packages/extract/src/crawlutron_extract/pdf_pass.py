@@ -18,23 +18,15 @@ from crawlutron_extract.deadline import PDF_DEADLINE_FLAG, deadline_spent, note_
 from crawlutron_extract.limits import RICH_TEXT_FLOOR, apply_caps, base_result
 from crawlutron_extract.pdf_inflate import PdfInflatedRefused, inflate_bounded
 from crawlutron_extract.pdf_interpreter import DeadlineInterpreter, DeadlineStop
+from crawlutron_extract.pdf_scan import (
+    _extract_strings,
+    _iter_stream_bodies,
+    _iter_text_ops,
+)
 from crawlutron_extract.pdf_tables import reconstruct_tables, tables_to_markdown
-from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_pdf"]
 
-#: Text-showing operators and their preceding operand (array, paren string or hex).
-_TEXT_OP_RE = compile_bounded(
-    rb"(\[(?:[^\[\]]|\\.)*\]|\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]{0,2000}>)\s*(Tj|TJ|'|\")"
-)
-
-#: stream/endstream pair; capture the (possibly compressed) stream body.
-_STREAM_RE = compile_bounded(rb"(?s)stream\r?\n(.*?)endstream")
-
-#: TJ array string/hex/number tokens.
-_ARRAY_STRING_RE = compile_bounded(rb"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]*>|[-+]?[0-9]*\.?[0-9]+")
-
-#: Minimum chars on a page for its text to count as good.
 _MIN_CHARS_PER_PAGE = 3
 
 #: Minimum printable ratio for a page's text to count as good.
@@ -81,15 +73,15 @@ def _sweep_streams(content: bytes, limits, flags: list[str]) -> tuple[list[str],
     pages: list[str] = []
     budget: dict[str, int] = {"used": 0}
     # Read one past the cap: it distinguishes "exactly at the ceiling" from "over it".
-    streams = list(islice(match_bounded(_STREAM_RE, content, op="finditer"), limits.max_pdf_pages + 1))
+    streams = list(islice(_iter_stream_bodies(content), limits.max_pdf_pages + 1))
     truncated = len(streams) > limits.max_pdf_pages
     if truncated:
         flags.append(_PAGE_CAP_FLAG)
-    for m in streams[: limits.max_pdf_pages]:
+    for body in streams[: limits.max_pdf_pages]:
         if _deadline_spent(limits):
             _note_deadline(flags)
             return pages, True
-        decompressed = inflate_bounded(m.group(1), limits, budget)
+        decompressed = inflate_bounded(body, limits, budget)
         if decompressed is None:
             continue
         text, spent = _text_from_stream(decompressed, limits)
@@ -215,78 +207,6 @@ def _assemble(
     return text, quality, capped
 
 
-def _extract_strings(operand: bytes) -> list[str]:
-    """Pull the showable strings out of a text-showing operator's operand."""
-    if operand.startswith(b"["):
-        return _array_strings(operand[1:-1])
-    if operand.startswith(b"<"):
-        return [_hex_to_text(operand[1:-1])]
-    return [_unescape_pdf_string(operand[1:-1])]
-
-
-def _array_strings(body: bytes) -> list[str]:
-    """Strings from a TJ array; numeric elements and adjacent strings add kerning spacing."""
-    out: list[str] = []
-    prev_was_string = False
-    for token in match_bounded(_ARRAY_STRING_RE, body, op="findall"):
-        if token.startswith(b"(") or token.startswith(b"<"):
-            if prev_was_string:
-                out.append(" ")
-            if token.startswith(b"("):
-                out.append(_unescape_pdf_string(token[1:-1]))
-            else:
-                out.append(_hex_to_text(token[1:-1]))
-            prev_was_string = True
-        else:
-            out.append(" ")
-            prev_was_string = False
-    return out
-
-
-def _unescape_pdf_string(raw: bytes) -> str:
-    """Unescape a PDF literal string to text."""
-    out: list[str] = []
-    i = 0
-    n = len(raw)
-    while i < n:
-        b = raw[i]
-        if b == 0x5C and i + 1 < n:  # backslash escape
-            nxt = raw[i + 1]
-            mapping = {0x6E: "\n", 0x52: "\r", 0x74: "\t", 0x62: "\b", 0x66: "\f"}
-            if nxt in mapping:
-                out.append(mapping[nxt])
-                i += 2
-                continue
-            if nxt in (0x28, 0x29, 0x5C):  # ( ) \
-                out.append(chr(nxt))
-                i += 2
-                continue
-            if 0x30 <= nxt <= 0x37:  # octal \ooo
-                digits = []
-                j = i + 1
-                while j < n and j - (i + 1) < 3 and 0x30 <= raw[j] <= 0x37:
-                    digits.append(raw[j])
-                    j += 1
-                if digits:
-                    out.append(chr(int(bytes(digits), 8)))
-                    i = j
-                    continue
-            out.append(chr(nxt))
-            i += 2
-            continue
-        out.append(chr(b))
-        i += 1
-    return "".join(out)
-
-
-def _hex_to_text(raw: bytes) -> str:
-    """Decode a hex string to text (lossy on odd/truncated input)."""
-    try:
-        return bytes.fromhex(raw.decode("ascii", errors="replace")).decode("utf-8", errors="replace")
-    except Exception:
-        return ""
-
-
 def _text_from_stream(decompressed: str, limits) -> tuple[str, bool]:
     """Gather the strings operated on by Tj/TJ/'/" in one stream, with spacing.
 
@@ -294,10 +214,9 @@ def _text_from_stream(decompressed: str, limits) -> tuple[str, bool]:
     the sweep stops, so one stream cannot spend the whole document budget.
     """
     parts: list[str] = []
-    for m in match_bounded(_TEXT_OP_RE, decompressed.encode("utf-8", errors="replace"), op="finditer"):
+    for operand, op in _iter_text_ops(decompressed.encode("utf-8", errors="replace")):
         if _deadline_spent(limits):
             return "".join(parts), True
-        operand, op = m.group(1), m.group(2)
         strings = _extract_strings(operand)
         if op in (b"'", b'"'):
             parts.append("\n")

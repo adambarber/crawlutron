@@ -4,18 +4,15 @@ from __future__ import annotations
 
 import logging
 import math
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from crawlutron.safety.safe_regex import compile_bounded
 from safe_url.normalized_url import NormalizedUrl
 from safe_url.url_redaction import redact_urls_in_text
 
 __all__ = ["FocusCandidate", "FocusQuery", "LexicalPriority", "select_priority_batch"]
-
-#: Word runs only: a term matches a whole token, never a fragment of one.
-_WORD = compile_bounded(r"[^\W_]+")
 
 _logger = logging.getLogger(__name__)
 
@@ -86,9 +83,33 @@ class LexicalPriority:
         return matched / len(query.terms)
 
 
+def _is_token_char(ch: str) -> bool:
+    """Token char parity with old ``[^\\W_]+``: Unicode word chars minus underscore.
+
+    Keeps letters/numbers/marks/connectors and ZWJ/ZWNJ; other format controls split."""
+    if ch == "_":
+        return False
+    if ch in ("\u200c", "\u200d"):
+        return True
+    cat = unicodedata.category(ch)
+    return cat.startswith("L") or cat in ("Nl", "Nd", "Mn", "Mc", "Me", "Pc")
+
+
 def _tokens(text: str) -> list[str]:
     """Casefolded word tokens: casefold is the only normalisation declared."""
-    return _WORD.findall(text.casefold())
+    folded = text.casefold()
+    tokens: list[str] = []
+    start = -1
+    for index, ch in enumerate(folded):
+        if _is_token_char(ch):
+            if start < 0:
+                start = index
+        elif start >= 0:
+            tokens.append(folded[start:index])
+            start = -1
+    if start >= 0:
+        tokens.append(folded[start:])
+    return tokens
 
 
 def _admitted_score(value: object) -> float | None:

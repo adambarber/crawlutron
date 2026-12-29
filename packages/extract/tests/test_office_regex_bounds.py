@@ -31,39 +31,11 @@ from tests._office_cost import (
 from tests.chokepoint_walks import calls_to_any
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
-HOSTILE_HEAD: dict[str, tuple[str, int]] = {
-    "_DOCTYPE_RE": ("<!DOCTYPE", 150_000),
-    "_ENTITY_DECL_RE": ("<!ENTITY", 150_000),
-    "_WT_TEXT_RE": ("<w:t", 150_000),
-    "_WT_PSTYLE_RE": ("<w:pStyle ", 150_000),
-    "_DRAWING_TEXT_RE": ("<a:t", 150_000),
-    "_SLD_NUM_PH_RE": ("<p:ph ", 150_000),
-    "_SST_TEXT_RE": ("<t", 150_000),
-    "_CELL_TYPE_RE": ("a t=", 150_000),
-    "_CELL_TEXT_RE": ("<t", 150_000),
-    "_OPF_ROOTFILE_RE": ("rootfile", 25_000),
-    "_SPINE_ITEMREF_RE": ("<itemref", 150_000),
-    "_MANIFEST_ITEM_RE": ("<item", 150_000),
-    "_ID_ATTR_RE": ('id="', 150_000),
-    "_HREF_ATTR_RE": ('href="', 150_000),
-    "_XLSX_V_RE": ("<v", 150_000),
-    "_XML_DECL_RE": ("<?xml", 150_000),
-    "_PI_RE": ("<?", 150_000),
-    "_COMMENT_RE": ("<!--", 150_000),
-    "_TAG_RE": ("<", 150_000),
-}
+HOSTILE_HEAD: dict[str, tuple[str, int]] = {}
 
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
 #: appear only where the head carries an attribute span; ``<!--`` and ``<?`` carry none.
-COMPLETED_HEAD: dict[str, tuple[str, int]] = {
-    "_WT_TEXT_RE": ("<w:t>x", 150_000),
-    "_DRAWING_TEXT_RE": ("<a:t>x", 150_000),
-    "_SST_TEXT_RE": ("<t>x", 150_000),
-    "_CELL_TEXT_RE": ("<t>x", 150_000),
-    "_OPF_ROOTFILE_RE": ("rootfile>", 25_000),
-    "_SPINE_ITEMREF_RE": ("<itemref>", 150_000),
-    "_XML_DECL_RE": ("<?xml>", 150_000),
-}
+COMPLETED_HEAD: dict[str, tuple[str, int]] = {}
 
 #: Element scans: each unit is a COMPLETE element, so the row measures spans produced
 #: (a head with no closer exits on the first miss and measures the allocator).
@@ -78,69 +50,23 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 
 #: A realistic sample and the text a working pattern must find in it. A row whose
 #: pattern cannot match anything measures nothing, however flat its ratio is.
-NEEDLE: dict[str, tuple[str, str | None]] = {
-    "_DOCTYPE_RE": ("<!DOCTYPE html>", None),
-    "_ENTITY_DECL_RE": ("<!ENTITY trex 'y'>", None),
-    "_WT_TEXT_RE": ("<w:t>hello</w:t>", "hello"),
-    "_WT_PSTYLE_RE": ('<w:pStyle w:val="Heading1"/>', "Heading1"),
-    "_DRAWING_TEXT_RE": ("<a:t>hello</a:t>", "hello"),
-    "_SLD_NUM_PH_RE": ('<p:ph type="sldNum" sz="quarter"/>', None),
-    "_SST_TEXT_RE": ("<t>hello</t>", "hello"),
-    "_CELL_TYPE_RE": ('<c t="s">', "s"),
-    "_CELL_TEXT_RE": ("<t>hello</t>", "hello"),
-    "_OPF_ROOTFILE_RE": ('<rootfile full-path="a.opf"/>', "a.opf"),
-    "_SPINE_ITEMREF_RE": ('<itemref idref="c1"/>', "c1"),
-    "_MANIFEST_ITEM_RE": ('<item id="c1" href="c1.xhtml"/>', None),
-    "_ID_ATTR_RE": ('id="c1"', "c1"),
-    "_HREF_ATTR_RE": ('href="c1.xhtml"', "c1.xhtml"),
-    "_XLSX_V_RE": ("<v>42</v>", "42"),
-    "_XML_DECL_RE": ('<?xml version="1.0"?>', None),
-    "_PI_RE": ("<?php echo 1?>", None),
-    "_COMMENT_RE": ("<!-- note -->", None),
-    "_TAG_RE": ("<p>", None),
-}
+NEEDLE: dict[str, tuple[str, str | None]] = {}
 
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
 #: Each must exhaust the bound on the same storm input the row measures as linear.
-LAZY_TAIL_MUTANT: dict[str, str] = {
-    "_WT_TEXT_RE": r"(?s)<w:t.*?</w:t>",
-    "_DRAWING_TEXT_RE": r"(?s)<a:t.*?</a:t>",
-    "_SST_TEXT_RE": r"(?s)<t.*?</t>",
-    "_CELL_TEXT_RE": r"(?s)<t.*?</t>",
-    "_OPF_ROOTFILE_RE": r'(?s)rootfile.*?full-path="([^"]+)"',
-    "_SPINE_ITEMREF_RE": r'(?s)<itemref.*?idref="([^"]+)"',
-    "_XML_DECL_RE": r"(?s)<?xml.*?\?>",
-}
+LAZY_TAIL_MUTANT: dict[str, str] = {}
 
 #: Repeated unit, final complete unit, and the lazy tail that crosses every unit.
-CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
-    "_MANIFEST_ITEM_RE": ("<item", " />", r"(?s)<item.*?/>"),
-    "_TAG_RE": ("<p", "<p>", r"(?s)<.*?>"),
-    "_SST_TEXT_RE": ("<t", "<t>x</t>", r"(?s)<t.*?</t>"),
-    "_WT_TEXT_RE": ("<w:t", "<w:t>x</w:t>", r"(?s)<w:t.*?</w:t>"),
-    "_SPINE_ITEMREF_RE": ("<itemref", '<idref="c1">', r'(?s)<itemref.*?idref="([^"]+)"'),
-}
+CROSSING_UNIT: dict[str, tuple[str, str, str]] = {}
 
 #: Rows whose honest body cannot match at all: the attribute must sit inside one tag.
-HONEST_NO_MATCH: frozenset[str] = frozenset({"_SPINE_ITEMREF_RE"})
+HONEST_NO_MATCH: frozenset[str] = frozenset()
 
 #: Long enough that a crossing tail leaves an offset far from the bound.
 _CROSSING_SIZE = 200
 
 #: Pre-fix pattern per row, kept as the instrument's own failing input (mutation proof).
-BASE_MUTANT: dict[str, str] = {
-    "_WT_TEXT_RE": r"<w:t[^>]*>([^<]*)</w:t>",
-    "_DRAWING_TEXT_RE": r"<a:t[^>]*>([^<]*)</a:t>",
-    "_SST_TEXT_RE": r"<t[^>]*>([^<]*)</t>",
-    "_CELL_TEXT_RE": r"<t[^>]*>([^<]*)</t>",
-    "_OPF_ROOTFILE_RE": r'rootfile[^>]+full-path="([^"]+)"',
-    "_SPINE_ITEMREF_RE": r'<itemref[^>]+idref="([^"]+)"',
-    "_MANIFEST_ITEM_RE": r"<item\b[^>]*/?>",
-    "_XML_DECL_RE": r"<\?xml[^>]*\?>",
-    "_PI_RE": r"<\?[^>]*\?>",
-    "_COMMENT_RE": r"<!--[^>]*-->",
-    "_TAG_RE": r"<[^>]*>",
-}
+BASE_MUTANT: dict[str, str] = {}
 
 #: Composite bodies: one table span plus one body paragraph per unit for the first
 #: shape. Only that pair can red; the tables-only shape is its linear control.
@@ -334,18 +260,6 @@ def test_each_crossing_row_reds_on_the_offset_for_its_lazy_tail(name):
         _assert_match_stays_in_final_unit(name, compile_bounded(mutant), text, unit, closer)
 
 
-def test_a_partial_or_absent_match_reds_the_offset_not_a_timeout():
-    """A prefix match reds the offset; a wrong closer reds the absent-match guard."""
-    unit, closer, _mutant = CROSSING_UNIT["_WT_TEXT_RE"]
-    text = unit * _CROSSING_SIZE + closer
-    with pytest.raises(AssertionError, match="leftmost match at 0"):
-        _assert_match_stays_in_final_unit("_WT_TEXT_RE", compile_bounded(r"<w:t"), text, unit, closer)
-    with pytest.raises(AssertionError, match="no match"):
-        _assert_match_stays_in_final_unit(
-            "_WT_TEXT_RE", compile_bounded(r"<w:t[^<>]*>([^<]*)</wt>"), text, unit, closer
-        )
-
-
 def test_the_no_match_row_is_a_crossing_row():
     """A no-match expectation on an unmeasured row would be silently dead."""
     assert HONEST_NO_MATCH <= set(CROSSING_UNIT)
@@ -402,20 +316,6 @@ def test_a_document_with_paragraphs_and_tables_stays_linear(shape, monkeypatch):
     n_work = _composite_scan_work(unit, _COMPOSITE_SIZE, monkeypatch)
     double_work = _composite_scan_work(unit, _COMPOSITE_SIZE * 2, monkeypatch)
     assert_work_doubles_once(n_work, double_work, f"composite {shape}")
-
-
-@pytest.fixture
-def catastrophic_text_pattern(monkeypatch):
-    """Restore a pre-fix office pattern, whose class crosses the head character."""
-    monkeypatch.setattr(office, "_WT_TEXT_RE", compile_bounded(BASE_MUTANT["_WT_TEXT_RE"]))
-
-
-@pytest.mark.usefixtures("catastrophic_text_pattern")
-def test_a_hit_regex_bound_is_a_flagged_result_not_a_raised_exception():
-    """Kills a second flag appended beside regex_capped: the list must be exactly the cap."""
-    result = extract(_make_docx(b"<w:p>" + b"<w:t" * 40_000 + b"</w:p>"), DOCX_TYPE)
-    assert result.quality == Quality.FAILED
-    assert result.flags == ["regex_capped"]
 
 
 def test_the_extraction_boundary_contains_a_bound_raised_by_any_extractor(monkeypatch):

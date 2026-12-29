@@ -220,8 +220,9 @@ page; office checks it around zip preflight, member reads, span scans, DTD scans
 tag-strip passes and each reader loop (paragraphs, tables, rows, cells, slides, notes,
 sheets, shared strings, manifest, spine and chapters), preserving partial text and
 marking the result truncated with low quality. The per-member zip ratio-sum loop and each
-single bounded regex pass (DTD/strip, DEFAULT_MATCH_TIMEOUT_SECONDS) can still overrun
-its deadline between checks; the offloop document door bounds that
+single bounded regex pass (DTD scan) can still overrun its deadline between checks; the tag
+strip is a deterministic linear scanner checked at pass boundaries. The offloop document
+door bounds that
 worker thread by abandoning it after releasing the slot (refusing new admissions while
 it is alive). The offloop document door fills the deadline from the slot's budget; the
 table below lists the size caps.

@@ -2,7 +2,6 @@
 ```mermaid
 graph LR
     crawlutron --> safety_egress_context
-    _deployment_refs --> safety_safe_regex
     admission_admission --> admission_admission_links
     admission_admission --> admission_admission_scope
     admission_admission --> admission_occupied
@@ -111,7 +110,6 @@ graph LR
     config_settings_retention --> config_env
     config_settings_retention --> config_settings_shapes
     config_settings_retention --> vocabulary_limits
-    config_sidecar --> safety_safe_regex
     console --> _url_syntax
     console --> secret_name_opinion
     console --> url_redaction
@@ -170,7 +168,6 @@ graph LR
     extraction_trees --> url_carrier
     extraction_trees --> _url_syntax
     extraction_trees --> normalized_url
-    focus --> safety_safe_regex
     focus --> normalized_url
     focus --> url_redaction
     health_readiness --> runtime_readiness_state
@@ -637,7 +634,6 @@ graph LR
     runtime_worker_dispatch --> models_crawl_worker
     safety_egress_context --> config_env
     safety_header_authority --> vocabulary_identity
-    safety_header_values --> safety_safe_regex
     safety_json_safe --> models_json_value
     safety_json_safe --> json_door
     safety_json_safe --> url_redaction
@@ -1794,11 +1790,9 @@ graph LR
     _extract --> selection
     _extract --> safe_regex
     _html_common --> limits
-    charset --> safe_regex
     css_match --> css_select
     css_match --> html_dom
     css_select --> _select_common
-    css_select --> safe_regex
     deadline --> limits
     formats --> html_pass
     formats --> limits
@@ -1810,7 +1804,6 @@ graph LR
     html_diagnostics --> html_forms_frames
     html_diagnostics --> html_links
     html_diagnostics --> limits
-    html_diagnostics --> safe_regex
     html_dom --> limits
     html_dom --> url_carrier
     html_dom --> secret_name_opinion
@@ -1845,14 +1838,15 @@ graph LR
     links --> url_carrier
     office --> limits
     office --> office_frame
+    office --> office_markup
     office --> office_notes
+    office --> office_sanitize
     office --> safe_regex
     office_frame --> deadline
     office_frame --> limits
     office_frame --> office_zip
     office_frame --> pdf_inflate
     office_notes --> deadline
-    office_notes --> safe_regex
     pagination --> _html_common
     pagination --> url_carrier
     pdf_inflate --> limits
@@ -1861,9 +1855,9 @@ graph LR
     pdf_pass --> limits
     pdf_pass --> pdf_inflate
     pdf_pass --> pdf_interpreter
+    pdf_pass --> pdf_scan
     pdf_pass --> pdf_tables
     pdf_pass --> pdfminer
-    pdf_pass --> safe_regex
     schema --> css_match
     schema --> css_select
     schema --> html_dom
@@ -1887,7 +1881,6 @@ graph LR
     text_format --> json_door
     text_format --> limits
     text_format --> lxml
-    text_format --> safe_regex
     url_carrier --> _url_syntax
     url_carrier --> redaction_outcome
     url_carrier --> secret_name_opinion

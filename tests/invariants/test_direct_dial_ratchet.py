@@ -410,10 +410,11 @@ def _states_allow_direct_egress(call: ast.Call) -> bool:
 
 
 def test_direct_dial_scan_streams_without_retaining_ast_caches() -> None:
-    """Path-only 684-file scan returns all-zero counts with empty caches; kills M10 and M14."""
+    """Path-only 687-file scan returns all-zero counts with empty caches; kills M10 and M14."""
     from tests.invariants._cache_walk_probe import assert_scan_leaves_no_walk_caches
 
-    assert len(_DIRECT_DIAL_SURFACE_PATHS) == 684 and len(set(_DIRECT_DIAL_SURFACE_PATHS)) == 684
+    # +3 from #2408 split (office_markup/sanitize, pdf_scan).
+    assert len(_DIRECT_DIAL_SURFACE_PATHS) == 687 and len(set(_DIRECT_DIAL_SURFACE_PATHS)) == 687
     counts = assert_scan_leaves_no_walk_caches(_counts)
     assert sum(counts.values()) == 0, f"direct dials appeared in the streamed scan: {counts}"
 

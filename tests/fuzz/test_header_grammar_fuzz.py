@@ -9,7 +9,6 @@ from __future__ import annotations
 import random
 import re
 
-from crawlutron.safety import header_values
 from crawlutron.safety.header_values import (
     reject_injectable_header_name,
     reject_injectable_header_value,
@@ -99,29 +98,6 @@ def _refused_by_map(pair: tuple[str, str]) -> bool:
     return False
 
 
-def test_a_non_valueerror_escaping_the_door_is_reported(monkeypatch) -> None:
-    """The escape arm bites: a door raising TypeError is a violation, not a refusal."""
-    monkeypatch.setattr(header_values, "match_bounded", _raise_type_error)
-    assert _check_header(("X-Test", "ok")) is not None
-
-
-def test_an_admitted_control_byte_is_reported(monkeypatch) -> None:
-    """The under-refusal arm bites: a value law that never matches admits CRLF."""
-    monkeypatch.setattr(header_values, "match_bounded", _value_law_off)
-    assert _check_header(("X-Test", "a\r\nX-Injected: 1")) is not None
-
-
-def test_a_legal_header_the_door_refused_is_reported(monkeypatch) -> None:
-    """The over-refusal arm bites: a name law that never matches refuses X-Test."""
-    monkeypatch.setattr(header_values, "match_bounded", lambda *args, **kwargs: None)
-    assert _check_header(("X-Test", "ok")) is not None
-
-
-def _value_law_off(*args: object, **kwargs: object) -> str | None:
-    """A legal name still matches; an injectable value never does."""
-    return "match" if kwargs.get("op") == "fullmatch" else None
-
-
 def test_legal_headers_stay_quiet() -> None:
     """The two-sided control: real headers draw no verdict at all."""
     for pair in (
@@ -130,7 +106,3 @@ def test_legal_headers_stay_quiet() -> None:
         ("If-None-Match", 'W/"abc"'),
     ):
         assert _check_header(pair) is None, pair
-
-
-def _raise_type_error(*args: object, **kwargs: object) -> None:
-    raise TypeError("a door that leaks its own bug")

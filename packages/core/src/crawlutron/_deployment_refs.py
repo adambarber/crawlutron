@@ -2,12 +2,56 @@
 
 from __future__ import annotations
 
-from crawlutron.safety.safe_regex import compile_bounded, match_bounded
 
-_IMAGE_COMPONENT_RE = compile_bounded(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
-_REGISTRY_LABEL_RE = compile_bounded(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-_PORT_RE = compile_bounded(r"[0-9]{1,5}")
-_TAG_RE = compile_bounded(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+def _is_lower_alnum(ch: str) -> bool:
+    return ("a" <= ch <= "z") or ("0" <= ch <= "9")
+
+
+def _is_alnum(ch: str) -> bool:
+    return ("A" <= ch <= "Z") or ("a" <= ch <= "z") or ("0" <= ch <= "9")
+
+
+def _is_image_component(value: str) -> bool:
+    """Full-match: [a-z0-9]+(?:[._-][a-z0-9]+)*"""
+    if not value or not _is_lower_alnum(value[0]):
+        return False
+    prev_sep = False
+    for ch in value:
+        if _is_lower_alnum(ch):
+            prev_sep = False
+        elif ch in "._-":
+            if prev_sep:
+                return False
+            prev_sep = True
+        else:
+            return False
+    return not prev_sep
+
+
+def _is_registry_label(value: str) -> bool:
+    """Full-match: [A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"""
+    n = len(value)
+    if n < 1 or n > 63:
+        return False
+    if not _is_alnum(value[0]) or not _is_alnum(value[-1]):
+        return False
+    return all(_is_alnum(ch) or ch == "-" for ch in value[1:-1])
+
+
+def _is_port(value: str) -> bool:
+    """Full-match: [0-9]{1,5}"""
+    return 1 <= len(value) <= 5 and all("0" <= ch <= "9" for ch in value)
+
+
+def _is_tag(value: str) -> bool:
+    """Full-match: [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"""
+    n = len(value)
+    if n < 1 or n > 128:
+        return False
+    first = value[0]
+    if not (_is_alnum(first) or first == "_"):
+        return False
+    return all(_is_alnum(ch) or ch in "_.-" for ch in value[1:])
 
 
 def _unsafe_ref_reason(flag: str, value: str) -> str | None:
@@ -25,7 +69,7 @@ def _valid_registry_host(host: str) -> bool:
     """Whether host is a dot-separated registry hostname (no empty labels)."""
     if not host:
         return False
-    return all(match_bounded(_REGISTRY_LABEL_RE, label, op="fullmatch") for label in host.split("."))
+    return all(_is_registry_label(label) for label in host.split("."))
 
 
 def _valid_registry(component: str) -> bool:
@@ -33,7 +77,7 @@ def _valid_registry(component: str) -> bool:
     host, sep, port = component.partition(":")
     if not _valid_registry_host(host):
         return False
-    if sep and (not match_bounded(_PORT_RE, port, op="fullmatch") or not 1 <= int(port) <= 65535):
+    if sep and (not _is_port(port) or not 1 <= int(port) <= 65535):
         return False
     return bool(sep or "." in host or host == "localhost")
 
@@ -52,7 +96,7 @@ def _invalid_image_reason(value: str) -> str | None:
         if len(parts) < 2 or not _valid_registry(first):
             return "--image registry must be host[:port]/name"
         start = 1
-    if not all(match_bounded(_IMAGE_COMPONENT_RE, part, op="fullmatch") for part in parts[start:]):
+    if not all(_is_image_component(part) for part in parts[start:]):
         return "--image name has characters outside lowercase Docker-safe names"
     return None
 
@@ -62,7 +106,7 @@ def _invalid_tag_reason(value: str) -> str | None:
     unsafe = _unsafe_ref_reason("--tag", value)
     if unsafe is not None:
         return unsafe
-    if not match_bounded(_TAG_RE, value, op="fullmatch"):
+    if not _is_tag(value):
         return "--tag does not match Docker tag grammar"
     return None
 

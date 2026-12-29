@@ -7,16 +7,33 @@ from __future__ import annotations
 
 import time
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 
 from crawlutron_extract.limits import ExtractLimits, empty_result
 from crawlutron_extract.office_frame import frame_office_container, read_zip_member
-from crawlutron_extract.office_notes import notes_member_name
-from safe_url.safe_regex import (
-    DEFAULT_MATCH_TIMEOUT_SECONDS,
-    compile_bounded,
-    match_bounded,
+from crawlutron_extract.office_markup import (
+    _cell_type_attr,
+    _complete_spans,
+    _find_attr_match,
+    _find_opf_rootfile_path,
+    _find_pstyle,
+    _find_tag_texts,
+    _findall_itemref_idrefs,
+    _has_sld_num_ph,
+    _iter_manifest_item_tags,
+    _t_tag_texts,
+    _v_tag_texts,
 )
+from crawlutron_extract.office_notes import notes_member_name
+from crawlutron_extract.office_sanitize import (
+    _check_no_dtd_or_entities,
+    _strip_tags,
+)
+from crawlutron_extract.office_sanitize import (
+    _has_dtd_or_entities as _has_dtd_or_entities,
+)
+from safe_url.safe_regex import compile_bounded as compile_bounded
+from safe_url.safe_regex import match_bounded as match_bounded
 
 __all__ = ["extract_office"]
 
@@ -27,113 +44,10 @@ type _Bud = dict[str, int]
 type _Stop = Callable[[], bool]
 type _Spine = tuple[list[str], dict[str, str], set[str], str]
 
-
-#: DOCTYPE must be refused: never expand external entities (XML bomb).
-_DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
-
-#: XML entity declarations must be refused.
-_ENTITY_DECL_RE = compile_bounded(r"(?i)<!ENTITY\s")
-
-#: WordprocessingML text elements.
-_WT_TEXT_RE = compile_bounded(r"<w:t[^<>]*>([^<]*)</w:t>")
-_WT_PSTYLE_RE = compile_bounded(r'<w:pStyle w:val="([^"]+)"')
 _HEADING_PREFIXES = {"Heading1": "# ", "Heading2": "## ", "Heading3": "### "}
-
-#: DrawingML text elements.
-_DRAWING_TEXT_RE = compile_bounded(r"<a:t[^<>]*>([^<]*)</a:t>")
-#: Speaker-notes slide-number placeholder shape, whose field text is not notes.
-_SLD_NUM_PH_RE = compile_bounded(r'<p:ph\b[^<>"]*type="sldNum"')
-
-#: SpreadsheetML inline strings and shared strings.
-_SST_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
-
-#: SpreadsheetML cells: the t attribute decides what <v> means.
-_CELL_TYPE_RE = compile_bounded(r'\bt="([^"]*)"')
-_CELL_TEXT_RE = compile_bounded(r"<t[^<>]*>([^<]*)</t>")
-
-#: EPUB container OPF rootfile path: an optional namespace prefix, then a bounded span.
-_OPF_ROOTFILE_RE = compile_bounded(r'(?:<\w+:)?rootfile[^<>]{0,512}full-path="([^"]+)"')
-#: EPUB spine itemref idrefs.
-_SPINE_ITEMREF_RE = compile_bounded(r'<itemref[^<>]+idref="([^"]+)"')
-#: EPUB manifest item tags.
-_MANIFEST_ITEM_RE = compile_bounded(r"<item\b[^<>]*/?>")
-#: Manifest id and href attributes.
-_ID_ATTR_RE = compile_bounded(r'id="([^"]+)"')
-_HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
-#: XLSX cell <v> values.
-_XLSX_V_RE = compile_bounded(r"<v>([^<]*)</v>")
-
-#: XML declaration / PI / comment / tag stripping patterns. A body may hold a ``<``
-#: but not one opening nested markup -- which is also what keeps the floods linear.
-_XML_DECL_RE = compile_bounded(r"<\?xml[^<>]*\?>")
-_PI_RE = compile_bounded(r"<\?(?:[^<>]|<(?![?]))*\?>")
-_COMMENT_RE = compile_bounded(r"<!--(?:[^<>]|<(?!!))*-->")
-_TAG_RE = compile_bounded(r"<[^<>]*>")
 
 #: Monotonic clock seam: tests pin it, production reads the real clock.
 _now = time.monotonic
-
-
-def _complete_spans(
-    text: str,
-    tag: str,
-    *,
-    word_bounded: bool = False,
-    deadline_hit: Callable[[], bool] | None = None,
-) -> Iterator[tuple[int, int, str]]:
-    """Yield ``(start, end, span)`` for each complete ``<tag ...>...</tag>``.
-
-    The cursor advances past each span, so no candidate rescans the tail: linear.
-    """
-    open_marker = f"<{tag}"
-    close_marker = f"</{tag}>"
-    cursor = 0
-    while True:
-        if deadline_hit is not None and deadline_hit():
-            return
-        start = text.find(open_marker, cursor)
-        if start < 0:
-            return
-        after = start + len(open_marker)
-        if word_bounded and after < len(text):
-            next_char = text[after]
-            if next_char.isalnum() or next_char == "_":
-                cursor = after
-                continue
-        head_end = text.find(">", start)
-        if head_end < 0:
-            return
-        close_at = text.find(close_marker, head_end)
-        if close_at < 0:
-            return
-        yield start, close_at + len(close_marker), text[start : close_at + len(close_marker)]
-        cursor = close_at + len(close_marker)
-
-
-def _has_dtd_or_entities(content: bytes) -> bool:
-    """Check for DOCTYPE or entity declarations in XML content through the bounded door."""
-    text = content.decode("utf-8", errors="replace")
-    return bool(match_bounded(_DOCTYPE_RE, text) or match_bounded(_ENTITY_DECL_RE, text))
-
-
-def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
-    """Refuse DOCTYPE/entity content; return False when refused, True otherwise."""
-    if _has_dtd_or_entities(content):
-        flags.append("xml_dtd_refused")
-        return False
-    return True
-
-
-def _strip_tags(xml_content: bytes, deadline_hit: Callable[[], bool] | None = None) -> str:
-    """Strip every declaration, instruction, comment and tag; collapse spaces."""
-    text = xml_content.decode("utf-8", errors="replace")
-    for pattern in (_XML_DECL_RE, _PI_RE, _COMMENT_RE, _TAG_RE):
-        if deadline_hit is not None and deadline_hit():
-            return ""
-        text = pattern.sub(" ", text, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
-    if deadline_hit is not None and deadline_hit():
-        return ""
-    return " ".join(text.split())
 
 
 def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs, stop: _Stop) -> str | None:
@@ -164,12 +78,11 @@ def _docx_read(zf: _Zip, flags: _Strs, limits: _Lim, budget: _Bud, names: _Strs,
             table_cursor += 1
         if table_cursor < len(table_spans) and table_spans[table_cursor][0] <= para_start:
             continue
-        texts = match_bounded(_WT_TEXT_RE, para_xml, op="findall")
+        texts = _find_tag_texts(para_xml, "w:t")
         if not texts:
             continue
         para_text = " ".join(texts)
-        pstyle_match = match_bounded(_WT_PSTYLE_RE, para_xml)
-        style = pstyle_match.group(1) if pstyle_match else ""
+        style = _find_pstyle(para_xml) or ""
         parts.append(_HEADING_PREFIXES.get(style, "") + para_text)
     if stop():
         return "\n".join(parts)
@@ -189,7 +102,7 @@ def _docx_tables(xml: str, stop: _Stop, parts: _Strs) -> _Strs:
             for _tc_start, _tc_end, tc_xml in _complete_spans(tr_xml, "w:tc", deadline_hit=stop):
                 if stop():
                     return parts
-                tc_texts = match_bounded(_WT_TEXT_RE, tc_xml, op="findall")
+                tc_texts = _find_tag_texts(tc_xml, "w:t")
                 cell_texts.append(" ".join(tc_texts))
             if cell_texts:
                 table_rows.append(" | ".join(cell_texts))
@@ -204,7 +117,7 @@ def _notes_text(notes_xml: bytes, stop: _Stop) -> str:
     kept: list[str] = []
     cursor = 0
     for start, end, span in _complete_spans(text, "p:sp", deadline_hit=stop):
-        if match_bounded(_SLD_NUM_PH_RE, span.split("<p:txBody", 1)[0]):
+        if _has_sld_num_ph(span.split("<p:txBody", 1)[0]):
             kept.append(text[cursor:start])
             cursor = end
     if stop():
@@ -247,7 +160,7 @@ def _pptx_slide(arc: _Zip, part: str, flags: _Strs, limits: _Lim, budget: _Bud, 
     if stop():
         return None
     slide_text = slide_xml.decode("utf-8", errors="replace")
-    slide_text_content = " ".join(match_bounded(_DRAWING_TEXT_RE, slide_text, op="findall"))
+    slide_text_content = " ".join(_find_tag_texts(slide_text, "a:t"))
     if stop():
         return None
     notes_name = notes_member_name(
@@ -282,11 +195,11 @@ def _cell_values(
     """One cell's text; only t="s" resolves <v> against the shared table."""
     if stop():
         return []
-    raw_values = match_bounded(_XLSX_V_RE, body, op="findall")
+    raw_values = _v_tag_texts(body)
     if stop():
         return []
     if cell_type != "s":
-        inline = match_bounded(_CELL_TEXT_RE, body, op="findall")
+        inline = _t_tag_texts(body)
         if stop():
             return []
         return inline if inline else raw_values
@@ -316,7 +229,7 @@ def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int]
         if stop():
             return ""
         sst_text = sst_xml.decode("utf-8", errors="replace")
-        shared_strings = match_bounded(_SST_TEXT_RE, sst_text, op="findall")
+        shared_strings = _t_tag_texts(sst_text)
 
     for name in names:
         if stop():
@@ -337,8 +250,7 @@ def _xlsx_read(archive: _Zip, flags: _Strs, limits: _Lim, budget: dict[str, int]
                 if stop():
                     break
                 head_end = cell_span.index(">")
-                match = match_bounded(_CELL_TYPE_RE, cell_span[:head_end])
-                cell_type = match.group(1) if match else ""
+                cell_type = _cell_type_attr(cell_span[:head_end]) or ""
                 body = cell_span[head_end + 1 : len(cell_span) - len("</c>")]
                 cell_values.extend(_cell_values(body, cell_type, shared_strings, stop))
                 if stop():
@@ -364,7 +276,7 @@ def _epub_read(
         return None
     if stop():
         return ""
-    opf_match = match_bounded(_OPF_ROOTFILE_RE, container_xml.decode("utf-8", errors="replace"))
+    opf_match = _find_opf_rootfile_path(container_xml.decode("utf-8", errors="replace"))
     if not opf_match:
         return ""
     if stop():
@@ -381,19 +293,19 @@ def _epub_read(
     opf_text = opf_content.decode("utf-8", errors="replace")
 
     # Parse spine order
-    spine_items = match_bounded(_SPINE_ITEMREF_RE, opf_text, op="findall")
+    spine_items = _findall_itemref_idrefs(opf_text)
     if stop():
         return ""
 
     # Parse manifest to get href for each id, flagging nav documents to skip.
     manifest: dict[str, str] = {}
     nav_ids: set[str] = set()
-    for manifest_match in match_bounded(_MANIFEST_ITEM_RE, opf_text, op="finditer"):
+    for manifest_match in _iter_manifest_item_tags(opf_text):
         if stop():
             return ""
         tag = manifest_match.group(0)
-        id_match = match_bounded(_ID_ATTR_RE, tag)
-        href_match = match_bounded(_HREF_ATTR_RE, tag)
+        id_match = _find_attr_match(tag, "id")
+        href_match = _find_attr_match(tag, "href")
         if not id_match or not href_match:
             continue
         manifest[id_match.group(1)] = href_match.group(1)

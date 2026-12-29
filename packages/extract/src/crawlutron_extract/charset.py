@@ -6,8 +6,7 @@ BOM -> Content-Type -> <meta charset> -> strict UTF-8 -> lossy. Never raises.
 from __future__ import annotations
 
 import codecs
-
-from safe_url.safe_regex import compile_bounded, match_bounded
+from collections.abc import Callable
 
 __all__ = ["decode_content"]
 
@@ -18,13 +17,6 @@ _BOM_CHARS = (
     (b"\xef\xbb\xbf", "utf-8"),
     (b"\xff\xfe", "utf-16-le"),
     (b"\xfe\xff", "utf-16-be"),
-)
-
-# Bounded meta-charset scan: first 8 KiB only, no full HTML parse.
-_META_CHARSET_RE = compile_bounded(r'(?i)<meta[^>]+charset\s*=\s*["\']?([^\s"\']+)')
-_META_CONTENT_TYPE_RE = compile_bounded(
-    r'(?i)<meta[^>]+http-equiv\s*=\s*["\']?content-type["\']?'
-    r'[^>]+content\s*=\s*["\']?[^;\s"]*;\s*charset\s*=\s*([^\s"\']+)'
 )
 
 _META_SCAN_BYTES = 8192
@@ -46,23 +38,152 @@ def _strip_bom(content: bytes) -> tuple[bytes, str | None]:
     return content, None
 
 
-_CHARSET_CT_RE = compile_bounded(r'(?i);\s*charset\s*=\s*["\']?([^\s";]+)')
+def _skip_spaces(value: str, index: int) -> int:
+    while index < len(value) and value[index].isspace():
+        index += 1
+    return index
 
 
 def _parse_content_type_charset(content_type: str) -> str | None:
     """Extract charset= from Content-Type, with or without quotes."""
-    match = match_bounded(_CHARSET_CT_RE, content_type)
-    return match.group(1).strip().lower() if match else None
+    lower = content_type.lower()
+    index = 0
+    while index < len(lower):
+        semi = lower.find(";", index)
+        if semi == -1:
+            return None
+        cursor = _skip_spaces(lower, semi + 1)
+        if lower.startswith("charset", cursor):
+            cursor = _skip_spaces(lower, cursor + len("charset"))
+            if cursor < len(lower) and lower[cursor] == "=":
+                cursor = _skip_spaces(lower, cursor + 1)
+                if cursor < len(lower) and lower[cursor] in ('"', "'"):
+                    cursor += 1
+                start = cursor
+                while (
+                    cursor < len(lower) and (not lower[cursor].isspace()) and lower[cursor] not in ('"', ";")
+                ):
+                    cursor += 1
+                if cursor > start:
+                    return lower[start:cursor].strip()
+        index = semi + 1
+    return None
+
+
+def _charset_token(lower: str, start: int, end: int, *, stop: str) -> str | None:
+    cursor = start
+    while cursor < end and (not lower[cursor].isspace()) and lower[cursor] not in stop:
+        cursor += 1
+    if cursor > start:
+        return lower[start:cursor].strip()
+    return None
+
+
+def _attr_value_start(lower: str, name_end: int, tag_end: int) -> int | None:
+    if name_end >= tag_end or lower[name_end] != "=":
+        return None
+    value = _skip_spaces(lower, name_end + 1)
+    if value < tag_end and lower[value] in ('"', "'"):
+        value += 1
+    return value
+
+
+def _charset_attr_token(lower: str, pos: int, tag: int, tag_end: int) -> str | None:
+    if pos < tag + 6:
+        return None
+    value = _attr_value_start(lower, _skip_spaces(lower, pos + len("charset")), tag_end)
+    return None if value is None else _charset_token(lower, value, tag_end, stop="\"'")
+
+
+def _iter_meta_tags(lower: str):
+    index = 0
+    while index < len(lower):
+        tag = lower.find("<meta", index)
+        if tag == -1:
+            return
+        end = lower.find(">", tag)
+        yield tag, len(lower) if end == -1 else end
+        index = tag + 5
+
+
+def _meta_attr_token(
+    lower: str,
+    name: str,
+    extract: Callable[[str, int, int, int], str | None],
+) -> str | None:
+    for tag, tag_end in _iter_meta_tags(lower):
+        cursor = tag + 5
+        while cursor < tag_end:
+            pos = lower.find(name, cursor)
+            if pos == -1 or pos >= tag_end:
+                break
+            token = extract(lower, pos, tag, tag_end)
+            if token:
+                return token
+            cursor = pos + 1
+    return None
+
+
+def _meta_charset_in_tag(lower: str) -> str | None:
+    return _meta_attr_token(lower, "charset", _charset_attr_token)
+
+
+def _charset_in_content_value(lower: str, start: int, tag_end: int) -> str | None:
+    cursor = start
+    while cursor < tag_end and lower[cursor] not in (";", '"', " ", "\t", "\n", "\r", "\f"):
+        cursor += 1
+    if cursor >= tag_end or lower[cursor] != ";":
+        return None
+    cursor = _skip_spaces(lower, cursor + 1)
+    if not lower.startswith("charset", cursor):
+        return None
+    value_start = _attr_value_start(lower, _skip_spaces(lower, cursor + len("charset")), tag_end)
+    if value_start is None:
+        return None
+    return _charset_token(lower, value_start, tag_end, stop="\"'")
+
+
+def _http_equiv_content_charset(lower: str, pos: int, tag: int, tag_end: int) -> str | None:
+    if pos <= tag + 5:
+        return None
+    name_end = _skip_spaces(lower, pos + len("http-equiv"))
+    if name_end >= tag_end or lower[name_end] != "=":
+        return None
+    value = _skip_spaces(lower, name_end + 1)
+    quote = ""
+    if value < tag_end and lower[value] in ('"', "'"):
+        quote = lower[value]
+        value += 1
+    if not lower.startswith("content-type", value):
+        return None
+    value += len("content-type")
+    if quote and value < tag_end and lower[value] == quote:
+        value += 1
+    content = lower.find("content", value)
+    if content == -1 or content >= tag_end:
+        return None
+    cend = _skip_spaces(lower, content + len("content"))
+    if cend >= tag_end or lower[cend] != "=":
+        return None
+    cval = _skip_spaces(lower, cend + 1)
+    if cval < tag_end and lower[cval] in ('"', "'"):
+        cval += 1
+    return _charset_in_content_value(lower, cval, tag_end)
+
+
+def _meta_http_equiv_charset_in_tag(lower: str) -> str | None:
+    return _meta_attr_token(lower, "http-equiv", _http_equiv_content_charset)
 
 
 def _scan_meta_charset(content: bytes) -> str | None:
     """Scan the first 8 KiB for an HTML meta charset declaration."""
     head = content[:_META_SCAN_BYTES]
     text = head.decode("utf-8", errors="replace")
-    for pattern in (_META_CHARSET_RE, _META_CONTENT_TYPE_RE):
-        match = match_bounded(pattern, text)
-        if match:
-            return match.group(1).strip().lower()
+    lower = text.lower()
+    for finder in (_meta_charset_in_tag, _meta_http_equiv_charset_in_tag):
+        found = finder(lower)
+        if found is not None:
+            return found
     return None
 
 

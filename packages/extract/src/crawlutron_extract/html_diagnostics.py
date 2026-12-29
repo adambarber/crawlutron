@@ -7,14 +7,56 @@ from crawlutron_extract.html_forms_frames import FormFrameCollector
 from crawlutron_extract.html_links import LinkCollector
 from crawlutron_extract.limits import ExtractLimits
 from safe_url import HostPolicy
-from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["html_diagnostics"]
 
-#: html.parser delivers iframe/frame content as raw text, so nested frames and
-#: iframes arrive as markup in handle_data; scan data to count nesting.
-_FRAME_TAG_RE = compile_bounded(r"(?i)<(?:iframe|frame)\b")
-_FRAME_SRC_RE = compile_bounded(r"(?i)<(?:iframe|frame)\b[^>]*?src=[\"']([^\"']*)[\"']")
+
+def _frame_srcs_in_data(data: str):
+    """Yield iframe/frame src values found in raw data chunks.
+
+    Scans linearly (no regex) for ``<iframe``/``<frame`` tags that carry a
+    quoted ``src=`` attribute, matching the legacy bounded-regex semantics.
+    """
+    lower = data.lower()
+    i = 0
+    n = len(data)
+    while i < n:
+        lt = lower.find("<", i)
+        if lt < 0:
+            return
+        if lower.startswith("iframe", lt + 1):
+            name_end = lt + 1 + 6
+        elif lower.startswith("frame", lt + 1):
+            name_end = lt + 1 + 5
+        else:
+            i = lt + 1
+            continue
+        if name_end < n and (lower[name_end].isalnum() or lower[name_end] == "_"):
+            i = lt + 1
+            continue
+
+        j = name_end
+        yielded = False
+        while j < n:
+            ch = data[j]
+            if ch == ">":
+                break
+            if lower.startswith("src=", j):
+                k = j + 4
+                if k < n and data[k] in ('"', "'"):
+                    quote_end = k + 1
+                    while quote_end < n and data[quote_end] not in ('"', "'"):
+                        quote_end += 1
+                    if quote_end < n:
+                        yield data[k + 1 : quote_end]
+                        i = quote_end + 1
+                        yielded = True
+                        break
+            j += 1
+        if not yielded:
+            if j >= n:
+                return
+            i = lt + 1
 
 
 def html_diagnostics(html: bytes | str) -> dict:
@@ -50,8 +92,8 @@ def html_diagnostics(html: bytes | str) -> dict:
         def handle_data(self, data):
             links.handle_data(data)
             collector.handle_data(data)
-            for match in match_bounded(_FRAME_SRC_RE, data, op="finditer"):
-                collector.handle_frame_start({"src": match.group(1)})
+            for src in _frame_srcs_in_data(data):
+                collector.handle_frame_start({"src": src})
 
     parser = _P()
     parser.feed(text)

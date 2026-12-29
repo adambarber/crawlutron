@@ -14,7 +14,6 @@ from crawlutron_extract._select_common import (
     scan_ident,
     skip_ws,
 )
-from safe_url.safe_regex import compile_bounded, match_bounded
 
 #: One parsed selector chain: simple selectors paired with the following combinator.
 #: A chain's last pair carries ``None``; a declaration may hold several chains.
@@ -239,8 +238,45 @@ def _handle_pseudo(tokens: list[tuple[str, str]], pos: int, parts: list[tuple]) 
     raise SelectorError(f"Unknown pseudo-class: {pseudo}")
 
 
-_AN_PLUS_B_RE = compile_bounded(r"^\s*([+-]?\d*)n(?:\s*([+-])\s*(\d+))?\s*$")
-_INTEGER_RE = compile_bounded(r"^\s*([+-]?\d+)\s*$")
+def _parse_int_token(text: str) -> int | None:
+    """Parse a full integer token (optional sign, decimal digits) or None."""
+    if not text:
+        return None
+    index = 0
+    sign = 1
+    if text[index] in "+-":
+        if text[index] == "-":
+            sign = -1
+        index += 1
+    if index == len(text):
+        return None
+    digits = text[index:]
+    if not digits or not all(ch.isdecimal() for ch in digits):
+        return None
+    return sign * int(digits)
+
+
+def _parse_a_part(text: str) -> int | None:
+    """Parse the A coefficient from an An+B token (before 'n')."""
+    if text in ("", "+"):
+        return 1
+    if text == "-":
+        return -1
+    return _parse_int_token(text)
+
+
+def _parse_b_part(text: str) -> int | None:
+    """Parse the B offset from an An+B token (after 'n')."""
+    rest = text.strip()
+    if rest == "":
+        return 0
+    sign_char = rest[0]
+    if sign_char not in "+-":
+        return None
+    digits = rest[1:].strip()
+    if not digits or not all(ch.isdecimal() for ch in digits):
+        return None
+    return int(sign_char + digits)
 
 
 def _parse_an_plus_b(inner: str) -> tuple[int, int]:
@@ -250,22 +286,17 @@ def _parse_an_plus_b(inner: str) -> tuple[int, int]:
         return (2, 1)
     if text == "even":
         return (2, 2)
-    integer = match_bounded(_INTEGER_RE, text, op="fullmatch")
-    if integer:
-        return (0, int(integer.group(1)))
-    match = match_bounded(_AN_PLUS_B_RE, text, op="fullmatch")
-    if match:
-        a_text = match.group(1)
-        if a_text in ("", "+"):
-            a = 1
-        elif a_text == "-":
-            a = -1
-        else:
-            a = int(a_text)
-        b_sign, b_digits = match.group(2), match.group(3)
-        b = int(b_sign + b_digits) if b_sign is not None else 0
-        return (a, b)
-    raise SelectorError(f":nth-child() argument {inner!r} is not a valid An+B form")
+    integer = _parse_int_token(text)
+    if integer is not None:
+        return (0, integer)
+    n_index = text.find("n")
+    if n_index == -1:
+        raise SelectorError(f":nth-child() argument {inner!r} is not a valid An+B form")
+    a_value = _parse_a_part(text[:n_index])
+    b_value = _parse_b_part(text[n_index + 1 :])
+    if a_value is None or b_value is None:
+        raise SelectorError(f":nth-child() argument {inner!r} is not a valid An+B form")
+    return (a_value, b_value)
 
 
 def _parse_selector(tokens: list[tuple[str, str]], pos: int) -> tuple[SelectorChain, int]:
