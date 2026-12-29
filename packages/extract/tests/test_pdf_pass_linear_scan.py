@@ -114,12 +114,20 @@ def test_large_input_linear_scan_completes():
     assert len(result.text) <= 5000
 
 
-def test_unclosed_stream_does_not_abort_scan_for_later_valid_stream():
-    """Regression #2408 P2: missing endstream must not abort scan."""
-    # First stream is unclosed/malformed before second valid stream.
+def test_unclosed_stream_merged_blob_matches_old_lazy_regex_parity():
+    """Regression #2408 P2: old lazy regex merged to first endstream (no clean recovery)."""
+    # First stream has no endstream before second stream marker; old regex finditer
+    # matched one blob from first stream body to the single endstream.
     data = b"stream\n(garbled" + b"stream\n(BT (ok) Tj ET)\nendstream"
     bodies = list(pdf_pass._iter_stream_bodies(data))
-    assert b"(BT (ok) Tj ET)\n" in bodies
+    assert bodies == [b"(garbledstream\n(BT (ok) Tj ET)\n"]
+
+
+def test_literal_stream_marker_inside_body_does_not_drop_prefix():
+    """Regression #2408 P2: literal `stream\n` bytes inside a body must not be treated as nested."""
+    data = b"stream\nBT (hello) Tj stream\n still inside ET\nendstream"
+    bodies = list(pdf_pass._iter_stream_bodies(data))
+    assert bodies == [b"BT (hello) Tj stream\n still inside ET\n"]
 
 
 def test_missing_endstream_at_eof_does_not_abort_prior_valid_streams():
