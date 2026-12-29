@@ -90,6 +90,7 @@ def _is_token_char(ch: str) -> bool:
     cat = unicodedata.category(ch)
     return cat.startswith("L") or cat in ("Nl", "Nd", "Mn", "Mc", "Me", "Pc")
 
+
 def _tokens(text: str) -> list[str]:
     """Casefolded word tokens: casefold is the only normalisation declared."""
     folded = text.casefold()

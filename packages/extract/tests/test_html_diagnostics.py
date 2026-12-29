@@ -57,6 +57,7 @@ def test_links_counted_and_deduped():
 def test_bytes_input_accepted():
     assert html_diagnostics(b'<a href="http://example.com/x">x</a>')["link_count"] == 1
 
+
 def test_relative_links_refused_without_source_url():
     assert html_diagnostics('<a href="/one">One</a>')["link_count"] == 0
 
@@ -64,7 +65,6 @@ def test_relative_links_refused_without_source_url():
 def test_html_diagnostics_path_does_not_call_bounded_regex(monkeypatch):
     import sys
 
-    import crawlutron_extract.html_diagnostics as _hd  # ensure loaded
     import safe_url.safe_regex as sr
 
     hd_mod = sys.modules["crawlutron_extract.html_diagnostics"]
