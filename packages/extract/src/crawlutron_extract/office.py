@@ -12,11 +12,7 @@ from collections.abc import Callable, Iterator
 from crawlutron_extract.limits import ExtractLimits, empty_result
 from crawlutron_extract.office_frame import frame_office_container, read_zip_member
 from crawlutron_extract.office_notes import notes_member_name
-from safe_url.safe_regex import (
-    DEFAULT_MATCH_TIMEOUT_SECONDS,
-    compile_bounded,
-    match_bounded,
-)
+from safe_url.safe_regex import compile_bounded, match_bounded
 
 __all__ = ["extract_office"]
 
@@ -63,12 +59,8 @@ _HREF_ATTR_RE = compile_bounded(r'href="([^"]+)"')
 #: XLSX cell <v> values.
 _XLSX_V_RE = compile_bounded(r"<v>([^<]*)</v>")
 
-#: XML declaration / PI / comment / tag stripping patterns. A body may hold a ``<``
-#: but not one opening nested markup -- which is also what keeps the floods linear.
-_XML_DECL_RE = compile_bounded(r"<\?xml[^<>]*\?>")
-_PI_RE = compile_bounded(r"<\?(?:[^<>]|<(?![?]))*\?>")
-_COMMENT_RE = compile_bounded(r"<!--(?:[^<>]|<(?!!))*-->")
-_TAG_RE = compile_bounded(r"<[^<>]*>")
+#: XML declaration / PI / comment / tag stripping: linear scanner, no regex/timeout.
+#: A body may hold a ``<`` but not one opening nested markup -- which keeps scans linear.
 
 #: Monotonic clock seam: tests pin it, production reads the real clock.
 _now = time.monotonic
@@ -124,13 +116,103 @@ def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:
     return True
 
 
+def _scan_xml_decl(text: str, i: int) -> int:
+    """End index after a strict '<?xml...?>' declaration, or -1."""
+    if not text.startswith("<?xml", i):
+        return -1
+    j = i + 5
+    n = len(text)
+    while j < n:
+        ch = text[j]
+        if ch == "<":
+            return -1
+        if ch == ">":
+            return j + 1 if text[j - 1] == "?" else -1
+        j += 1
+    return -1
+
+
+def _scan_pi(text: str, i: int) -> int:
+    """End index after a processing instruction '<?...?>', or -1."""
+    if not (i + 1 < len(text) and text[i] == "<" and text[i + 1] == "?"):
+        return -1
+    j = i + 2
+    n = len(text)
+    while j < n:
+        ch = text[j]
+        if ch == ">":
+            return j + 1 if text[j - 1] == "?" else -1
+        if ch == "<":
+            if j + 1 < n and text[j + 1] == "?":
+                return -1
+            j += 1
+            continue
+        j += 1
+    return -1
+
+
+def _scan_comment(text: str, i: int) -> int:
+    """End index after an XML/HTML comment '<!--...-->', or -1."""
+    if not text.startswith("<!--", i):
+        return -1
+    j = i + 4
+    n = len(text)
+    while j < n:
+        ch = text[j]
+        if ch == ">":
+            return -1
+        if ch == "<":
+            if j + 1 < n and text[j + 1] == "!":
+                return -1
+            j += 1
+            continue
+        if ch == "-" and j + 2 < n and text[j + 1] == "-" and text[j + 2] == ">":
+            return j + 3
+        j += 1
+    return -1
+
+
+def _scan_tag(text: str, i: int) -> int:
+    """End index after a simple tag '<...>' with no nested angle brackets, or -1."""
+    if not (i < len(text) and text[i] == "<"):
+        return -1
+    j = i + 1
+    n = len(text)
+    while j < n:
+        ch = text[j]
+        if ch == "<":
+            return -1
+        if ch == ">":
+            return j + 1
+        j += 1
+    return -1
+
+
+def _strip_construct(text: str, scan: Callable[[str, int], int]) -> str:
+    """Replace every matched construct with a space in one linear left-to-right scan."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "<":
+            end = scan(text, i)
+            if end != -1:
+                out.append(" ")
+                i = end
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _strip_tags(xml_content: bytes, deadline_hit: Callable[[], bool] | None = None) -> str:
     """Strip every declaration, instruction, comment and tag; collapse spaces."""
     text = xml_content.decode("utf-8", errors="replace")
-    for pattern in (_XML_DECL_RE, _PI_RE, _COMMENT_RE, _TAG_RE):
+    for scan in (_scan_xml_decl, _scan_pi, _scan_comment, _scan_tag):
         if deadline_hit is not None and deadline_hit():
             return ""
-        text = pattern.sub(" ", text, timeout=DEFAULT_MATCH_TIMEOUT_SECONDS)
+        text = _strip_construct(text, scan)
     if deadline_hit is not None and deadline_hit():
         return ""
     return " ".join(text.split())

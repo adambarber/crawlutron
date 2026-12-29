@@ -47,10 +47,6 @@ HOSTILE_HEAD: dict[str, tuple[str, int]] = {
     "_ID_ATTR_RE": ('id="', 150_000),
     "_HREF_ATTR_RE": ('href="', 150_000),
     "_XLSX_V_RE": ("<v", 150_000),
-    "_XML_DECL_RE": ("<?xml", 150_000),
-    "_PI_RE": ("<?", 150_000),
-    "_COMMENT_RE": ("<!--", 150_000),
-    "_TAG_RE": ("<", 150_000),
 }
 
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
@@ -62,7 +58,6 @@ COMPLETED_HEAD: dict[str, tuple[str, int]] = {
     "_CELL_TEXT_RE": ("<t>x", 150_000),
     "_OPF_ROOTFILE_RE": ("rootfile>", 25_000),
     "_SPINE_ITEMREF_RE": ("<itemref>", 150_000),
-    "_XML_DECL_RE": ("<?xml>", 150_000),
 }
 
 #: Element scans: each unit is a COMPLETE element, so the row measures spans produced
@@ -94,10 +89,6 @@ NEEDLE: dict[str, tuple[str, str | None]] = {
     "_ID_ATTR_RE": ('id="c1"', "c1"),
     "_HREF_ATTR_RE": ('href="c1.xhtml"', "c1.xhtml"),
     "_XLSX_V_RE": ("<v>42</v>", "42"),
-    "_XML_DECL_RE": ('<?xml version="1.0"?>', None),
-    "_PI_RE": ("<?php echo 1?>", None),
-    "_COMMENT_RE": ("<!-- note -->", None),
-    "_TAG_RE": ("<p>", None),
 }
 
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
@@ -109,13 +100,11 @@ LAZY_TAIL_MUTANT: dict[str, str] = {
     "_CELL_TEXT_RE": r"(?s)<t.*?</t>",
     "_OPF_ROOTFILE_RE": r'(?s)rootfile.*?full-path="([^"]+)"',
     "_SPINE_ITEMREF_RE": r'(?s)<itemref.*?idref="([^"]+)"',
-    "_XML_DECL_RE": r"(?s)<?xml.*?\?>",
 }
 
 #: Repeated unit, final complete unit, and the lazy tail that crosses every unit.
 CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
     "_MANIFEST_ITEM_RE": ("<item", " />", r"(?s)<item.*?/>"),
-    "_TAG_RE": ("<p", "<p>", r"(?s)<.*?>"),
     "_SST_TEXT_RE": ("<t", "<t>x</t>", r"(?s)<t.*?</t>"),
     "_WT_TEXT_RE": ("<w:t", "<w:t>x</w:t>", r"(?s)<w:t.*?</w:t>"),
     "_SPINE_ITEMREF_RE": ("<itemref", '<idref="c1">', r'(?s)<itemref.*?idref="([^"]+)"'),
@@ -136,10 +125,6 @@ BASE_MUTANT: dict[str, str] = {
     "_OPF_ROOTFILE_RE": r'rootfile[^>]+full-path="([^"]+)"',
     "_SPINE_ITEMREF_RE": r'<itemref[^>]+idref="([^"]+)"',
     "_MANIFEST_ITEM_RE": r"<item\b[^>]*/?>",
-    "_XML_DECL_RE": r"<\?xml[^>]*\?>",
-    "_PI_RE": r"<\?[^>]*\?>",
-    "_COMMENT_RE": r"<!--[^>]*-->",
-    "_TAG_RE": r"<[^>]*>",
 }
 
 #: Composite bodies: one table span plus one body paragraph per unit for the first

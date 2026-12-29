@@ -40,10 +40,10 @@ NESTED_COMMENT_LEAK: tuple[bytes, str] = (b"<!-- a <!-- b -->hello", "<!-- a hel
 
 #: Strip floods: each construct repeated with no terminator anywhere in the input.
 STRIP_FLOOD: dict[str, tuple[str, int]] = {
-    "_TAG_RE": ("<", 150_000),
-    "_COMMENT_RE": ("<!--", 150_000),
-    "_PI_RE": ("<?", 150_000),
-    "_XML_DECL_RE": ("<?xml", 150_000),
+    "tag": ("<", 150_000),
+    "comment": ("<!--", 150_000),
+    "pi": ("<?", 150_000),
+    "xml_decl": ("<?xml", 150_000),
 }
 
 
@@ -69,7 +69,7 @@ def test_a_nested_comment_opener_leaves_its_opener_but_not_the_inner_body():
 
 @pytest.mark.parametrize("name", sorted(STRIP_FLOOD))
 def test_stripping_every_occurrence_completes_on_an_unterminated_flood(name):
-    """A ``count=0`` substitution must not rescan the tail: it must finish, not truncate."""
+    """A linear scan must finish on an unterminated flood and leave it unchanged."""
     unit, size = STRIP_FLOOD[name]
     flood = (unit * size).encode()
     assert_completes(lambda: office._strip_tags(flood), f"strip {name}")
