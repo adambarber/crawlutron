@@ -8,7 +8,6 @@ import zipfile
 from crawlutron_extract import Quality, extract
 from tests._office_container_harnesses import EPUB_TYPE, _make_epub
 
-
 _TARGET_PATTERNS = {
     r'(?:<\w+:)?rootfile[^<>]{0,512}full-path="([^"]+)"',
     r'<itemref[^<>]+idref="([^"]+)"',

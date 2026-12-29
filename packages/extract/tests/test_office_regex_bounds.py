@@ -324,7 +324,6 @@ def test_a_document_with_paragraphs_and_tables_stays_linear(shape, monkeypatch):
     assert_work_doubles_once(n_work, double_work, f"composite {shape}")
 
 
-
 def test_the_extraction_boundary_contains_a_bound_raised_by_any_extractor(monkeypatch):
     """extract() itself refuses a timeout escaping a non-office extractor."""
     monkeypatch.setattr(

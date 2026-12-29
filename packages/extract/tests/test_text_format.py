@@ -6,7 +6,6 @@ nesting, JSONL, malformed JSON, XML with DTD (refused, not expanded).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import cast
 
 from crawlutron_extract import ExtractLimits, Quality, extract
@@ -77,7 +76,6 @@ def _assert_extract_refused(content: bytes, content_type: str, flag: str) -> Non
     assert result.quality == Quality.FAILED
     assert flag in result.flags
     assert result.text == ""
-
 
 
 def test_json_2000_deep_refused_never_raises():
@@ -280,10 +278,11 @@ def test_json_empty():
     result = extract(b"", "application/json")
     assert result.quality == Quality.FAILED
 
+
 def test_xml_doctype_uses_no_bounded_regex(monkeypatch):
     """Static-literal scan: reintroducing bounded regex is the mutant (#2408)."""
-    import safe_url.safe_regex as safe_regex
     import crawlutron_extract.text_format as text_format
+    import safe_url.safe_regex as safe_regex
 
     def boom(*args, **kwargs):
         raise AssertionError("bounded regex used")
@@ -368,7 +367,11 @@ def test_xml_decl_malformed_not_stripped_but_parse_behaves():
 def test_xml_doctype_large_input_no_timeout():
     """Large input with no DOCTYPE is scanned linearly (no timeout path) (#2408)."""
     body = "<root>" + ("a" * 200_000) + "</root>"
-    result = extract_text_format(body, "application/xml", ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000))
+    result = extract_text_format(
+        body,
+        "application/xml",
+        ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000),
+    )
     assert result.get("_quality") == "medium"
     assert "xml_dtd_refused" not in cast(list[str], result["quality_flags"])
     assert "a" in cast(str, result["text"])
@@ -377,7 +380,11 @@ def test_xml_doctype_large_input_no_timeout():
 def test_xml_decl_large_input_no_timeout():
     """Large input with leading XML decl is stripped linearly (#2408)."""
     body = '<?xml version="1.0"?>' + "<root>" + ("b" * 200_000) + "</root>"
-    result = extract_text_format(body, "application/xml", ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000))
+    result = extract_text_format(
+        body,
+        "application/xml",
+        ExtractLimits(max_input_bytes=1_000_000, max_text_chars=300_000),
+    )
     assert result.get("_quality") == "medium"
     assert "b" in cast(str, result["text"])
 
@@ -442,5 +449,3 @@ def test_xml_valid_document_still_extracts():
 def test_xml_external_dtd_refused_before_parse():
     content = b'<!DOCTYPE root SYSTEM "http://example.invalid/evil.dtd"><root>ok</root>'
     _assert_extract_refused(content, "application/xml", "xml_dtd_refused")
-
-

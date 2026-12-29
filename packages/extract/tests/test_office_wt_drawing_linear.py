@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import crawlutron_extract.office as office
 from crawlutron_extract import extract
-from tests._office_container_harnesses import DOCX_TYPE, PPTX_TYPE, _make_docx, _make_zip, _content_types_xml
+from tests._office_container_harnesses import DOCX_TYPE, PPTX_TYPE, _content_types_xml, _make_docx, _make_zip
 
 
 def _pptx_one_slide_with_notes(notes_xml: bytes) -> bytes:

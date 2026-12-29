@@ -59,7 +59,11 @@ def _parse_content_type_charset(content_type: str) -> str | None:
                 if cursor < len(lower) and lower[cursor] in ('"', "'"):
                     cursor += 1
                 start = cursor
-                while cursor < len(lower) and (not lower[cursor].isspace()) and lower[cursor] not in ('"', ";"):
+                while (
+                    cursor < len(lower)
+                    and (not lower[cursor].isspace())
+                    and lower[cursor] not in ('"', ";")
+                ):
                     cursor += 1
                 if cursor > start:
                     return lower[start:cursor].strip()
