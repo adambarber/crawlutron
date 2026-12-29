@@ -32,8 +32,6 @@ from tests.chokepoint_walks import calls_to_any
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
 HOSTILE_HEAD: dict[str, tuple[str, int]] = {
-    "_DOCTYPE_RE": ("<!DOCTYPE", 150_000),
-    "_ENTITY_DECL_RE": ("<!ENTITY", 150_000),
     "_WT_TEXT_RE": ("<w:t", 150_000),
     "_WT_PSTYLE_RE": ("<w:pStyle ", 150_000),
     "_DRAWING_TEXT_RE": ("<a:t", 150_000),
@@ -74,8 +72,6 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 #: A realistic sample and the text a working pattern must find in it. A row whose
 #: pattern cannot match anything measures nothing, however flat its ratio is.
 NEEDLE: dict[str, tuple[str, str | None]] = {
-    "_DOCTYPE_RE": ("<!DOCTYPE html>", None),
-    "_ENTITY_DECL_RE": ("<!ENTITY trex 'y'>", None),
     "_WT_TEXT_RE": ("<w:t>hello</w:t>", "hello"),
     "_WT_PSTYLE_RE": ('<w:pStyle w:val="Heading1"/>', "Heading1"),
     "_DRAWING_TEXT_RE": ("<a:t>hello</a:t>", "hello"),

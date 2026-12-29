@@ -24,11 +24,8 @@ type _Stop = Callable[[], bool]
 type _Spine = tuple[list[str], dict[str, str], set[str], str]
 
 
-#: DOCTYPE must be refused: never expand external entities (XML bomb).
-_DOCTYPE_RE = compile_bounded(r"(?i)<!DOCTYPE\s")
-
-#: XML entity declarations must be refused.
-_ENTITY_DECL_RE = compile_bounded(r"(?i)<!ENTITY\s")
+#: DOCTYPE/ENTITY markers must be refused: never expand external entities (XML bomb).
+_DTD_MARKERS = ("<!doctype", "<!entity")
 
 #: WordprocessingML text elements.
 _WT_TEXT_RE = compile_bounded(r"<w:t[^<>]*>([^<]*)</w:t>")
@@ -103,9 +100,21 @@ def _complete_spans(
 
 
 def _has_dtd_or_entities(content: bytes) -> bool:
-    """Check for DOCTYPE or entity declarations in XML content through the bounded door."""
+    """Check for DOCTYPE or entity declarations in XML content (linear, no regex)."""
     text = content.decode("utf-8", errors="replace")
-    return bool(match_bounded(_DOCTYPE_RE, text) or match_bounded(_ENTITY_DECL_RE, text))
+    lower = text.lower()
+    for needle in _DTD_MARKERS:
+        pos = 0
+        needle_len = len(needle)
+        while True:
+            found = lower.find(needle, pos)
+            if found < 0:
+                break
+            after = found + needle_len
+            if after < len(text) and text[after].isspace():
+                return True
+            pos = found + 1
+    return False
 
 
 def _check_no_dtd_or_entities(content: bytes, flags: list[str]) -> bool:

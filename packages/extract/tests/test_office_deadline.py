@@ -208,9 +208,11 @@ def test_an_epub_chapter_dtd_payload_is_refused():
     assert result.quality == Quality.FAILED
 
 
-def test_the_dtd_scan_routes_through_match_bounded_for_both_patterns(monkeypatch):
-    """Seam: spy office.match_bounded while public extract refuses DOCTYPE and ENTITY.
-    Kills replacing the bounded door with an unbounded search in the DTD scan."""
+def test_the_dtd_scan_does_not_route_through_match_bounded(monkeypatch):
+    """S4b #2408: DTD/ENTITY refusal is a linear scan, not a bounded-regex scan.
+
+    Kills reintroducing compile_bounded/match_bounded on the DTD/entity path.
+    """
     seen = []
     real = office.match_bounded
 
@@ -222,11 +224,10 @@ def test_the_dtd_scan_routes_through_match_bounded_for_both_patterns(monkeypatch
     doctype = extract(_make_docx(body=b"<!DOCTYPE foo><w:document/>"), DOCX_TYPE)
     assert doctype.flags == ["xml_dtd_refused"]
     assert doctype.quality == Quality.FAILED
-    assert len(seen) == 1
     entity = extract(_make_docx(body=b"<!ENTITY e 'x'><w:document/>"), DOCX_TYPE)
     assert entity.flags == ["xml_dtd_refused"]
     assert entity.quality == Quality.FAILED
-    assert len(seen) == 3
+    assert seen == []
 
 
 def test_a_deadline_hit_preserves_partial_text_and_truncates(monkeypatch):
