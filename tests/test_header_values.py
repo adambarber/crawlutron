@@ -68,7 +68,7 @@ def test_legal_header_names_are_accepted(name: str) -> None:
         "Bad?Name",
         "Bad{Name}",
         "Bad[Name]",
-        "Bad\"Name",
+        'Bad"Name',
         "X-Test\n",
         "X-Test\r",
         "X-Test\t",

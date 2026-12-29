@@ -57,7 +57,7 @@ def test_collect_feeds_rss_and_atom() -> None:
 
 def test_collect_feeds_case_insensitive_and_quotes() -> None:
     html = (
-        "<LINK REL=\"ALTERNATE\" TYPE=\"APPLICATION/RSS+XML\" HREF=\"/UPPER.XML\">"
+        '<LINK REL="ALTERNATE" TYPE="APPLICATION/RSS+XML" HREF="/UPPER.XML">'
         "<link rel='alternate' type='application/atom+xml' href='/single.xml'>"
     )
     assert fp._collect_feeds(html, _base()) == [

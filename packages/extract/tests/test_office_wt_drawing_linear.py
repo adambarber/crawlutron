@@ -110,9 +110,9 @@ def test_wt_pstyle_heading_prefixes_and_non_heading():
 
 def test_drawing_text_extracts_multiple_runs_and_attrs():
     slide = (
-        b'<p:sld><p:cSld><p:sp><p:txBody>'
+        b"<p:sld><p:cSld><p:sp><p:txBody>"
         b'<a:p><a:r><a:t>Slide </a:t></a:r><a:r><a:t xml:space="preserve">Title</a:t></a:r></a:p>'
-        b'<a:p><a:r><a:t>Second line</a:t></a:r></a:p>'
+        b"<a:p><a:r><a:t>Second line</a:t></a:r></a:p>"
         b"</p:txBody></p:sp></p:cSld></p:sld>"
     )
     pptx = _make_zip(
@@ -130,7 +130,7 @@ def test_drawing_text_extracts_multiple_runs_and_attrs():
 def test_sldnum_placeholder_detected_with_attrs_and_not_false_positive():
     # sldNum where type appears before other quoted attrs (matches existing regex semantics).
     notes = (
-        b'<p:notes><p:cSld><p:spTree>'
+        b"<p:notes><p:cSld><p:spTree>"
         b'<p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr>'
         b"<p:txBody><a:p><a:t>9</a:t></a:p></p:txBody></p:sp>"
         b"</p:spTree></p:cSld></p:notes>"
@@ -141,7 +141,7 @@ def test_sldnum_placeholder_detected_with_attrs_and_not_false_positive():
     # A quoted attr before type means the existing pattern cannot cross the quote;
     # preserve that behavior (no false-positive drop).
     quoted_before = (
-        b'<p:notes><p:cSld><p:spTree>'
+        b"<p:notes><p:cSld><p:spTree>"
         b'<p:sp><p:nvSpPr><p:nvPr><p:ph sz="quarter" type="sldNum" idx="10"/></p:nvPr></p:nvSpPr>'
         b"<p:txBody><a:p><a:t>9</a:t></a:p></p:txBody></p:sp>"
         b"</p:spTree></p:cSld></p:notes>"
@@ -151,7 +151,7 @@ def test_sldnum_placeholder_detected_with_attrs_and_not_false_positive():
 
     # not sldNum (body placeholder) must not be dropped
     notes_body = (
-        b'<p:notes><p:cSld><p:spTree>'
+        b"<p:notes><p:cSld><p:spTree>"
         b'<p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>'
         b"<p:txBody><a:p><a:t>Keep me</a:t></a:p></p:txBody></p:sp>"
         b"</p:spTree></p:cSld></p:notes>"

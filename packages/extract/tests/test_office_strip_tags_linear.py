@@ -23,10 +23,7 @@ def test_strip_tags_does_not_use_bounded_regex_timeout_contract(monkeypatch):
 
 
 def test_strip_tags_parity_xml_decl_pi_comment_tag_and_entities():
-    sample = (
-        b"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-        b"<?pi data?><p>Hello &amp; <b>world</b></p><!-- note -->"
-    )
+    sample = b'<?xml version="1.0" encoding="utf-8"?><?pi data?><p>Hello &amp; <b>world</b></p><!-- note -->'
     assert office._strip_tags(sample) == "Hello &amp; world"
 
 

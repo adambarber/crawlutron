@@ -79,11 +79,7 @@ def _strip_xml_declaration(content: str) -> str:
         return content
     if content[i] != "<" or content[i + 1] != "?":
         return content
-    if (
-        content[i + 2].lower() != "x"
-        or content[i + 3].lower() != "m"
-        or content[i + 4].lower() != "l"
-    ):
+    if content[i + 2].lower() != "x" or content[i + 3].lower() != "m" or content[i + 4].lower() != "l":
         return content
     j = i + 5
     while j < n and content[j] != ">":

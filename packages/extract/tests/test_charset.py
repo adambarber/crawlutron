@@ -311,15 +311,15 @@ def test_charset_scans_do_not_use_bounded_regex(monkeypatch):
     monkeypatch.setattr(charset_mod, "compile_bounded", boom, raising=False)
 
     assert charset_mod._parse_content_type_charset("text/html; charset=UTF-8") == "utf-8"
-    assert charset_mod._parse_content_type_charset("text/plain;charset = \"iso-8859-1\"") == "iso-8859-1"
-    assert charset_mod._parse_content_type_charset("text/plain; CHARSET=\"Windows-1252\"") == "windows-1252"
+    assert charset_mod._parse_content_type_charset('text/plain;charset = "iso-8859-1"') == "iso-8859-1"
+    assert charset_mod._parse_content_type_charset('text/plain; CHARSET="Windows-1252"') == "windows-1252"
     assert charset_mod._parse_content_type_charset("text/plain") is None
 
     meta = b'<html><head><meta charset="iso-8859-1"></head></html>'
     assert charset_mod._scan_meta_charset(meta) == "iso-8859-1"
     meta2 = b"<meta http-equiv='Content-Type' content='text/html; charset=windows-1252'>"
     assert charset_mod._scan_meta_charset(meta2) == "windows-1252"
-    meta3 = b"<META CHARSET = \"UTF-8\" >"
+    meta3 = b'<META CHARSET = "UTF-8" >'
     assert charset_mod._scan_meta_charset(meta3) == "utf-8"
     meta4 = b"<meta http-equiv=Content-Type content=text/html; charset=Shift_JIS>"
     assert charset_mod._scan_meta_charset(meta4) == "shift_jis"
@@ -343,7 +343,7 @@ def test_http_equiv_content_type_meta_parity_forms():
     html2 = b"<meta http-equiv=content-type content='text/html; charset = \"windows-1251\"'>"
     assert _detect_charset(html2, "text/html") == "windows-1251"
     # charset token appears inside content attr value; old meta-charset scan matches this too
-    html3 = b"<meta content=\"text/html; charset=gbk\" http-equiv=\"Content-Type\">"
+    html3 = b'<meta content="text/html; charset=gbk" http-equiv="Content-Type">'
     assert _detect_charset(html3, "text/html") == "gbk"
 
 
@@ -357,6 +357,7 @@ def test_charset_scan_false_positives_and_large_input():
 
     large = b"A" * 20000 + b"; charset=utf-8"
     from crawlutron_extract.charset import _parse_content_type_charset
+
     assert _parse_content_type_charset(large.decode("ascii")) == "utf-8"
     # large html head without charset should not raise/hang and should default
     big_html = b"<html><head>" + (b"x" * 20000) + b"</head></html>"

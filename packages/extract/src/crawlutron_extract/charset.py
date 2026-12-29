@@ -60,9 +60,7 @@ def _parse_content_type_charset(content_type: str) -> str | None:
                     cursor += 1
                 start = cursor
                 while (
-                    cursor < len(lower)
-                    and (not lower[cursor].isspace())
-                    and lower[cursor] not in ('"', ";")
+                    cursor < len(lower) and (not lower[cursor].isspace()) and lower[cursor] not in ('"', ";")
                 ):
                     cursor += 1
                 if cursor > start:
@@ -109,7 +107,7 @@ def _meta_charset_in_tag(lower: str) -> str | None:
 
 def _charset_in_content_value(lower: str, start: int, tag_end: int) -> str | None:
     cursor = start
-    while cursor < tag_end and lower[cursor] not in (';', '"', ' ', '\t', '\n', '\r', '\f'):
+    while cursor < tag_end and lower[cursor] not in (";", '"', " ", "\t", "\n", "\r", "\f"):
         cursor += 1
     if cursor >= tag_end or lower[cursor] != ";":
         return None

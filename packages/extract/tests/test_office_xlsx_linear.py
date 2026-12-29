@@ -14,7 +14,7 @@ from tests._office_container_harnesses import XLSX_TYPE, _make_xlsx
 
 
 def _xlsx_payload() -> bytes:
-    sst = b"<sst><si><t>alpha</t></si><si><t xml:space=\"preserve\">beta</t></si></sst>"
+    sst = b'<sst><si><t>alpha</t></si><si><t xml:space="preserve">beta</t></si></sst>'
     sheet = (
         b'<worksheet><sheetData><row r="1">'
         b'<c r="A1" t="s"><v>0</v></c>'

@@ -31,13 +31,11 @@ from tests._office_cost import (
 from tests.chokepoint_walks import calls_to_any
 
 #: Unterminated head per pattern: the literal head repeated, never terminated.
-HOSTILE_HEAD: dict[str, tuple[str, int]] = {
-}
+HOSTILE_HEAD: dict[str, tuple[str, int]] = {}
 
 #: Completed head, closer absent: the tail shape a head-only bound cannot see. Rows
 #: appear only where the head carries an attribute span; ``<!--`` and ``<?`` carry none.
-COMPLETED_HEAD: dict[str, tuple[str, int]] = {
-}
+COMPLETED_HEAD: dict[str, tuple[str, int]] = {}
 
 #: Element scans: each unit is a COMPLETE element, so the row measures spans produced
 #: (a head with no closer exits on the first miss and measures the allocator).
@@ -52,17 +50,14 @@ ELEMENT_SCANS: dict[str, tuple[str, int]] = {
 
 #: A realistic sample and the text a working pattern must find in it. A row whose
 #: pattern cannot match anything measures nothing, however flat its ratio is.
-NEEDLE: dict[str, tuple[str, str | None]] = {
-}
+NEEDLE: dict[str, tuple[str, str | None]] = {}
 
 #: A lazy tail per completed-head row: the pre-fix shape, one character from the fix.
 #: Each must exhaust the bound on the same storm input the row measures as linear.
-LAZY_TAIL_MUTANT: dict[str, str] = {
-}
+LAZY_TAIL_MUTANT: dict[str, str] = {}
 
 #: Repeated unit, final complete unit, and the lazy tail that crosses every unit.
-CROSSING_UNIT: dict[str, tuple[str, str, str]] = {
-}
+CROSSING_UNIT: dict[str, tuple[str, str, str]] = {}
 
 #: Rows whose honest body cannot match at all: the attribute must sit inside one tag.
 HONEST_NO_MATCH: frozenset[str] = frozenset()
@@ -71,8 +66,7 @@ HONEST_NO_MATCH: frozenset[str] = frozenset()
 _CROSSING_SIZE = 200
 
 #: Pre-fix pattern per row, kept as the instrument's own failing input (mutation proof).
-BASE_MUTANT: dict[str, str] = {
-}
+BASE_MUTANT: dict[str, str] = {}
 
 #: Composite bodies: one table span plus one body paragraph per unit for the first
 #: shape. Only that pair can red; the tables-only shape is its linear control.

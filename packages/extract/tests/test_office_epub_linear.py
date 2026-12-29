@@ -118,7 +118,7 @@ def test_epub_manifest_spine_rootfile_no_false_positives():
         b'<item href="chapter1.xhtml" media-type="application/xhtml+xml"/>'  # missing id
         b'<item id="c1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>'
         b"</manifest>"
-        b"<spine><itemref/><itemref idref=\"c1\"/></spine>"
+        b'<spine><itemref/><itemref idref="c1"/></spine>'
         b"</package>"
     )
     c1 = b'<?xml version="1.0"?><html><body><p>Only chapter</p></body></html>'
@@ -147,8 +147,7 @@ def test_epub_manifest_spine_rootfile_large_input_no_timeout(monkeypatch):
     """
     calls = _install_epub_door_guard(monkeypatch)
     items = "".join(
-        f'<item id="c{i}" href="chapter{i}.xhtml" media-type="application/xhtml+xml"/>'
-        for i in range(2000)
+        f'<item id="c{i}" href="chapter{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(2000)
     )
     refs = "".join(f'<itemref idref="c{i}"/>' for i in range(2000))
     opf = (

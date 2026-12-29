@@ -345,8 +345,8 @@ def test_xml_decl_stripping_variants():
         ('<?xml version="1.0"?><root>ok</root>', "ok"),
         ("<?XML version='1.0'?><root>ok</root>", "ok"),
         ('  \n\t<?xml version="1.0" encoding="UTF-8"?>\n<root>ok</root>', "ok"),
-        ('<?xml?><root>ok</root>', "ok"),
-        ('<root>ok</root>', "ok"),
+        ("<?xml?><root>ok</root>", "ok"),
+        ("<root>ok</root>", "ok"),
     ]
     for payload, expected in cases:
         result = extract_text_format(payload, "application/xml", ExtractLimits())
