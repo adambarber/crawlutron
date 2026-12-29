@@ -12,7 +12,8 @@ from collections.abc import Callable, Iterator
 from crawlutron_extract.limits import ExtractLimits, empty_result
 from crawlutron_extract.office_frame import frame_office_container, read_zip_member
 from crawlutron_extract.office_notes import notes_member_name
-from safe_url.safe_regex import compile_bounded, match_bounded
+from safe_url.safe_regex import compile_bounded as compile_bounded
+from safe_url.safe_regex import match_bounded as match_bounded
 
 __all__ = ["extract_office"]
 
@@ -101,6 +102,7 @@ def _has_sld_num_ph(text: str) -> bool:
             i += 1
         pos = after
 
+
 #: SpreadsheetML inline strings and shared strings. Linear scan (no regex): the
 #: former bounded ``<t[^<>]*>([^<]*)</t>`` pattern is static-literal and stays
 #: linear only by construction, so we scan deterministically (#2408).
@@ -148,6 +150,7 @@ def _cell_type_attr(head: str) -> str | None:
             return None
         i = j + 1
     return None
+
 
 #: EPUB container OPF rootfile path: an optional namespace prefix, then a bounded span.
 def _epub_attr_value(tag: str, name: str) -> str | None:
@@ -238,7 +241,6 @@ def _findall_itemref_idrefs(text: str) -> list[str]:
         # find tag end but do not cross < >
         tag_end = idx
         j = after
-        found_idref: str | None = None
         # require at least one char before idref? original regex: [^<>]+ before idref
         # scan within tag
         while j < len(text):
@@ -327,6 +329,7 @@ def _v_tag_texts(text: str) -> list[str]:
         else:
             i = start + 3
     return out
+
 
 #: XML declaration / PI / comment / tag stripping: linear scanner, no regex/timeout.
 #: A body may hold a ``<`` but not one opening nested markup -- which keeps scans linear.
